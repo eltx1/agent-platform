@@ -14,6 +14,7 @@ with sync_playwright() as p:
  page.locator('#auth').wait_for(state='hidden');page.locator('#submit').click();page.locator('.result').first.wait_for()
  assert 'ثلاثة' in page.locator('.result').first.inner_text()
  page.locator('#socialNav').click();page.locator('#post').fill('تجربة واجهة');page.locator('#publish').click();page.locator('.post').first.wait_for()
+ page.screenshot(path='artifacts/social-desktop-ar.png')
  page.locator('#agentNav').click();page.locator('#lang').click();assert page.locator('html').get_attribute('dir')=='ltr'
  page.locator('#theme').click();page.set_viewport_size({'width':375,'height':812});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
  page.locator('#lang').click();assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

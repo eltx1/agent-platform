@@ -8,8 +8,8 @@ en:{spaceLabel:'Private workspace',heading:'What will you work on?',subtitle:'St
 };
 Object.assign(labels.ar,{send:'إرسال',reply:'ردّ',inference_pending:'الطلب مسجّل بالفعل. حدّث الصفحة للاطّلاع على النتيجة.',daily_cap:'وصلت لحد المحادثات اليومي.',provider_failed:'تعذّر تأكيد النتيجة من المزود. لم نكرر الطلب تلقائيًا.'});
 Object.assign(labels.en,{send:'Send',reply:'Reply',inference_pending:'Request already recorded. Refresh to check its result.',daily_cap:'Daily chat limit reached.',provider_failed:'The provider result could not be confirmed. The request was not repeated.'});
-Object.assign(labels.ar,{balance:'الرصيد التجريبي غير كافٍ.',monthly_cap:'استهلكت حصة المهام لهذا الشهر.',forbidden:'هذه الصفحة تتطلب صلاحية الإدارة.'});
-Object.assign(labels.en,{balance:'Insufficient demo credits.',monthly_cap:'Monthly task limit reached.',forbidden:'Administrator access required.'});
+Object.assign(labels.ar,{photo_invalid:'أضف وصفًا للصورة أو اختر صورة أصغر.',photo_limit:'وصلت لحد تخزين الصور.',balance:'الرصيد التجريبي غير كافٍ.',monthly_cap:'استهلكت حصة المهام لهذا الشهر.',forbidden:'هذه الصفحة تتطلب صلاحية الإدارة.'});
+Object.assign(labels.en,{photo_invalid:'Add a photo description or choose a smaller photo.',photo_limit:'Image storage limit reached.',balance:'Insufficient demo credits.',monthly_cap:'Monthly task limit reached.',forbidden:'Administrator access required.'});
 let pendingChat,pendingCompare,currentThread=null,threadVersion=0;
 const t=k=>labels[language][k]||labels[language].network;
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
@@ -95,6 +95,7 @@ function selectThread(id){
  currentThread=id;pendingChat=null;$('prompt').value='';return threadView();
 }
 function composer(){
+ $('desk').classList.toggle('conversation-mode',mode==='chat');
  $('historyList').parentElement.hidden=mode==='chat';
  threadView().catch(report);
  const cmp=mode==='agent'&&tool==='compare';
@@ -128,6 +129,7 @@ function render(){
  document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
  $('lang').textContent=language==='ar'?'EN':'عربي';
  for(const id of ['spaceLabel','heading','subtitle','leftLabel','rightLabel','historyHeading','compareTool','freeTool','feedTitle','postLabel','publish','handleLabel','passLabel','inviteLabel']) $(id).textContent=t(id);
+ for(const [id,ar,en] of [['extraLabel','إضافة صورة أو استطلاع','Add photo or poll'],['photoLabel','صورة','Photo'],['altLabel','وصف الصورة','Photo description'],['pollLabel','استطلاع ٢٤ ساعة · اكتب من خيارين إلى أربعة، كل خيار في سطر','24-hour poll · 2–4 choices, one per line']])$(id).textContent=language==='ar'?ar:en;
  $('post').placeholder=t('postedAs');displayAccount();composer();history();authLabels();route();
 }
 function auth(){register=false;authLabels();$('authError').textContent='';$('auth').showModal();$('handle').focus()}
@@ -157,7 +159,21 @@ $('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
  }
  $('workForm').reset();await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
  }catch(err){report(err)}finally{$('submit').disabled=false}};
-$('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{await request('/api/posts',{body:$('post').value});$('post').value='';await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
+$('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value};
+ const lines=$('choices').value.trim();if(lines)payload.choices=lines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const file=$('photoFile').files[0];
+ if(file){
+   if(file.size>12*1048576||!$('photoAlt').value.trim())throw Error('photo_invalid');
+   const img=await createImageBitmap(file);
+   try{
+     const scale=Math.min(1,1024/Math.max(img.width,img.height));const canvas=document.createElement('canvas');
+     canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
+     canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+     payload.photo=canvas.toDataURL('image/png').split(',')[1];payload.alt=$('photoAlt').value;
+     if(payload.photo.length>1500000)throw Error('photo_invalid');
+   }finally{img.close();}
+ }
+ await request('/api/posts',payload);$('postForm').reset();$('postOptions').open=false;await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
 window.addEventListener('hashchange',route);render();load().catch(report);
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});

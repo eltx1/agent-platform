@@ -39,7 +39,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
   async function social(){
     const seq=++sequence;
     const container=document.getElementById('feed');
-    const [posts,{ad}]=await Promise.all([request('/api/posts?'+new URLSearchParams({feed:stream,author,search:query})),request('/api/placement?surface='+surface())]);
+    const privatePanel=stream==='inbox'||stream==='activity';
+    const [posts,{ad}]=privatePanel?[[],{ad:null}]:await Promise.all([request('/api/posts?'+new URLSearchParams({feed:stream,author,search:query})),request('/api/placement?surface='+surface())]);
     if(seq!==sequence)return;
     const bar=group('filterbar');
     function filter(label,on,fn){const n=button(label,fn);n.setAttribute('aria-pressed',on);bar.append(n);}
@@ -115,7 +116,19 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       actions.append(button(p.bookmarked?tr('إزالة من المحفوظات','Unsave'):tr('حفظ','Bookmark'),change('/api/bookmark',{post:p.id,on:!p.bookmarked})));
       actions.append(button(tr('استخدم في Agent','Use in Agent'),()=>useInAgent(p.body)));
       if(p.handle!==state().user?.handle)actions.append(button(tr('حظر','Block'),change('/api/block',{handle:p.handle,on:true})));
-      card.append(top,el('p',p.body),actions,thread);container.append(card);
+      card.append(top,el('p',p.body));
+      if(p.photo){const img=document.createElement('img');img.loading='lazy';img.src='/media/post/'+p.id;img.alt=p.photo.alt;img.className='post-photo';card.append(img);}
+      if(p.poll){
+        const poll=group('choices');
+        for(const [choice,title] of p.poll.choices.entries()){
+          const n=p.poll.votes.find(v=>v.choice===choice)?.n||0;
+          const voted=Number.isInteger(p.poll.myVote),closed=Date.now()>=p.poll.expires;
+          const btn=button(title+((voted||closed)?' · '+n:''),change('/api/poll/vote',{post:p.id,choice}));
+          btn.disabled=voted||closed;btn.setAttribute('aria-pressed',p.poll.myVote===choice);poll.append(btn);
+        }
+        poll.append(el('small',new Date(p.poll.expires).toLocaleString(lang()),'muted'));card.append(poll);
+      }
+      card.append(actions,thread);container.append(card);
       if(ad && index===Math.min(2,posts.length-1)){
         if(ad.network){
           const frame=document.createElement('iframe');

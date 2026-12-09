@@ -118,3 +118,19 @@ test('direct messages stay inside the participant pair and honor blocking',async
   product.write('/api/block',b,{handle:'salma',on:true});
   assert.throws(()=>dm.send(a,{...msg,request:randomUUID()}),{status:404});
 });
+
+test('photo and poll publication stays atomic; votes are private and unique',async()=>{
+  const {postExtras}=await import('../lib/post-extras.mjs');
+  const {readFileSync}=await import('node:fs');
+  const {db,a,b,product}=fixture();const extras=postExtras(db);
+  const png=readFileSync(new URL('../public/icon-192.png',import.meta.url));
+  const data={body:'Vote',photo:png.toString('base64'),alt:'Logo',choices:['Yes','No']};
+  const post=extras.publish(b,data).id;
+  assert.ok(extras.photo(null,post).length);
+  assert.throws(()=>extras.publish(b,{...data,choices:['Same','Same']}),{status:400});
+  assert.throws(()=>extras.publish(b,{...data,photo:Buffer.from('broken').toString('base64')}),{status:400});
+  extras.vote(a,{post,choice:0});extras.vote(a,{post,choice:1});
+  const [record]=extras.decorate([{id:post}],a);assert.equal(record.poll.myVote,0);assert.equal(record.poll.votes[0].n,1);
+  product.write('/api/block',a,{handle:'omar',on:true});
+  assert.throws(()=>extras.photo(a,post),{status:404});
+});

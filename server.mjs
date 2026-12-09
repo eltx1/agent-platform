@@ -1,3 +1,4 @@
+import { postExtras } from './lib/post-extras.mjs';
 import { messaging } from './lib/messages.mjs';
 import { conversations } from './lib/conversations.mjs';
 import { wallet } from './lib/wallet.mjs';
@@ -63,12 +64,12 @@ function limit(key, max, windowMs) {
 }
 setInterval(()=>{for(const [key,v] of attempts) if(v.until<=Date.now()) attempts.delete(key)},60000).unref();
 function json(res,status,data) {res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
-async function readBody(req) {
+async function readBody(req,maximum=65536) {
   if (req.headers.origin !== origin || req.headers['content-type']?.split(';')[0] !== 'application/json') throw fail(403,'origin');
   const chunks=[]; let size=0;
   for await(const chunk of req) {
     size+=chunk.length;
-    if(size>65536) throw fail(413,'too_large');
+    if(size>maximum) throw fail(413,'too_large');
     chunks.push(chunk);
   }
   try {const obj=JSON.parse(Buffer.concat(chunks).toString());if (!obj || Array.isArray(obj) || typeof obj!=='object') throw Error();return obj} catch {throw fail(400,'invalid')}
@@ -87,6 +88,7 @@ const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
 const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
 const product=platform(db,turnCap,adOrigin);
+const extras=postExtras(db);
 const dm=messaging(db);
 const threads=conversations(db);
 const pilotWallet=wallet(db);
@@ -155,6 +157,9 @@ async function api(req,res,path) {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
     return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:pilotWallet.enabled});
   }
+  if(req.method==='GET'&&path.startsWith('/media/post/')){
+    const png=extras.photo(user,path.slice('/media/post/'.length));res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-store'});return res.end(png);
+  }
   if(req.method==='GET'&&path==='/api/inbox'){
     if(!user)throw fail(401,'login');
     const peer=new URL(req.url,origin).searchParams.get('peer');
@@ -172,10 +177,10 @@ async function api(req,res,path) {
   if(req.method==='GET'&&path==='/api/wallet')return json(res,200,pilotWallet.get(user));
   if(req.method==='GET'){
     const value=product.get(path,user,new URL(req.url,origin).searchParams);
-    if(value!==undefined)return json(res,200,value);
+    if(value!==undefined)return json(res,200,path==='/api/posts'?extras.decorate(value,user):value);
   }
   if(req.method!=='POST')throw fail(404,'not_found');
-  const data=await readBody(req);
+  const data=await readBody(req,path==='/api/posts'&&user?1600000:65536);
   if(path==='/api/register'||path==='/api/login') {
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
     const handle=field(data.handle,32).toLowerCase();
@@ -201,6 +206,7 @@ async function api(req,res,path) {
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/poll/vote')return json(res,200,extras.vote(user,data));
   if(path==='/api/message')return json(res,200,dm.send(user,data));
   if(path==='/api/conversation/edit'){
     if(data.restore===true){
@@ -229,11 +235,7 @@ async function api(req,res,path) {
     db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(id,user.id,mode,title,result,Date.now());
     return json(res,201,{id});
   }
-  if(path==='/api/posts') {
-    const body=field(data.body,1000);
-    db.prepare('INSERT INTO posts VALUES(?,?,?,?)').run(randomUUID(),user.id,body,Date.now());
-    return json(res,201,{ok:true});
-  }
+  if(path==='/api/posts')return json(res,201,extras.publish(user,data));
   throw fail(404,'not_found');
 }
 const server=http.createServer(async(req,res)=>{

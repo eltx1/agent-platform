@@ -12,10 +12,10 @@ Optional single-turn Chat sends a server-side request when CHAT_GATEWAY_URL (the
 
 The platform owns /srv/agent-platform, /etc/agent-platform and /opt/agent-platform. It uses a separate read-only GitHub deploy key, no inbound CI account, a release user and a separate web process user. The host pulls only the release/staging branch approved by CI. The release user may restart only the project web service. It cannot run Docker or alter engine configuration.
 
-1. Inspect memory, disk, load and existing listeners on the intended host. Check that 24417, 24789 and 24128 are free. Confirm Docker with Compose is available and the host has room for the combined service limits and existing workloads.
+1. Inspect memory, disk, load and existing listeners on the intended host. Check that 24417 and 24128 are free. Confirm Docker with Compose is available and the host has room for the combined service limits and existing workloads.
 2. As administrator, run infra/prepare-host.sh. Register the printed *public* key as a read-only deploy key on this repository. Keep the private half on the VPS.
 3. From the reviewed revision run infra/install-release-service.sh as administrator. The generated invite code stays in /etc/agent-platform/web.env. Use a tunnel to port 24417 with the same local port, or set APP_ORIGIN before adding a public HTTPS reverse proxy.
-4. Run infra/install-engines.sh as administrator. It installs versioned OpenClaw, OmniRoute and Redis with separate state and bounded resources. Ports 24128 and 24789 bind only to loopback. The OpenClaw pilot has no browser, external tools or customer access. Provider credentials and multi-tenant connections are configured separately.
+4. Run infra/install-engines.sh as administrator. It installs versioned OpenClaw, OmniRoute and Redis with separate state and bounded resources. OmniRoute binds to loopback on 24128. OpenClaw is reachable only inside its private Compose network. The OpenClaw pilot has no browser, external tools or customer access. Provider credentials and multi-tenant connections are configured separately.
 5. Verify the web /health endpoint, Compose health and the current release revision. Review running services after a restart. Previous web releases remain available for rollback. Back up the app database and engine state using a consistent snapshot before a schema upgrade.
 
 The server-side release timer runs every two minutes. Back out a faulty change with a tested revert on main. The health gate restores the previous release if a new web process fails its check.

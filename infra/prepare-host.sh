@@ -3,6 +3,7 @@
 set -euo pipefail
 [[ $(id -u) == 0 ]]
 base=/srv/agent-platform
+install -d -m 755 "$base"
 for account in agent-release agent-web; do
   if ! id "$account" >/dev/null 2>&1; then
     useradd --system --create-home --home-dir "$base/$account" --shell /usr/sbin/nologin "$account"

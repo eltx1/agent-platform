@@ -61,7 +61,6 @@ services:
       - claw-state:/home/node/.openclaw
       - ./openclaw.json:/home/node/.openclaw/openclaw.json:ro
     command: ["node","dist/index.js","gateway","--bind","lan","--port","18789"]
-    ports: ["127.0.0.1:24789:18789"]
     healthcheck:
       test: ["CMD","node","dist/docker-healthcheck.js"]
       interval: 25s

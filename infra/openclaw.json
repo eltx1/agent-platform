@@ -1,0 +1,9 @@
+{
+  "gateway": {
+    "mode": "local",
+    "auth": {"mode": "token"},
+    "controlUi": {"enabled": false}
+  },
+  "tools": {"allow": ["session_status"]},
+  "browser": {"enabled": false}
+}

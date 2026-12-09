@@ -1,0 +1,77 @@
+name: agent-platform-engines
+x-runtime: &runtime
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "2"}
+services:
+  redis:
+    <<: *runtime
+    image: redis:8.6.5-alpine
+    user: redis
+    mem_limit: 128m
+    cpus: 0.25
+    networks: [router-state]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "80mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+  omniroute:
+    <<: *runtime
+    image: ghcr.io/cheaper-inference/omniroute:3.8.55
+    mem_limit: 1g
+    cpus: 1
+    networks: [router-egress, router-state]
+    environment:
+      DATA_DIR: /app/data
+      REDIS_URL: redis://redis:6379
+      INITIAL_PASSWORD: ${OMNI_ADMIN_PASSWORD:?}
+      JWT_SECRET: ${OMNI_JWT_SECRET:?}
+      API_KEY_SECRET: ${OMNI_API_SECRET:?}
+      STORAGE_ENCRYPTION_KEY: ${OMNI_STORAGE_KEY:?}
+      REQUIRE_API_KEY: "true"
+      APP_LOG_TO_FILE: "false"
+      NODE_OPTIONS: --max-old-space-size=640
+    volumes: [router-data:/app/data]
+    ports: ["127.0.0.1:24128:20128"]
+    depends_on:
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      interval: 25s
+      timeout: 8s
+      retries: 5
+      start_period: 40s
+  openclaw:
+    <<: *runtime
+    image: ghcr.io/openclaw/openclaw:2026.12.6
+    init: true
+    mem_limit: 1536m
+    cpus: 1
+    networks: [claw-private]
+    environment:
+      HOME: /home/node
+      OPENCLAW_GATEWAY_TOKEN: ${CLAW_TOKEN:?}
+      OPENCLAW_DISABLE_BONJOUR: "1"
+    volumes:
+      - claw-state:/home/node/.openclaw
+      - ./openclaw.json:/home/node/.openclaw/openclaw.json:ro
+    command: ["node","dist/index.js","gateway","--bind","lan","--port","18789"]
+    ports: ["127.0.0.1:24789:18789"]
+    healthcheck:
+      test: ["CMD","node","dist/docker-healthcheck.js"]
+      interval: 25s
+      timeout: 8s
+      retries: 5
+      start_period: 60s
+volumes:
+  router-data: {}
+  claw-state: {}
+networks:
+  router-egress: {}
+  router-state: {internal: true}
+  claw-private: {internal: true}

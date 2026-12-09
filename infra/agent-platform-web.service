@@ -1,0 +1,20 @@
+[Unit]
+Description=Agent Platform workspace
+After=network.target
+[Service]
+User=agent-web
+Group=agent-web
+EnvironmentFile=/etc/agent-platform/web.env
+WorkingDirectory=/srv/agent-platform/releases/current
+ExecStart=/opt/agent-platform/bin/node server.mjs
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/agent-platform/web-data
+MemoryMax=384M
+UMask=0077
+[Install]
+WantedBy=multi-user.target

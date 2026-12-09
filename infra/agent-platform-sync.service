@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync validated agent-platform release
+After=network-online.target
+[Service]
+Type=oneshot
+User=agent-release
+Group=agent-release
+ExecStart=/opt/agent-platform/bin/sync-release
+TimeoutStartSec=90

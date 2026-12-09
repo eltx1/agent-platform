@@ -1,0 +1,42 @@
+name: Workspace checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: node --check public/app.js && npm test
+      - run: docker compose --env-file infra/check.env -f infra/compose.yml config --quiet
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install playwright==1.56.0
+      - name: Desktop and mobile UI
+        run: |
+          PORT=4173 DB_PATH="$RUNNER_TEMP/ux.sqlite" node server.mjs &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          CHROME_BIN="$(command -v google-chrome)" python test/browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-previews
+          path: artifacts/*.png
+  promote:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    concurrency: {group: staging-promotion, cancel-in-progress: false}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Promote only the tested main revision
+        run: |
+          set -eu
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            git push origin "$GITHUB_SHA:refs/heads/release/staging"
+          fi

@@ -1,0 +1,8 @@
+[Unit]
+Description=Poll the private agent platform release branch
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=2min
+RandomizedDelaySec=10s
+[Install]
+WantedBy=timers.target

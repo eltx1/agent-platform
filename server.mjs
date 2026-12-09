@@ -19,6 +19,11 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS work(id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), mode TEXT NOT NULL, title TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS work_owner ON work(user,created DESC);
  CREATE TABLE IF NOT EXISTS posts(id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), body TEXT NOT NULL, created INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS inference_uses (
+   user TEXT NOT NULL REFERENCES users(id), request TEXT NOT NULL, period TEXT NOT NULL,
+   prompt TEXT NOT NULL, state TEXT NOT NULL, work_id TEXT, PRIMARY KEY(user,request)
+ );
+ CREATE INDEX IF NOT EXISTS uses_period ON inference_uses(user,period);
  CREATE INDEX IF NOT EXISTS posts_recent ON posts(created DESC);
 `);
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
@@ -65,12 +70,54 @@ export function compare(left,right) {
   const a=unique(left), b=unique(right);
   return {added:[...b].filter(x=>!a.has(x)),removed:[...a].filter(x=>!b.has(x)),common:[...a].filter(x=>b.has(x))};
 }
+// Pilot access is metered by admitted turns. Ambiguous provider failures remain reserved.
+const gateway = process.env.CHAT_GATEWAY_URL;
+const gatewayKey = process.env.CHAT_GATEWAY_KEY;
+const chatModel = process.env.CHAT_MODEL;
+const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
+const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
+async function chat(res,user,data) {
+  if (!chatEnabled) throw fail(503,'offline');
+  const id=field(data.requestId,36);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw fail(400,'invalid');
+  const prompt=field(data.title,2000);
+  const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
+  if(previous) {
+    if(previous.prompt!==prompt) throw fail(409,'invalid');
+    if(previous.state==='complete') return json(res,200,{id:previous.work_id});
+    throw fail(409,'inference_pending');
+  }
+  const day=new Date().toISOString().slice(0,10);
+  const admitted=db.prepare(`INSERT INTO inference_uses(user,request,period,prompt,state)
+    SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,turnCap);
+  if(!admitted.changes) throw fail(429,'daily_cap');
+  let answer;
+  try {
+    const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),
+      headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
+      body:JSON.stringify({model:chatModel,messages:[{role:'user',content:prompt}],max_tokens:768,stream:false})});
+    if(!response.ok) throw Error('upstream');
+    answer=(await response.json()).choices?.[0]?.message?.content;
+    if(typeof answer!=='string'||!answer.trim()||answer.length>64000)throw Error('response');
+  }catch{
+    db.prepare("UPDATE inference_uses SET state='uncertain' WHERE user=? AND request=?").run(user.id,id);
+    throw fail(502,'provider_failed');
+  }
+  const workId=randomUUID();
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
+    db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
+    db.exec('COMMIT');
+  }catch(e){db.exec('ROLLBACK');throw e}
+  return json(res,201,{id:workId});
+}
 async function api(req,res,path) {
   if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT id,mode,title,result,created FROM work WHERE user=? ORDER BY created DESC,rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle}:null,work,brand:process.env.BRAND_NAME||'Superintelligent',inference:false});
+    return json(res,200,{user:user?{handle:user.handle}:null,work,brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled});
   }
   if(req.method==='GET' && path==='/api/posts')return json(res,200,db.prepare('SELECT posts.id, handle,body,created FROM posts JOIN users ON posts.user=users.id ORDER BY created DESC,posts.rowid DESC LIMIT 50').all());
   if(req.method!=='POST')throw fail(404,'not_found');
@@ -99,6 +146,7 @@ async function api(req,res,path) {
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/chat') return chat(res,user,data);
   if(path==='/api/work'){
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');

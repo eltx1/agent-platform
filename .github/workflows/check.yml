@@ -24,9 +24,22 @@ jobs:
         with:
           name: workspace-previews
           path: artifacts/*.png
+  engines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot the pinned private engines on a disposable runner
+        run: sudo bash infra/install-engines.sh
+      - name: Check router authentication and gateway health
+        run: |
+          set -eu
+          curl -fsS http://127.0.0.1:24789/healthz > /dev/null
+          code=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:24128/v1/chat/completions -H 'Content-Type: application/json' -d '{}')
+          case "$code" in 401|403) ;; *) echo "Expected authenticated API; got $code"; exit 1 ;; esac
   promote:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, engines]
     runs-on: ubuntu-latest
     permissions: {contents: write}
     concurrency: {group: staging-promotion, cancel-in-progress: false}

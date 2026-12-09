@@ -6,7 +6,7 @@ A web-first Arabic and English workspace with private Agent and Chat drafts, a d
 
 Use Node 24. Run `npm test`, then `npm start`, and visit http://127.0.0.1:4173. No external packages or model charges are required. Set APP_ORIGIN to the exact browser origin if changing ports. SQLite stores this single-instance pilot under data/. Use a long SIGNUP_CODE for a private pilot. Passwords use salted scrypt; session tokens are hashed. Public posts are explicit and private work is scoped server-side to its owner.
 
-Generic prompts are stored as drafts. The comparison tool executes on the server. Multi-tenant inference, commercial quota enforcement, browser handoff, financial accounts and public-launch moderation are future milestones. Keep this release private. The engine pilot is an isolated operator installation, separate from end-user tasks.
+Optional single-turn Chat sends a server-side request when CHAT_GATEWAY_URL (the internal completions endpoint), CHAT_GATEWAY_KEY, CHAT_MODEL and a positive CHAT_DAILY_TURNS are configured. Each account has a UTC daily pilot turn cap with an atomic admission record and retry deduplication. An ambiguous provider error stays reserved for review. The integration test uses a local stub. Without configuration, prompts are stored as drafts. Agent freeform prompts are drafts until the isolated runtime adapter is enabled. The comparison tool executes on the server. Multi-tenant inference, commercial quota enforcement, browser handoff, financial accounts and public-launch moderation are future milestones. Keep this release private. The engine pilot is an isolated operator installation, separate from end-user tasks.
 
 ## OVH staging
 

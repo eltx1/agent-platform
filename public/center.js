@@ -40,6 +40,9 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const seq=++sequence;
     const container=document.getElementById('feed');
     const privatePanel=stream==='inbox'||stream==='activity';
+    document.getElementById('postForm').hidden=privatePanel||stream==='saved'||Boolean(author);
+    document.getElementById('feedTitle').textContent=({inbox:tr('الرسائل الخاصة','Private messages'),activity:tr('الإشعارات','Notifications'),saved:tr('المحفوظات','Bookmarks')})[stream]||(author?'@'+author:tr('المجتمع','Community'));
+    if(privatePanel)container.replaceChildren();
     const [posts,{ad}]=privatePanel?[[],{ad:null}]:await Promise.all([request('/api/posts?'+new URLSearchParams({feed:stream,author,search:query})),request('/api/placement?surface='+surface())]);
     if(seq!==sequence)return;
     const bar=group('filterbar');
@@ -54,9 +57,10 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     term.setAttribute('aria-label',term.placeholder);
     const find=()=>{query=term.value.trim();author='';stream='all';return social();};
     term.onkeydown=e=>{if(e.key==='Enter')find().catch(report);};
-    container.replaceChildren(bar,group('timeline-search',term,button(tr('بحث','Search'),find)));
+    document.getElementById('socialTabs').replaceChildren(bar);
+    container.replaceChildren(group('timeline-search',term,button(tr('بحث','Search'),find)));
     if(stream==='inbox'){
-      container.replaceChildren(bar);
+      container.replaceChildren();
       const contacts=await request('/api/inbox');if(seq!==sequence)return;
       const target=input(peer);target.maxLength=32;
       const open=async handle=>{peer=handle.trim().replace(/^@/,'');await social();};
@@ -111,11 +115,13 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         const replies=await request('/api/replies?post='+p.id);
         const field=input('');field.maxLength=500;field.placeholder=tr('اكتب ردًا','Write a reply');
         thread.replaceChildren(...replies.map(r=>group('comment',el('strong','@'+r.handle),el('p',r.body))),linkField(tr('ردك','Your reply'),field),button(tr('نشر الرد','Reply'),signed(async()=>{await request('/api/reply',{post:p.id,body:field.value});await social();})));
-      }),button(tr('إبلاغ','Report'),signed(async()=>{await request('/api/report',{post:p.id});notify(tr('وصل البلاغ للمراجعة','Reported for review'));})));
+      }));
+      const more=el('details',null,'post-more');more.append(el('summary',tr('المزيد','More')),button(tr('إبلاغ','Report'),signed(async()=>{await request('/api/report',{post:p.id});notify(tr('وصل البلاغ للمراجعة','Reported for review'));})));
       actions.append(button(p.reposted?tr('تراجع عن إعادة النشر','Undo repost'):tr('إعادة نشر','Repost'),change('/api/repost',{post:p.id,on:!p.reposted})));
       actions.append(button(p.bookmarked?tr('إزالة من المحفوظات','Unsave'):tr('حفظ','Bookmark'),change('/api/bookmark',{post:p.id,on:!p.bookmarked})));
       actions.append(button(tr('استخدم في Agent','Use in Agent'),()=>useInAgent(p.body)));
-      if(p.handle!==state().user?.handle)actions.append(button(tr('حظر','Block'),change('/api/block',{handle:p.handle,on:true})));
+      if(p.handle!==state().user?.handle)more.append(button(tr('حظر','Block'),change('/api/block',{handle:p.handle,on:true})));
+      top.append(more);
       card.append(top,el('p',p.body));
       if(p.photo){const img=document.createElement('img');img.loading='lazy';img.src='/media/post/'+p.id;img.alt=p.photo.alt;img.className='post-photo';card.append(img);}
       if(p.poll){

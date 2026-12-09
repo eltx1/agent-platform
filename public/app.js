@@ -10,7 +10,7 @@ Object.assign(labels.ar,{send:'إرسال',reply:'ردّ',inference_pending:'ا�
 Object.assign(labels.en,{send:'Send',reply:'Reply',inference_pending:'Request already recorded. Refresh to check its result.',daily_cap:'Daily chat limit reached.',provider_failed:'The provider result could not be confirmed. The request was not repeated.'});
 Object.assign(labels.ar,{balance:'الرصيد التجريبي غير كافٍ.',monthly_cap:'استهلكت حصة المهام لهذا الشهر.',forbidden:'هذه الصفحة تتطلب صلاحية الإدارة.'});
 Object.assign(labels.en,{balance:'Insufficient demo credits.',monthly_cap:'Monthly task limit reached.',forbidden:'Administrator access required.'});
-let pendingChat,pendingCompare;
+let pendingChat,pendingCompare,currentThread=null,threadVersion=0;
 const t=k=>labels[language][k]||labels[language].network;
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 async function request(path,data){
@@ -47,9 +47,56 @@ function history(){
   list.append(entry);
  }
 }
-const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,report,notify});
+const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
+ if($('prompt').value&&!confirm(language==='ar'?'استبدال المسودة الحالية بنص المنشور؟':'Replace the current draft with this post?'))return;
+ mode='agent';tool='';$('prompt').value=body;location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());
+}});
 const feed=()=>pages.social();
+function chatButton(label,action){
+ const n=node('button',label);n.type='button';
+ n.onclick=async()=>{try{await action();}catch(e){report(e);}};return n;
+}
+function useMessage(body){
+ if($('prompt').value&&!confirm(language==='ar'?'استبدال النص الحالي؟':'Replace current text?'))return;
+ mode='agent';tool='';composer();$('prompt').value=body.slice(0,2000);$('prompt').focus();
+}
+async function threadView(){
+ const ar=language==='ar',ticket=++threadVersion;
+ const rail=$('threadRail'),messages=$('messages');rail.hidden=messages.hidden=mode!=='chat';
+ $('chatLayout').classList.toggle('thread-layout',mode==='chat');
+ if(mode!=='chat'){messages.replaceChildren();return;}
+ rail.replaceChildren(node('h2',ar?'محادثاتي':'My chats'),chatButton(ar?'＋ محادثة جديدة':'＋ New chat',()=>selectThread(null)));
+ for(const row of state.threads||[]){
+   const entry=chatButton(row.title,()=>selectThread(row.id));entry.setAttribute('aria-pressed',String(currentThread===row.id));rail.append(entry);
+ }
+ if(state.user)rail.append(chatButton(ar?'الأرشيف':'Archive list',async()=>{
+   const rows=await request('/api/conversations/archived');if(ticket!==threadVersion)return;
+   messages.replaceChildren(node('h2',ar?'المحادثات المؤرشفة':'Archived chats'));
+   if(!rows.length)messages.append(node('p',ar?'الأرشيف فارغ.':'Archive is empty.','muted'));
+   for(const row of rows)messages.append(chatButton((ar?'استعادة · ':'Restore · ')+row.title,async()=>{await request('/api/conversation/edit',{id:row.id,restore:true});currentThread=row.id;await load();}));
+ }));
+ messages.replaceChildren();
+ if(!currentThread){messages.append(node('h2',ar?'محادثة جديدة':'New conversation'));return;}
+ const data=await request('/api/conversation?id='+encodeURIComponent(currentThread));if(ticket!==threadVersion)return;
+ const id=data.id;
+ const tools=node('div','','thread-tools');tools.append(node('h2',data.title),
+   chatButton(ar?'تسمية':'Rename',async()=>{const title=prompt(ar?'اسم المحادثة':'Conversation name',data.title);if(title?.trim()){await request('/api/conversation/edit',{id,title});await load();}}),
+   chatButton(ar?'أرشفة':'Archive',async()=>{if(confirm(ar?'أرشفة المحادثة؟':'Archive conversation?')){await request('/api/conversation/edit',{id,archive:true});currentThread=null;await load();}}));
+ messages.append(tools);
+ for(const item of data.entries){
+   const msg=node('div','','bubble mine');msg.append(node('small',item.mode==='chat'?t('draftTag'):(ar?'أنت':'You')),node('p',item.title));messages.append(msg);
+   if(item.result){const reply=node('div','','bubble');reply.append(node('small','AI'),node('p',item.result));messages.append(reply);}
+   const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body));if(body.length<=2000)messages.append(move);
+ }
+ messages.scrollTop=messages.scrollHeight;
+}
+function selectThread(id){
+ if(currentThread!==id && $('prompt').value && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
+ currentThread=id;pendingChat=null;$('prompt').value='';return threadView();
+}
 function composer(){
+ $('historyList').parentElement.hidden=mode==='chat';
+ threadView().catch(report);
  const cmp=mode==='agent'&&tool==='compare';
  $('agentMode').setAttribute('aria-pressed',String(mode==='agent'));$('chatMode').setAttribute('aria-pressed',String(mode==='chat'));
  $('compareTool').setAttribute('aria-pressed',String(cmp));$('compareTool').hidden=mode==='chat';
@@ -85,7 +132,7 @@ function render(){
 }
 function auth(){register=false;authLabels();$('authError').textContent='';$('auth').showModal();$('handle').focus()}
 async function load(){state=await request('/api/state');$('brand').textContent=state.brand;document.title=state.brand;render()}
-$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();pendingChat=null;pendingCompare=null;$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
+$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();currentThread=null;pendingChat=null;pendingCompare=null;$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=()=>$('auth').close();
 $('authSwitch').onclick=()=>{register=!register;$('authError').textContent='';authLabels()};
 $('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value,code:$('invite').value});$('authForm').reset();$('auth').close();await load()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
@@ -99,13 +146,14 @@ $('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
  const cmp=mode==='agent'&&tool==='compare';
  if(mode==='chat'&&state.inference){
    const title=$('prompt').value;
-   if(!pendingChat||pendingChat.title!==title)pendingChat={title,requestId:crypto.randomUUID()};
-   await request('/api/chat',pendingChat);
+   if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread)pendingChat={title,thread:currentThread,requestId:crypto.randomUUID()};
+   const response=await request('/api/chat',pendingChat);currentThread=response.thread;
    pendingChat=null;
  }else {
    const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
    if(cmp){const signature=JSON.stringify(payload);if(pendingCompare?.signature!==signature)pendingCompare={signature,id:crypto.randomUUID()};payload.requestId=pendingCompare.id;}
-   await request('/api/work',payload);pendingCompare=null;
+   if(mode==='chat')payload.thread=currentThread;
+   const response=await request('/api/work',payload);if(response.thread)currentThread=response.thread;pendingCompare=null;
  }
  $('workForm').reset();await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
  }catch(err){report(err)}finally{$('submit').disabled=false}};

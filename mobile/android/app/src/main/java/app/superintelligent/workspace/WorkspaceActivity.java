@@ -1,6 +1,7 @@
 package app.superintelligent.workspace;
 
 import android.app.Activity;
+import com.google.android.gms.ads.MobileAds;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,10 +21,12 @@ public final class WorkspaceActivity extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setUserAgentString(web.getSettings().getUserAgentString() + " AgentPlatformAndroid/1");
+        MobileAds.registerWebView(web);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
                 if (!"https".equals(url.getScheme())) return true;
+                if (!request.isForMainFrame()) return false;
                 if (origin.getEncodedAuthority().equalsIgnoreCase(url.getEncodedAuthority())) return false;
                 if (request.isForMainFrame() && request.hasGesture()) {
                     Intent open = new Intent(Intent.ACTION_VIEW, url);

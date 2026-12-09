@@ -1,3 +1,4 @@
+import { conversations } from './lib/conversations.mjs';
 import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
@@ -30,6 +31,7 @@ db.exec(`
  CREATE INDEX IF NOT EXISTS uses_period ON inference_uses(user,period);
  CREATE INDEX IF NOT EXISTS posts_recent ON posts(created DESC);
 `);
+db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
@@ -81,7 +83,10 @@ const gateway = process.env.CHAT_GATEWAY_URL;
 const gatewayKey = process.env.CHAT_GATEWAY_KEY;
 const chatModel = process.env.CHAT_MODEL;
 const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
-const product=platform(db,turnCap);
+const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
+if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
+const product=platform(db,turnCap,adOrigin);
+const threads=conversations(db);
 const pilotWallet=wallet(db);
 const billing=subscriptionEvents(db);
 const jobs=agentJobs(db,product);
@@ -91,21 +96,38 @@ async function chat(res,user,data) {
   const id=field(data.requestId,36);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
+  const thread=data.thread?threads.get(user.id,data.thread).id:null;
   const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
   if(previous) {
-    if(previous.prompt!==prompt) throw fail(409,'invalid');
-    if(previous.state==='complete') return json(res,200,{id:previous.work_id});
+    const priorThread=db.prepare('SELECT thread FROM conversation_turns WHERE user=? AND request=?').get(user.id,id)?.thread;
+    if(previous.prompt!==prompt||(thread&&thread!==priorThread)) throw fail(409,'invalid');
+    if(previous.state==='complete') return json(res,200,{id:previous.work_id,thread:priorThread});
     throw fail(409,'inference_pending');
   }
   const day=new Date().toISOString().slice(0,10);
-  const admitted=db.prepare(`INSERT INTO inference_uses(user,request,period,prompt,state)
-    SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,product.entitlement(user.id).chat);
-  if(!admitted.changes) throw fail(429,'daily_cap');
+  let current;
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    if(thread && db.prepare("SELECT 1 FROM conversation_turns t JOIN inference_uses i ON i.user=t.user AND i.request=t.request WHERE thread=? AND i.state='reserved'").get(thread))throw fail(409,'inference_pending');
+    const admitted=db.prepare(`INSERT INTO inference_uses(user,request,period,prompt,state)
+      SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,product.entitlement(user.id).chat);
+    if(!admitted.changes)throw fail(429,'daily_cap');
+    current=thread||threads.create(user.id,prompt);
+    db.prepare('INSERT INTO conversation_turns VALUES(?,?,?)').run(user.id,id,current);
+    db.exec('COMMIT');
+  }catch(e){db.exec('ROLLBACK');throw e;}
+  const context=[];
+  let length=prompt.length;
+  for(const item of threads.entries(current,24).reverse()){
+    if(item.mode!=='reply')continue;
+    length+=item.title.length+item.result.length;if(length>24000)break;
+    context.unshift({role:'user',content:item.title},{role:'assistant',content:item.result});
+  }
   let answer;
   try {
     const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:chatModel,messages:[{role:'user',content:prompt}],max_tokens:768,stream:false})});
+      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:prompt}],max_tokens:768,stream:false})});
     if(!response.ok) throw Error('upstream');
     answer=(await response.json()).choices?.[0]?.message?.content;
     if(typeof answer!=='string'||!answer.trim()||answer.length>64000)throw Error('response');
@@ -117,10 +139,11 @@ async function chat(res,user,data) {
   db.exec('BEGIN IMMEDIATE');
   try{
     db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
+    threads.attach(current,workId);
     db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
     db.exec('COMMIT');
   }catch(e){db.exec('ROLLBACK');throw e}
-  return json(res,201,{id:workId});
+  return json(res,201,{id:workId,thread:current});
 }
 async function api(req,res,path) {
   if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
@@ -128,7 +151,16 @@ async function api(req,res,path) {
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:pilotWallet.enabled});
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:pilotWallet.enabled});
+  }
+  if(req.method==='GET'&&path==='/api/conversations/archived'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,db.prepare('SELECT id,title FROM conversations WHERE user=? AND archived=1 ORDER BY updated DESC LIMIT 200').all(user.id));
+  }
+  if(req.method==='GET'&&path==='/api/conversation'){
+    if(!user)throw fail(401,'login');
+    const thread=threads.get(user.id,new URL(req.url,origin).searchParams.get('id'));
+    return json(res,200,{...thread,entries:threads.entries(thread.id)});
   }
   if(req.method==='GET'&&path==='/api/wallet')return json(res,200,pilotWallet.get(user));
   if(req.method==='GET'){
@@ -162,6 +194,17 @@ async function api(req,res,path) {
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/conversation/edit'){
+    if(data.restore===true){
+      const row=db.prepare('UPDATE conversations SET archived=0 WHERE user=? AND id=? AND archived=1').run(user.id,field(data.id,64));
+      if(!row.changes)throw fail(404,'not_found');
+      return json(res,200,{ok:true});
+    }
+    const thread=threads.get(user.id,data.id);
+    if(data.archive===true)db.prepare('UPDATE conversations SET archived=1 WHERE id=?').run(thread.id);
+    else db.prepare('UPDATE conversations SET title=? WHERE id=?').run(field(data.title,80),thread.id);
+    return json(res,200,{ok:true});
+  }
   if(path==='/api/agent/submit')return json(res,200,jobs.enqueue(user.id,field(data.id,64)));
   if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
   const changed=product.write(path,user,data);
@@ -171,6 +214,7 @@ async function api(req,res,path) {
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');
     const title=field(data.title,2000);
+    if(mode==='chat')return json(res,201,threads.saveDraft(user.id,data.thread,title));
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
     if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
     const id=randomUUID();
@@ -187,7 +231,7 @@ async function api(req,res,path) {
 const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src "+(adOrigin||"'none'" ));
   try {
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);

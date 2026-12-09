@@ -1,4 +1,4 @@
-export function center({request,state,lang,reload,auth,report,notify}){
+export function center({request,state,lang,reload,auth,report,notify,useInAgent}){
   const tr=(ar,en)=>lang()==='ar'?ar:en;
   function el(tag,value,cls){
     const n=document.createElement(tag);
@@ -35,18 +35,42 @@ export function center({request,state,lang,reload,auth,report,notify}){
     if(navigator.userAgent.includes('AgentPlatformIOS/'))return 'ios';
     return matchMedia('(display-mode: standalone)').matches||navigator.standalone?'pwa':'web';
   };
-  let sequence=0,stream='all',author='';
+  let sequence=0,stream='all',author='',query='';
   async function social(){
     const seq=++sequence;
     const container=document.getElementById('feed');
-    const [posts,{ad}]=await Promise.all([request('/api/posts?'+new URLSearchParams({feed:stream,author})),request('/api/placement?surface='+surface())]);
+    const [posts,{ad}]=await Promise.all([request('/api/posts?'+new URLSearchParams({feed:stream,author,search:query})),request('/api/placement?surface='+surface())]);
     if(seq!==sequence)return;
     const bar=group('filterbar');
     function filter(label,on,fn){const n=button(label,fn);n.setAttribute('aria-pressed',on);bar.append(n);}
     filter(tr('الأحدث','Latest'),stream==='all'&&!author,()=>{author='';stream='all';return social();});
     filter(tr('المتابَعون','Following'),stream==='following',signed(()=>{author='';stream='following';return social();}));
-    if(author)bar.append(el('b','@'+author));
-    container.replaceChildren(bar);
+    filter(tr('المحفوظات','Bookmarks'),stream==='saved',signed(()=>{author='';stream='saved';return social();}));
+    filter(tr('الإشعارات','Notifications'),stream==='activity',signed(()=>{author='';stream='activity';return social();}));
+    if(state().user)filter(tr('ملفي','My profile'),author===state().user.handle,()=>{author=state().user.handle;stream='all';query='';return social();});
+    const term=input(query,'search');term.placeholder=tr('اسم أو نص منشور','Username or post text');
+    term.setAttribute('aria-label',term.placeholder);
+    const find=()=>{query=term.value.trim();author='';stream='all';return social();};
+    term.onkeydown=e=>{if(e.key==='Enter')find().catch(report);};
+    container.replaceChildren(bar,group('timeline-search',term,button(tr('بحث','Search'),find)));
+    if(stream==='activity'){
+      const events=await request('/api/notifications');if(seq!==sequence)return;
+      const descriptions={follow:tr('تابعك','followed you'),like:tr('أعجب بمنشورك','liked your post'),reply:tr('رد على منشورك','replied to your post')};
+      for(const e of events)container.append(section('@'+e.handle+' · '+descriptions[e.kind],el('p',e.body||''),el('small',new Date(e.created).toLocaleString(lang()))));
+      if(!events.length)container.append(el('p',tr('لسه مفيش إشعارات.','No notifications yet.'),'empty'));
+      return;
+    }
+    if(author){
+      const profile=await request('/api/profile?handle='+encodeURIComponent(author));if(seq!==sequence)return;
+      const card=section(profile.name||'@'+author,el('p',profile.bio||''),el('small',profile.followers+tr(' متابِع · ',' followers · ')+profile.following+tr(' يتابعهم',' following')));
+      if(author===state().user?.handle){
+        card.append(button(tr('تعديل الملف','Edit profile'),()=>{
+          const name=input(profile.name||author),bio=input(profile.bio||'');name.maxLength=64;bio.maxLength=240;
+          card.append(linkField(tr('الاسم','Display name'),name),linkField(tr('نبذة','Bio'),bio),button(tr('حفظ','Save'),async()=>{await request('/api/profile',{name:name.value,bio:bio.value});await social();}));
+        }));
+      }else card.append(button(profile.followed?tr('إلغاء المتابعة','Unfollow'):tr('متابعة','Follow'),signed(async()=>{await request('/api/follow',{handle:author,on:!profile.followed});await social();})));
+      container.append(card);
+    }
     const change=(path,data)=>signed(async()=>{await request(path,data);await social();});
     for(const [index,p] of posts.entries()){
       const card=el('article',null,'post');
@@ -66,9 +90,19 @@ export function center({request,state,lang,reload,auth,report,notify}){
         thread.replaceChildren(...replies.map(r=>group('comment',el('strong','@'+r.handle),el('p',r.body))),linkField(tr('ردك','Your reply'),field),button(tr('نشر الرد','Reply'),signed(async()=>{await request('/api/reply',{post:p.id,body:field.value});await social();})));
       }),button(tr('إبلاغ','Report'),signed(async()=>{await request('/api/report',{post:p.id});notify(tr('وصل البلاغ للمراجعة','Reported for review'));})));
       actions.append(button(p.reposted?tr('تراجع عن إعادة النشر','Undo repost'):tr('إعادة نشر','Repost'),change('/api/repost',{post:p.id,on:!p.reposted})));
+      actions.append(button(p.bookmarked?tr('إزالة من المحفوظات','Unsave'):tr('حفظ','Bookmark'),change('/api/bookmark',{post:p.id,on:!p.bookmarked})));
+      actions.append(button(tr('استخدم في Agent','Use in Agent'),()=>useInAgent(p.body)));
       if(p.handle!==state().user?.handle)actions.append(button(tr('حظر','Block'),change('/api/block',{handle:p.handle,on:true})));
       card.append(top,el('p',p.body),actions,thread);container.append(card);
       if(ad && index===Math.min(2,posts.length-1)){
+        if(ad.network){
+          const frame=document.createElement('iframe');
+          frame.title=ad.title;frame.loading='lazy';frame.referrerPolicy='no-referrer';
+          frame.sandbox='allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+          frame.src=ad.url;
+          container.append(group('sponsor',el('small',tr('إعلان','Advertisement')),frame));
+          continue;
+        }
         const a=el('a',ad.title);a.href=ad.url;if(!['ios','android'].includes(surface()))a.target='_blank';a.rel='sponsored noopener noreferrer';
         const sponsor=group('sponsor',el('small',tr('إعلان مدفوع','Sponsored')),a);
         container.append(sponsor);
@@ -90,6 +124,7 @@ export function center({request,state,lang,reload,auth,report,notify}){
       root.append(section(m.code,group('meters',meter(day,m.chatUsed,m.chat),meter(month,m.agentUsed,m.agent)),el('small',m.until?tr('ينتهي ','Ends ')+new Date(m.until).toLocaleDateString(lang()):tr('الباقة الأساسية','Default membership'))));
     }
     if(m?.blocked?.length)root.append(section(tr('حسابات محظورة','Blocked accounts'),...m.blocked.map(handle=>button(tr('إلغاء الحظر ','Unblock ')+'@'+handle,async()=>{await request('/api/block',{handle,on:false});await reload();}))));
+    if(m?.requested)root.append(button(tr('إلغاء طلب الباقة','Withdraw plan request'),async()=>{await request('/api/subscription/cancel',{});await reload();}));
     const grid=group('plan-grid');
     for(const p of catalog){
       const current=p.code===m?.code,pending=p.code===m?.requested;
@@ -123,6 +158,8 @@ export function center({request,state,lang,reload,auth,report,notify}){
         const choice=select(data.plans.map(p=>p.code),m.requested||m.code);
         const days=input(30,'number'),chat=input(m.chatOverride,'number'),agent=input(m.agentOverride,'number');
         row.append(el('p',limitText(m),'muted'),group('fields',linkField(tr('الباقة','Plan'),choice),linkField(tr('مدة التفعيل من اليوم بالأيام','Activation days from today'),days),linkField(chatLabel,chat),linkField(agentLabel,agent)),el('small',tr('اترك الكوتا فارغة لتتبع الباقة.','Leave quota overrides blank to inherit the plan.')),saveBtn(()=>save('member',{handle:m.handle,plan:choice.value,days:Number(days.value),chat:chat.value===''?null:Number(chat.value),agent:agent.value===''?null:Number(agent.value)})));
+        row.append(button(tr('حفظ الكوتا فقط','Save quota only'),()=>save('quota',{handle:m.handle,chat:chat.value===''?null:Number(chat.value),agent:agent.value===''?null:Number(agent.value)})));
+        if(m.assigned)row.append(button(tr('إنهاء التفعيل اليدوي','End manual assignment'),()=>save('release',{handle:m.handle})));
         root.append(row);
       }
     }
@@ -133,8 +170,9 @@ export function center({request,state,lang,reload,auth,report,notify}){
     }
     if(tab==='ads')for(const [id,name] of [['web','Web'],['pwa','PWA'],['android','Android WebView'],['ios','iOS WebView']]){
       const p=data.placements.find(p=>p.surface===id);const title=input(p?.title),url=input(p?.url,'url'),active=input('','checkbox');active.checked=Boolean(p?.enabled);
+      const network=input('','checkbox');network.checked=Boolean(p?.network);network.disabled=!data.networkReady;
       const metric=kind=>data.adStats.find(r=>r.surface===id&&r.kind===kind)?.total||0;
-      root.append(section(name,el('p',tr('آخر ٣٠ يومًا · ظهور ','Last 30 days · views ')+metric('view')+tr(' · نقرات ',' · clicks ')+metric('click'),'muted'),group('fields',linkField(tr('عنوان الإعلان','Sponsor headline'),title),linkField(tr('رابط HTTPS','HTTPS destination'),url),linkField(tr('نشط','Enabled'),active)),saveBtn(()=>save('placement',{surface:id,title:title.value,url:url.value,enabled:active.checked}))));
+      root.append(section(name,el('p',tr('آخر ٣٠ يومًا · ظهور ','Last 30 days · views ')+metric('view')+tr(' · نقرات ',' · clicks ')+metric('click'),'muted'),group('fields',linkField(tr('عنوان الإعلان','Sponsor headline'),title),linkField(tr('رابط HTTPS','HTTPS destination'),url),linkField(tr('صفحة شبكة الإعلانات','Ad network frame'),network),linkField(tr('نشط','Enabled'),active)),saveBtn(()=>save('placement',{surface:id,title:title.value,url:url.value,enabled:active.checked,network:network.checked}))));
     }
     if(tab==='reports'){
       if(!data.reports.length)root.append(el('p',tr('لا توجد بلاغات مفتوحة.','No open reports.'),'empty'));
@@ -160,5 +198,5 @@ export function center({request,state,lang,reload,auth,report,notify}){
       group('fields',linkField(tr('اسم المستلم','Recipient username'),handle),linkField(tr('عدد الوحدات','Credits'),amount)),submit));
     root.append(section(tr('التحويلات','Transfers'),...data.history.map(r=>group('comment',el('strong',(r.sender?'@'+r.sender:tr('رصيد البداية','Pilot grant'))+' → @'+r.recipient+' · '+r.amount),el('small',new Date(r.created).toLocaleString(lang()),'meta')))));
   }
-  return {social,plans,admin,wallet,reset(){sequence++;author='';stream='all';search='';},invalidate(){sequence++;}};
+  return {social,plans,admin,wallet,reset(){sequence++;author='';stream='all';search='';query='';},invalidate(){sequence++;}};
 }

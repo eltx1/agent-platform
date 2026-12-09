@@ -18,6 +18,21 @@ with sync_playwright() as p:
  page.locator('#theme').click();page.set_viewport_size({'width':375,'height':812});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
  page.locator('#lang').click();assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
  page.screenshot(path='artifacts/mobile-ar.png')
+ page.locator('#plansNav').click()
+ page.locator('#center .plan-grid').wait_for()
+ assert page.locator('#center .plan-grid .panel').count()==3
+ page.locator('#center .plan-grid .panel').nth(1).get_by_role('button').click()
+ page.get_by_role('button',name='إلغاء طلب الباقة').wait_for()
+ page.screenshot(path='artifacts/membership-mobile-ar.png')
+ page.locator('#socialNav').click()
+ page.locator('.post').first.get_by_role('button',name='استخدم في Agent').click()
+ assert page.locator('#prompt').input_value()=='تجربة واجهة'
+ page.locator('#chatMode').click()
+ page.locator('#prompt').fill('مشروع خاص');page.locator('#submit').click()
+ page.locator('#messages .bubble').first.wait_for()
+ page.locator('#prompt').fill('نكمل هنا');page.locator('#submit').click()
+ page.locator('#messages .bubble').nth(1).wait_for()
+ page.screenshot(path='artifacts/conversation-mobile-ar.png')
  assert not errors, errors
  print('Desktop Arabic, registration, list comparison, social publication, English, dark and mobile layouts passed.')
  b.close()

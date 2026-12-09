@@ -1,0 +1,27 @@
+name: Mobile wrapper builds
+on:
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - run: gradle -p mobile/android assembleDebug -PworkspaceOrigin=https://workspace.example
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v xcodegen || brew install xcodegen
+      - working-directory: mobile/ios
+        run: |
+          xcodegen generate
+          xcodebuild -project AgentWorkspace.xcodeproj -scheme AgentWorkspace -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO WORKSPACE_ORIGIN=https://workspace.example build

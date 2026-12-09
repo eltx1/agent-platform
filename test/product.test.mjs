@@ -52,6 +52,10 @@ test('plan changes, overrides, expiry, cross-account social controls and ad-free
   p.write('/api/block',a,{handle:'omar',on:true});assert.equal(p.get('/api/posts',a,q).length,0);
   p.write('/api/report',b,{post:'p'});p.write('/api/admin/moderate',admin,{post:'p',hide:true});
   assert.equal(p.get('/api/posts',null,q).length,0);
+  const expiry=p.entitlement(a.id).until;
+  p.write('/api/admin/quota',admin,{handle:'salma',chat:9});
+  assert.equal(p.entitlement(a.id).until,expiry);
+  assert.equal(p.entitlement(a.id).chat,9);
   db.prepare('UPDATE memberships SET until=0').run();assert.equal(p.entitlement(a.id).code,'Starter');
 });
 

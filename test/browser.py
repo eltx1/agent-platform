@@ -1,4 +1,4 @@
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 import os, secrets
 from pathlib import Path
 from social_browser import social_flows
@@ -44,7 +44,7 @@ with sync_playwright() as p:
  page.locator('#messages').get_by_role('button',name='تحويل إلى مهمة').last.click()
  assert page.locator('#prompt').input_value()=='راجع الملاحظات'
  page.locator('#submit').click()
- page.wait_for_function("document.getElementById('prompt').value === ''")
+ expect(page.locator('#prompt')).to_have_value('')
  page.locator('#runsButton').click()
  runs=page.locator('dialog.agent-runs')
  runs.get_by_role('button',name='راجع الملاحظات',exact=True).click()

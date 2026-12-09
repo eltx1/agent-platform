@@ -33,3 +33,12 @@
 .postactions button{border:0;padding:.35rem .55rem;color:var(--muted)}.postactions button:hover{color:var(--ink)}
 .post-more{position:relative}.post-more summary{cursor:pointer;font-size:.82rem;color:var(--muted)}.post-more[open]{display:flex;align-items:center;gap:4px}.author,#account{unicode-bidi:isolate;direction:ltr}
 @media(max-width:650px){#socialTabs .filterbar{flex-wrap:nowrap;overflow:auto}#socialTabs button{white-space:nowrap}.posthead{gap:4px}}
+.chat-search{display:flex;gap:.25rem}.chat-search input{min-width:0;width:100%}.file-text{white-space:pre-wrap;max-height:18rem;overflow:auto}
+#chatAttachment{margin-block:.5rem;color:var(--muted)}#chatAttachment summary{cursor:pointer;font-size:.9rem}#chatAttachment input{margin-block:.5rem}
+.agent-runs{width:min(620px,calc(100% - 28px));max-height:85dvh;overflow:auto}
+.run-list,.run-timeline{padding-inline-start:1.4rem}.run-list li{padding-block:.65rem;border-block-end:1px solid var(--line)}.run-list .meta{margin-inline:.4rem}.run-title,.run-prompt{overflow-wrap:anywhere;white-space:pre-wrap}.run-timeline li{margin-block:.5rem}
+.focused-entry{outline:2px solid var(--muted)}.chat-search{min-width:0}#threadRail .chat-search input{width:100%}@media(max-width:650px){.chat-search{flex:0 0 170px}}
+
+#threadComposer{display:grid;gap:.5rem;margin-block:1rem}#threadComposer>button{justify-self:start}
+.post blockquote{background:var(--soft);border-inline-start:3px solid var(--muted);border-radius:8px;padding:.75rem 1rem;margin:.5rem 0;overflow-wrap:anywhere}.post blockquote p{white-space:pre-wrap;margin:.35rem 0}
+#socialTabs a{white-space:nowrap;color:var(--ink);padding:.5rem .8rem}

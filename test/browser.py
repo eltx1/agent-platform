@@ -1,6 +1,7 @@
 from playwright.sync_api import sync_playwright
 import os, secrets
 from pathlib import Path
+from social_browser import social_flows
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROME_BIN'),args=['--no-sandbox'])
  page=b.new_page(viewport={'width':1365,'height':860},locale='ar-EG')
@@ -34,6 +35,36 @@ with sync_playwright() as p:
  page.locator('#prompt').fill('نكمل هنا');page.locator('#submit').click()
  page.locator('#messages .bubble').nth(1).wait_for()
  page.screenshot(path='artifacts/conversation-mobile-ar.png')
+ page.locator('#chatAttachment summary').click()
+ page.locator('#chatFile').set_input_files({'name':'notes.txt','mimeType':'text/plain','buffer':b'private fixture'})
+ page.locator('#prompt').fill('راجع الملاحظات')
+ page.locator('#submit').click()
+ page.get_by_role('button',name='📎 notes.txt').click()
+ page.get_by_text('private fixture',exact=True).wait_for()
+ page.locator('#messages').get_by_role('button',name='تحويل إلى مهمة').last.click()
+ assert page.locator('#prompt').input_value()=='راجع الملاحظات'
+ page.locator('#submit').click()
+ page.wait_for_function("document.getElementById('prompt').value === ''")
+ page.locator('#runsButton').click()
+ runs=page.locator('dialog.agent-runs')
+ runs.get_by_role('button',name='راجع الملاحظات',exact=True).click()
+ runs.get_by_text('سجل المهمة',exact=True).wait_for()
+ page.screenshot(path='artifacts/task-mobile-ar.png')
+ runs.get_by_role('button',name='المحادثة الأصلية',exact=False).click()
+ page.locator('#messages .focused-entry').wait_for()
+ assert 'راجع الملاحظات' in page.locator('#messages .focused-entry').inner_text()
+ social_flows(page)
+ page.get_by_role('link',name='مجتمعات',exact=True).click()
+ panel=page.locator('#center')
+ panel.get_by_text('أنشئ مجتمعًا',exact=True).click()
+ group='مجتمع '+secrets.token_hex(4)
+ panel.get_by_label('اسم المجتمع',exact=True).fill(group)
+ panel.get_by_role('button',name='إنشاء',exact=True).click()
+ panel.get_by_role('heading',name=group).wait_for()
+ panel.get_by_label('اكتب منشورًا عامًا').fill('منشور المجتمع')
+ panel.get_by_role('button',name='نشر',exact=True).click()
+ panel.get_by_text('منشور المجتمع',exact=True).wait_for()
+ page.screenshot(path='artifacts/community-mobile-ar.png')
  assert not errors, errors
  print('Desktop Arabic, registration, list comparison, social publication, English, dark and mobile layouts passed.')
  b.close()

@@ -67,6 +67,38 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await (await readThread(a)).json()).entries.length,2);
   assert.equal((await post('/api/chat',{thread,title:'second turn',requestId:randomUUID()},a)).status,201);
   assert.deepEqual(sent.at(-1),[{role:'user',content:'one turn'},{role:'assistant',content:'integration result'},{role:'user',content:'second turn'}]);
+  const file={name:'private-ledger.csv',content:'item,qty\ninvoice,2'};
+  const withFile={thread,title:'Check the ledger',file,requestId:randomUUID()};
+  const admitted=await post('/api/chat',withFile,a);
+  assert.equal(admitted.status,201);
+  const {id:messageId}=await admitted.json();
+  assert.ok(sent.at(-1).at(-1).content.includes('private-ledger.csv'));
+  assert.equal((await post('/api/chat',{...withFile,file:{...file,content:'changed'}},a)).status,409);
+  assert.equal(called,3);
+  const get=(path,cookie)=>fetch(url+path,{headers:{Cookie:cookie}});
+  const filePath='/api/chat-file?id='+messageId;
+  assert.deepEqual(await (await get(filePath,a)).json(),file);
+  assert.equal((await get(filePath,b)).status,404);
+  const search='/api/conversations/search?q=private-ledger';
+  assert.deepEqual((await (await get(search,a)).json()).map(row=>row.id),[thread]);
+  assert.deepEqual(await (await get(search,b)).json(),[]);
+  const privateDraft=await post('/api/work',{mode:'chat',title:'Private draft',file},b);
+  assert.equal(privateDraft.status,201);
+  const draft=await privateDraft.json();
+  assert.equal((await get('/api/conversation?id='+thread+'&before='+draft.id,a)).status,404);
+  assert.equal((await get('/api/conversation?id='+thread+'&focus='+draft.id,a)).status,404);
+  assert.equal((await get('/api/conversation?id='+draft.thread,b)).status,200);
+  for(let i=0;i<51;i++){
+    const response=await post('/api/work',{mode:'chat',thread,title:'Older page test '+i},a);
+    assert.equal(response.status,201);
+  }
+  const page=await (await readThread(a)).json();
+  assert.equal(page.entries.length,50);
+  const older=await (await get('/api/conversation?id='+thread+'&before='+page.before,a)).json();
+  assert.equal(older.before,null);
+  assert.equal(new Set([...older.entries,...page.entries].map(e=>e.id)).size,55);
+  const focus=await (await get('/api/conversation?id='+thread+'&focus='+messageId,a)).json();
+  assert.equal(focus.entries.at(-1).filename,file.name);
   await post('/api/conversation/edit',{id:thread,title:'My project'},a);
   assert.equal((await state(a)).threads[0].title,'My project');
   await post('/api/conversation/edit',{id:thread,archive:true},a);

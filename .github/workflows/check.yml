@@ -9,6 +9,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '24' }
+      - name: Install social video tools when missing
+        run: command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
       - run: node --check public/app.js && npm test
       - run: docker compose --env-file infra/check.env -f infra/compose.yml config --quiet
       - uses: actions/setup-python@v5

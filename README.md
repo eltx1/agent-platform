@@ -4,9 +4,15 @@ A bilingual workspace with private chat threads, bounded model context, agent dr
 
 ## Local development
 
-Use Node 24. Run `npm test`, then `npm start`, and visit http://127.0.0.1:4173. No external packages or model charges are required. Set APP_ORIGIN to the exact browser origin if changing ports. SQLite stores this single-instance pilot under data/. Use a long SIGNUP_CODE for a private pilot. Passwords use salted scrypt; session tokens are hashed. Public posts are explicit and private work is scoped server-side to its owner.
+Use Node 24. Install FFmpeg and ffprobe on the web host for MP4 video uploads. Run `npm test`, then `npm start`, and visit http://127.0.0.1:4173. No external packages or model charges are required. Set APP_ORIGIN to the exact browser origin if changing ports. SQLite stores this single-instance pilot under data/. Use a long SIGNUP_CODE for a private pilot. Passwords use salted scrypt; session tokens are hashed. Public posts are explicit and private work is scoped server-side to its owner.
 
 Optional conversation-aware Chat sends a server-side request when CHAT_GATEWAY_URL (the internal completions endpoint), CHAT_GATEWAY_KEY, CHAT_MODEL and a positive CHAT_DAILY_TURNS are configured. Each account has a UTC daily pilot turn cap with an atomic admission record and retry deduplication. An ambiguous provider error stays reserved for review. The integration test uses a local stub. Without configuration, prompts are stored as drafts. Agent freeform prompts are drafts until the isolated runtime adapter is enabled. The comparison tool executes on the server. Keep this release private while the live worker, store and payment integrations are being provisioned.
+
+## Social and private work
+
+Social supports public threads (up to 12 entries), quote posts, Latest and Discover feeds, and public communities. Only members can post into a community. Video posts accept MP4 with H.264 and optional AAC, up to 16 MiB and 120 seconds. The single-instance pilot allows 64 MiB of video per account and 512 MiB total. The server validates uploaded media before publishing and checks post visibility when serving it.
+
+Private chats support search, older messages and one UTF-8 text, Markdown or CSV attachment up to 24,000 bytes per message. Message history and file previews require the owner's session. A task can link back to its source conversation. The task list includes a timeline, results and cancellation while queued. Only successfully cancelled queue entries release their reserved quota.
 
 ## Product configuration
 

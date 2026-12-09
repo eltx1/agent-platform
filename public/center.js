@@ -36,29 +36,80 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     return matchMedia('(display-mode: standalone)').matches||navigator.standalone?'pwa':'web';
   };
   let sequence=0,stream='all',author='',query='',peer='',pendingMessage;
+  let threadPost='',quoteSource=null,parts=[],publication;
+  function renderComposerExtras(focusPart=-1){
+    const form=document.getElementById('postForm');
+    let panel=document.getElementById('threadComposer');
+    if(!panel){panel=el('div');panel.id='threadComposer';form.insertBefore(panel,document.getElementById('publish'));}
+    panel.replaceChildren();
+    if(quoteSource){
+      panel.append(group('result',el('small',tr('اقتباس من ','Quoting ')+'@'+quoteSource.handle),
+        el('p',quoteSource.body),button(tr('إزالة الاقتباس','Remove quote'),()=>{quoteSource=null;renderComposerExtras();})));
+    }
+    for(const [i,part] of parts.entries()){
+      const field=el('textarea');field.maxLength=1000;field.required=true;field.value=part;
+      field.oninput=()=>{parts[i]=field.value;};
+      const label=tr('المنشور ','Post ')+(i+2);
+      panel.append(group('thread',linkField(label,field),button(tr('إزالة','Remove')+' '+label,()=>{parts.splice(i,1);renderComposerExtras();})));
+      if(i===focusPart)field.focus();
+    }
+    if(parts.length<11)panel.append(button(tr('＋ أضف منشورًا للسلسلة','＋ Add thread post'),()=>{
+      parts.push('');renderComposerExtras(parts.length-1);
+    }));
+  }
+  function socialPostExtras(){
+    const payload={};
+    if(parts.length)payload.parts=[...parts];
+    if(quoteSource)payload.quote=quoteSource.id;
+    return payload;
+  }
+  function socialRequestId(payload){
+    const content=JSON.stringify(payload);
+    if(publication?.content!==content)publication={content,key:crypto.randomUUID()};
+    return publication.key;
+  }
+  function resetSocialPost(){quoteSource=null;parts=[];publication=null;renderComposerExtras();}
+  async function quotePost(p){
+    if(quoteSource && quoteSource.id!==p.id && !confirm(tr('تغيير المنشور المقتبس؟','Replace the quoted post?')))return;
+    quoteSource={id:p.id,body:p.body,handle:p.handle};
+    stream='all';author='';threadPost='';query='';await social();
+    document.getElementById('post').focus();
+  }
+  async function viewThread(post){
+    threadPost=post;
+    await social();
+    document.getElementById('social').scrollIntoView({block:'start'});
+  }
   async function social(){
     const seq=++sequence;
     const container=document.getElementById('feed');
     const privatePanel=stream==='inbox'||stream==='activity';
-    document.getElementById('postForm').hidden=privatePanel||stream==='saved'||Boolean(author);
+    renderComposerExtras();
+    document.getElementById('postForm').hidden=privatePanel||stream==='saved'||Boolean(author)||Boolean(threadPost);
     document.getElementById('feedTitle').textContent=({inbox:tr('الرسائل الخاصة','Private messages'),activity:tr('الإشعارات','Notifications'),saved:tr('المحفوظات','Bookmarks')})[stream]||(author?'@'+author:tr('المجتمع','Community'));
-    if(privatePanel)container.replaceChildren();
-    const [posts,{ad}]=privatePanel?[[],{ad:null}]:await Promise.all([request('/api/posts?'+new URLSearchParams({feed:stream,author,search:query})),request('/api/placement?surface='+surface())]);
+    if(threadPost)document.getElementById('feedTitle').textContent=tr('المنشور','Post');
+    if(privatePanel||threadPost)container.replaceChildren();
+    const source=threadPost?'/api/thread?post='+encodeURIComponent(threadPost):'/api/posts?'+new URLSearchParams({feed:stream,author,search:query});
+    const [posts,{ad}]=privatePanel?[[],{ad:null}]:await Promise.all([request(source),threadPost?{ad:null}:request('/api/placement?surface='+surface())]);
     if(seq!==sequence)return;
     const bar=group('filterbar');
-    function filter(label,on,fn){const n=button(label,fn);n.setAttribute('aria-pressed',on);bar.append(n);}
+    function filter(label,on,fn){const n=button(label,()=>{threadPost='';query='';return fn();});n.setAttribute('aria-pressed',on&&!threadPost);bar.append(n);}
     filter(tr('الأحدث','Latest'),stream==='all'&&!author,()=>{author='';stream='all';return social();});
+    filter(tr('اكتشف','Discover'),stream==='discover',()=>{author='';stream='discover';return social();});
     filter(tr('المتابَعون','Following'),stream==='following',signed(()=>{author='';stream='following';return social();}));
     filter(tr('المحفوظات','Bookmarks'),stream==='saved',signed(()=>{author='';stream='saved';return social();}));
     filter(tr('الإشعارات','Notifications'),stream==='activity',signed(()=>{author='';stream='activity';return social();}));
     filter(tr('الرسائل','Inbox'),stream==='inbox',signed(()=>{stream='inbox';author='';return social();}));
+    const communityLink=el('a',tr('مجتمعات','Communities'));communityLink.href='#communities';bar.append(communityLink);
     if(state().user)filter(tr('ملفي','My profile'),author===state().user.handle,()=>{author=state().user.handle;stream='all';query='';return social();});
     const term=input(query,'search');term.placeholder=tr('اسم أو نص منشور','Username or post text');
     term.setAttribute('aria-label',term.placeholder);
-    const find=()=>{query=term.value.trim();author='';stream='all';return social();};
+    const find=()=>{threadPost='';query=term.value.trim();author='';stream='all';return social();};
     term.onkeydown=e=>{if(e.key==='Enter')find().catch(report);};
     document.getElementById('socialTabs').replaceChildren(bar);
     container.replaceChildren(group('timeline-search',term,button(tr('بحث','Search'),find)));
+    if(threadPost)container.replaceChildren(button(tr('الرجوع إلى الفيد','Back to feed'),()=>viewThread('')));
+    if(stream==='discover'&&!threadPost)container.append(el('p',tr('منشورات عامة مرتّبة حسب الحداثة والمتابعة والتفاعل.','Public posts ranked by recency, follows and engagement.'),'muted'));
     if(stream==='inbox'){
       container.replaceChildren();
       const contacts=await request('/api/inbox');if(seq!==sequence)return;
@@ -86,7 +137,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       if(!events.length)container.append(el('p',tr('لسه مفيش إشعارات.','No notifications yet.'),'empty'));
       return;
     }
-    if(author){
+    if(author&&!threadPost){
       const profile=await request('/api/profile?handle='+encodeURIComponent(author));if(seq!==sequence)return;
       const card=section(profile.name||'@'+author,el('p',profile.bio||''),el('small',profile.followers+tr(' متابِع · ',' followers · ')+profile.following+tr(' يتابعهم',' following')));
       if(author===state().user?.handle){
@@ -101,7 +152,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const change=(path,data)=>signed(async()=>{await request(path,data);await social();});
     for(const [index,p] of posts.entries()){
       const card=el('article',null,'post');
-      const name=button('@'+p.handle,()=>{author=p.handle;stream='all';return social();},'author');
+      const name=button('@'+p.handle,()=>{author=p.handle;stream='all';query='';threadPost='';return social();},'author');
       const top=group('posthead',el('i',p.handle[0].toUpperCase(),'avatar'),name);
       if(p.handle!==state().user?.handle)top.append(button(p.following?tr('متابَع ✓','Following ✓'):tr('متابعة','Follow'),change('/api/follow',{handle:p.handle,on:!p.following})));
       top.append(el('time',new Date(p.created).toLocaleDateString(lang()),'meta'));
@@ -117,13 +168,28 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         thread.replaceChildren(...replies.map(r=>group('comment',el('strong','@'+r.handle),el('p',r.body))),linkField(tr('ردك','Your reply'),field),button(tr('نشر الرد','Reply'),signed(async()=>{await request('/api/reply',{post:p.id,body:field.value});await social();})));
       }));
       const more=el('details',null,'post-more');more.append(el('summary',tr('المزيد','More')),button(tr('إبلاغ','Report'),signed(async()=>{await request('/api/report',{post:p.id});notify(tr('وصل البلاغ للمراجعة','Reported for review'));})));
+      more.append(button(tr('اقتباس المنشور','Quote post'),signed(()=>quotePost(p))));
       actions.append(button(p.reposted?tr('تراجع عن إعادة النشر','Undo repost'):tr('إعادة نشر','Repost'),change('/api/repost',{post:p.id,on:!p.reposted})));
       actions.append(button(p.bookmarked?tr('إزالة من المحفوظات','Unsave'):tr('حفظ','Bookmark'),change('/api/bookmark',{post:p.id,on:!p.bookmarked})));
       actions.append(button(tr('استخدم في Agent','Use in Agent'),()=>useInAgent(p.body)));
-      if(p.handle!==state().user?.handle)more.append(button(tr('حظر','Block'),change('/api/block',{handle:p.handle,on:true})));
+      if(p.handle!==state().user?.handle)more.append(button(tr('حظر','Block'),signed(async()=>{await request('/api/block',{handle:p.handle,on:true});author='';threadPost='';if(quoteSource?.handle===p.handle)quoteSource=null;await social();})));
       top.append(more);
       card.append(top,el('p',p.body));
+      if(p.thread){
+        const label=tr('سلسلة','Thread')+' · '+p.thread.position+' / '+p.thread.total;
+        card.append(threadPost?el('small',label,'muted'):button(label,()=>viewThread(p.id)));
+      }
+      if(p.quote){
+        const preview=el('blockquote',null,'result');
+        if(p.quote.unavailable)preview.append(el('small',tr('المنشور المقتبس غير متاح.','Quoted post unavailable.')));
+        else preview.append(button('@'+p.quote.handle,()=>viewThread(p.quote.id)),el('p',p.quote.body));
+        card.append(preview);
+      }
       if(p.photo){const img=document.createElement('img');img.loading='lazy';img.src='/media/post/'+p.id;img.alt=p.photo.alt;img.className='post-photo';card.append(img);}
+      if(p.video){
+        const video=el('video');video.controls=true;video.playsInline=true;video.preload='none';video.className='post-photo';
+        video.src='/media/video/'+p.id;video.setAttribute('aria-label',p.video.description);card.append(video,el('small',p.video.description,'muted'));
+      }
       if(p.poll){
         const poll=group('choices');
         for(const [choice,title] of p.poll.choices.entries()){
@@ -239,5 +305,5 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       group('fields',linkField(tr('اسم المستلم','Recipient username'),handle),linkField(tr('عدد الوحدات','Credits'),amount)),submit));
     root.append(section(tr('التحويلات','Transfers'),...data.history.map(r=>group('comment',el('strong',(r.sender?'@'+r.sender:tr('رصيد البداية','Pilot grant'))+' → @'+r.recipient+' · '+r.amount),el('small',new Date(r.created).toLocaleString(lang()),'meta')))));
   }
-  return {social,plans,admin,wallet,reset(){sequence++;author='';stream='all';search='';query='';peer='';pendingMessage=null;},invalidate(){sequence++;}};
+  return {social,plans,admin,wallet,selectPost(id){threadPost=id;stream='all';author='';query='';},socialPostExtras,socialRequestId,resetSocialPost,reset(){threadPost='';resetSocialPost();sequence++;author='';stream='all';search='';query='';peer='';pendingMessage=null;},invalidate(){sequence++;}};
 }

@@ -106,3 +106,15 @@ test('isolated broker contract admits once and returns results only for matching
   assert.equal(db.prepare('SELECT result FROM work').get().result,'Complete');
   assert.equal(product.entitlement('a').agentUsed,1);assert.equal(calls,1);
 });
+
+test('direct messages stay inside the participant pair and honor blocking',async()=>{
+  const {messaging}=await import('../lib/messages.mjs');
+  const {db,product,a,b,admin}=fixture();const dm=messaging(db);
+  const msg={handle:'omar',body:'private note',request:randomUUID()};
+  dm.send(a,msg);dm.send(a,msg);
+  assert.equal(dm.thread(b,'salma').length,1);
+  assert.deepEqual(dm.thread(admin,'omar'),[]);
+  assert.equal(dm.inbox(b)[0].handle,'salma');
+  product.write('/api/block',b,{handle:'salma',on:true});
+  assert.throws(()=>dm.send(a,{...msg,request:randomUUID()}),{status:404});
+});

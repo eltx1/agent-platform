@@ -35,7 +35,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     if(navigator.userAgent.includes('AgentPlatformIOS/'))return 'ios';
     return matchMedia('(display-mode: standalone)').matches||navigator.standalone?'pwa':'web';
   };
-  let sequence=0,stream='all',author='',query='';
+  let sequence=0,stream='all',author='',query='',peer='',pendingMessage;
   async function social(){
     const seq=++sequence;
     const container=document.getElementById('feed');
@@ -47,12 +47,33 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     filter(tr('المتابَعون','Following'),stream==='following',signed(()=>{author='';stream='following';return social();}));
     filter(tr('المحفوظات','Bookmarks'),stream==='saved',signed(()=>{author='';stream='saved';return social();}));
     filter(tr('الإشعارات','Notifications'),stream==='activity',signed(()=>{author='';stream='activity';return social();}));
+    filter(tr('الرسائل','Inbox'),stream==='inbox',signed(()=>{stream='inbox';author='';return social();}));
     if(state().user)filter(tr('ملفي','My profile'),author===state().user.handle,()=>{author=state().user.handle;stream='all';query='';return social();});
     const term=input(query,'search');term.placeholder=tr('اسم أو نص منشور','Username or post text');
     term.setAttribute('aria-label',term.placeholder);
     const find=()=>{query=term.value.trim();author='';stream='all';return social();};
     term.onkeydown=e=>{if(e.key==='Enter')find().catch(report);};
     container.replaceChildren(bar,group('timeline-search',term,button(tr('بحث','Search'),find)));
+    if(stream==='inbox'){
+      container.replaceChildren(bar);
+      const contacts=await request('/api/inbox');if(seq!==sequence)return;
+      const target=input(peer);target.maxLength=32;
+      const open=async handle=>{peer=handle.trim().replace(/^@/,'');await social();};
+      container.append(group('filterbar',linkField(tr('اسم المستلم','Recipient username'),target),button(tr('فتح','Open'),()=>open(target.value))));
+      for(const c of contacts)container.append(button('@'+c.handle,()=>open(c.handle)));
+      if(peer){
+        const transcript=await request('/api/inbox?peer='+encodeURIComponent(peer));if(seq!==sequence)return;
+        const field=el('textarea');field.maxLength=2000;
+        const send=button(tr('إرسال خاص','Send privately'),async()=>{
+          const signature=JSON.stringify([state().user.handle,peer,field.value]);
+          if(pendingMessage?.signature!==signature)pendingMessage={signature,id:crypto.randomUUID()};
+          await request('/api/message',{handle:peer,body:field.value,request:pendingMessage.id});
+          pendingMessage=null;await social();
+        },'primary');
+        container.append(section('@'+peer,...transcript.map(m=>group('bubble'+(m.handle===state().user.handle?' mine':''),el('small','@'+m.handle),el('p',m.body))),linkField(tr('رسالة خاصة','Private message'),field),send));
+      }
+      return;
+    }
     if(stream==='activity'){
       const events=await request('/api/notifications');if(seq!==sequence)return;
       const descriptions={follow:tr('تابعك','followed you'),like:tr('أعجب بمنشورك','liked your post'),reply:tr('رد على منشورك','replied to your post')};
@@ -69,6 +90,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
           card.append(linkField(tr('الاسم','Display name'),name),linkField(tr('نبذة','Bio'),bio),button(tr('حفظ','Save'),async()=>{await request('/api/profile',{name:name.value,bio:bio.value});await social();}));
         }));
       }else card.append(button(profile.followed?tr('إلغاء المتابعة','Unfollow'):tr('متابعة','Follow'),signed(async()=>{await request('/api/follow',{handle:author,on:!profile.followed});await social();})));
+      if(author!==state().user?.handle)card.append(button(tr('رسالة خاصة','Message'),signed(()=>{peer=author;author='';stream='inbox';return social();})));
       container.append(card);
     }
     const change=(path,data)=>signed(async()=>{await request(path,data);await social();});
@@ -198,5 +220,5 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       group('fields',linkField(tr('اسم المستلم','Recipient username'),handle),linkField(tr('عدد الوحدات','Credits'),amount)),submit));
     root.append(section(tr('التحويلات','Transfers'),...data.history.map(r=>group('comment',el('strong',(r.sender?'@'+r.sender:tr('رصيد البداية','Pilot grant'))+' → @'+r.recipient+' · '+r.amount),el('small',new Date(r.created).toLocaleString(lang()),'meta')))));
   }
-  return {social,plans,admin,wallet,reset(){sequence++;author='';stream='all';search='';query='';},invalidate(){sequence++;}};
+  return {social,plans,admin,wallet,reset(){sequence++;author='';stream='all';search='';query='';peer='';pendingMessage=null;},invalidate(){sequence++;}};
 }

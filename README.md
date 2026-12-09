@@ -1,12 +1,12 @@
 # Agent Platform
 
-A web-first Arabic and English workspace with private Agent and Chat drafts, a deterministic list comparison tool, account sessions and a public Social feed. The product plan is in [docs/product-plan.ar.md](docs/product-plan.ar.md). The display name uses BRAND_NAME.
+A bilingual workspace with private chat threads, bounded model context, agent drafts and jobs, Social feeds and private messages, memberships and an operator console. The product plan is in [docs/product-plan.ar.md](docs/product-plan.ar.md). The display name uses BRAND_NAME.
 
 ## Local development
 
 Use Node 24. Run `npm test`, then `npm start`, and visit http://127.0.0.1:4173. No external packages or model charges are required. Set APP_ORIGIN to the exact browser origin if changing ports. SQLite stores this single-instance pilot under data/. Use a long SIGNUP_CODE for a private pilot. Passwords use salted scrypt; session tokens are hashed. Public posts are explicit and private work is scoped server-side to its owner.
 
-Optional single-turn Chat sends a server-side request when CHAT_GATEWAY_URL (the internal completions endpoint), CHAT_GATEWAY_KEY, CHAT_MODEL and a positive CHAT_DAILY_TURNS are configured. Each account has a UTC daily pilot turn cap with an atomic admission record and retry deduplication. An ambiguous provider error stays reserved for review. The integration test uses a local stub. Without configuration, prompts are stored as drafts. Agent freeform prompts are drafts until the isolated runtime adapter is enabled. The comparison tool executes on the server. Keep this release private while the live worker, store and payment integrations are being provisioned.
+Optional conversation-aware Chat sends a server-side request when CHAT_GATEWAY_URL (the internal completions endpoint), CHAT_GATEWAY_KEY, CHAT_MODEL and a positive CHAT_DAILY_TURNS are configured. Each account has a UTC daily pilot turn cap with an atomic admission record and retry deduplication. An ambiguous provider error stays reserved for review. The integration test uses a local stub. Without configuration, prompts are stored as drafts. Agent freeform prompts are drafts until the isolated runtime adapter is enabled. The comparison tool executes on the server. Keep this release private while the live worker, store and payment integrations are being provisioned.
 
 ## Product configuration
 

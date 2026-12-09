@@ -14,12 +14,12 @@ test('accounts, private results, public posts and origin checks', async t => {
   const portProbe=net.createServer();portProbe.listen(0,'127.0.0.1');await once(portProbe,'listening');
   const port=portProbe.address().port;await new Promise(ok=>portProbe.close(ok));
   const url='http://127.0.0.1:'+port;
-  let called=0;
+  let called=0;const sent=[];
   const upstream=http.createServer(async(req,res)=>{
     assert.equal(req.headers.authorization,'Bearer test-pilot-key');
     let body='';for await(const chunk of req) body+=chunk;
     assert.equal(JSON.parse(body).max_tokens,768);
-    called++;
+    called++;sent.push(JSON.parse(body).messages);
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify({choices:[{message:{content:'integration result'}}]}));
   });
@@ -51,6 +51,11 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await post('/api/posts',{body:'Public note'},b)).status,201);
   const feed=await (await fetch(url+'/api/posts')).json();
   assert.deepEqual(feed.map(p=>[p.handle,p.body]),[['omar','Public note']]);
+  // Raise only this test account's cap to exercise a live contextual reply.
+  const {DatabaseSync}=await import('node:sqlite');
+  const probe=new DatabaseSync(join(dir,'test.sqlite'));
+  probe.prepare("INSERT INTO quota_overrides(user,chat,agent) SELECT id,3,NULL FROM users WHERE handle='salma'").run();
+  probe.close();
   const legacyThreads=(await state(a)).threads;
   assert.equal(legacyThreads.length,1);
   const thread=legacyThreads[0].id;
@@ -60,6 +65,8 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await post('/api/work',{mode:'chat',title:'draft',thread},b)).status,404);
   assert.equal((await post('/api/work',{mode:'chat',title:'follow up',thread},a)).status,201);
   assert.equal((await (await readThread(a)).json()).entries.length,2);
+  assert.equal((await post('/api/chat',{thread,title:'second turn',requestId:randomUUID()},a)).status,201);
+  assert.deepEqual(sent.at(-1),[{role:'user',content:'one turn'},{role:'assistant',content:'integration result'},{role:'user',content:'second turn'}]);
   await post('/api/conversation/edit',{id:thread,title:'My project'},a);
   assert.equal((await state(a)).threads[0].title,'My project');
   await post('/api/conversation/edit',{id:thread,archive:true},a);

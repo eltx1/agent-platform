@@ -1,3 +1,4 @@
+import { messaging } from './lib/messages.mjs';
 import { conversations } from './lib/conversations.mjs';
 import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
@@ -86,6 +87,7 @@ const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
 const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
 const product=platform(db,turnCap,adOrigin);
+const dm=messaging(db);
 const threads=conversations(db);
 const pilotWallet=wallet(db);
 const billing=subscriptionEvents(db);
@@ -153,6 +155,11 @@ async function api(req,res,path) {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
     return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:pilotWallet.enabled});
   }
+  if(req.method==='GET'&&path==='/api/inbox'){
+    if(!user)throw fail(401,'login');
+    const peer=new URL(req.url,origin).searchParams.get('peer');
+    return json(res,200,peer?dm.thread(user,peer):dm.inbox(user));
+  }
   if(req.method==='GET'&&path==='/api/conversations/archived'){
     if(!user)throw fail(401,'login');
     return json(res,200,db.prepare('SELECT id,title FROM conversations WHERE user=? AND archived=1 ORDER BY updated DESC LIMIT 200').all(user.id));
@@ -194,6 +201,7 @@ async function api(req,res,path) {
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/message')return json(res,200,dm.send(user,data));
   if(path==='/api/conversation/edit'){
     if(data.restore===true){
       const row=db.prepare('UPDATE conversations SET archived=0 WHERE user=? AND id=? AND archived=1').run(user.id,field(data.id,64));

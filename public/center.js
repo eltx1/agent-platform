@@ -1,0 +1,164 @@
+export function center({request,state,lang,reload,auth,report,notify}){
+  const tr=(ar,en)=>lang()==='ar'?ar:en;
+  function el(tag,value,cls){
+    const n=document.createElement(tag);
+    if(value!=null)n.textContent=value;
+    if(cls)n.className=cls;
+    return n;
+  }
+  const group=(cls,...children)=>{const n=el('div',null,cls);n.append(...children);return n;};
+  function button(label,fn,cls){
+    const n=el('button',label,cls);
+    n.type='button';
+    n.onclick=async()=>{n.disabled=true;try{await fn();}catch(e){report(e);}finally{n.disabled=false;}};
+    return n;
+  }
+  const signed=fn=>async()=>state().user?fn():auth();
+  function linkField(label,input){
+    const n=el('label',label);
+    n.append(input);return n;
+  }
+  function input(value,type='text'){
+    const n=el('input');n.type=type;n.value=value??'';
+    if(type==='number'){n.min='0';n.step='1';}
+    return n;
+  }
+  function select(options,value){
+    const n=el('select');
+    for(const v of options){const opt=el('option',v);opt.value=v;n.append(opt);}
+    n.value=value;return n;
+  }
+  const section=(title,...children)=>group('panel',el('h2',title),...children);
+  const limitText=(p)=>tr(p.chat+' رسالة يوميًا · '+p.agent+' مهمة شهريًا',p.chat+' chats/day · '+p.agent+' tasks/month');
+  const surface=()=>{
+    if(navigator.userAgent.includes('AgentPlatformAndroid/'))return 'android';
+    if(navigator.userAgent.includes('AgentPlatformIOS/'))return 'ios';
+    return matchMedia('(display-mode: standalone)').matches||navigator.standalone?'pwa':'web';
+  };
+  let sequence=0,stream='all',author='';
+  async function social(){
+    const seq=++sequence;
+    const container=document.getElementById('feed');
+    const [posts,{ad}]=await Promise.all([request('/api/posts?'+new URLSearchParams({feed:stream,author})),request('/api/placement?surface='+surface())]);
+    if(seq!==sequence)return;
+    const bar=group('filterbar');
+    function filter(label,on,fn){const n=button(label,fn);n.setAttribute('aria-pressed',on);bar.append(n);}
+    filter(tr('الأحدث','Latest'),stream==='all'&&!author,()=>{author='';stream='all';return social();});
+    filter(tr('المتابَعون','Following'),stream==='following',signed(()=>{author='';stream='following';return social();}));
+    if(author)bar.append(el('b','@'+author));
+    container.replaceChildren(bar);
+    const change=(path,data)=>signed(async()=>{await request(path,data);await social();});
+    for(const [index,p] of posts.entries()){
+      const card=el('article',null,'post');
+      const name=button('@'+p.handle,()=>{author=p.handle;stream='all';return social();},'author');
+      const top=group('posthead',el('i',p.handle[0].toUpperCase(),'avatar'),name);
+      if(p.handle!==state().user?.handle)top.append(button(p.following?tr('متابَع ✓','Following ✓'):tr('متابعة','Follow'),change('/api/follow',{handle:p.handle,on:!p.following})));
+      top.append(el('time',new Date(p.created).toLocaleDateString(lang()),'meta'));
+      if(p.shared)card.append(el('small',tr('أعاد النشر ','Reposted by ')+'@'+p.publisher,'muted'));
+      const thread=group('thread');thread.hidden=true;
+      const actions=group('postactions',button((p.liked?'♥ ':'♡ ')+p.likes,change('/api/like',{post:p.id,on:!p.liked})));
+      actions.firstChild.setAttribute('aria-label',tr('إعجاب','Like')+' '+p.likes);
+      actions.firstChild.setAttribute('aria-pressed',Boolean(p.liked));
+      actions.append(button(tr('ردود','Replies')+' '+p.replies,async()=>{
+        thread.hidden=!thread.hidden;if(thread.hidden)return;
+        const replies=await request('/api/replies?post='+p.id);
+        const field=input('');field.maxLength=500;field.placeholder=tr('اكتب ردًا','Write a reply');
+        thread.replaceChildren(...replies.map(r=>group('comment',el('strong','@'+r.handle),el('p',r.body))),linkField(tr('ردك','Your reply'),field),button(tr('نشر الرد','Reply'),signed(async()=>{await request('/api/reply',{post:p.id,body:field.value});await social();})));
+      }),button(tr('إبلاغ','Report'),signed(async()=>{await request('/api/report',{post:p.id});notify(tr('وصل البلاغ للمراجعة','Reported for review'));})));
+      actions.append(button(p.reposted?tr('تراجع عن إعادة النشر','Undo repost'):tr('إعادة نشر','Repost'),change('/api/repost',{post:p.id,on:!p.reposted})));
+      if(p.handle!==state().user?.handle)actions.append(button(tr('حظر','Block'),change('/api/block',{handle:p.handle,on:true})));
+      card.append(top,el('p',p.body),actions,thread);container.append(card);
+      if(ad && index===Math.min(2,posts.length-1)){
+        const a=el('a',ad.title);a.href=ad.url;if(!['ios','android'].includes(surface()))a.target='_blank';a.rel='sponsored noopener noreferrer';
+        const sponsor=group('sponsor',el('small',tr('إعلان مدفوع','Sponsored')),a);
+        container.append(sponsor);
+        const event=kind=>fetch('/api/ad-event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({surface:surface(),kind}),keepalive:true}).catch(()=>{});
+        const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.intersectionRatio>=0.5)){event('view');observer.disconnect();}},{threshold:0.5});
+        observer.observe(sponsor);
+        a.addEventListener('click',()=>event('click'));
+      }
+    }
+    if(!posts.length)container.append(el('p',tr('لا توجد منشورات هنا حتى الآن.','No posts here yet.'),'empty'));
+  }
+  async function plans(){
+    const seq=++sequence;const catalog=await request('/api/plans');if(seq!==sequence)return;
+    const root=document.getElementById('center');const m=state().user?.membership;
+    root.replaceChildren(el('h1',tr('اشتراكي','Membership')));
+    if(m){
+      const day=tr('المحادثات اليوم','Chats today'),month=tr('المهام هذا الشهر','Tasks this month');
+      const meter=(label,used,max)=>{const bar=el('progress');bar.max=max||1;bar.value=Math.min(used,max);bar.setAttribute('aria-label',label);return group('meter',el('span',label),el('b',used+' / '+max),bar);};
+      root.append(section(m.code,group('meters',meter(day,m.chatUsed,m.chat),meter(month,m.agentUsed,m.agent)),el('small',m.until?tr('ينتهي ','Ends ')+new Date(m.until).toLocaleDateString(lang()):tr('الباقة الأساسية','Default membership'))));
+    }
+    if(m?.blocked?.length)root.append(section(tr('حسابات محظورة','Blocked accounts'),...m.blocked.map(handle=>button(tr('إلغاء الحظر ','Unblock ')+'@'+handle,async()=>{await request('/api/block',{handle,on:false});await reload();}))));
+    const grid=group('plan-grid');
+    for(const p of catalog){
+      const current=p.code===m?.code,pending=p.code===m?.requested;
+      const action=button(current?tr('باقتك الحالية','Current plan'):pending?tr('الطلب قيد المراجعة','Request pending'):tr('طلب الباقة','Request access'),signed(async()=>{await request('/api/subscription',{plan:p.code});await reload();}),current?'':'primary');
+      action.disabled=current||pending;
+      const price=p.monthly_cents==null?tr('تجربة مغلقة','Private pilot'):new Intl.NumberFormat(lang(),{style:'currency',currency:'USD'}).format(p.monthly_cents/100)+tr(' / شهر',' / month');
+      grid.append(section(p.code,el('strong',price),el('p',limitText(p)),el('small',p.adfree?tr('بدون إعلانات','Ad-free'):tr('إعلانات في المجتمع','Ads in Social')),action));
+    }
+    root.append(grid,el('p',tr('طلبات الباقات في النسخة التجريبية يفعّلها المسؤول. لا يتم تحصيل أي مبلغ هنا.','Pilot memberships are activated by an administrator. No payment is collected here.'),'muted'));
+  }
+  let tab='members',search='';
+  async function admin(){
+    const seq=++sequence;const root=document.getElementById('center');root.replaceChildren(el('h1',tr('إدارة المنصة','Administration')));
+    if(!state().user?.admin)return;
+    const data=await request('/api/admin?handle='+encodeURIComponent(search));if(seq!==sequence)return;
+    const tabs=group('filterbar');
+    for(const [id,label] of [['members',tr('الحسابات','Members')],['plans',tr('الباقات','Plans')],['ads',tr('الإعلانات','Ads')],['reports',tr('البلاغات','Reports')]]){
+      const n=button(label,()=>{tab=id;return admin();});n.setAttribute('aria-pressed',tab===id);tabs.append(n);
+    }
+    root.append(tabs);
+    async function save(path,body){await request('/api/admin/'+path,body);notify(tr('تم الحفظ','Saved'));await reload();}
+    const chatLabel=tr('محادثات يوميًا','Chats per day'),agentLabel=tr('مهام شهريًا','Tasks per month');
+    const saveBtn=fn=>button(tr('حفظ','Save'),fn,'primary');
+    if(tab==='members'){
+      const filter=input(search);const find=()=>{search=filter.value.trim();return admin();};
+      filter.onkeydown=e=>{if(e.key==='Enter')find().catch(report);};
+      root.append(group('filterbar',linkField(tr('ابحث باسم المستخدم','Search username'),filter),button(tr('بحث','Search'),find)));
+      if(data.requests.length)root.append(section(tr('طلبات الاشتراك','Plan requests'),...data.requests.map(r=>button('@'+r.handle+' → '+r.plan,()=>{search=r.handle;return admin();}))));
+      for(const m of data.accounts){
+        const row=el('details',null,'panel');row.open=search===m.handle;row.append(el('summary','@'+m.handle+' · '+m.code));
+        const choice=select(data.plans.map(p=>p.code),m.requested||m.code);
+        const days=input(30,'number'),chat=input(m.chatOverride,'number'),agent=input(m.agentOverride,'number');
+        row.append(el('p',limitText(m),'muted'),group('fields',linkField(tr('الباقة','Plan'),choice),linkField(tr('مدة التفعيل من اليوم بالأيام','Activation days from today'),days),linkField(chatLabel,chat),linkField(agentLabel,agent)),el('small',tr('اترك الكوتا فارغة لتتبع الباقة.','Leave quota overrides blank to inherit the plan.')),saveBtn(()=>save('member',{handle:m.handle,plan:choice.value,days:Number(days.value),chat:chat.value===''?null:Number(chat.value),agent:agent.value===''?null:Number(agent.value)})));
+        root.append(row);
+      }
+    }
+    if(tab==='plans')for(const p of data.plans){
+      const chat=input(p.chat,'number'),agent=input(p.agent,'number'),free=input('','checkbox');free.checked=Boolean(p.adfree);
+      const price=input(p.monthly_cents==null?'':p.monthly_cents/100,'number');price.step='0.01';
+      root.append(section(p.code,group('fields',linkField(tr('السعر الشهري بالدولار','Monthly price (USD)'),price),linkField(chatLabel,chat),linkField(agentLabel,agent),linkField(tr('بدون إعلانات','Ad-free'),free)),saveBtn(()=>save('plan',{plan:p.code,chat:Number(chat.value),agent:Number(agent.value),adfree:free.checked,monthly_cents:price.value===''?null:Math.round(Number(price.value)*100)}))));
+    }
+    if(tab==='ads')for(const [id,name] of [['web','Web'],['pwa','PWA'],['android','Android WebView'],['ios','iOS WebView']]){
+      const p=data.placements.find(p=>p.surface===id);const title=input(p?.title),url=input(p?.url,'url'),active=input('','checkbox');active.checked=Boolean(p?.enabled);
+      const metric=kind=>data.adStats.find(r=>r.surface===id&&r.kind===kind)?.total||0;
+      root.append(section(name,el('p',tr('آخر ٣٠ يومًا · ظهور ','Last 30 days · views ')+metric('view')+tr(' · نقرات ',' · clicks ')+metric('click'),'muted'),group('fields',linkField(tr('عنوان الإعلان','Sponsor headline'),title),linkField(tr('رابط HTTPS','HTTPS destination'),url),linkField(tr('نشط','Enabled'),active)),saveBtn(()=>save('placement',{surface:id,title:title.value,url:url.value,enabled:active.checked}))));
+    }
+    if(tab==='reports'){
+      if(!data.reports.length)root.append(el('p',tr('لا توجد بلاغات مفتوحة.','No open reports.'),'empty'));
+      for(const r of data.reports)root.append(section(tr('بلاغات','Reports')+' · '+r.n,el('p',r.body),group('filterbar',button(tr('إخفاء المنشور','Hide post'),()=>save('moderate',{post:r.id,hide:true})),button(tr('إبقاء المنشور','Keep post'),()=>save('moderate',{post:r.id,hide:false})))));
+    }
+  }
+  let walletAttempt;
+  async function wallet(){
+    const root=document.getElementById('center');const seq=++sequence;
+    root.replaceChildren(el('h1',tr('المحفظة التجريبية','Demo wallet')));
+    if(!state().user){root.append(button(tr('دخول','Sign in'),auth));return;}
+    const data=await request('/api/wallet');if(seq!==sequence)return;
+    const handle=input(''),amount=input('','number');
+    const submit=button(tr('مراجعة التحويل','Review transfer'),async()=>{
+      const name=handle.value.trim().replace(/^@/,'').toLowerCase(),value=Number(amount.value);
+      if(!name||!Number.isSafeInteger(value)||value<1)throw Error('invalid');
+      if(!confirm(tr('إرسال '+value+' رصيد تجريبي إلى @'+name+'؟ الرسوم صفر.','Send '+value+' demo credits to @'+name+'? Fee: 0.')))return;
+      const signature=JSON.stringify([state().user.handle,name,value]);
+      if(walletAttempt?.signature!==signature)walletAttempt={signature,id:crypto.randomUUID()};
+      await request('/api/wallet/send',{handle:name,amount:value,request:walletAttempt.id});walletAttempt=null;await wallet();
+    },'primary');
+    root.append(section(tr('رصيد تجريبي','Demo credits')+' · '+data.balance,el('p',tr('للاختبار فقط. لا إيداع أو سحب نقدي.','Test credits only. No deposits or withdrawals.'),'muted'),
+      group('fields',linkField(tr('اسم المستلم','Recipient username'),handle),linkField(tr('عدد الوحدات','Credits'),amount)),submit));
+    root.append(section(tr('التحويلات','Transfers'),...data.history.map(r=>group('comment',el('strong',(r.sender?'@'+r.sender:tr('رصيد البداية','Pilot grant'))+' → @'+r.recipient+' · '+r.amount),el('small',new Date(r.created).toLocaleString(lang()),'meta')))));
+  }
+  return {social,plans,admin,wallet,reset(){sequence++;author='';stream='all';search='';},invalidate(){sequence++;}};
+}

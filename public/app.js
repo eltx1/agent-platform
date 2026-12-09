@@ -1,3 +1,4 @@
+import {center} from './center.js';
 const $ = id => document.getElementById(id);
 let language = localStorage.getItem('language') || (navigator.language.startsWith('ar') ? 'ar' : 'en');
 let mode = 'agent', tool = '', register = false, state = {user:null,work:[]}, noticeTimer;
@@ -7,7 +8,9 @@ en:{spaceLabel:'Private workspace',heading:'What will you work on?',subtitle:'St
 };
 Object.assign(labels.ar,{send:'إرسال',reply:'ردّ',inference_pending:'الطلب مسجّل بالفعل. حدّث الصفحة للاطّلاع على النتيجة.',daily_cap:'وصلت لحد المحادثات اليومي.',provider_failed:'تعذّر تأكيد النتيجة من المزود. لم نكرر الطلب تلقائيًا.'});
 Object.assign(labels.en,{send:'Send',reply:'Reply',inference_pending:'Request already recorded. Refresh to check its result.',daily_cap:'Daily chat limit reached.',provider_failed:'The provider result could not be confirmed. The request was not repeated.'});
-let pendingChat;
+Object.assign(labels.ar,{balance:'الرصيد التجريبي غير كافٍ.',monthly_cap:'استهلكت حصة المهام لهذا الشهر.',forbidden:'هذه الصفحة تتطلب صلاحية الإدارة.'});
+Object.assign(labels.en,{balance:'Insufficient demo credits.',monthly_cap:'Monthly task limit reached.',forbidden:'Administrator access required.'});
+let pendingChat,pendingCompare;
 const t=k=>labels[language][k]||labels[language].network;
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 async function request(path,data){
@@ -35,15 +38,17 @@ function history(){
    const result=JSON.parse(item.result);
    for(const [key,label] of [['added','newer'],['removed','removed'],['common','common']])
      entry.append(node('div',t(label)+' ('+result[key].length+')\n'+(result[key].join('\n')||t('emptyValue')),'result'));
-  }else entry.append(node('p',item.mode==='reply'?item.result:item.title,'result'));
+  }else entry.append(node('p',item.result||item.title,'result'));
+  if(item.mode==='agent'){
+    const terms={queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],complete:['مكتملة','Completed'],uncertain:['تحتاج مراجعة','Needs review']};
+    if(item.job)head.lastChild.textContent=terms[item.job]?.[language==='ar'?0:1]||item.job;
+    else if(state.agentReady){const run=node('button',language==='ar'?'تشغيل المهمة':'Run task');run.onclick=async()=>{run.disabled=true;try{await request('/api/agent/submit',{id:item.id});await load()}catch(e){report(e)}finally{run.disabled=false}};entry.append(run);}
+  }
   list.append(entry);
  }
 }
-async function feed(){
- const posts=await request('/api/posts');const parent=$('feed');parent.replaceChildren();
- if(!posts.length)parent.append(node('p',t('noPosts'),'empty'));
- for(const post of posts){const card=document.createElement('article');card.className='post';card.append(node('strong','@'+post.handle),node('p',post.body));parent.append(card)}
-}
+const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,report,notify});
+const feed=()=>pages.social();
 function composer(){
  const cmp=mode==='agent'&&tool==='compare';
  $('agentMode').setAttribute('aria-pressed',String(mode==='agent'));$('chatMode').setAttribute('aria-pressed',String(mode==='chat'));
@@ -54,9 +59,19 @@ function composer(){
  $('visibility').textContent=t(cmp||(mode==='chat'&&state.inference)?'visibility':'offline');
 }
 function route(){
- const social=location.hash==='#social';$('social').hidden=!social;$('desk').hidden=social;
- for(const [id,selected] of [['agentNav',!social],['socialNav',social]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
+ pages.invalidate();
+ const place=location.hash.slice(1);
+ const wallet=place==='wallet'&&state.wallet;
+ const social=place==='social',plans=place==='plans',admin=place==='admin'&&state.user?.admin;
+ $('desk').hidden=Boolean(social||plans||admin||wallet);$('social').hidden=!social;$('center').hidden=!(plans||admin||wallet);
+ $('center').replaceChildren();
+ $('walletNav').hidden=!state.wallet;$('walletNav').textContent=language==='ar'?'المحفظة':'Wallet';
+ $('adminNav').hidden=!state.user?.admin;$('plansNav').textContent=language==='ar'?'الباقات':'Plans';$('adminNav').textContent=language==='ar'?'الإدارة':'Admin';
+ for(const [id,selected] of [['agentNav',!$('desk').hidden],['socialNav',social],['plansNav',plans],['adminNav',admin]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
  if(social)feed().catch(report);
+ if(wallet)pages.wallet().catch(report);
+ if(plans)pages.plans().catch(report);
+ if(admin)pages.admin().catch(report);
 }
 function authLabels(){
  $('authTitle').textContent=$('authGo').textContent=t(register?'signUp':'signIn');$('authSwitch').textContent=t(register?'existing':'newAccount');
@@ -70,7 +85,7 @@ function render(){
 }
 function auth(){register=false;authLabels();$('authError').textContent='';$('auth').showModal();$('handle').focus()}
 async function load(){state=await request('/api/state');$('brand').textContent=state.brand;document.title=state.brand;render()}
-$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
+$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();pendingChat=null;pendingCompare=null;$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=()=>$('auth').close();
 $('authSwitch').onclick=()=>{register=!register;$('authError').textContent='';authLabels()};
 $('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value,code:$('invite').value});$('authForm').reset();$('auth').close();await load()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
@@ -87,8 +102,23 @@ $('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
    if(!pendingChat||pendingChat.title!==title)pendingChat={title,requestId:crypto.randomUUID()};
    await request('/api/chat',pendingChat);
    pendingChat=null;
- }else await request('/api/work',{mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value});
+ }else {
+   const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
+   if(cmp){const signature=JSON.stringify(payload);if(pendingCompare?.signature!==signature)pendingCompare={signature,id:crypto.randomUUID()};payload.requestId=pendingCompare.id;}
+   await request('/api/work',payload);pendingCompare=null;
+ }
  $('workForm').reset();await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
  }catch(err){report(err)}finally{$('submit').disabled=false}};
 $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{await request('/api/posts',{body:$('post').value});$('post').value='';await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
 window.addEventListener('hashchange',route);render();load().catch(report);
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+
+// Refresh only the work history while a private task is pending; keep editors intact.
+let checkingJobs=false;
+setInterval(async()=>{
+ if(checkingJobs||document.hidden||$('desk').hidden||!state.user||!state.work.some(item=>['queued','running'].includes(item.job)))return;
+ const handle=state.user.handle;
+ checkingJobs=true;
+ try{const latest=await request('/api/state');if(state.user?.handle===handle&&latest.user?.handle===handle){state.work=latest.work;history();}}catch{}finally{checkingJobs=false;}
+},5000);

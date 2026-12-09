@@ -17,7 +17,7 @@ if [[ "$previous" == "$rev" ]] && systemctl is-active --quiet agent-platform-web
 if [[ ! -d "$store/$rev" ]]; then
   temp=$(mktemp -d "$store/.release.XXXXXX")
   trap 'rm -rf -- "$temp"' EXIT
-  git --git-dir="$repo" archive "$rev" server.mjs public | tar -x -C "$temp"
+  git --git-dir="$repo" archive "$rev" server.mjs lib public | tar -x -C "$temp"
   chmod -R a+rX "$temp"
   mv "$temp" "$store/$rev"
 fi

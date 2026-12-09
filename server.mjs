@@ -1,3 +1,7 @@
+import { wallet } from './lib/wallet.mjs';
+import { subscriptionEvents } from './lib/subscriptions.mjs';
+import { agentJobs } from './lib/agent-jobs.mjs';
+import { platform } from './lib/platform.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
@@ -29,6 +33,8 @@ db.exec(`
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
+for(const [file,type] of Object.entries({'center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-192.png':'image/png','icon-512.png':'image/png'}))
+  staticFiles.set('/'+file,[file,type]);
 const fail = (status, code) => Object.assign(new Error(code), {status, code});
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = req => (req.headers.cookie || '').match(/(?:^|; *)workspace=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -75,6 +81,10 @@ const gateway = process.env.CHAT_GATEWAY_URL;
 const gatewayKey = process.env.CHAT_GATEWAY_KEY;
 const chatModel = process.env.CHAT_MODEL;
 const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
+const product=platform(db,turnCap);
+const pilotWallet=wallet(db);
+const billing=subscriptionEvents(db);
+const jobs=agentJobs(db,product);
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
 async function chat(res,user,data) {
   if (!chatEnabled) throw fail(503,'offline');
@@ -89,7 +99,7 @@ async function chat(res,user,data) {
   }
   const day=new Date().toISOString().slice(0,10);
   const admitted=db.prepare(`INSERT INTO inference_uses(user,request,period,prompt,state)
-    SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,turnCap);
+    SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,product.entitlement(user.id).chat);
   if(!admitted.changes) throw fail(429,'daily_cap');
   let answer;
   try {
@@ -114,12 +124,17 @@ async function chat(res,user,data) {
 }
 async function api(req,res,path) {
   if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
+  if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
-    const work=user?db.prepare('SELECT id,mode,title,result,created FROM work WHERE user=? ORDER BY created DESC,rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle}:null,work,brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled});
+    const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:pilotWallet.enabled});
   }
-  if(req.method==='GET' && path==='/api/posts')return json(res,200,db.prepare('SELECT posts.id, handle,body,created FROM posts JOIN users ON posts.user=users.id ORDER BY created DESC,posts.rowid DESC LIMIT 50').all());
+  if(req.method==='GET'&&path==='/api/wallet')return json(res,200,pilotWallet.get(user));
+  if(req.method==='GET'){
+    const value=product.get(path,user,new URL(req.url,origin).searchParams);
+    if(value!==undefined)return json(res,200,value);
+  }
   if(req.method!=='POST')throw fail(404,'not_found');
   const data=await readBody(req);
   if(path==='/api/register'||path==='/api/login') {
@@ -141,17 +156,23 @@ async function api(req,res,path) {
     }
     return json(res,200,{ok:true});
   }
+  if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,product.adEvent(user,data));}
   if(!user)throw fail(401,'login');
   if(path==='/api/logout') {
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/agent/submit')return json(res,200,jobs.enqueue(user.id,field(data.id,64)));
+  if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
+  const changed=product.write(path,user,data);
+  if(changed)return json(res,200,changed);
   if(path==='/api/chat') return chat(res,user,data);
   if(path==='/api/work'){
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');
     const title=field(data.title,2000);
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
+    if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
     const id=randomUUID();
     db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(id,user.id,mode,title,result,Date.now());
     return json(res,201,{id});
@@ -171,7 +192,7 @@ const server=http.createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);
     if(file && req.method==='GET'){
-      res.writeHead(200,{'Content-Type':file[1]+'; charset=utf-8','Cache-Control':'no-cache'});res.end(readFileSync(resolve(root,'public',file[0])));return;
+      res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(readFileSync(resolve(root,'public',file[0])));return;
     }
     await api(req,res,path);
   } catch(e) {if(!res.headersSent)json(res,e.status||500,{error:e.code && e.status ? e.code:'server_error'});else res.end()}

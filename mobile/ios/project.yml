@@ -1,0 +1,18 @@
+name: AgentWorkspace
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  AgentWorkspace:
+    type: application
+    platform: iOS
+    sources:
+      - path: Workspace
+        excludes: [Info.plist]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.superintelligent.workspace
+        SWIFT_VERSION: "5.0"
+        INFOPLIST_FILE: Workspace/Info.plist
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "0.1"

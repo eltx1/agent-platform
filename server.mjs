@@ -4,6 +4,8 @@ import { chatFiles } from './lib/chat-files.mjs';
 import { postExtras } from './lib/post-extras.mjs';
 import { messaging } from './lib/messages.mjs';
 import { conversations } from './lib/conversations.mjs';
+import { memberWallet } from './lib/member-wallet.mjs';
+import { creatorRewards } from './lib/creator-rewards.mjs';
 import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
@@ -20,7 +22,7 @@ const derive = promisify(scrypt);
 const root = dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.DB_PATH || resolve(root, 'data/workspace.sqlite');
 mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
-const db = new DatabaseSync(dbPath);
+const db = new DatabaseSync(dbPath,{timeout:5000});
 db.exec(`
  PRAGMA journal_mode=WAL;
  PRAGMA foreign_keys=ON;
@@ -40,7 +42,7 @@ db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for(const [file,type] of Object.entries({'communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript','center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-192.png':'image/png','icon-512.png':'image/png'}))
+for(const [file,type] of Object.entries({'member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript','center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-192.png':'image/png','icon-512.png':'image/png'}))
   staticFiles.set('/'+file,[file,type]);
 const fail = (status, code) => Object.assign(new Error(code), {status, code});
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -98,6 +100,8 @@ const dm=messaging(db);
 const files=chatFiles(db);
 const threads=conversations(db);
 const pilotWallet=wallet(db);
+const accounts=memberWallet(db);
+const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const jobs=agentJobs(db,product);
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
@@ -166,7 +170,21 @@ async function api(req,res,path) {
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:pilotWallet.enabled});
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+  }
+  if(req.method==='GET' && path==='/api/videos/status'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,await videos.status(user,new URL(req.url,origin).searchParams.get('id')));
+  }
+  if(req.method==='GET' && path==='/api/videos/delivery-info'){
+    const expected=process.env.VIDEO_EDGE_SECRET;
+    const provided=req.headers['x-video-edge-key'];
+    if(!expected||expected.length<32||typeof provided!=='string'||!timingSafeEqual(Buffer.from(hash(expected),'hex'),Buffer.from(hash(provided),'hex')))throw fail(403,'forbidden');
+    return json(res,200,await videos.edgeInfo(user,new URL(req.url,origin).searchParams.get('post')));
+  }
+  if((req.method==='GET'||req.method==='HEAD')&&path==='/api/videos/legacy'){
+    const id=new URL(req.url,origin).searchParams.get('post');
+    return videos.serve(user,id,req,res,{legacyOnly:true});
   }
   if(path==='/api/videos' && req.method==='POST'){
     if(!user)throw fail(401,'login');
@@ -179,6 +197,10 @@ async function api(req,res,path) {
   }
   if(req.method==='GET'&&path.startsWith('/media/post/')){
     const png=extras.photo(user,path.slice('/media/post/'.length));res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-store'});return res.end(png);
+  }
+  if(req.method==='GET'&&path==='/api/inbox/history'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,dm.history(user,new URL(req.url,origin).searchParams));
   }
   if(req.method==='GET'&&path==='/api/inbox'){
     if(!user)throw fail(401,'login');
@@ -204,10 +226,17 @@ async function api(req,res,path) {
     const thread=threads.get(user.id,new URL(req.url,origin).searchParams.get('id'));
     return json(res,200,{...thread,...threads.page(user.id,thread.id,new URL(req.url,origin).searchParams.get('before'),new URL(req.url,origin).searchParams.get('focus'))});
   }
+  if(req.method==='GET'&&path==='/api/member-wallet'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,accounts.get(user));
+  }
   if(req.method==='GET'&&path==='/api/wallet')return json(res,200,pilotWallet.get(user));
   if(req.method==='GET'){
     const query=new URL(req.url,origin).searchParams;
-    const value=groups.get(path,user,query)??product.get(path,user,query);
+    const value=rewards.get(path,user,query)??groups.get(path,user,query)??product.get(path,user,query);
+    if(path==='/api/posts' && user && !query.get('author') && !query.get('search') && !query.get('community') && ['all','following','discover'].includes(query.get('feed')||'all')){
+      rewards.decorateFeed(value,user);
+    }
     if(value!==undefined)return json(res,200,['/api/posts','/api/thread'].includes(path)?extras.decorate(value,user):value);
   }
   if(req.method!=='POST')throw fail(404,'not_found');
@@ -236,8 +265,18 @@ async function api(req,res,path) {
   if(path==='/api/logout') {
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
+  if(path==='/api/creator-rewards/impression'){
+    limit('view:'+user.id,120,60000);
+    return json(res,200,rewards.write(path,user,data));
+  }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/videos/prepare'){
+    limit('upload:'+user.id,12,60000);
+    return json(res,201,await videos.prepare(user,data));
+  }
+  if(path==='/api/videos/complete')return json(res,200,await videos.complete(user,field(data.id,64)));
   if(path==='/api/poll/vote')return json(res,200,extras.vote(user,data));
+  if(path==='/api/inbox/read')return json(res,200,dm.read(user,data));
   if(path==='/api/message')return json(res,200,dm.send(user,data));
   if(path==='/api/conversation/edit'){
     if(data.restore===true){
@@ -253,7 +292,7 @@ async function api(req,res,path) {
   if(path==='/api/agent/cancel')return json(res,200,jobs.cancel(user.id,field(data.id,64)));
   if(path==='/api/agent/submit')return json(res,200,jobs.enqueue(user.id,field(data.id,64)));
   if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
-  const changed=groups.write(path,user,data)??product.write(path,user,data);
+  const changed=rewards.write(path,user,data)??groups.write(path,user,data)??product.write(path,user,data);
   if(changed)return json(res,200,changed);
   if(path==='/api/chat') return chat(res,user,data);
   if(path==='/api/work'){
@@ -271,7 +310,7 @@ async function api(req,res,path) {
 const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src "+(adOrigin||"'none'" ));
+  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' "+(videos.uploadOrigin||'')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src "+(adOrigin||"'none'" ));
   try {
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);

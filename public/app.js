@@ -1,3 +1,5 @@
+import {memberWalletView} from './member-wallet.js';
+import {creatorRewardsPanel,stopRewardObservers} from './creator-rewards.js';
 import {communityPanel} from './communities.js';
 import {agentRuns} from './agent-runs.js';
 import {videoComposer} from './social-video.js';
@@ -23,8 +25,8 @@ async function request(path,data){
  if(!response.ok)throw Error(value.error||'network');
  return value;
 }
-Object.assign(labels.ar,{community_name_used:'اسم المجتمع مستخدم بالفعل.',transfer_owner:'انقل الملكية لعضو تاني الأول.',community_member_missing:'المستخدم مش عضو في المجتمع.',video_invalid:'اختار فيديو MP4 بترميز H.264 واكتب وصفه.',video_size:'الحد الأقصى للفيديو 16 ميبيبايت.',video_busy:'بيتم تجهيز فيديو آخر. حاول بعد قليل.',video_expired:'انتهت صلاحية الرفع. اختر الفيديو مجددًا.',video_limit:'وصلت لحد تخزين الفيديو.',video_unavailable:'معالجة الفيديو غير متاحة حاليًا.',task_cancelled:'المهمة اتلغت بالفعل.',invalid_file:'اختار ملف نصّي UTF-8 صالح لحد 24 كيلوبايت.',cannot_cancel:'بدأ التنفيذ بالفعل. حدّث حالة المهمة.',not_found:'تعذّر العثور على العنصر في حسابك.'});
-Object.assign(labels.en,{community_name_used:'Community name already in use.',transfer_owner:'Transfer ownership to another member first.',community_member_missing:'User is not a community member.',video_invalid:'Choose an H.264 MP4 and add its description.',video_size:'Maximum video size is 16 MiB.',video_busy:'Another clip is processing. Try again shortly.',video_expired:'Upload expired. Select the clip again.',video_limit:'Video storage quota reached.',video_unavailable:'Video processing is unavailable.',task_cancelled:'Task already cancelled.',invalid_file:'Choose a valid UTF-8 text file up to 24 KB.',cannot_cancel:'Execution already started. Refresh the task.',not_found:'This item is unavailable.'});
+Object.assign(labels.ar,{video_pending:'الفيديو لسه بيتجهّز. جرّب النشر تاني بعد شوية.',video_incomplete:'رفع الفيديو لم يكتمل. جرّب تاني.',reward_preview_changed:'الأرقام اتغيّرت. افتح الشهر تاني وراجع التوزيع.',reward_ineligible:'شروط برنامج المنشئين لسه مش مكتملة.',reward_funded:'ميزانية الشهر معتمدة بقيمة مختلفة.',insufficient_pool:'رصيد ميزانية الشهر غير كافٍ.',community_name_used:'اسم المجتمع مستخدم بالفعل.',transfer_owner:'انقل الملكية لعضو تاني الأول.',community_member_missing:'المستخدم مش عضو في المجتمع.',video_invalid:'اختار فيديو MP4 بترميز H.264 واكتب وصفه.',video_size:'الحد الأقصى للفيديو 16 ميبيبايت.',video_busy:'بيتم تجهيز فيديو آخر. حاول بعد قليل.',video_expired:'انتهت صلاحية الرفع. اختر الفيديو مجددًا.',video_limit:'وصلت لحد تخزين الفيديو.',video_unavailable:'معالجة الفيديو غير متاحة حاليًا.',task_cancelled:'المهمة اتلغت بالفعل.',invalid_file:'اختار ملف نصّي UTF-8 صالح لحد 24 كيلوبايت.',cannot_cancel:'بدأ التنفيذ بالفعل. حدّث حالة المهمة.',not_found:'تعذّر العثور على العنصر في حسابك.'});
+Object.assign(labels.en,{video_pending:'Video is still processing. Try publishing again shortly.',video_incomplete:'Upload incomplete. Try again.',reward_preview_changed:'Totals changed. Refresh and review the allocation.',reward_ineligible:'Creator program eligibility requirements are not met.',reward_funded:'This period already has a different approved budget.',insufficient_pool:'The period budget has insufficient funds.',community_name_used:'Community name already in use.',transfer_owner:'Transfer ownership to another member first.',community_member_missing:'User is not a community member.',video_invalid:'Choose an H.264 MP4 and add its description.',video_size:'Maximum video size is 16 MiB.',video_busy:'Another clip is processing. Try again shortly.',video_expired:'Upload expired. Select the clip again.',video_limit:'Video storage quota reached.',video_unavailable:'Video processing is unavailable.',task_cancelled:'Task already cancelled.',invalid_file:'Choose a valid UTF-8 text file up to 24 KB.',cannot_cancel:'Execution already started. Refresh the task.',not_found:'This item is unavailable.'});
 function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
 function report(error){notify(t(error.message))}
 function displayAccount(){
@@ -65,6 +67,8 @@ const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,r
  mode='agent';sourceEntry=null;tool='';$('prompt').value=body;location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());
 }});
 const groups=communityPanel({request,state:()=>state,lang:()=>language,auth,report,openPost(id){pages.selectPost(id);location.hash='#social';}});
+const walletView=memberWalletView({request,state:()=>state,lang:()=>language,auth,report});
+const creatorView=creatorRewardsPanel({request,state:()=>state,lang:()=>language,auth,report});
 const feed=()=>pages.social();
 function chatButton(label,action){
  const n=node('button',label);n.type='button';
@@ -141,18 +145,22 @@ function composer(){
  $('visibility').textContent=t(cmp||(mode==='chat'&&state.inference)?'visibility':'offline');
 }
 function route(){
- pages.invalidate();
+ pages.invalidate();walletView.invalidate();stopRewardObservers();
  const place=location.hash.slice(1);
- const wallet=place==='wallet'&&state.wallet;
+ const wallet=place==='wallet'&&state.wallet, demo=place==='demo-wallet'&&state.user&&state.demoWallet;
+ const creator=place==='creator'&&state.user,adminRewards=place==='admin-rewards'&&state.user?.admin;
  const community=place==='communities',social=place==='social',plans=place==='plans',admin=place==='admin'&&state.user?.admin;
- $('desk').hidden=Boolean(social||community||plans||admin||wallet);$('social').hidden=!social;$('center').hidden=!(community||plans||admin||wallet);
+ $('desk').hidden=Boolean(social||community||plans||admin||wallet||demo||creator||adminRewards);$('social').hidden=!social;$('center').hidden=!(community||plans||admin||wallet||demo||creator||adminRewards);
  $('center').replaceChildren();
  $('walletNav').hidden=!state.wallet;$('walletNav').textContent=language==='ar'?'المحفظة':'Wallet';
  $('adminNav').hidden=!state.user?.admin;$('plansNav').textContent=language==='ar'?'الباقات':'Plans';$('adminNav').textContent=language==='ar'?'الإدارة':'Admin';
- for(const [id,selected] of [['agentNav',!$('desk').hidden],['socialNav',social||community],['plansNav',plans],['adminNav',admin]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
+ for(const [id,selected] of [['agentNav',!$('desk').hidden],['socialNav',social||community],['plansNav',plans],['adminNav',admin||adminRewards],['walletNav',wallet||demo||creator]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
  if(social)feed().catch(report);
  if(community)groups.show($('center')).catch(report);
- if(wallet)pages.wallet().catch(report);
+ if(wallet)walletView.open($('center')).catch(report);
+ if(demo)pages.wallet().catch(report);
+ if(creator)creatorView.show($('center')).catch(report);
+ if(adminRewards)creatorView.admin($('center')).catch(report);
  if(plans)pages.plans().catch(report);
  if(admin)pages.admin().catch(report);
 }

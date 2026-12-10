@@ -20,7 +20,7 @@ test('MP4 staging, atomic ownership, private playback and byte ranges',async t=>
     CREATE TABLE posts(id TEXT PRIMARY KEY,user TEXT,body TEXT,created INTEGER);
     INSERT INTO users VALUES('owner','salma'),('reader','omar');`);
   platform(db,5);
-  const videos=socialVideo(db,{directory:dir});t.after(()=>videos.close());
+  const videos=socialVideo(db,{directory:dir,r2:null,allowLocalUpload:true});t.after(()=>videos.close());
   const extras=postExtras(db,videos);
   const owner={id:'owner'},reader={id:'reader'};
   const input=(bytes,headers={})=>{const req=Readable.from([bytes]);req.headers={'content-type':'video/mp4',...headers};return req;};

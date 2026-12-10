@@ -10,9 +10,24 @@ Optional conversation-aware Chat sends a server-side request when CHAT_GATEWAY_U
 
 ## Social and private work
 
-Social supports public threads (up to 12 entries), quote posts, Latest and Discover feeds, and public communities. Only members can post into a community. Video posts accept MP4 with H.264 and optional AAC, up to 16 MiB and 120 seconds. The single-instance pilot allows 64 MiB of video per account and 512 MiB total. The server validates uploaded media before publishing and checks post visibility when serving it.
+Social supports public threads (up to 12 entries), quote posts, Latest and Discover feeds, and public communities. Only members can post into a community. Video posts accept MP4 with H.264 and optional AAC, up to 16 MiB and 120 seconds. The single-instance pilot allows 64 MiB of video per account and 512 MiB total. A signed PUT sends the source directly from the browser into private Cloudflare R2. A queued video worker validates the file with ffprobe and FFmpeg and stores the normalized playback MP4 in R2. The server checks visibility on each media request. Existing database-backed clips remain readable. New uploads require this platform’s R2 configuration. [Cloudflare bucket, worker and verification steps](integrations/cloudflare/README.md)
 
 Private chats support search, older messages and one UTF-8 text, Markdown or CSV attachment up to 24,000 bytes per message. Message history and file previews require the owner's session. A task can link back to its source conversation. The task list includes a timeline, results and cancellation while queued. Only successfully cancelled queue entries release their reserved quota.
+
+## Member messages, creator earnings and wallets
+
+Open **Social → Inbox** to message another member by username or from their profile. The inbox shows the latest message and unread count. An open conversation synchronizes new messages and read receipts and can load earlier pages. Blocking in either direction prevents further reads and sends between the pair. Private messages are stored on the application server. AI Chat uses separate routes and storage.
+
+Every existing and newly registered member receives an internal wallet. **Wallet → Creator earnings** shows enrollment, qualifying views and credits. Earnings use integer US cents and an append-only journal. The optional demo transfer ledger uses separate units. BNB Smart Chain mainnet (56) and testnet (97) are reserved as separate networks, each with 18 native decimals. A member wallet ID identifies an internal account. Chain deposits, signing, external withdrawals and crypto transfers are future integrations.
+
+### Running a creator period
+
+1. In **Admin → Creator earnings**, enable applications and set minimum public posts and followers. Members apply from their wallets. Approve eligible applicants.
+2. Enter the budget for the current UTC calendar month in USD and confirm. It is an internal budget entered by an administrator. Finance must independently reconcile the available revenue. This action records a budget allocation in the ledger.
+3. During the funded period, an approved creator can earn a qualifying impression when their post is visible in a signed-in member’s Latest, Discover or Following feed. The viewer needs an active billing-verified Plus or Studio subscription. The client checks for at least 50% visibility for one second. The server checks a short-lived token bound to the post and viewer, entitlement, blocking, creator status and prior views. The same viewer and post count once per month, up to 20 different posts per viewer and creator. DMs, searches, profiles and saved posts do not contribute.
+4. After the month ends, review the eligible totals and preview the split. Confirm the preview to credit wallets in one transaction. The allocation is proportional to qualifying views and distributes leftover whole cents deterministically. A period with zero eligible views releases its reserved budget. Repeated settlement cannot create additional earnings. Credits appear in the member wallet. Sending cash to a bank or on-chain requires a separate payout integration.
+
+The platform implements its own published allocation rules. X describes verified Home timeline impressions and several weighting factors without publishing its complete payout formula. [X Creator Revenue Sharing](https://help.x.com/en/using-x/creator-revenue-sharing)
 
 ## Product configuration
 
@@ -25,7 +40,7 @@ Private chats support search, older messages and one UTF-8 text, Markdown or CSV
 
 ## OVH staging
 
-The platform owns /srv/agent-platform, /etc/agent-platform and /opt/agent-platform. It uses a separate read-only GitHub deploy key, no inbound CI account, a release user and a separate web process user. The host pulls only the release/staging branch approved by CI. The release user may restart only the project web service. It cannot run Docker or alter engine configuration.
+The platform owns /srv/agent-platform, /etc/agent-platform and /opt/agent-platform. It uses a separate read-only GitHub deploy key, no inbound CI account, a release user and a separate web process user. The host pulls only the release/staging branch approved by CI. The release user may restart the project web and video services. It cannot run Docker or alter engine configuration.
 
 1. Inspect memory, disk, load and existing listeners on the intended host. Check that 24417 and 24128 are free. Confirm Docker with Compose is available and the host has room for the combined service limits and existing workloads.
 2. As administrator, run infra/prepare-host.sh. Register the printed *public* key as a read-only deploy key on this repository. Keep the private half on the VPS.

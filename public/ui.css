@@ -42,3 +42,10 @@
 #threadComposer{display:grid;gap:.5rem;margin-block:1rem}#threadComposer>button{justify-self:start}
 .post blockquote{background:var(--soft);border-inline-start:3px solid var(--muted);border-radius:8px;padding:.75rem 1rem;margin:.5rem 0;overflow-wrap:anywhere}.post blockquote p{white-space:pre-wrap;margin:.35rem 0}
 #socialTabs a{white-space:nowrap;color:var(--ink);padding:.5rem .8rem}
+
+.dm-contacts,.dm-transcript{width:100%;min-width:0}
+.dm-contact{width:100%;display:grid;grid-template-columns:1fr auto;gap:.3rem .8rem;text-align:start;margin-block:.3rem;padding:.85rem 1rem;background:var(--card);font-weight:650}
+.dm-contact p{grid-row:2;grid-column:1/-1;margin:0;color:var(--muted);font-size:.88rem;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dm-contact strong{font-size:.8rem;color:var(--ink);background:var(--hero);border-radius:2rem;padding-inline:.55rem}
+.dm-transcript{display:grid;justify-items:start;align-content:start}.dm-transcript .bubble{min-width:min(220px,85%);margin-block:.35rem;overflow-wrap:anywhere}.dm-transcript .mine{justify-self:end}.dm-transcript time+.meta{margin-inline-start:.65rem}
+.wallet-summary{background:var(--hero)}.wallet-summary>strong{font-size:2.1rem;line-height:1.2;font-variant-numeric:tabular-nums}.wallet-summary>a{justify-self:start;text-decoration:underline;text-underline-offset:.2em}
+.reward-panel form{display:flex;flex-wrap:wrap;gap:.8rem;align-items:end}.reward-panel form label{display:grid;gap:.3rem}.reward-panel input{max-width:100%}

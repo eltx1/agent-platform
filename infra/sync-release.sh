@@ -28,13 +28,17 @@ point_to() {
 point_to "$rev"
 if sudo -n /usr/bin/systemctl restart agent-platform-web.service; then
   for i in {1..15}; do
-    if curl --max-time 2 -fsS http://127.0.0.1:24417/health >/dev/null; then echo "Healthy release $rev"; exit 0; fi
+    if curl --max-time 2 -fsS http://127.0.0.1:24417/health >/dev/null; then
+      sudo -n /usr/bin/systemctl restart agent-platform-video.service
+      echo "Healthy release $rev"; exit 0
+    fi
     sleep 1
   done
 fi
 if [[ -n "$previous" && "$previous" != "$rev" ]]; then
   point_to "$previous"
   sudo -n /usr/bin/systemctl restart agent-platform-web.service
+  sudo -n /usr/bin/systemctl restart agent-platform-video.service
 fi
 echo 'Health check failed; inspected release required.' >&2
 exit 1

@@ -1,0 +1,12 @@
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": ["https://app.example.com"],
+        "methods": ["PUT"],
+        "headers": ["Content-Type", "If-None-Match", "Content-Length"]
+      },
+      "maxAgeSeconds": 600
+    }
+  ]
+}

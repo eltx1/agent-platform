@@ -1,3 +1,5 @@
+import {privateInbox} from './inbox.js';
+import {observeRewardCard,stopRewardObservers} from './creator-rewards.js';
 export function center({request,state,lang,reload,auth,report,notify,useInAgent}){
   const tr=(ar,en)=>lang()==='ar'?ar:en;
   function el(tag,value,cls){
@@ -35,7 +37,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     if(navigator.userAgent.includes('AgentPlatformIOS/'))return 'ios';
     return matchMedia('(display-mode: standalone)').matches||navigator.standalone?'pwa':'web';
   };
-  let sequence=0,stream='all',author='',query='',peer='',pendingMessage;
+  const inbox=privateInbox({request,state,tr,lang,el,button,group,linkField,report});
+  let sequence=0,stream='all',author='',query='',peer='';
   let threadPost='',quoteSource=null,parts=[],publication;
   function renderComposerExtras(focusPart=-1){
     const form=document.getElementById('postForm');
@@ -81,6 +84,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     document.getElementById('social').scrollIntoView({block:'start'});
   }
   async function social(){
+    inbox.stop();
+    stopRewardObservers();
     const seq=++sequence;
     const container=document.getElementById('feed');
     const privatePanel=stream==='inbox'||stream==='activity';
@@ -99,7 +104,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     filter(tr('المتابَعون','Following'),stream==='following',signed(()=>{author='';stream='following';return social();}));
     filter(tr('المحفوظات','Bookmarks'),stream==='saved',signed(()=>{author='';stream='saved';return social();}));
     filter(tr('الإشعارات','Notifications'),stream==='activity',signed(()=>{author='';stream='activity';return social();}));
-    filter(tr('الرسائل','Inbox'),stream==='inbox',signed(()=>{stream='inbox';author='';return social();}));
+    filter(tr('الرسائل','Inbox'),stream==='inbox',signed(()=>{peer='';stream='inbox';author='';return social();}));
     const communityLink=el('a',tr('مجتمعات','Communities'));communityLink.href='#communities';bar.append(communityLink);
     if(state().user)filter(tr('ملفي','My profile'),author===state().user.handle,()=>{author=state().user.handle;stream='all';query='';return social();});
     const term=input(query,'search');term.placeholder=tr('اسم أو نص منشور','Username or post text');
@@ -110,26 +115,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     container.replaceChildren(group('timeline-search',term,button(tr('بحث','Search'),find)));
     if(threadPost)container.replaceChildren(button(tr('الرجوع إلى الفيد','Back to feed'),()=>viewThread('')));
     if(stream==='discover'&&!threadPost)container.append(el('p',tr('منشورات عامة مرتّبة حسب الحداثة والمتابعة والتفاعل.','Public posts ranked by recency, follows and engagement.'),'muted'));
-    if(stream==='inbox'){
-      container.replaceChildren();
-      const contacts=await request('/api/inbox');if(seq!==sequence)return;
-      const target=input(peer);target.maxLength=32;
-      const open=async handle=>{peer=handle.trim().replace(/^@/,'');await social();};
-      container.append(group('filterbar',linkField(tr('اسم المستلم','Recipient username'),target),button(tr('فتح','Open'),()=>open(target.value))));
-      for(const c of contacts)container.append(button('@'+c.handle,()=>open(c.handle)));
-      if(peer){
-        const transcript=await request('/api/inbox?peer='+encodeURIComponent(peer));if(seq!==sequence)return;
-        const field=el('textarea');field.maxLength=2000;
-        const send=button(tr('إرسال خاص','Send privately'),async()=>{
-          const signature=JSON.stringify([state().user.handle,peer,field.value]);
-          if(pendingMessage?.signature!==signature)pendingMessage={signature,id:crypto.randomUUID()};
-          await request('/api/message',{handle:peer,body:field.value,request:pendingMessage.id});
-          pendingMessage=null;await social();
-        },'primary');
-        container.append(section('@'+peer,...transcript.map(m=>group('bubble'+(m.handle===state().user.handle?' mine':''),el('small','@'+m.handle),el('p',m.body))),linkField(tr('رسالة خاصة','Private message'),field),send));
-      }
-      return;
-    }
+    if(stream==='inbox')return inbox.mount(container,peer,handle=>{peer=handle;return social();});
     if(stream==='activity'){
       const events=await request('/api/notifications');if(seq!==sequence)return;
       const descriptions={follow:tr('تابعك','followed you'),like:tr('أعجب بمنشورك','liked your post'),reply:tr('رد على منشورك','replied to your post')};
@@ -201,6 +187,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         poll.append(el('small',new Date(p.poll.expires).toLocaleString(lang()),'muted'));card.append(poll);
       }
       card.append(actions,thread);container.append(card);
+      if(p.rewardToken)observeRewardCard(card,p,request);
       if(ad && index===Math.min(2,posts.length-1)){
         if(ad.network){
           const frame=document.createElement('iframe');
@@ -251,6 +238,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     for(const [id,label] of [['members',tr('الحسابات','Members')],['plans',tr('الباقات','Plans')],['ads',tr('الإعلانات','Ads')],['reports',tr('البلاغات','Reports')]]){
       const n=button(label,()=>{tab=id;return admin();});n.setAttribute('aria-pressed',tab===id);tabs.append(n);
     }
+    const earnings=el('a',tr('أرباح المنشئين','Creator earnings'));earnings.href='#admin-rewards';tabs.append(earnings);
     root.append(tabs);
     async function save(path,body){await request('/api/admin/'+path,body);notify(tr('تم الحفظ','Saved'));await reload();}
     const chatLabel=tr('محادثات يوميًا','Chats per day'),agentLabel=tr('مهام شهريًا','Tasks per month');
@@ -305,5 +293,5 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       group('fields',linkField(tr('اسم المستلم','Recipient username'),handle),linkField(tr('عدد الوحدات','Credits'),amount)),submit));
     root.append(section(tr('التحويلات','Transfers'),...data.history.map(r=>group('comment',el('strong',(r.sender?'@'+r.sender:tr('رصيد البداية','Pilot grant'))+' → @'+r.recipient+' · '+r.amount),el('small',new Date(r.created).toLocaleString(lang()),'meta')))));
   }
-  return {social,plans,admin,wallet,selectPost(id){threadPost=id;stream='all';author='';query='';},socialPostExtras,socialRequestId,resetSocialPost,reset(){threadPost='';resetSocialPost();sequence++;author='';stream='all';search='';query='';peer='';pendingMessage=null;},invalidate(){sequence++;}};
+  return {social,plans,admin,wallet,selectPost(id){threadPost=id;stream='all';author='';query='';},socialPostExtras,socialRequestId,resetSocialPost,reset(){threadPost='';resetSocialPost();sequence++;author='';stream='all';query='';peer='';inbox.reset();},invalidate(){inbox.stop();sequence++;}};
 }

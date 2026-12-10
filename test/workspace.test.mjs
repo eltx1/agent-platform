@@ -25,7 +25,7 @@ test('accounts, private results, public posts and origin checks', async t => {
   });
   upstream.listen(0,'127.0.0.1');await once(upstream,'listening');
   t.after(()=>upstream.close());
-  const app=spawn(process.execPath,['server.mjs'],{env:{...process.env,HOST:'127.0.0.1',DB_PATH:join(dir,'test.sqlite'),APP_ORIGIN:url,PORT:String(port),SIGNUP_CODE:'pilot',CHAT_GATEWAY_URL:'http://127.0.0.1:'+upstream.address().port,CHAT_GATEWAY_KEY:'test-pilot-key',CHAT_MODEL:'test',CHAT_DAILY_TURNS:'1'}});
+  const app=spawn(process.execPath,['server.mjs'],{env:{...process.env,VIDEO_R2_BUCKET:'',VIDEO_R2_ACCOUNT_ID:'',VIDEO_R2_ACCESS_KEY_ID:'',VIDEO_R2_SECRET_ACCESS_KEY:'',VIDEO_EDGE_SECRET:'',HOST:'127.0.0.1',DB_PATH:join(dir,'test.sqlite'),APP_ORIGIN:url,PORT:String(port),SIGNUP_CODE:'pilot',CHAT_GATEWAY_URL:'http://127.0.0.1:'+upstream.address().port,CHAT_GATEWAY_KEY:'test-pilot-key',CHAT_MODEL:'test',CHAT_DAILY_TURNS:'1'}});
   t.after(async()=>{if(app.exitCode===null){const end=once(app,'exit');app.kill();await end}await rm(dir,{recursive:true,force:true})});
   for(let i=0;i<100;i++){try {if((await fetch(url+'/health')).ok)break}catch{}await new Promise(ok=>setTimeout(ok,30))}
   const post=(path,body,cookie='',origin=url)=>fetch(url+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
@@ -36,6 +36,17 @@ test('accounts, private results, public posts and origin checks', async t => {
   }
   assert.equal((await post('/api/register',{handle:'user0',password:'long-secret-demo'})).status,403);
   const a=await signup('salma'),b=await signup('omar');
+  assert.equal((await state(a)).wallet,true);
+  const walletFor=cookie=>fetch(url+'/api/member-wallet',{headers:{Cookie:cookie}});
+  const firstWallet=await (await walletFor(a)).json(),secondWallet=await (await walletFor(b)).json();
+  assert.ok(firstWallet.id && secondWallet.id);
+  assert.notEqual(firstWallet.id,secondWallet.id);
+  assert.equal(firstWallet.earnings.amountMinor,0);
+  assert.equal((await walletFor('')).status,401);
+  assert.equal((await fetch(url+'/api/admin/creator-rewards',{headers:{Cookie:a}})).status,403);
+  assert.equal((await post('/api/videos/prepare',{request:randomUUID(),type:'video/mp4',bytes:32},a)).status,503);
+  assert.equal((await fetch(url+'/api/videos/delivery-info?post=test',{headers:{Cookie:a}})).status,403);
+  assert.equal((await post('/api/admin/creator-rewards/settle',{period:'2025-01'},b)).status,403);
   assert.equal((await post('/api/work',{mode:'compare',title:'Private comparison',left:'a\nb\nb',right:'b\nc'},a)).status,201);
   assert.deepEqual(JSON.parse((await state(a)).work[0].result),{added:['c'],removed:['a'],common:['b']});
   assert.deepEqual((await state(b)).work,[]);

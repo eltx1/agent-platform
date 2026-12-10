@@ -2,6 +2,7 @@ from playwright.sync_api import expect, sync_playwright
 import os, secrets
 from pathlib import Path
 from social_browser import social_flows
+from messages_browser import messages_flow
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROME_BIN'),args=['--no-sandbox'])
  page=b.new_page(viewport={'width':1365,'height':860},locale='ar-EG')
@@ -65,6 +66,14 @@ with sync_playwright() as p:
  panel.get_by_role('button',name='نشر',exact=True).click()
  panel.get_by_text('منشور المجتمع',exact=True).wait_for()
  page.screenshot(path='artifacts/community-mobile-ar.png')
+ page.locator('#walletNav').click()
+ page.locator('#center a[href="#creator"]').click()
+ page.locator('#center h1, #center h2').first.wait_for()
+ page.locator('#walletNav').click()
+ page.locator('#center a[href="#creator"]').wait_for()
+ assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+ page.screenshot(path='artifacts/member-wallet-mobile-ar.png')
+ messages_flow(page)
  assert not errors, errors
  print('Desktop Arabic, registration, list comparison, social publication, English, dark and mobile layouts passed.')
  b.close()

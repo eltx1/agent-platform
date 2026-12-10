@@ -1,0 +1,16 @@
+[Unit]
+Description=Agent Platform private inference broker
+After=network.target docker.service
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/agent-platform/broker.env
+ExecStart=/opt/agent-platform/bin/node /opt/agent-platform/broker.mjs
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=192M
+[Install]
+WantedBy=multi-user.target

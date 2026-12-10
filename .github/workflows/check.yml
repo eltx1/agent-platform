@@ -21,7 +21,9 @@ jobs:
           PORT=4173 DB_PATH="$RUNNER_TEMP/ux.sqlite" node server.mjs &
           pid=$!
           trap 'kill "$pid"' EXIT
-          CHROME_BIN="$(command -v google-chrome)" python test/browser.py
+          export CHROME_BIN="$(command -v google-chrome)"
+          python test/browser.py
+          python test/r2_browser.py
       - uses: actions/upload-artifact@v4
         with:
           name: workspace-previews

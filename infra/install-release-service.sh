@@ -26,11 +26,12 @@ if [[ ! -x /opt/agent-platform/bin/node ]]; then
 fi
 /opt/agent-platform/bin/node --version
 install -m 755 "$src/sync-release.sh" /opt/agent-platform/bin/sync-release
-printf 'agent-release ALL=(root) NOPASSWD: /usr/bin/systemctl restart agent-platform-web.service\n' > "$tmp/permission"
+printf 'agent-release ALL=(root) NOPASSWD: /usr/bin/systemctl restart agent-platform-web.service, /usr/bin/systemctl restart agent-platform-video.service\n' > "$tmp/permission"
 visudo -cf "$tmp/permission"
 install -m 440 "$tmp/permission" /etc/sudoers.d/agent-platform-release
 install -m 644 "$src"/agent-platform-*.service "$src"/agent-platform-*.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now agent-platform-sync.timer
 systemctl start agent-platform-sync.service
-systemctl enable agent-platform-web.service
+systemctl enable agent-platform-web.service agent-platform-video.service
+systemctl start agent-platform-video.service

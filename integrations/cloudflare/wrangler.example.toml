@@ -1,0 +1,13 @@
+name = "agent-platform-video"
+main = "video-worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "app.example.com/media/video/*", zone_name = "example.com" }]
+
+[vars]
+APP_ORIGIN = "https://app.example.com"
+
+[[r2_buckets]]
+binding = "SOCIAL_MEDIA"
+bucket_name = "agent-platform-private-video"

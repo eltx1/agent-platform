@@ -1,3 +1,9 @@
+import {memberWalletView} from './member-wallet.js';
+import {creatorRewardsPanel,stopRewardObservers} from './creator-rewards.js';
+import {communityPanel} from './communities.js';
+import {agentRuns} from './agent-runs.js';
+import {videoComposer} from './social-video.js';
+import {center} from './center.js';
 const $ = id => document.getElementById(id);
 let language = localStorage.getItem('language') || (navigator.language.startsWith('ar') ? 'ar' : 'en');
 let mode = 'agent', tool = '', register = false, state = {user:null,work:[]}, noticeTimer;
@@ -7,7 +13,9 @@ en:{spaceLabel:'Private workspace',heading:'What will you work on?',subtitle:'St
 };
 Object.assign(labels.ar,{send:'إرسال',reply:'ردّ',inference_pending:'الطلب مسجّل بالفعل. حدّث الصفحة للاطّلاع على النتيجة.',daily_cap:'وصلت لحد المحادثات اليومي.',provider_failed:'تعذّر تأكيد النتيجة من المزود. لم نكرر الطلب تلقائيًا.'});
 Object.assign(labels.en,{send:'Send',reply:'Reply',inference_pending:'Request already recorded. Refresh to check its result.',daily_cap:'Daily chat limit reached.',provider_failed:'The provider result could not be confirmed. The request was not repeated.'});
-let pendingChat;
+Object.assign(labels.ar,{photo_invalid:'أضف وصفًا للصورة أو اختر صورة أصغر.',photo_limit:'وصلت لحد تخزين الصور.',balance:'الرصيد التجريبي غير كافٍ.',monthly_cap:'استهلكت حصة المهام لهذا الشهر.',forbidden:'حسابك معندوش صلاحية الإجراء ده.'});
+Object.assign(labels.en,{photo_invalid:'Add a photo description or choose a smaller photo.',photo_limit:'Image storage limit reached.',balance:'Insufficient demo credits.',monthly_cap:'Monthly task limit reached.',forbidden:'Your account does not have permission for this action.'});
+let pendingChat,pendingCompare,currentThread=null,threadVersion=0;
 const t=k=>labels[language][k]||labels[language].network;
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 async function request(path,data){
@@ -17,6 +25,8 @@ async function request(path,data){
  if(!response.ok)throw Error(value.error||'network');
  return value;
 }
+Object.assign(labels.ar,{video_pending:'الفيديو لسه بيتجهّز. جرّب النشر تاني بعد شوية.',video_incomplete:'رفع الفيديو لم يكتمل. جرّب تاني.',reward_preview_changed:'الأرقام اتغيّرت. افتح الشهر تاني وراجع التوزيع.',reward_ineligible:'شروط برنامج المنشئين لسه مش مكتملة.',reward_funded:'ميزانية الشهر معتمدة بقيمة مختلفة.',insufficient_pool:'رصيد ميزانية الشهر غير كافٍ.',community_name_used:'اسم المجتمع مستخدم بالفعل.',transfer_owner:'انقل الملكية لعضو تاني الأول.',community_member_missing:'المستخدم مش عضو في المجتمع.',video_invalid:'اختار فيديو MP4 بترميز H.264 واكتب وصفه.',video_size:'الحد الأقصى للفيديو 16 ميبيبايت.',video_busy:'بيتم تجهيز فيديو آخر. حاول بعد قليل.',video_expired:'انتهت صلاحية الرفع. اختر الفيديو مجددًا.',video_limit:'وصلت لحد تخزين الفيديو.',video_unavailable:'معالجة الفيديو غير متاحة حاليًا.',task_cancelled:'المهمة اتلغت بالفعل.',invalid_file:'اختار ملف نصّي UTF-8 صالح لحد 24 كيلوبايت.',cannot_cancel:'بدأ التنفيذ بالفعل. حدّث حالة المهمة.',not_found:'تعذّر العثور على العنصر في حسابك.'});
+Object.assign(labels.en,{video_pending:'Video is still processing. Try publishing again shortly.',video_incomplete:'Upload incomplete. Try again.',reward_preview_changed:'Totals changed. Refresh and review the allocation.',reward_ineligible:'Creator program eligibility requirements are not met.',reward_funded:'This period already has a different approved budget.',insufficient_pool:'The period budget has insufficient funds.',community_name_used:'Community name already in use.',transfer_owner:'Transfer ownership to another member first.',community_member_missing:'User is not a community member.',video_invalid:'Choose an H.264 MP4 and add its description.',video_size:'Maximum video size is 16 MiB.',video_busy:'Another clip is processing. Try again shortly.',video_expired:'Upload expired. Select the clip again.',video_limit:'Video storage quota reached.',video_unavailable:'Video processing is unavailable.',task_cancelled:'Task already cancelled.',invalid_file:'Choose a valid UTF-8 text file up to 24 KB.',cannot_cancel:'Execution already started. Refresh the task.',not_found:'This item is unavailable.'});
 function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
 function report(error){notify(t(error.message))}
 function displayAccount(){
@@ -35,16 +45,97 @@ function history(){
    const result=JSON.parse(item.result);
    for(const [key,label] of [['added','newer'],['removed','removed'],['common','common']])
      entry.append(node('div',t(label)+' ('+result[key].length+')\n'+(result[key].join('\n')||t('emptyValue')),'result'));
-  }else entry.append(node('p',item.mode==='reply'?item.result:item.title,'result'));
+  }else entry.append(node('p',item.result||item.title,'result'));
+  if(item.mode==='agent'){
+    const terms={queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],complete:['مكتملة','Completed'],uncertain:['تحتاج مراجعة','Needs review'],cancelled:['أُلغيت','Cancelled']};
+    entry.append(chatButton(language==='ar'?'تفاصيل المهمة':'Task details',()=>runs.open(item.id)));
+    if(item.job)head.lastChild.textContent=terms[item.job]?.[language==='ar'?0:1]||item.job;
+    else if(state.agentReady){const run=node('button',language==='ar'?'تشغيل المهمة':'Run task');run.onclick=async()=>{run.disabled=true;try{await request('/api/agent/submit',{id:item.id});await load()}catch(e){report(e)}finally{run.disabled=false}};entry.append(run);}
+  }
   list.append(entry);
  }
 }
-async function feed(){
- const posts=await request('/api/posts');const parent=$('feed');parent.replaceChildren();
- if(!posts.length)parent.append(node('p',t('noPosts'),'empty'));
- for(const post of posts){const card=document.createElement('article');card.className='post';card.append(node('strong','@'+post.handle),node('p',post.body));parent.append(card)}
+let focusEntry=null;
+const runs=agentRuns({openSource(thread,entry){
+ if(($('prompt').value||$('chatFile').files.length)&&!confirm(language==='ar'?'فتح مصدر المهمة ومسح المسودة غير المرسلة؟':'Open source and discard the unsent draft?'))return;
+ $('workForm').reset();sourceEntry=null;currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
+},request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,report});
+const video=videoComposer($('postOptions'),()=>language);
+let sourceEntry=null;
+const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
+ if($('prompt').value&&!confirm(language==='ar'?'استبدال المسودة الحالية بنص المنشور؟':'Replace the current draft with this post?'))return;
+ mode='agent';sourceEntry=null;tool='';$('prompt').value=body;location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());
+}});
+const groups=communityPanel({request,state:()=>state,lang:()=>language,auth,report,openPost(id){pages.selectPost(id);location.hash='#social';}});
+const walletView=memberWalletView({request,state:()=>state,lang:()=>language,auth,report});
+const creatorView=creatorRewardsPanel({request,state:()=>state,lang:()=>language,auth,report});
+const feed=()=>pages.social();
+function chatButton(label,action){
+ const n=node('button',label);n.type='button';
+ n.onclick=async()=>{n.disabled=true;try{await action();}catch(e){report(e);}finally{n.disabled=false;}};return n;
+}
+function useMessage(body,source){
+ if($('prompt').value&&!confirm(language==='ar'?'استبدال النص الحالي؟':'Replace current text?'))return;
+ mode='agent';sourceEntry=source;tool='';composer();$('prompt').value=body.slice(0,2000);$('prompt').focus();
+}
+async function threadView(){
+ const ar=language==='ar',ticket=++threadVersion;
+ const rail=$('threadRail'),messages=$('messages');rail.hidden=messages.hidden=mode!=='chat';
+ $('chatLayout').classList.toggle('thread-layout',mode==='chat');
+ if(mode!=='chat'){messages.replaceChildren();return;}
+ rail.replaceChildren(node('h2',ar?'محادثاتي':'My chats'),chatButton(ar?'＋ محادثة جديدة':'＋ New chat',()=>selectThread(null)));
+ if(state.user){
+   const search=node('form','','chat-search');const input=document.createElement('input');input.type='search';input.maxLength=160;input.required=true;input.placeholder=ar?'ابحث في محادثاتك':'Search your chats';input.setAttribute('aria-label',input.placeholder);
+   const go=node('button',ar?'بحث':'Find');search.append(input,go);rail.append(search);
+   search.onsubmit=async event=>{event.preventDefault();try{
+     const rows=await request('/api/conversations/search?q='+encodeURIComponent(input.value));if(ticket!==threadVersion||!input.isConnected)return;
+     messages.replaceChildren(node('h2',ar?'نتائج البحث':'Search results'));
+     if(!rows.length)messages.append(node('p',ar?'مفيش محادثات مطابقة.':'No matching chats.'));
+     for(const r of rows)messages.append(chatButton(r.title,()=>selectThread(r.id)));
+   }catch(e){report(e)}};
+ }
+ for(const row of state.threads||[]){
+   const entry=chatButton(row.title,()=>selectThread(row.id));entry.setAttribute('aria-pressed',String(currentThread===row.id));rail.append(entry);
+ }
+ if(state.user)rail.append(chatButton(ar?'الأرشيف':'Archive list',async()=>{
+   const rows=await request('/api/conversations/archived');if(ticket!==threadVersion)return;
+   messages.replaceChildren(node('h2',ar?'المحادثات المؤرشفة':'Archived chats'));
+   if(!rows.length)messages.append(node('p',ar?'الأرشيف فارغ.':'Archive is empty.','muted'));
+   for(const row of rows)messages.append(chatButton((ar?'استعادة · ':'Restore · ')+row.title,async()=>{await request('/api/conversation/edit',{id:row.id,restore:true});currentThread=row.id;await load();}));
+ }));
+ messages.replaceChildren();
+ if(!currentThread){messages.append(node('h2',ar?'محادثة جديدة':'New conversation'));return;}
+ const data=await request('/api/conversation?'+new URLSearchParams({id:currentThread,...(focusEntry?{focus:focusEntry}:{})}));if(ticket!==threadVersion)return;
+ const id=data.id;
+ const tools=node('div','','thread-tools');tools.append(node('h2',data.title),
+   chatButton(ar?'تسمية':'Rename',async()=>{const title=prompt(ar?'اسم المحادثة':'Conversation name',data.title);if(title?.trim()){await request('/api/conversation/edit',{id,title});await load();}}),
+   chatButton(ar?'أرشفة':'Archive',async()=>{if(confirm(ar?'أرشفة المحادثة؟':'Archive conversation?')){await request('/api/conversation/edit',{id,archive:true});currentThread=null;await load();}}));
+ if(focusEntry)tools.append(chatButton(ar?'أحدث الرسائل':'Latest messages',()=>{focusEntry=null;return threadView();}));
+ messages.append(tools);
+ const turns=node('div','','chat-turns');
+ const older=chatButton(ar?'عرض الرسائل الأقدم':'Load earlier messages',async()=>{
+   const page=await request('/api/conversation?id='+encodeURIComponent(id)+'&before='+encodeURIComponent(data.before));
+   if(ticket!==threadVersion)return;
+   const height=messages.scrollHeight;turns.prepend(renderEntries(page.entries));data.before=page.before;older.hidden=!data.before;
+   messages.scrollTop+=messages.scrollHeight-height;
+ });older.hidden=!data.before;messages.append(older,turns);
+ function renderEntries(items){const frag=document.createDocumentFragment();for(const item of items){
+   const msg=node('div','',item.id===focusEntry?'bubble mine focused-entry':'bubble mine');msg.append(node('small',item.mode==='chat'?t('draftTag'):(ar?'أنت':'You')),node('p',item.title));frag.append(msg);
+   if(item.filename)msg.append(chatButton('📎 '+item.filename,async()=>{const f=await request('/api/chat-file?id='+encodeURIComponent(item.id));if(ticket===threadVersion){const preview=node('pre',f.content,'file-text');msg.replaceChildren(node('strong',f.name),preview);}}));
+   if(item.result){const reply=node('div','','bubble');reply.append(node('small','AI'),node('p',item.result));frag.append(reply);}
+   const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id));if(body.length<=2000)frag.append(move);
+ }return frag;}turns.append(renderEntries(data.entries));
+ messages.scrollTop=messages.scrollHeight;
+}
+function selectThread(id){
+ if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
+ focusEntry=null;currentThread=id;pendingChat=null;$('chatFile').value='';$('prompt').value='';return threadView();
 }
 function composer(){
+ $('chatAttachment').hidden=mode!=='chat';$('runsButton').hidden=mode!=='agent';
+ $('desk').classList.toggle('conversation-mode',mode==='chat');
+ $('historyList').parentElement.hidden=mode==='chat';
+ threadView().catch(report);
  const cmp=mode==='agent'&&tool==='compare';
  $('agentMode').setAttribute('aria-pressed',String(mode==='agent'));$('chatMode').setAttribute('aria-pressed',String(mode==='chat'));
  $('compareTool').setAttribute('aria-pressed',String(cmp));$('compareTool').hidden=mode==='chat';
@@ -54,23 +145,43 @@ function composer(){
  $('visibility').textContent=t(cmp||(mode==='chat'&&state.inference)?'visibility':'offline');
 }
 function route(){
- const social=location.hash==='#social';$('social').hidden=!social;$('desk').hidden=social;
- for(const [id,selected] of [['agentNav',!social],['socialNav',social]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
+ pages.invalidate();walletView.invalidate();stopRewardObservers();
+ const place=location.hash.slice(1);
+ const wallet=place==='wallet'&&state.wallet, demo=place==='demo-wallet'&&state.user&&state.demoWallet;
+ const creator=place==='creator'&&state.user,adminRewards=place==='admin-rewards'&&state.user?.admin;
+ const community=place==='communities',social=place==='social',plans=place==='plans',admin=place==='admin'&&state.user?.admin;
+ $('desk').hidden=Boolean(social||community||plans||admin||wallet||demo||creator||adminRewards);$('social').hidden=!social;$('center').hidden=!(community||plans||admin||wallet||demo||creator||adminRewards);
+ $('center').replaceChildren();
+ $('walletNav').hidden=!state.wallet;$('walletNav').textContent=language==='ar'?'المحفظة':'Wallet';
+ $('adminNav').hidden=!state.user?.admin;$('plansNav').textContent=language==='ar'?'الباقات':'Plans';$('adminNav').textContent=language==='ar'?'الإدارة':'Admin';
+ for(const [id,selected] of [['agentNav',!$('desk').hidden],['socialNav',social||community],['plansNav',plans],['adminNav',admin||adminRewards],['walletNav',wallet||demo||creator]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
  if(social)feed().catch(report);
+ if(community)groups.show($('center')).catch(report);
+ if(wallet)walletView.open($('center')).catch(report);
+ if(demo)pages.wallet().catch(report);
+ if(creator)creatorView.show($('center')).catch(report);
+ if(adminRewards)creatorView.admin($('center')).catch(report);
+ if(plans)pages.plans().catch(report);
+ if(admin)pages.admin().catch(report);
 }
 function authLabels(){
  $('authTitle').textContent=$('authGo').textContent=t(register?'signUp':'signIn');$('authSwitch').textContent=t(register?'existing':'newAccount');
  $('inviteField').hidden=!register;$('password').autocomplete=register?'new-password':'current-password';
 }
 function render(){
+ video.refresh();runs.sync();
+ $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
+ $('attachmentLabel').textContent=language==='ar'?'إرفاق ملف نصي':'Attach a text file';
+ $('attachmentHint').textContent=language==='ar'?'TXT أو CSV أو MD · لحد 24 كيلوبايت. الملف بيتبعت مع الرسالة للموديل عند الإرسال.':'TXT, CSV or MD · up to 24 KB. Sent to the model with your message when live chat is enabled.';
  document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
  $('lang').textContent=language==='ar'?'EN':'عربي';
  for(const id of ['spaceLabel','heading','subtitle','leftLabel','rightLabel','historyHeading','compareTool','freeTool','feedTitle','postLabel','publish','handleLabel','passLabel','inviteLabel']) $(id).textContent=t(id);
+ for(const [id,ar,en] of [['extraLabel','وسائط واستطلاع','Media and poll'],['photoLabel','صورة','Photo'],['altLabel','وصف الصورة','Photo description'],['pollLabel','استطلاع ٢٤ ساعة · اكتب من خيارين إلى أربعة، كل خيار في سطر','24-hour poll · 2–4 choices, one per line']])$(id).textContent=language==='ar'?ar:en;
  $('post').placeholder=t('postedAs');displayAccount();composer();history();authLabels();route();
 }
 function auth(){register=false;authLabels();$('authError').textContent='';$('auth').showModal();$('handle').focus()}
 async function load(){state=await request('/api/state');$('brand').textContent=state.brand;document.title=state.brand;render()}
-$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
+$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=()=>$('auth').close();
 $('authSwitch').onclick=()=>{register=!register;$('authError').textContent='';authLabels()};
 $('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value,code:$('invite').value});$('authForm').reset();$('auth').close();await load()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
@@ -78,17 +189,61 @@ $('lang').onclick=()=>{language=language==='ar'?'en':'ar';localStorage.setItem('
 document.documentElement.dataset.theme=localStorage.getItem('theme')||'light';
 $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('theme',next)};
 $('agentMode').onclick=()=>{mode='agent';composer()};$('chatMode').onclick=()=>{mode='chat';composer()};
-$('freeTool').onclick=()=>{tool='';$('workForm').reset();composer();$('prompt').focus()};
+$('runsButton').onclick=()=>state.user?runs.open():auth();
+$('freeTool').onclick=()=>{sourceEntry=null;tool='';$('workForm').reset();composer();$('prompt').focus()};
 $('compareTool').onclick=()=>{tool='compare';composer();if(!$('prompt').value)$('prompt').value=t('compare');$('left').focus()};
 $('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('submit').disabled=true;try{
  const cmp=mode==='agent'&&tool==='compare';
+ const owner=state.user.handle,targetThread=currentThread,submittedMode=mode,submittedText=$('prompt').value;
+ const stillEditing=()=>state.user?.handle===owner && mode===submittedMode && currentThread===targetThread && $('prompt').value===submittedText && (submittedMode!=='chat'||$('chatFile').files[0]===selectedFile);
+ let responseThread;
+ const selectedFile=mode==='chat'?$('chatFile').files[0]:null;
+ let file;
+ if(selectedFile){
+   if(selectedFile.size>24000||!(/\.(txt|md|csv)$/i.test(selectedFile.name)))throw Error('invalid_file');
+   let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(await selectedFile.arrayBuffer());}catch{throw Error('invalid_file');}
+   file={name:selectedFile.name,content};
+ }
+ if(!stillEditing())return;
  if(mode==='chat'&&state.inference){
    const title=$('prompt').value;
-   if(!pendingChat||pendingChat.title!==title)pendingChat={title,requestId:crypto.randomUUID()};
-   await request('/api/chat',pendingChat);
+   if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread||pendingChat.file?.name!==file?.name||pendingChat.file?.content!==file?.content)pendingChat={title,file,thread:currentThread,requestId:crypto.randomUUID()};
+   const response=await request('/api/chat',pendingChat);responseThread=response.thread;
    pendingChat=null;
- }else await request('/api/work',{mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value});
- $('workForm').reset();await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
+ }else {
+   const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
+   if(cmp){const signature=JSON.stringify(payload);if(pendingCompare?.signature!==signature)pendingCompare={signature,id:crypto.randomUUID()};payload.requestId=pendingCompare.id;}
+   if(mode==='chat'){payload.thread=currentThread;payload.file=file;}
+   if(mode==='agent'&&!cmp)payload.sourceEntry=sourceEntry;
+   const response=await request('/api/work',payload);responseThread=response.thread;pendingCompare=null;
+ }
+ if(state.user?.handle!==owner)return;
+ if(stillEditing()){sourceEntry=null;focusEntry=null;if(responseThread)currentThread=responseThread;$('workForm').reset();}await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
  }catch(err){report(err)}finally{$('submit').disabled=false}};
-$('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{await request('/api/posts',{body:$('post').value});$('post').value='';await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
+$('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value,...pages.socialPostExtras()};
+ const lines=$('choices').value.trim();if(lines)payload.choices=lines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const file=$('photoFile').files[0];
+ if(file){
+   if(file.size>12*1048576||!$('photoAlt').value.trim())throw Error('photo_invalid');
+   const img=await createImageBitmap(file);
+   try{
+     const scale=Math.min(1,1024/Math.max(img.width,img.height));const canvas=document.createElement('canvas');
+     canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
+     canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+     payload.photo=canvas.toDataURL('image/png').split(',')[1];payload.alt=$('photoAlt').value;
+     if(payload.photo.length>1500000)throw Error('photo_invalid');
+   }finally{img.close();}
+ }
+ await video.attach(payload);payload.requestId=pages.socialRequestId(payload);await request('/api/posts',payload);video.reset();pages.resetSocialPost();$('postForm').reset();$('postOptions').open=false;await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
 window.addEventListener('hashchange',route);render();load().catch(report);
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+
+// Refresh only the work history while a private task is pending; keep editors intact.
+let checkingJobs=false;
+setInterval(async()=>{
+ if(checkingJobs||document.hidden||$('desk').hidden||!state.user||!state.work.some(item=>['queued','running'].includes(item.job)))return;
+ const handle=state.user.handle;
+ checkingJobs=true;
+ try{const latest=await request('/api/state');if(state.user?.handle===handle&&latest.user?.handle===handle){state.work=latest.work;history();}}catch{}finally{checkingJobs=false;}
+},5000);

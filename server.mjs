@@ -1,3 +1,15 @@
+import { communities } from './lib/communities.mjs';
+import { socialVideo } from './lib/social-video.mjs';
+import { chatFiles } from './lib/chat-files.mjs';
+import { postExtras } from './lib/post-extras.mjs';
+import { messaging } from './lib/messages.mjs';
+import { conversations } from './lib/conversations.mjs';
+import { memberWallet } from './lib/member-wallet.mjs';
+import { creatorRewards } from './lib/creator-rewards.mjs';
+import { wallet } from './lib/wallet.mjs';
+import { subscriptionEvents } from './lib/subscriptions.mjs';
+import { agentJobs } from './lib/agent-jobs.mjs';
+import { platform } from './lib/platform.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
@@ -10,7 +22,7 @@ const derive = promisify(scrypt);
 const root = dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.DB_PATH || resolve(root, 'data/workspace.sqlite');
 mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
-const db = new DatabaseSync(dbPath);
+const db = new DatabaseSync(dbPath,{timeout:5000});
 db.exec(`
  PRAGMA journal_mode=WAL;
  PRAGMA foreign_keys=ON;
@@ -26,9 +38,12 @@ db.exec(`
  CREATE INDEX IF NOT EXISTS uses_period ON inference_uses(user,period);
  CREATE INDEX IF NOT EXISTS posts_recent ON posts(created DESC);
 `);
+db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
+for(const [file,type] of Object.entries({'member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript','center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-192.png':'image/png','icon-512.png':'image/png'}))
+  staticFiles.set('/'+file,[file,type]);
 const fail = (status, code) => Object.assign(new Error(code), {status, code});
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = req => (req.headers.cookie || '').match(/(?:^|; *)workspace=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -54,12 +69,12 @@ function limit(key, max, windowMs) {
 }
 setInterval(()=>{for(const [key,v] of attempts) if(v.until<=Date.now()) attempts.delete(key)},60000).unref();
 function json(res,status,data) {res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
-async function readBody(req) {
+async function readBody(req,maximum=65536) {
   if (req.headers.origin !== origin || req.headers['content-type']?.split(';')[0] !== 'application/json') throw fail(403,'origin');
   const chunks=[]; let size=0;
   for await(const chunk of req) {
     size+=chunk.length;
-    if(size>65536) throw fail(413,'too_large');
+    if(size>maximum) throw fail(413,'too_large');
     chunks.push(chunk);
   }
   try {const obj=JSON.parse(Buffer.concat(chunks).toString());if (!obj || Array.isArray(obj) || typeof obj!=='object') throw Error();return obj} catch {throw fail(400,'invalid')}
@@ -75,27 +90,63 @@ const gateway = process.env.CHAT_GATEWAY_URL;
 const gatewayKey = process.env.CHAT_GATEWAY_KEY;
 const chatModel = process.env.CHAT_MODEL;
 const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
+const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
+if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
+const product=platform(db,turnCap,adOrigin);
+const videos=socialVideo(db,{directory:dirname(dbPath)});
+const groups=communities(db);
+const extras=postExtras(db,videos,groups);
+const dm=messaging(db);
+const files=chatFiles(db);
+const threads=conversations(db);
+const pilotWallet=wallet(db);
+const accounts=memberWallet(db);
+const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
+const billing=subscriptionEvents(db);
+const jobs=agentJobs(db,product);
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
 async function chat(res,user,data) {
   if (!chatEnabled) throw fail(503,'offline');
   const id=field(data.requestId,36);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
+  const file=files.parse(data.file);
+  const thread=data.thread?threads.get(user.id,data.thread).id:null;
   const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
   if(previous) {
-    if(previous.prompt!==prompt) throw fail(409,'invalid');
-    if(previous.state==='complete') return json(res,200,{id:previous.work_id});
+    const priorThread=db.prepare('SELECT thread FROM conversation_turns WHERE user=? AND request=?').get(user.id,id)?.thread;
+    if(previous.prompt!==prompt||!files.matches(user.id,id,file)||(thread&&thread!==priorThread)) throw fail(409,'invalid');
+    if(previous.state==='complete') return json(res,200,{id:previous.work_id,thread:priorThread});
     throw fail(409,'inference_pending');
   }
   const day=new Date().toISOString().slice(0,10);
-  const admitted=db.prepare(`INSERT INTO inference_uses(user,request,period,prompt,state)
-    SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,turnCap);
-  if(!admitted.changes) throw fail(429,'daily_cap');
+  let current;
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    if(thread && db.prepare("SELECT 1 FROM conversation_turns t JOIN inference_uses i ON i.user=t.user AND i.request=t.request WHERE thread=? AND i.state='reserved'").get(thread))throw fail(409,'inference_pending');
+    const admitted=db.prepare(`INSERT INTO inference_uses(user,request,period,prompt,state)
+      SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,product.entitlement(user.id).chat);
+    if(!admitted.changes)throw fail(429,'daily_cap');
+    files.reserve(user.id,id,file);
+    current=thread||threads.create(user.id,prompt);
+    db.prepare('INSERT INTO conversation_turns VALUES(?,?,?)').run(user.id,id,current);
+    db.exec('COMMIT');
+  }catch(e){db.exec('ROLLBACK');throw e;}
+  const context=[];
+  const userMessage=files.message(prompt,file);
+  let length=userMessage.length;
+  for(const item of threads.entries(current,24).reverse()){
+    if(item.mode!=='reply')continue;
+    const attachment=db.prepare('SELECT name,content FROM chat_files WHERE work=?').get(item.id);
+    const userText=files.message(item.title,attachment);
+    length+=userText.length+item.result.length;if(length>32000)break;
+    context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
+  }
   let answer;
   try {
     const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:chatModel,messages:[{role:'user',content:prompt}],max_tokens:768,stream:false})});
+      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:768,stream:false})});
     if(!response.ok) throw Error('upstream');
     answer=(await response.json()).choices?.[0]?.message?.content;
     if(typeof answer!=='string'||!answer.trim()||answer.length>64000)throw Error('response');
@@ -107,21 +158,89 @@ async function chat(res,user,data) {
   db.exec('BEGIN IMMEDIATE');
   try{
     db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
+    threads.attach(current,workId);files.save(workId,file);
     db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
     db.exec('COMMIT');
   }catch(e){db.exec('ROLLBACK');throw e}
-  return json(res,201,{id:workId});
+  return json(res,201,{id:workId,thread:current});
 }
 async function api(req,res,path) {
   if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
+  if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
-    const work=user?db.prepare('SELECT id,mode,title,result,created FROM work WHERE user=? ORDER BY created DESC,rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle}:null,work,brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled});
+    const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Superintelligent',inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
-  if(req.method==='GET' && path==='/api/posts')return json(res,200,db.prepare('SELECT posts.id, handle,body,created FROM posts JOIN users ON posts.user=users.id ORDER BY created DESC,posts.rowid DESC LIMIT 50').all());
+  if(req.method==='GET' && path==='/api/videos/status'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,await videos.status(user,new URL(req.url,origin).searchParams.get('id')));
+  }
+  if(req.method==='GET' && path==='/api/videos/delivery-info'){
+    const expected=process.env.VIDEO_EDGE_SECRET;
+    const provided=req.headers['x-video-edge-key'];
+    if(!expected||expected.length<32||typeof provided!=='string'||!timingSafeEqual(Buffer.from(hash(expected),'hex'),Buffer.from(hash(provided),'hex')))throw fail(403,'forbidden');
+    return json(res,200,await videos.edgeInfo(user,new URL(req.url,origin).searchParams.get('post')));
+  }
+  if((req.method==='GET'||req.method==='HEAD')&&path==='/api/videos/legacy'){
+    const id=new URL(req.url,origin).searchParams.get('post');
+    return videos.serve(user,id,req,res,{legacyOnly:true});
+  }
+  if(path==='/api/videos' && req.method==='POST'){
+    if(!user)throw fail(401,'login');
+    if(req.headers.origin!==origin)throw fail(403,'origin');
+    limit('upload:'+user.id,12,60000);
+    return json(res,201,await videos.upload(user,req));
+  }
+  if((req.method==='GET'||req.method==='HEAD') && path.startsWith('/media/video/')){
+    return videos.serve(user,path.slice('/media/video/'.length),req,res);
+  }
+  if(req.method==='GET'&&path.startsWith('/media/post/')){
+    const png=extras.photo(user,path.slice('/media/post/'.length));res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-store'});return res.end(png);
+  }
+  if(req.method==='GET'&&path==='/api/inbox/history'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,dm.history(user,new URL(req.url,origin).searchParams));
+  }
+  if(req.method==='GET'&&path==='/api/inbox'){
+    if(!user)throw fail(401,'login');
+    const peer=new URL(req.url,origin).searchParams.get('peer');
+    return json(res,200,peer?dm.thread(user,peer):dm.inbox(user));
+  }
+  if(req.method==='GET'&&path==='/api/conversations/archived'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,db.prepare('SELECT id,title FROM conversations WHERE user=? AND archived=1 ORDER BY updated DESC LIMIT 200').all(user.id));
+  }
+  if(req.method==='GET' && ['/api/agent/runs','/api/agent/run','/api/conversations/search','/api/chat-file'].includes(path)){
+    if(!user)throw fail(401,'login');
+    const q=new URL(req.url,origin).searchParams;
+    if(path==='/api/agent/run')return json(res,200,jobs.detail(user.id,field(q.get('id'),64)));
+    if(path==='/api/agent/runs')return json(res,200,jobs.list(user.id,q.get('before')));
+    if(path==='/api/conversations/search')return json(res,200,threads.search(user.id,q.get('q')||''));
+    const file=db.prepare('SELECT f.name,f.content FROM chat_files f JOIN work w ON w.id=f.work WHERE f.work=? AND w.user=?').get(q.get('id'),user.id);
+    if(!file)throw fail(404,'not_found');
+    return json(res,200,file);
+  }
+  if(req.method==='GET'&&path==='/api/conversation'){
+    if(!user)throw fail(401,'login');
+    const thread=threads.get(user.id,new URL(req.url,origin).searchParams.get('id'));
+    return json(res,200,{...thread,...threads.page(user.id,thread.id,new URL(req.url,origin).searchParams.get('before'),new URL(req.url,origin).searchParams.get('focus'))});
+  }
+  if(req.method==='GET'&&path==='/api/member-wallet'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,accounts.get(user));
+  }
+  if(req.method==='GET'&&path==='/api/wallet')return json(res,200,pilotWallet.get(user));
+  if(req.method==='GET'){
+    const query=new URL(req.url,origin).searchParams;
+    const value=rewards.get(path,user,query)??groups.get(path,user,query)??product.get(path,user,query);
+    if(path==='/api/posts' && user && !query.get('author') && !query.get('search') && !query.get('community') && ['all','following','discover'].includes(query.get('feed')||'all')){
+      rewards.decorateFeed(value,user);
+    }
+    if(value!==undefined)return json(res,200,['/api/posts','/api/thread'].includes(path)?extras.decorate(value,user):value);
+  }
   if(req.method!=='POST')throw fail(404,'not_found');
-  const data=await readBody(req);
+  const data=await readBody(req,path==='/api/posts'&&user?1600000:65536);
   if(path==='/api/register'||path==='/api/login') {
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
     const handle=field(data.handle,32).toLowerCase();
@@ -141,37 +260,62 @@ async function api(req,res,path) {
     }
     return json(res,200,{ok:true});
   }
+  if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,product.adEvent(user,data));}
   if(!user)throw fail(401,'login');
   if(path==='/api/logout') {
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
+  if(path==='/api/creator-rewards/impression'){
+    limit('view:'+user.id,120,60000);
+    return json(res,200,rewards.write(path,user,data));
+  }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/videos/prepare'){
+    limit('upload:'+user.id,12,60000);
+    return json(res,201,await videos.prepare(user,data));
+  }
+  if(path==='/api/videos/complete')return json(res,200,await videos.complete(user,field(data.id,64)));
+  if(path==='/api/poll/vote')return json(res,200,extras.vote(user,data));
+  if(path==='/api/inbox/read')return json(res,200,dm.read(user,data));
+  if(path==='/api/message')return json(res,200,dm.send(user,data));
+  if(path==='/api/conversation/edit'){
+    if(data.restore===true){
+      const row=db.prepare('UPDATE conversations SET archived=0 WHERE user=? AND id=? AND archived=1').run(user.id,field(data.id,64));
+      if(!row.changes)throw fail(404,'not_found');
+      return json(res,200,{ok:true});
+    }
+    const thread=threads.get(user.id,data.id);
+    if(data.archive===true)db.prepare('UPDATE conversations SET archived=1 WHERE id=?').run(thread.id);
+    else db.prepare('UPDATE conversations SET title=? WHERE id=?').run(field(data.title,80),thread.id);
+    return json(res,200,{ok:true});
+  }
+  if(path==='/api/agent/cancel')return json(res,200,jobs.cancel(user.id,field(data.id,64)));
+  if(path==='/api/agent/submit')return json(res,200,jobs.enqueue(user.id,field(data.id,64)));
+  if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
+  const changed=rewards.write(path,user,data)??groups.write(path,user,data)??product.write(path,user,data);
+  if(changed)return json(res,200,changed);
   if(path==='/api/chat') return chat(res,user,data);
   if(path==='/api/work'){
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');
     const title=field(data.title,2000);
+    if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
-    const id=randomUUID();
-    db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(id,user.id,mode,title,result,Date.now());
-    return json(res,201,{id});
+    if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
+    return json(res,201,jobs.draft(user.id,title,data.sourceEntry??null));
   }
-  if(path==='/api/posts') {
-    const body=field(data.body,1000);
-    db.prepare('INSERT INTO posts VALUES(?,?,?,?)').run(randomUUID(),user.id,body,Date.now());
-    return json(res,201,{ok:true});
-  }
+  if(path==='/api/posts')return json(res,201,extras.publish(user,data));
   throw fail(404,'not_found');
 }
 const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' "+(videos.uploadOrigin||'')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src "+(adOrigin||"'none'" ));
   try {
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);
     if(file && req.method==='GET'){
-      res.writeHead(200,{'Content-Type':file[1]+'; charset=utf-8','Cache-Control':'no-cache'});res.end(readFileSync(resolve(root,'public',file[0])));return;
+      res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(readFileSync(resolve(root,'public',file[0])));return;
     }
     await api(req,res,path);
   } catch(e) {if(!res.headersSent)json(res,e.status||500,{error:e.code && e.status ? e.code:'server_error'});else res.end()}

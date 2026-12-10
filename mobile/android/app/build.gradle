@@ -1,0 +1,20 @@
+plugins { id 'com.android.application' version '8.9.2' }
+def base = providers.gradleProperty('workspaceOrigin').get()
+def uri = new URI(base)
+if (uri.scheme != 'https' || !uri.host || uri.userInfo || uri.query || uri.fragment || !(uri.path in ['', '/'])) {
+    throw new GradleException('workspaceOrigin must be an HTTPS origin')
+}
+android {
+    namespace 'app.superintelligent.workspace'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.superintelligent.workspace'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+        resValue 'string', 'workspace_origin', uri.toASCIIString()
+    }
+}
+
+dependencies { implementation 'com.google.android.gms:play-services-ads:24.7.0' }

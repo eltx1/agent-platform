@@ -1,0 +1,25 @@
+name: AgentWorkspace
+options:
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  GoogleMobileAds:
+    url: https://github.com/googleads/swift-package-manager-google-mobile-ads.git
+    exactVersion: 12.14.0
+targets:
+  AgentWorkspace:
+    type: application
+    platform: iOS
+    dependencies:
+      - package: GoogleMobileAds
+        product: GoogleMobileAds
+    sources:
+      - path: Workspace
+        excludes: [Info.plist]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.superintelligent.workspace
+        SWIFT_VERSION: "5.0"
+        INFOPLIST_FILE: Workspace/Info.plist
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "0.1"

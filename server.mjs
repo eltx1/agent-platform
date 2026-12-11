@@ -42,7 +42,7 @@ db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for(const [file,type] of Object.entries({'member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript','center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
+for(const [file,type] of Object.entries({'landing.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript','center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
   staticFiles.set('/'+file,[file,type]);
 // A single revision for the module graph keeps HTML, CSS, icons and nested imports in sync at the edge.
 const assetBodies = new Map();
@@ -68,6 +68,10 @@ for (const [path, [, type]] of staticFiles) {
     assetBodies.set(path, Buffer.from(JSON.stringify(manifest)));
   }
 }
+const guestHome = assetBodies.get('/');
+const memberHome = Buffer.from(guestHome.toString()
+  .replace('<body class="guest intro-page">','<body data-member>')
+  .replace('<section id="landing"','<section id="landing" hidden'));
 const fail = (status, code) => Object.assign(new Error(code), {status, code});
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = req => (req.headers.cookie || '').match(/(?:^|; *)workspace=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -194,7 +198,7 @@ async function api(req,res,path) {
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Lord AI',inviteRequired:Boolean(process.env.SIGNUP_CODE),inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -339,6 +343,11 @@ const server=http.createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
+      if(path==='/'){
+        const body=principal(req)?memberHome:guestHome;
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Vary':'Cookie'});
+        res.end(req.method==='HEAD'?undefined:body);return;
+      }
       res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(req.method==='HEAD' ? undefined : assetBodies.get(path));return;
     }
     await api(req,res,path);

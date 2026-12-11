@@ -36,6 +36,13 @@ test('accounts, private results, public posts and origin checks', async t => {
   }
   assert.equal((await post('/api/register',{handle:'user0',password:'long-secret-demo'})).status,403);
   const a=await signup('salma'),b=await signup('omar');
+  const guestHome=await fetch(url);
+  const memberHome=await fetch(url,{headers:{Cookie:a}});
+  assert.match(guestHome.headers.get('cache-control'),/no-store/);
+  assert.equal(memberHome.headers.get('vary'),'Cookie');
+  assert.match(await guestHome.text(),/<section id="landing" aria-labelledby="guestTitle">/);
+  assert.match(await memberHome.text(),/<section id="landing" hidden/);
+  assert.equal((await state('')).inviteRequired,true);
   assert.equal((await state(a)).wallet,true);
   const walletFor=cookie=>fetch(url+'/api/member-wallet',{headers:{Cookie:cookie}});
   const firstWallet=await (await walletFor(a)).json(),secondWallet=await (await walletFor(b)).json();

@@ -1,0 +1,82 @@
+/* Guest navigation and product introduction */
+.guest { --paper: #fcfbf8; --type: #191b1b; --sub: #545653; --rule: #dadbd4; background: var(--paper); color: var(--type); }
+html[data-theme=dark] .guest { --paper: #191b1b; --type: #f7f6ef; --sub: #c4c5bc; --rule: #494a45; }
+.guest header { border-color: var(--rule); background: var(--paper); padding-inline: max(4.4vw, calc((100% - 1240px)/2)); min-height: 74px; }
+.guest .brand-icon { width:32px; height:32px; border-radius:7px; }
+.guest nav { background: none; gap: .5rem; direction: inherit; }
+.guest nav a { color:var(--sub); font-size:.9rem; font-weight:550; }
+.guest nav a[aria-current=page] { background:none; color:var(--type); box-shadow:inset 0 -2px #cf4719; border-radius:0; }
+.guest .settings { gap:.55rem; }
+.guest .settings button { border-color:transparent; border-radius:6px; }
+.guest .settings #account { border-color:transparent; font-weight:650; }
+.guest-signup, .launch { display:inline-flex; justify-content:center; align-items:center; min-height:44px; border-radius:8px; padding:.6rem 1.1rem; background:var(--type); color:var(--paper); font-weight:670; white-space:nowrap; }
+body:not(.guest) .guest-signup, body:not(.guest) .guest-footer { display:none; }
+.guest .guest-signup { font-size:.89rem; }
+.guest-signup:hover, .launch:hover { background:#a8370e; color:white; }
+.guest.intro-page main { width:min(1240px,91.2%); margin:0 auto; }
+.arrival { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.93fr); gap:clamp(2rem,6.5vw,7rem); align-items:center; padding-block:clamp(3.5rem,8vw,7.5rem); }
+.product-type { display:flex; align-items:center; width:max-content; gap:.6em; margin:0 0 1.2rem; font-size:.78rem; font-weight:700; letter-spacing:.09em; color:var(--sub); }
+.product-type::before { content:""; display:block; width:.67rem; height:.67rem; background:#ec5424; clip-path:polygon(86% 0,86% 100%,0 100%); }
+.pitch h1 { font-size:clamp(3.5rem,6.2vw,6.15rem); font-weight:690; line-height:1.01; letter-spacing:-.067em; text-wrap:balance; }
+.pitch h1 em { display:block; font-style:normal; color:#ae370e; }
+html[data-theme=dark] .pitch h1 em { color:#ff895c; }
+html[lang=ar] .pitch h1 { line-height:1.22; letter-spacing:0; }
+.lead { font-size:clamp(1rem,1.35vw,1.19rem); color:var(--sub); max-width:49ch; line-height:1.62; margin-top:1.3rem; }
+html[lang=ar] .lead { line-height:1.85; }
+.welcome-actions { display:flex; gap:1.5rem; align-items:center; flex-wrap:wrap; margin-top:1.75rem; }
+.launch { min-height:48px; padding-inline:1.55rem; }
+.login-link, .ways a, .guest-footer a { font-weight:630; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:.32em; }
+.login-link, .guest-footer a { display:inline-flex; align-items:center; min-height:44px; }
+.invite-note { color:var(--sub); font-size:.85rem; margin-top:.65rem; }
+.demo { color:#f6f4ed; background:#222525; border:1px solid #383a39; border-radius:17px; padding:clamp(1.2rem,3vw,2.5rem); box-shadow:0 18px 38px -26px #15191870; min-width:0; }
+.demo-top { display:flex; align-items:center; justify-content:space-between; gap:.8rem; }
+.demo-top h2 { color:#f5f4ec; font-weight:600; font-size:1.03rem; }
+.demo-dot { width:1.75rem; height:.25rem; background:#f86f3e; }
+.demo-options { display:flex; flex-wrap:wrap; border-bottom:1px solid #494b48; margin-top:1.1rem; gap:1.25rem; }
+.demo-options button { color:#bcbfb7; border:0; border-radius:0; border-bottom:2px solid transparent; min-height:44px; padding:.3rem .1rem; font-weight:600; font-size:.92rem; }
+.demo-options button[aria-pressed=true] { color:#fff7ee; border-bottom-color:#ff824d; }
+.demo-options button:hover { color:white; background:transparent; }
+.demo-prompt { margin:1.3rem 0 1.1rem; color:#e9e8df; font-size:1.04rem; line-height:1.65; }
+.demo-result { background:#f6f4ee; color:#222525; padding:1.1rem 1.25rem; border-radius:8px; }
+.demo-result h3 { font-size:1.02rem; margin:0 0 .6rem; }
+.demo-result ol { margin:0; padding-inline-start:1.25rem; font-size:.92rem; line-height:1.6; }
+.demo-result li { padding-block:.19rem; }
+.demo-result li::marker { color:#9c3714; font-weight:650; }
+.demo-result ol[data-kind=write],.demo-result ol[data-kind=compare] { padding:0; list-style:none; }
+.how { border-block-start:1px solid var(--rule); padding-block:clamp(2rem,5vw,4rem); }
+.how h2 { font-size:clamp(1.6rem,3vw,2.4rem); letter-spacing:-.04em; }
+.ways { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(1.25rem,5vw,5rem); margin-top:1.6rem; }
+.ways h3 { font-size:1.14rem; margin:0 0 .5rem; }
+.ways p { color:var(--sub); line-height:1.7; }
+.ways a { display:inline-block; margin-top:.65rem; }
+.guest-footer { display:inline-flex; gap:1.3rem; align-items:center; margin-inline-end:1.3rem; }
+#auth { padding:clamp(1.4rem,4vw,2.1rem); }
+#auth .dialog-head { gap:1rem; }
+#authGo { display:block; width:100%; margin-top:1.2rem; }
+#authSwitch { display:block; margin:.4rem auto 0; min-height:44px; }
+@media(max-width:860px){
+  .guest header { padding-inline:4.4vw; }
+  .guest header nav { display:none; }
+  .arrival { gap:2rem; }
+  .pitch h1 { font-size:clamp(3rem,6.5vw,4rem); }
+}
+@media(max-width:700px){
+  .guest header { flex-wrap:nowrap; min-height:62px; gap:.2rem; }
+  .guest header .settings { gap:.12rem; }
+  .guest header .brand { font-size:1.07rem; gap:.35rem; }
+  .guest header .brand-icon { width:25px; height:25px; }
+  .guest .settings button,.guest .guest-signup { font-size:.81rem; padding-inline:.47rem; min-height:44px; }
+  .guest #theme { display:none; }
+  .arrival { grid-template-columns:1fr; padding:2.4rem 0 2.2rem; gap:2.05rem; }
+  .pitch h1 { font-size:clamp(3rem,11vw,4.5rem); }
+  .product-type { margin-bottom:.8rem; }
+  .lead { margin-top:.85rem; }
+  .welcome-actions { margin-top:1.05rem; }
+  .demo { padding:1.25rem; }
+  .ways { grid-template-columns:1fr; gap:0; }
+  .ways article { border-top:1px solid var(--rule); padding-block:1.15rem; }
+}
+.use-example { display:inline-flex; align-items:center; justify-content:space-between; gap:1rem; width:100%; min-height:44px; color:#ffe0ce; border:0; border-radius:0; padding:.65rem 0 0; margin-top:.45rem; font-weight:600; font-size:.9rem; }
+.use-example:hover { background:none; color:white; }
+.direction-arrow { font-size:1.2rem; }
+html[dir=rtl] .direction-arrow { transform:rotate(180deg); }

@@ -3,9 +3,13 @@ import {creatorRewardsPanel,stopRewardObservers} from './creator-rewards.js';
 import {communityPanel} from './communities.js';
 import {agentRuns} from './agent-runs.js';
 import {videoComposer} from './social-video.js';
+import {welcome} from './landing.js';
 import {center} from './center.js';
 const $ = id => document.getElementById(id);
 let language = localStorage.getItem('language') || (navigator.language.startsWith('ar') ? 'ar' : 'en');
+const guestExperience = welcome();
+let requestedExample = null;
+let stateReady = false;
 let mode = 'agent', tool = '', register = false, state = {user:null,work:[]}, noticeTimer;
 const labels = {
 ar:{spaceLabel:'مساحة العمل الخاصة',heading:'عايز تنجز إيه؟',subtitle:'ابدأ بمهمة، أو ارجع لشغلك من حيث توقفت.',leftLabel:'القائمة الأصلية',rightLabel:'القائمة الجديدة',visibility:'خاص بحسابك',historyHeading:'أعمالك الأخيرة',compareTool:'⇄  مقارنة قائمتين',freeTool:'✎  مسودة جديدة',feedTitle:'المجتمع',postLabel:'منشور عام',publish:'نشر',handleLabel:'اسم المستخدم · 3–32 حرفًا إنجليزيًا أو رقمًا أو _',passLabel:'كلمة المرور · 10 أحرف على الأقل',inviteLabel:'رمز الدعوة، إن وُجد',signIn:'دخول',signUp:'إنشاء حساب',signOut:'خروج',existing:'لدي حساب',newAccount:'إنشاء حساب جديد',empty:'هتلاقي هنا المسودات والنتائج اللي حفظتها.',noPosts:'لسه مفيش منشورات. اكتب أول منشور في المجتمع.',agent:'احفظ فكرة المهمة',chat:'اكتب رسالتك',draft:'حفظ مسودة',run:'تشغيل المقارنة',compare:'مقارنة قائمتين',lines:'اكتب عنصرًا واحدًا في كل سطر.',offline:'اتصال الموديل قيد الإعداد. تقدر تحفظ مسودة.',newer:'مضاف',removed:'محذوف',common:'مشترك',saved:'اتحفظ في مساحة عملك.',posted:'تم نشر المنشور.',auth:'سجّل الدخول لحفظ شغلك.',emptyValue:'لا يوجد',titleCompare:'عنوان المقارنة',done:'نتيجة',draftTag:'مسودة',postedAs:'اكتب منشورًا عامًا…',confirmOut:'تسجيل الخروج من الحساب؟',network:'تعذّر الاتصال. جرّب تاني.',invalid:'راجع البيانات المطلوبة.',credentials:'اسم المستخدم أو كلمة المرور غير صحيح.',credentials_format:'راجع شروط الاسم وكلمة المرور.',too_many:'طلبات كتير. جرّب بعد قليل.',handle_used:'الاسم مستخدم بالفعل.',invite:'رمز الدعوة غير صحيح.',too_large:'النص أكبر من الحد.',login:'سجّل الدخول أولًا.'},
@@ -30,7 +34,7 @@ Object.assign(labels.en,{video_pending:'Video is still processing. Try publishin
 function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
 function report(error){notify(t(error.message))}
 function displayAccount(){
- $('account').textContent=state.user?'@'+state.user.handle:t('signIn');
+ $('account').textContent=state.user?'@'+state.user.handle:(language==='ar'?'تسجيل الدخول':'Sign in');
  $('account').title=state.user?t('signOut'):t('signIn');
 }
 function history(){
@@ -150,15 +154,27 @@ function composer(){
 }
 function route(){
  pages.invalidate();walletView.invalidate();stopRewardObservers();
- const place=location.hash.slice(1);
+ const guest=!state.user;
+ const authPage=['#login','#signup'].includes(location.hash);
+ if(authPage && !guest)window.history.replaceState(null,'','#agent');
+ const place=authPage && guest ? (window.history.state?.authFrom||'#agent').slice(1) : location.hash.slice(1);
  const wallet=place==='wallet'&&state.wallet, demo=place==='demo-wallet'&&state.user&&state.demoWallet;
  const creator=place==='creator'&&state.user,adminRewards=place==='admin-rewards'&&state.user?.admin;
  const community=place==='communities',social=place==='social',plans=place==='plans',admin=place==='admin'&&state.user?.admin;
- $('desk').hidden=Boolean(social||community||plans||admin||wallet||demo||creator||adminRewards);$('social').hidden=!social;$('center').hidden=!(community||plans||admin||wallet||demo||creator||adminRewards);
+ const other=Boolean(social||community||plans||admin||wallet||demo||creator||adminRewards);
+ $('desk').hidden=guest||other;
+ $('landing').hidden=!guest||other;
+ $('social').hidden=!social;
+ $('center').hidden=!(community||plans||admin||wallet||demo||creator||adminRewards);
+ document.body.classList.toggle('guest',guest);
+ document.body.classList.toggle('intro-page',!$('landing').hidden);
+ $('plansNav').hidden=guest;
+ $('agentNav').textContent=guest?(language==='ar'?'نظرة عامة':'Overview'):'Agent';
+ $('socialNav').textContent=language==='ar'?'المجتمع':'Social';
  $('center').replaceChildren();
  $('walletNav').hidden=!state.wallet;$('walletNav').textContent=language==='ar'?'المحفظة':'Wallet';
  $('adminNav').hidden=!state.user?.admin;$('plansNav').textContent=language==='ar'?'الباقات':'Plans';$('adminNav').textContent=language==='ar'?'الإدارة':'Admin';
- for(const [id,selected] of [['agentNav',!$('desk').hidden],['socialNav',social||community],['plansNav',plans],['adminNav',admin||adminRewards],['walletNav',wallet||demo||creator]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
+ for(const [id,selected] of [['agentNav',!$('desk').hidden||!$('landing').hidden],['socialNav',social||community],['plansNav',plans],['adminNav',admin||adminRewards],['walletNav',wallet||demo||creator]]){if(selected)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
  if(social)feed().catch(report);
  if(community)groups.show($('center')).catch(report);
  if(wallet)walletView.open($('center')).catch(report);
@@ -167,13 +183,21 @@ function route(){
  if(adminRewards)creatorView.admin($('center')).catch(report);
  if(plans)pages.plans().catch(report);
  if(admin)pages.admin().catch(report);
+ if(guest&&authPage&&stateReady){
+   register=location.hash==='#signup';authLabels();
+   if(!$('auth').open){$('auth').showModal();$('handle').focus();}
+ }else if($('auth').open){$('auth').close();}
+
 }
 function authLabels(){
  $('authTitle').textContent=$('authGo').textContent=t(register?'signUp':'signIn');$('authSwitch').textContent=t(register?'existing':'newAccount');
- $('inviteField').hidden=!register;$('password').autocomplete=register?'new-password':'current-password';
+ const needsInvite=register && Boolean(state.inviteRequired);
+ $('inviteField').hidden=!needsInvite;$('invite').required=needsInvite;
+ if(needsInvite)$('inviteLabel').textContent=language==='ar'?'رمز الدعوة':'Invite code';
+ $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
 function render(){
- video.refresh();runs.sync();
+ guestExperience.render(language,state.inviteRequired);video.refresh();runs.sync();
  $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق ملف نصي':'Attach a text file';
  $('attachmentHint').textContent=language==='ar'?'TXT أو CSV أو MD · لحد 24 كيلوبايت. الملف بيتبعت مع الرسالة للموديل عند الإرسال.':'TXT, CSV or MD · up to 24 KB. Sent to the model with your message when live chat is enabled.';
@@ -184,12 +208,41 @@ function render(){
  for(const [id,ar,en] of [['extraLabel','وسائط واستطلاع','Media and poll'],['photoLabel','صورة','Photo'],['altLabel','وصف الصورة','Photo description'],['pollLabel','استطلاع ٢٤ ساعة · اكتب من خيارين إلى أربعة، كل خيار في سطر','24-hour poll · 2–4 choices, one per line']])$(id).textContent=language==='ar'?ar:en;
  $('post').placeholder=t('postedAs');displayAccount();composer();history();authLabels();route();
 }
-function auth(){register=false;authLabels();$('authError').textContent='';$('auth').showModal();$('handle').focus()}
-async function load(){state=await request('/api/state');$('brand').textContent=state.brand;document.title=state.brand;render()}
-$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
-$('close').onclick=()=>$('auth').close();
-$('authSwitch').onclick=()=>{register=!register;$('authError').textContent='';authLabels()};
-$('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value,code:$('invite').value});$('authForm').reset();$('auth').close();await load()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
+function auth(view='login'){
+ const hash=view==='signup'?'#signup':'#login';
+ const switching=['#login','#signup'].includes(location.hash);
+ const authFrom=switching?(window.history.state?.authFrom||'#agent'):(location.hash||'#agent');
+ const navigation=window.history;
+ if(switching)navigation.replaceState({authFrom,fromLink:navigation.state?.fromLink},'',hash);
+ else navigation.pushState({authFrom,fromLink:true},'',hash);
+ $('authError').textContent='';route();
+}
+function dismissAuth(){
+ if(window.history.state?.fromLink){window.history.back();return;}
+ window.history.replaceState(null,'',window.history.state?.authFrom||'#agent');route();
+}
+document.addEventListener('click',event=>{
+ const link=event.target.closest('a[href="#signup"],a[href="#login"]');
+ if(!link||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+ event.preventDefault();auth(link.hash.slice(1));
+});
+$('auth').addEventListener('cancel',event=>{event.preventDefault();dismissAuth();});
+$('auth').addEventListener('close',()=>{if(!state.user)requestedExample=null;$('authForm').reset();$('authError').textContent='';});
+
+$('useExample').onclick=()=>{requestedExample=guestExperience.example();auth('signup');};
+function startExample(){
+ if(!requestedExample)return;
+ const {kind,prompt,left,right}=requestedExample;
+ requestedExample=null;mode='agent';tool=kind==='compare'?'compare':'';sourceEntry=null;
+ composer();$('prompt').value=prompt;
+ if(tool){$('left').value=left;$('right').value=right;}
+ $('prompt').focus();
+}
+async function load(){state=await request('/api/state');stateReady=true;$('brand').textContent=state.brand;document.title=state.brand;render()}
+$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';tool='';$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
+$('close').onclick=dismissAuth;
+$('authSwitch').onclick=()=>auth(register?'login':'signup');
+$('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value,code:$('invite').value});window.history.replaceState(null,'','#agent');await load();window.scrollTo(0,0);startExample()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
 $('lang').onclick=()=>{language=language==='ar'?'en':'ar';localStorage.setItem('language',language);render()};
 document.documentElement.dataset.theme=localStorage.getItem('theme')||'light';
 $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('theme',next)};
@@ -240,7 +293,11 @@ $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
    }finally{img.close();}
  }
  await video.attach(payload);payload.requestId=pages.socialRequestId(payload);await request('/api/posts',payload);video.reset();pages.resetSocialPost();$('postForm').reset();$('postOptions').open=false;await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
-window.addEventListener('hashchange',route);render();load().catch(report);
+window.addEventListener('hashchange',event=>{
+ const authWasOpen=$('auth').open;
+ route();
+ if(!authWasOpen&&!$('auth').open&&new URL(event.oldURL).hash!==location.hash)window.scrollTo(0,0);
+});if(!document.body.hasAttribute('data-member'))render();load().catch(report);
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 

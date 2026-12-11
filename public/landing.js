@@ -1,7 +1,7 @@
 // Arabic is rendered in the initial document. Keep the same content when switching back.
 const translations = {
-  headline: 'Give your next task', headlineEnd: 'to Lord AI.',
-  lead: 'Turn meeting notes into a project plan, draft a message for review, or compare two lists. Describe the work in your own words and keep the result in your private workspace.',
+  headline: 'Put your Agent', headlineEnd: 'to work.',
+  lead: 'Turn meeting notes into a plan, draft a client email, or spot what changed between two lists. Find each result in your private workspace.',
   signup: 'Create account', login: 'Sign in', demoTitle: 'Workspace example',
   plan: 'Plan', write: 'Write', compare: 'Compare',
   howTitle: 'How do you want to work?', agentTitle: 'Delegate a task',

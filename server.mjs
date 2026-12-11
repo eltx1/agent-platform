@@ -44,6 +44,30 @@ const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
 for(const [file,type] of Object.entries({'member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript','center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
   staticFiles.set('/'+file,[file,type]);
+// A single revision for the module graph keeps HTML, CSS, icons and nested imports in sync at the edge.
+const assetBodies = new Map();
+const assetsHash = createHash('sha256');
+for (const [path, [file]] of staticFiles) {
+  const bytes = readFileSync(resolve(root, 'public', file));
+  assetBodies.set(path, bytes);
+  assetsHash.update(file).update(bytes);
+}
+const assetRevision = assetsHash.digest('hex').slice(0, 16);
+for (const [path, [, type]] of staticFiles) {
+  const source = assetBodies.get(path);
+  if (type === 'text/html') {
+    const html = source.toString().replace(/(src|href)="(\/[\w.-]+)"/g, (match, attr, uri) =>
+      staticFiles.has(uri) ? `${attr}="${uri}?v=${assetRevision}"` : match);
+    assetBodies.set(path, Buffer.from(html));
+  } else if (type === 'text/javascript') {
+    const code = source.toString().replace(/(from\s+['"]\.\/[\w.-]+\.js)(['"])/g, `$1?v=${assetRevision}$2`);
+    assetBodies.set(path, Buffer.from(code));
+  } else if (type === 'application/manifest+json') {
+    const manifest = JSON.parse(source);
+    for (const icon of manifest.icons) icon.src += `?v=${assetRevision}`;
+    assetBodies.set(path, Buffer.from(JSON.stringify(manifest)));
+  }
+}
 const fail = (status, code) => Object.assign(new Error(code), {status, code});
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = req => (req.headers.cookie || '').match(/(?:^|; *)workspace=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -315,7 +339,7 @@ const server=http.createServer(async(req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
-      res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(req.method==='HEAD' ? undefined : readFileSync(resolve(root,'public',file[0])));return;
+      res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(req.method==='HEAD' ? undefined : assetBodies.get(path));return;
     }
     await api(req,res,path);
   } catch(e) {if(!res.headersSent)json(res,e.status||500,{error:e.code && e.status ? e.code:'server_error'});else res.end()}

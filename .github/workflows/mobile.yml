@@ -18,6 +18,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
       - run: gradle -p mobile/android assembleDebug -PworkspaceOrigin=https://lordai.net
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lord-AI-Android-debug
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
   ios:
     runs-on: macos-15
     timeout-minutes: 18
@@ -27,4 +32,10 @@ jobs:
       - working-directory: mobile/ios
         run: |
           xcodegen generate
-          xcodebuild -project AgentWorkspace.xcodeproj -scheme AgentWorkspace -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO WORKSPACE_ORIGIN=https://lordai.net build
+          xcodebuild -project AgentWorkspace.xcodeproj -scheme AgentWorkspace -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/lord-ai-ios" CODE_SIGNING_ALLOWED=NO WORKSPACE_ORIGIN=https://lordai.net build
+          ditto -c -k --keepParent "$RUNNER_TEMP/lord-ai-ios/Build/Products/Debug-iphonesimulator/AgentWorkspace.app" "$RUNNER_TEMP/Lord-AI-simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lord-AI-iOS-simulator
+          path: ${{ runner.temp }}/Lord-AI-simulator.zip
+          if-no-files-found: error

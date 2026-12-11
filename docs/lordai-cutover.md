@@ -37,3 +37,7 @@ The release smoke check used an isolated temporary SQLite database with the live
 | Blog fallback | A pre-existing WordPress plugin redirects unknown blog URLs to the blog home. The post-redirect audit above covers the published URLs. |
 
 An automated browser journey also covers a non-admin rejection, an administrator editing an account quota, saving a web sponsor slot, and opening creator administration. Its fixture and advertising data live only in the disposable CI database.
+
+Android debug APK and iOS Simulator ZIP downloads are attached to successful Mobile wrapper builds. The simulator build is for Xcode Simulator. Production device and store distribution require release signing.
+
+At the acceptance review, the R2 bucket CORS policy allowed the loopback staging origin only. Production browser uploads require the same signed PUT policy for https://lordai.net. The sitemap was accessible publicly. The signed-in Search Console account lacked access to the lordai.net domain property, so no submission was recorded there.

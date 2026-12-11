@@ -9,10 +9,10 @@ html[data-theme=dark] .guest { --paper: #191b1b; --type: #f7f6ef; --sub: #c4c5bc
 .guest .settings { gap:.55rem; }
 .guest .settings button { border-color:transparent; border-radius:6px; }
 .guest .settings #account { border-color:transparent; font-weight:650; }
-.guest-signup, .launch { display:inline-flex; justify-content:center; align-items:center; min-height:44px; border-radius:8px; padding:.6rem 1.1rem; background:var(--type); color:var(--paper); font-weight:670; white-space:nowrap; }
+.guest-signup { display:inline-flex; justify-content:center; align-items:center; min-height:44px; border-radius:8px; padding:.6rem 1.1rem; background:var(--type); color:var(--paper); font-weight:670; white-space:nowrap; }
 body:not(.guest) .guest-signup, body:not(.guest) .guest-footer { display:none; }
 .guest .guest-signup { font-size:.89rem; }
-.guest-signup:hover, .launch:hover { background:#a8370e; color:white; }
+.guest-signup:hover { background:#a8370e; color:white; }
 .guest.intro-page main { width:min(1240px,91.2%); margin:0 auto; }
 .arrival { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.93fr); gap:clamp(2rem,6.5vw,7rem); align-items:center; padding-block:clamp(3.5rem,8vw,7.5rem); }
 .product-type { display:flex; align-items:center; width:max-content; gap:.6em; margin:0 0 1.2rem; font-size:.78rem; font-weight:700; letter-spacing:.09em; color:var(--sub); }
@@ -23,10 +23,8 @@ html[data-theme=dark] .pitch h1 em { color:#ff895c; }
 html[lang=ar] .pitch h1 { line-height:1.22; letter-spacing:0; }
 .lead { font-size:clamp(1rem,1.35vw,1.19rem); color:var(--sub); max-width:49ch; line-height:1.62; margin-top:1.3rem; }
 html[lang=ar] .lead { line-height:1.85; }
-.welcome-actions { display:flex; gap:1.5rem; align-items:center; flex-wrap:wrap; margin-top:1.75rem; }
-.launch { min-height:48px; padding-inline:1.55rem; }
-.login-link, .ways a, .guest-footer a { font-weight:630; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:.32em; }
-.login-link, .guest-footer a { display:inline-flex; align-items:center; min-height:44px; }
+.ways a, .guest-footer a { font-weight:630; text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:.32em; }
+.guest-footer a { display:inline-flex; align-items:center; min-height:44px; }
 .demo { color:#f6f4ed; background:#222525; border:1px solid #383a39; border-radius:17px; padding:clamp(1.2rem,3vw,2.5rem); box-shadow:0 18px 38px -26px #15191870; min-width:0; }
 .demo-top { display:flex; align-items:center; justify-content:space-between; gap:.8rem; }
 .demo-top h2 { color:#f5f4ec; font-weight:600; font-size:1.03rem; }
@@ -70,7 +68,6 @@ html[lang=ar] .lead { line-height:1.85; }
   .pitch h1 { font-size:clamp(3rem,11vw,4.5rem); }
   .product-type { margin-bottom:.8rem; }
   .lead { margin-top:.85rem; }
-  .welcome-actions { margin-top:1.05rem; }
   .demo { padding:1.25rem; }
   .ways { grid-template-columns:1fr; gap:0; }
   .ways article { border-top:1px solid var(--rule); padding-block:1.15rem; }
@@ -79,3 +76,20 @@ html[lang=ar] .lead { line-height:1.85; }
 .use-example:hover { background:none; color:white; }
 .direction-arrow { font-size:1.2rem; }
 html[dir=rtl] .direction-arrow { transform:rotate(180deg); }
+#quickAccess { max-width:27rem; margin-top:1.25rem; }
+.welcome-actions { display:flex; border-bottom:1px solid var(--rule); gap:1.6rem; }
+.welcome-actions a { display:flex; align-items:center; min-height:44px; color:var(--sub); border-bottom:2px solid transparent; font-weight:600; font-size:.95rem; }
+.welcome-actions a[aria-current] { color:var(--type); border-color:#ea5423; }
+#quickAccess #authForm { display:grid; gap:.65rem; margin-top:.9rem; }
+#quickAccess .dialog-head, #quickAccess #authSwitch, #authError:empty { display:none; }
+#quickAccess label span { display:block; font-size:.8rem; color:var(--sub); margin-bottom:.2rem; }
+#quickAccess input { background:var(--card); min-height:44px; font-size:1rem; padding:.55rem .8rem; }
+#quickAccess input::placeholder { direction:inherit; color:var(--sub); }
+html[dir=rtl] #quickAccess input::placeholder { text-align:right; }
+#quickAccess #authGo { margin:0; min-height:46px; border-radius:9px; }
+#quickAccess #authError { font-size:.88rem; color:var(--ink); }
+@media(max-width:700px) {
+  .arrival { padding-top:1.5rem; }
+  #quickAccess { margin-top:.7rem; }
+  .pitch h1 { font-size:clamp(2.45rem,10vw,3.4rem); }
+}

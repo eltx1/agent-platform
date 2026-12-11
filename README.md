@@ -24,7 +24,7 @@ Optional conversation-aware Chat sends a server-side request when CHAT_GATEWAY_U
 
 ## Visitor experience
 
-The home screen introduces the Super Intelligent Agent in Arabic and English. Visitors can switch between three labeled, locally rendered examples of planning, writing and list comparison. The examples make no model calls. Try this task carries the selected example into an editable workspace after authentication. Create account and Sign in link directly to `/#signup` and `/#login`. Registration takes a username and password and signs the new member in immediately. Authenticated members land in their private workspace. Social and the blog remain accessible to visitors.
+The home screen introduces the Super Intelligent Agent in Arabic and English. Visitors can switch between three labeled, locally rendered examples of planning, writing and list comparison. The examples make no model calls. Try this task carries the selected example into an editable workspace after authentication. A compact form below the landing page actions defaults to registration. The same form switches to sign-in in place. Create account and Sign in link directly to `/#signup` and `/#login`. Registration takes a username and password and signs the new member in immediately. Authenticated members land in their private workspace. Social and the blog remain accessible to visitors.
 
 ## Social and private work
 

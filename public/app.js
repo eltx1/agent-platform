@@ -183,14 +183,40 @@ function route(){
  if(adminRewards)creatorView.admin($('center')).catch(report);
  if(plans)pages.plans().catch(report);
  if(admin)pages.admin().catch(report);
- if(guest&&authPage&&stateReady){
-   register=location.hash==='#signup';authLabels();
-   if(!$('auth').open){$('auth').showModal();$('handle').focus();}
- }else if($('auth').open){$('auth').close();}
-
+ const inline=!$('landing').hidden;
+ const form=$('authForm');
+ const container=inline?$('quickAccess'):$('auth');
+ if(form.parentElement!==container){
+   form.reset();
+   $('authError').textContent='';
+   container.append(form);
+ }
+ const signingUp=authPage?location.hash==='#signup':inline;
+ if(register!==signingUp){
+   $('authError').textContent='';
+   $('password').value='';
+ }
+ register=signingUp;
+ authLabels();
+ const modal=guest&&authPage&&stateReady&&!inline;
+ if(modal&&!$('auth').open){
+   $('auth').showModal();
+   $('handle').focus();
+ }else if(!modal&&$('auth').open)$('auth').close();
 }
 function authLabels(){
- $('authTitle').textContent=$('authGo').textContent=t(register?'signUp':'signIn');$('authSwitch').textContent=t(register?'existing':'newAccount');
+ const action=t(register?'signUp':'signIn');
+ $('authTitle').textContent=$('authGo').textContent=action;
+ $('authSwitch').textContent=t(register?'existing':'newAccount');
+ for(const link of document.querySelectorAll('.welcome-actions a')){
+   if(link.hash===(register?'#signup':'#login'))link.setAttribute('aria-current','true');
+   else link.removeAttribute('aria-current');
+ }
+ const ar=language==='ar';
+ $('handle').placeholder=ar?'اسم المستخدم':'Username';
+ $('password').placeholder=ar?'كلمة المرور':'Password';
+ $('handle').title=t('handleLabel');
+ $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
 function render(){
@@ -203,7 +229,7 @@ function render(){
  $('lang').textContent=language==='ar'?'EN':'عربي';
  for(const id of ['spaceLabel','heading','subtitle','leftLabel','rightLabel','historyHeading','compareTool','freeTool','feedTitle','postLabel','publish','handleLabel','passLabel']) $(id).textContent=t(id);
  for(const [id,ar,en] of [['extraLabel','وسائط واستطلاع','Media and poll'],['photoLabel','صورة','Photo'],['altLabel','وصف الصورة','Photo description'],['pollLabel','استطلاع ٢٤ ساعة · اكتب من خيارين إلى أربعة، كل خيار في سطر','24-hour poll · 2–4 choices, one per line']])$(id).textContent=language==='ar'?ar:en;
- $('post').placeholder=t('postedAs');displayAccount();composer();history();authLabels();route();
+ $('post').placeholder=t('postedAs');displayAccount();composer();history();route();
 }
 function auth(view='login'){
  const hash=view==='signup'?'#signup':'#login';
@@ -213,6 +239,10 @@ function auth(view='login'){
  if(switching)navigation.replaceState({authFrom,fromLink:navigation.state?.fromLink},'',hash);
  else navigation.pushState({authFrom,fromLink:true},'',hash);
  $('authError').textContent='';route();
+ if(!$('landing').hidden){
+   $('quickAccess').scrollIntoView({block:'nearest'});
+   $('handle').focus({preventScroll:true});
+ }
 }
 function dismissAuth(){
  if(window.history.state?.fromLink){window.history.back();return;}
@@ -235,11 +265,11 @@ function startExample(){
  if(tool){$('left').value=left;$('right').value=right;}
  $('prompt').focus();
 }
-async function load(){state=await request('/api/state');stateReady=true;$('brand').textContent=state.brand;document.title=state.brand;render()}
+async function load(){state=await request('/api/state');if(!stateReady)$('authGo').disabled=false;stateReady=true;$('brand').textContent=state.brand;document.title=state.brand;render()}
 $('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';tool='';$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=dismissAuth;
 $('authSwitch').onclick=()=>auth(register?'login':'signup');
-$('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value});window.history.replaceState(null,'','#agent');await load();window.scrollTo(0,0);startExample()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
+$('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value});$('authForm').reset();window.history.replaceState(null,'','#agent');await load();window.scrollTo(0,0);startExample()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
 $('lang').onclick=()=>{language=language==='ar'?'en':'ar';localStorage.setItem('language',language);render()};
 document.documentElement.dataset.theme=localStorage.getItem('theme')||'light';
 $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('theme',next)};

@@ -1,3 +1,4 @@
+import { googleSignIn } from './lib/google-signin.mjs';
 import { communities } from './lib/communities.mjs';
 import { socialVideo } from './lib/social-video.mjs';
 import { chatFiles } from './lib/chat-files.mjs';
@@ -120,6 +121,8 @@ const chatModel = process.env.CHAT_MODEL;
 const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
 const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
+const googleClientId=process.env.GOOGLE_CLIENT_ID?.trim()||'';
+const googleLogin=googleSignIn(db,googleClientId);
 const product=platform(db,turnCap,adOrigin);
 const videos=socialVideo(db,{directory:dirname(dbPath)});
 const groups=communities(db);
@@ -198,7 +201,7 @@ async function api(req,res,path) {
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId:user?'':googleClientId,brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -269,6 +272,12 @@ async function api(req,res,path) {
   }
   if(req.method!=='POST')throw fail(404,'not_found');
   const data=await readBody(req,path==='/api/posts'&&user?1600000:65536);
+  if(path==='/api/auth/google') {
+    if(user)throw fail(409,'google_failed');
+    limit('auth:'+req.socket.remoteAddress,30,10*60000);
+    session(res,await googleLogin(data.credential));
+    return json(res,200,{ok:true});
+  }
   if(path==='/api/register'||path==='/api/login') {
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
     const handle=field(data.handle,32).toLowerCase();
@@ -282,7 +291,7 @@ async function api(req,res,path) {
       session(res,id);
     } else {
       const candidate=await derive(data.password,exists?.salt||'unauthenticated',64);
-      if(!exists || !timingSafeEqual(candidate,Buffer.from(exists.hash,'hex')))throw fail(401,'credentials');
+      if(!exists?.hash || !timingSafeEqual(candidate,Buffer.from(exists.hash,'hex')))throw fail(401,'credentials');
       session(res,exists.id);
     }
     return json(res,200,{ok:true});
@@ -336,8 +345,15 @@ async function api(req,res,path) {
 }
 const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
-  res.setHeader('Referrer-Policy','no-referrer');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' "+(videos.uploadOrigin||'')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src "+(adOrigin||"'none'" ));
+  const gis=googleClientId?'https://accounts.google.com/gsi/':'';
+  res.setHeader('Referrer-Policy',gis?'strict-origin-when-cross-origin':'no-referrer');
+  const frames=[adOrigin,gis].filter(Boolean).join(' ')||"'none'";
+  const policy=[
+    "default-src 'self'", "connect-src 'self' "+(videos.uploadOrigin||'')+' '+gis,
+    "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "frame-src "+frames
+  ];
+  if(gis)policy.push("script-src 'self' "+gis+'client',"style-src 'self' "+gis+'style');
+  res.setHeader('Content-Security-Policy',policy.join('; '));
   try {
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);

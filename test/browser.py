@@ -11,6 +11,7 @@ with sync_playwright() as p:
  origin='http://127.0.0.1:4173'
  page.goto(origin)
  expect(page.locator('#guestTitle')).to_be_visible()
+ expect(page.locator('#googleAccess')).to_be_hidden()
  expect(page.locator('#desk')).to_be_hidden()
  Path('artifacts').mkdir(exist_ok=True)
  page.screenshot(path='artifacts/desktop-ar.png')
@@ -137,6 +138,43 @@ with sync_playwright() as p:
  page.locator('#handle').fill(handle);page.locator('#password').fill(password);page.locator('#authGo').click()
  expect(page.locator('#account')).to_have_text('@'+handle)
  expect(page.locator('#desk')).to_be_visible()
+ # Use a disposable server and a local stand-in for the external button.
+ import subprocess
+ import time
+ import urllib.request
+ google_origin='http://127.0.0.1:4187'
+ test_server=subprocess.Popen(['node','server.mjs'],env={**os.environ,'PORT':'4187','APP_ORIGIN':google_origin,'DB_PATH':':memory:','GOOGLE_CLIENT_ID':'fixture'})
+ try:
+  for _ in range(50):
+   try:
+    with urllib.request.urlopen(google_origin+'/health'): break
+   except OSError: time.sleep(.1)
+  guest=b.new_page(locale='en-US',viewport={'width':375,'height':812})
+  guest.on('pageerror',lambda e: errors.append(str(e)))
+  guest.route('https://accounts.google.com/gsi/client',lambda route:route.fulfill(content_type='text/javascript',body="""
+    window.google={accounts:{id:{
+      initialize(options){this.receive=options.callback;},
+      renderButton(parent,options){
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=options.locale+' Google';
+        button.onclick=()=>this.receive({credential:'invalid-test-credential'});
+        parent.append(button);
+      }
+    }}};
+  """))
+  guest.goto(google_origin)
+  guest.get_by_role('button',name='en Google').click()
+  expect(guest.locator('#authError')).to_contain_text('Google sign-in failed')
+  guest.locator('#account').click()
+  expect(guest.locator('#googleAccess')).to_be_visible()
+  guest.locator('#lang').click()
+  expect(guest.get_by_role('button',name='ar Google')).to_be_visible()
+  expect(guest.locator('#authGo')).to_be_enabled()
+  guest.close()
+ finally:
+  test_server.terminate()
+  test_server.wait()
  assert not errors, errors
  print('Desktop Arabic, registration, list comparison, social publication, English, dark and mobile layouts passed.')
  b.close()

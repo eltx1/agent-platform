@@ -93,3 +93,6 @@ html[dir=rtl] #quickAccess input::placeholder { text-align:right; }
   #quickAccess { margin-top:.7rem; }
   .pitch h1 { font-size:clamp(2.45rem,10vw,3.4rem); }
 }
+#googleOr { display:flex; align-items:center; gap:.8rem; font-size:.85rem; color:var(--muted); margin:.45rem 0; }
+#googleOr::before, #googleOr::after { content:""; flex:1; border-top:1px solid var(--line); }
+#googleButton { display:flex; justify-content:center; min-height:40px; }

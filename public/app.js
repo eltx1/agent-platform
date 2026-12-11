@@ -189,6 +189,7 @@ function route(){
  if(form.parentElement!==container){
    form.reset();
    $('authError').textContent='';
+   googleLocale='';
    container.append(form);
  }
  const signingUp=authPage?location.hash==='#signup':inline;
@@ -205,6 +206,7 @@ function route(){
  }else if(!modal&&$('auth').open)$('auth').close();
 }
 function authLabels(){
+ renderGoogleButton();
  const action=t(register?'signUp':'signIn');
  $('authTitle').textContent=$('authGo').textContent=action;
  $('authSwitch').textContent=t(register?'existing':'newAccount');
@@ -269,7 +271,62 @@ async function load(){state=await request('/api/state');if(!stateReady)$('authGo
 $('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';tool='';$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=dismissAuth;
 $('authSwitch').onclick=()=>auth(register?'login':'signup');
-$('authForm').onsubmit=async e=>{e.preventDefault();$('authGo').disabled=true;try{await request(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value});$('authForm').reset();window.history.replaceState(null,'','#agent');await load();window.scrollTo(0,0);startExample()}catch(err){$('authError').textContent=t(err.message)}finally{$('authGo').disabled=false}};
+let googleLibrary,googleConfigured=false;
+let googleLocale='';
+function renderGoogleButton(){
+ const access=$('googleAccess');
+ const clientId=state.googleClientId;
+ if(!clientId||state.user||/AgentPlatform(Android|IOS)\//.test(navigator.userAgent)){
+   access.hidden=true;
+   googleLocale='';
+   return;
+ }
+ $('googleOr').textContent=language==='ar'?'أو':'or';
+ if(!googleLibrary){
+   googleLibrary=document.createElement('script');
+   googleLibrary.src='https://accounts.google.com/gsi/client';
+   googleLibrary.onload=renderGoogleButton;
+   googleLibrary.onerror=()=>{googleLibrary.remove();googleLibrary=null;};
+   document.head.append(googleLibrary);
+   return;
+ }
+ const identity=window.google?.accounts?.id;
+ if(!identity||googleLocale===language)return;
+ if(!googleConfigured){
+   identity.initialize({
+     client_id:clientId,
+     auto_select:false,
+     callback:({credential})=>authenticate('/api/auth/google',{credential})
+   });
+   googleConfigured=true;
+ }
+ const button=$('googleButton');
+ button.replaceChildren();
+ identity.renderButton(button,{type:'standard',theme:'outline',size:'large',text:'continue_with',locale:language});
+ access.hidden=false;
+ googleLocale=language;
+}
+async function authenticate(path,payload){
+ if(state.user||$('authGo').disabled)return;
+ $('authGo').disabled=true;
+ $('authError').textContent='';
+ try{
+   await request(path,payload);
+   $('authForm').reset();
+   window.history.replaceState(null,'','#agent');
+   await load();
+   window.scrollTo(0,0);
+   startExample();
+ }catch(error){
+   $('authError').textContent=error.message==='google_failed'
+     ? (language==='ar'?'تعذّر الدخول بجوجل. حاول مرة تانية.':'Google sign-in failed. Please try again.')
+     : t(error.message);
+ }finally{$('authGo').disabled=false;}
+}
+$('authForm').onsubmit=event=>{
+ event.preventDefault();
+ authenticate(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value});
+};
 $('lang').onclick=()=>{language=language==='ar'?'en':'ar';localStorage.setItem('language',language);render()};
 document.documentElement.dataset.theme=localStorage.getItem('theme')||'light';
 $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('theme',next)};

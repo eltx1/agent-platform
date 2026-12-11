@@ -26,6 +26,12 @@ Optional conversation-aware Chat sends a server-side request when CHAT_GATEWAY_U
 
 The home screen introduces the Super Intelligent Agent in Arabic and English. Visitors can switch between three labeled, locally rendered examples of planning, writing and list comparison. The examples make no model calls. Try this task carries the selected example into an editable workspace after authentication. A compact form below the landing page actions defaults to registration. The same form switches to sign-in in place. Create account and Sign in link directly to `/#signup` and `/#login`. Registration takes a username and password and signs the new member in immediately. Authenticated members land in their private workspace. Social and the blog remain accessible to visitors.
 
+## Google sign-in on the web
+
+Create a Google Identity Services Web application client with the authorized JavaScript origin `https://lordai.net`. Set the public `GOOGLE_CLIENT_ID` in the web service environment and restart the web service. The web client uses the official popup button and a same-origin JSON callback at `/api/auth/google`. It needs no client secret. The button stays hidden until configured. Embedded Android and iOS WebViews use password login pending native sign-in integration.
+
+The server checks the signed ID token against Google's public keys, issuer, audience and expiration. A first sign-in assigns a random public handle. Returning users are matched by Google subject. Password accounts stay separate. Before launch, test initial registration, logout and return with the same Google account on the authorized origin.
+
 ## Social and private work
 
 Social supports public threads (up to 12 entries), quote posts, Latest and Discover feeds, and public communities. Only members can post into a community. Video posts accept MP4 with H.264 and optional AAC, up to 16 MiB and 120 seconds. The single-instance pilot allows 64 MiB of video per account and 512 MiB total. A signed PUT sends the source directly from the browser into private Cloudflare R2. A queued video worker validates the file with ffprobe and FFmpeg and stores the normalized playback MP4 in R2. The server checks visibility on each media request. Existing database-backed clips remain readable. New uploads require this platform’s R2 configuration. [Cloudflare bucket, worker and verification steps](integrations/cloudflare/README.md)

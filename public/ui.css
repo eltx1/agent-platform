@@ -62,7 +62,7 @@ main { width:min(1056px,calc(100% - 40px)); margin-top:clamp(22px,3vw,48px) }
 .hero h1 { font-size:clamp(2.25rem,4.4vw,4rem); line-height:1.24 }
 html[lang=ar] h1,html[lang=ar] h2 { letter-spacing:0 }
 .hero-text>p:last-child { color:#625e58 }
-.hero-mark { position:absolute; inset-inline-end:5%; top:50%; transform:translateY(-50%); width:clamp(120px,21vw,230px); height:auto; mix-blend-mode:multiply }
+.hero-mark { position:absolute; inset-inline-end:5%; top:50%; transform:translateY(-50%); width:clamp(100px,15vw,159px); height:auto; }
 .composer { padding:clamp(16px,2.6vw,30px); box-shadow:0 6px 22px #21190d09 }
 .composer:focus-within { border-color:var(--muted) }
 .switch button, nav a, .settings button { min-height:42px; align-content:center }
@@ -76,7 +76,7 @@ dialog { box-shadow:0 20px 70px #1112 }
   header {gap:.5rem;padding:.6rem .8rem}
   main {width:calc(100% - 24px)}
   .hero {min-height:158px;padding:20px}
-  .hero-mark {width:25%;inset-inline-end:3%}
+  .hero-mark {width:20%;inset-inline-end:3%}
   .hero-text {width:73%}
   .hero h1 {font-size:clamp(1.7rem,6.8vw,2.4rem)}
   .hero .eyebrow {margin-bottom:.3rem}

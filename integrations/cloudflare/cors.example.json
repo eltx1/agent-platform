@@ -2,7 +2,7 @@
   "rules": [
     {
       "allowed": {
-        "origins": ["https://app.example.com"],
+        "origins": ["https://lordai.net"],
         "methods": ["PUT"],
         "headers": ["Content-Type", "If-None-Match", "Content-Length"]
       },

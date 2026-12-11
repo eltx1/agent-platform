@@ -142,7 +142,11 @@ function composer(){
  $('compareFields').hidden=!cmp;$('left').required=cmp;$('right').required=cmp;
  $('prompt').placeholder=cmp?t('titleCompare'):t(mode);$('promptLabel').textContent=$('prompt').placeholder;
  $('left').placeholder=$('right').placeholder=t('lines');$('submit').textContent=t(cmp?'run':mode==='chat'&&state.inference?'send':'draft');
- $('visibility').textContent=t(cmp||(mode==='chat'&&state.inference)?'visibility':'offline');
+ if(mode==='agent' && !cmp && state.agentReady){
+  $('visibility').textContent=language==='ar'?'احفظ المهمة، وبعدها تقدر تشغّلها من «مهامي».':'Save the task, then run it from My tasks.';
+ }else{
+  $('visibility').textContent=t(cmp||(mode==='chat'&&state.inference)?'visibility':'offline');
+ }
 }
 function route(){
  pages.invalidate();walletView.invalidate();stopRewardObservers();

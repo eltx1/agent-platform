@@ -1,5 +1,5 @@
 plugins { id 'com.android.application' version '8.9.2' }
-def base = providers.gradleProperty('workspaceOrigin').get()
+def base = providers.gradleProperty('workspaceOrigin').orElse('https://lordai.net').get()
 def uri = new URI(base)
 if (uri.scheme != 'https' || !uri.host || uri.userInfo || uri.query || uri.fragment || !(uri.path in ['', '/'])) {
     throw new GradleException('workspaceOrigin must be an HTTPS origin')

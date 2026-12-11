@@ -1,5 +1,8 @@
 name: Mobile wrapper builds
 on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
   pull_request:
     paths: ['mobile/**', '.github/workflows/mobile.yml']
 permissions:
@@ -14,7 +17,7 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
-      - run: gradle -p mobile/android assembleDebug -PworkspaceOrigin=https://workspace.example
+      - run: gradle -p mobile/android assembleDebug -PworkspaceOrigin=https://lordai.net
   ios:
     runs-on: macos-15
     timeout-minutes: 18
@@ -24,4 +27,4 @@ jobs:
       - working-directory: mobile/ios
         run: |
           xcodegen generate
-          xcodebuild -project AgentWorkspace.xcodeproj -scheme AgentWorkspace -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO WORKSPACE_ORIGIN=https://workspace.example build
+          xcodebuild -project AgentWorkspace.xcodeproj -scheme AgentWorkspace -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO WORKSPACE_ORIGIN=https://lordai.net build

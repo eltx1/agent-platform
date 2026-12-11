@@ -1,10 +1,18 @@
-# Agent Platform
+# Lord AI
 
 A bilingual workspace with private chat threads, bounded model context, agent drafts and jobs, Social feeds and private messages, memberships and an operator console. The product plan is in [docs/product-plan.ar.md](docs/product-plan.ar.md). The display name uses BRAND_NAME.
 
-## Deployment status
+## Lord AI identity and release
 
-On 10 December 2026, OVH pulled release `09ba991` from `release/staging` with a repository-scoped read-only key. The web service, video worker and release timer were active and enabled at boot. The local health endpoint returned `{"status":"ok"}`. The staging app listens on `127.0.0.1:24417`. Public HTTPS access and live AI provider routing are separate rollout steps.
+The platform, PWA and mobile display names are Lord AI. The launcher artwork uses the supplied orange and sand mark. Both native wrappers target https://lordai.net by default. Their existing application identifiers are retained for update compatibility. The brand is applied to shared web screens, including RTL, dark mode, chat, social, billing and admin.
+
+GitHub Actions runs the Node suite, browser journeys and private engine checks. A passing main revision advances release/staging, which the OVH release timer fetches and activates. Mobile changes also trigger Android and iOS build checks. These checks do not publish to app stores.
+
+The domain migration is tracked in [the cutover record](docs/lordai-cutover.md).
+
+## Deployment history
+
+On 10 December 2026, OVH pulled release `09ba991` from `release/staging` with a repository-scoped read-only key. The web service, video worker and release timer were active and enabled at boot. The local health endpoint returned `{"status":"ok"}`. The staging app listens on `127.0.0.1:24417`. The subsequent private AI integration uses the platform’s Chat and Agent routes.
 
 The two-account staging check covered a real R2 upload, processing, publication, partial playback and blocking. [Arabic product status](docs/product-plan.ar.md#حالة-المنصة-في-١٠-ديسمبر-٢٠٢٦) · [Video acceptance results](integrations/cloudflare/README.md#staging-acceptance--10-december-2026)
 

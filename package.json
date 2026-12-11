@@ -1,5 +1,5 @@
 {
-  "name": "agent-platform",
+  "name": "lord-ai",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24.0.0" },

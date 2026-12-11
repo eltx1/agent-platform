@@ -173,6 +173,7 @@ function render(){
  $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق ملف نصي':'Attach a text file';
  $('attachmentHint').textContent=language==='ar'?'TXT أو CSV أو MD · لحد 24 كيلوبايت. الملف بيتبعت مع الرسالة للموديل عند الإرسال.':'TXT, CSV or MD · up to 24 KB. Sent to the model with your message when live chat is enabled.';
+ $('blogLink').textContent=language==='ar'?'مدونة Lord AI':'Lord AI Blog';
  document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
  $('lang').textContent=language==='ar'?'EN':'عربي';
  for(const id of ['spaceLabel','heading','subtitle','leftLabel','rightLabel','historyHeading','compareTool','freeTool','feedTitle','postLabel','publish','handleLabel','passLabel','inviteLabel']) $(id).textContent=t(id);

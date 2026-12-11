@@ -314,8 +314,8 @@ const server=http.createServer(async(req,res)=>{
   try {
     const path=new URL(req.url,'http://localhost').pathname;
     const file=staticFiles.get(path);
-    if(file && req.method==='GET'){
-      res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(readFileSync(resolve(root,'public',file[0])));return;
+    if(file && (req.method==='GET' || req.method==='HEAD')){
+      res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(req.method==='HEAD' ? undefined : readFileSync(resolve(root,'public',file[0])));return;
     }
     await api(req,res,path);
   } catch(e) {if(!res.headersSent)json(res,e.status||500,{error:e.code && e.status ? e.code:'server_error'});else res.end()}

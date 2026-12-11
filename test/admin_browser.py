@@ -1,0 +1,57 @@
+"""Exercise operator controls against the disposable workflow database."""
+from hashlib import scrypt
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+
+from playwright.sync_api import expect, sync_playwright
+
+origin = 'http://127.0.0.1:4173'
+db_path = Path(os.environ['RUNNER_TEMP']) / 'ux.sqlite'
+owner = 'owner_' + secrets.token_hex(4)
+member = 'member_' + secrets.token_hex(4)
+password = secrets.token_urlsafe(24)
+salt = secrets.token_hex(16)
+hashed = scrypt(password.encode(), salt=salt.encode(), n=16384, r=8, p=1, dklen=64)
+with sqlite3.connect(db_path) as db:
+    db.execute('INSERT INTO users(id,handle,salt,hash) VALUES(?,?,?,?)',
+               ('browser-test-owner', owner, salt, hashed.hex()))
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=os.environ['CHROME_BIN'], args=['--no-sandbox'])
+    page = browser.new_page(locale='en-US')
+    user = p.request.new_context(base_url=origin, extra_http_headers={'Origin': origin})
+    assert user.post('/api/register', data={'handle': member, 'password': password}).ok
+    assert user.get('/api/admin').status == 403
+    page.goto(origin)
+    page.locator('#account').click()
+    page.locator('#handle').fill(owner)
+    page.locator('#password').fill(password)
+    page.locator('#authGo').click()
+    page.locator('#adminNav').click()
+    section = page.locator('#center')
+
+    section.get_by_label('Search username').fill(member)
+    section.get_by_role('button', name='Search', exact=True).click()
+    row = section.locator('details').filter(has_text='@' + member)
+    row.get_by_label('Chats per day').fill('13')
+    with page.expect_response(lambda r: r.url.endswith('/api/admin/quota') and r.request.method == 'POST') as saved:
+        row.get_by_role('button', name='Save quota only').click()
+    assert saved.value.ok
+    assert user.get('/api/state').json()['user']['membership']['chat'] == 13
+
+    section.get_by_role('button', name='Ads', exact=True).click()
+    web = section.locator('.panel').filter(has=page.get_by_role('heading', name='Web', exact=True))
+    web.get_by_label('Sponsor headline').fill('Release test sponsor')
+    web.get_by_label('HTTPS destination').fill('https://example.org/')
+    web.get_by_label('Enabled').check()
+    with page.expect_response(lambda r: r.url.endswith('/api/admin/placement') and r.request.method == 'POST') as slot:
+        web.get_by_role('button', name='Save', exact=True).click()
+    assert slot.value.ok
+    assert user.get('/api/placement?surface=web').json()['ad']['title'] == 'Release test sponsor'
+    section.get_by_role('link', name='Creator earnings').click()
+    expect(section.get_by_role('button', name='Save rules')).to_be_visible()
+    page.screenshot(path='artifacts/admin-creators.png')
+    user.dispose()
+    browser.close()

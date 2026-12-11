@@ -24,3 +24,16 @@ The protected rollback directory is /var/backups/lordai-cutover. It holds the Wo
 The versioned Nginx snippet is infra/lordai-locations.conf. The HTTPS application origin is configured in /etc/agent-platform/web.env. Changes to web code go through the CI-gated release ref. Nginx configuration is explicitly validated with nginx -t before a graceful reload. The host preserves the former WordPress route for individual slugs, archive pages, uploads, and query-style permalinks.
 
 The release smoke check used an isolated temporary SQLite database with the live server-side AI configuration. Registration returned 200, Chat returned 201 and the correct arithmetic answer, the wallet returned 200, and a submitted Agent task reached complete with the correct answer. The browser opened both public hostnames and rendered Arabic Social navigation. Android and iOS builds passed. The mobile workflow produces a debug Android build and an unsigned simulator check. Live purchases, cash payouts, blockchain settlement, live ad fill, and store distribution have separate acceptance requirements.
+
+### Acceptance evidence
+
+| Area | Observed result |
+| --- | --- |
+| Published post URLs | 2,618 of 2,618 old paths returned a permanent redirect to the equivalent new URL. The same post IDs and paths exist after the move. Percent escapes were compared independent of hex case. |
+| Article pages | All eight sampled articles returned HTTP 200 with the expected canonical URL. A separate public browser check retained the tracking query across the redirect. |
+| Advertising file | Both domains served the same ads.txt bytes with HTTP 200 and text/plain. |
+| Public UI | The browser rendered the Agent workspace, Arabic Social, and the three plan tiers. Static HTML, icons, CSS and module imports use a shared content revision. |
+| Production access | Registration requires an invitation. At launch the app had no mapped production owner and no live billing adapter. |
+| Blog fallback | A pre-existing WordPress plugin redirects unknown blog URLs to the blog home. The post-redirect audit above covers the published URLs. |
+
+An automated browser journey also covers a non-admin rejection, an administrator editing an account quota, saving a web sponsor slot, and opening creator administration. Its fixture and advertising data live only in the disposable CI database.

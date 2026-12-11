@@ -18,12 +18,13 @@ jobs:
       - run: pip install playwright==1.56.0
       - name: Desktop and mobile UI
         run: |
-          PORT=4173 DB_PATH="$RUNNER_TEMP/ux.sqlite" node server.mjs &
+          PLATFORM_ADMIN_ID=browser-test-owner PORT=4173 DB_PATH="$RUNNER_TEMP/ux.sqlite" node server.mjs &
           pid=$!
           trap 'kill "$pid"' EXIT
           export CHROME_BIN="$(command -v google-chrome)"
           python test/browser.py
           python test/r2_browser.py
+          python test/admin_browser.py
       - uses: actions/upload-artifact@v4
         with:
           name: workspace-previews

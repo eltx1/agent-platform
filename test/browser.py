@@ -41,7 +41,7 @@ with sync_playwright() as p:
  page.locator('[data-example="compare"]').click()
  page.locator('#useExample').click()
  expect(page.locator('#handle')).to_be_focused()
- expect(page.locator('#inviteField')).to_be_hidden()
+ expect(page.locator('#authForm input')).to_have_count(2)
  page.locator('#authSwitch').click()
  expect(page.locator('#authTitle')).to_have_text('دخول')
  page.locator('#authSwitch').click()

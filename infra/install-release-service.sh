@@ -15,7 +15,7 @@ ssh-keyscan -T 8 -t ed25519 github.com 2>/dev/null > "$tmp/hosts"
 ssh-keygen -lf "$tmp/hosts" | grep -Fq 'SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU'
 install -m 644 "$tmp/hosts" /etc/agent-platform/github_known_hosts
 if [[ ! -e /etc/agent-platform/web.env ]]; then
-  ( umask 077; printf 'HOST=127.0.0.1\nPORT=24417\nAPP_ORIGIN=http://127.0.0.1:24417\nDB_PATH=/srv/agent-platform/web-data/workspace.sqlite\nSIGNUP_CODE=%s\n' "$(openssl rand -hex 24)" > /etc/agent-platform/web.env )
+  ( umask 077; printf 'HOST=127.0.0.1\nPORT=24417\nAPP_ORIGIN=http://127.0.0.1:24417\nDB_PATH=/srv/agent-platform/web-data/workspace.sqlite\n' > /etc/agent-platform/web.env )
 fi
 if [[ ! -x /opt/agent-platform/bin/node ]]; then
   docker pull node:24.12.0-bookworm-slim

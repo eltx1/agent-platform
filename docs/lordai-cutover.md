@@ -33,7 +33,7 @@ The release smoke check used an isolated temporary SQLite database with the live
 | Article pages | All eight sampled articles returned HTTP 200 with the expected canonical URL. A separate public browser check retained the tracking query across the redirect. |
 | Advertising file | Both domains served the same ads.txt bytes with HTTP 200 and text/plain. |
 | Public UI | The browser rendered the Agent workspace, Arabic Social, and the three plan tiers. Static HTML, icons, CSS and module imports use a shared content revision. |
-| Production access | Registration requires an invitation. At launch the app had no mapped production owner and no live billing adapter. |
+| Production access | Registration is public with a username and password. At launch the app had no mapped production owner and no live billing adapter. |
 | Blog fallback | A pre-existing WordPress plugin redirects unknown blog URLs to the blog home. The post-redirect audit above covers the published URLs. |
 
 An automated browser journey also covers a non-admin rejection, an administrator editing an account quota, saving a web sponsor slot, and opening creator administration. Its fixture and advertising data live only in the disposable CI database.

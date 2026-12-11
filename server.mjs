@@ -198,7 +198,7 @@ async function api(req,res,path) {
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Lord AI',inviteRequired:Boolean(process.env.SIGNUP_CODE),inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -275,7 +275,6 @@ async function api(req,res,path) {
     if(!/^[a-z0-9_]{3,32}$/.test(handle)||typeof data.password!=='string'||data.password.length<10||data.password.length>160)throw fail(400,'credentials_format');
     const exists=db.prepare('SELECT * FROM users WHERE handle=?').get(handle);
     if(path==='/api/register'){
-      if(process.env.SIGNUP_CODE && data.code!==process.env.SIGNUP_CODE)throw fail(403,'invite');
       const salt=randomBytes(16).toString('hex'), id=randomUUID();
       const passwordHash=(await derive(data.password,salt,64)).toString('hex');
       const row=db.prepare('INSERT OR IGNORE INTO users VALUES(?,?,?,?)').run(id,handle,salt,passwordHash);

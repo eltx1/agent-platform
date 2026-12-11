@@ -40,13 +40,9 @@ export function welcome() {
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.example === selected));
   }
   for (const button of buttons) button.onclick = () => { selected = button.dataset.example; sample(); };
-  function render(locale, inviteRequired) {
+  function render(locale) {
     language = locale;
     for (const [el, arabic] of elements) el.textContent = language === 'ar' ? arabic : translations[el.dataset.copy];
-    for (const note of document.querySelectorAll('[data-invite-note]')) {
-      note.hidden = !inviteRequired;
-      note.textContent = language === 'ar' ? 'التسجيل حاليًا متاح برمز دعوة.' : 'An invite code is currently required to register.';
-    }
     sample();
   }
   function example() {

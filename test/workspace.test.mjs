@@ -31,10 +31,10 @@ test('accounts, private results, public posts and origin checks', async t => {
   const post=(path,body,cookie='',origin=url)=>fetch(url+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
   const state=async cookie=>(await fetch(url+'/api/state',{headers:{Cookie:cookie}})).json();
   async function signup(handle){
-    const r=await post('/api/register',{handle,password:'long-secret-demo',code:'pilot'});
+    const r=await post('/api/register',{handle,password:'long-secret-demo'});
     assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0];
   }
-  assert.equal((await post('/api/register',{handle:'user0',password:'long-secret-demo'})).status,403);
+  // Exercise public signup even on hosts with an old SIGNUP_CODE in their environment.
   const a=await signup('salma'),b=await signup('omar');
   const guestHome=await fetch(url);
   const memberHome=await fetch(url,{headers:{Cookie:a}});
@@ -42,7 +42,7 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal(memberHome.headers.get('vary'),'Cookie');
   assert.match(await guestHome.text(),/<section id="landing" aria-labelledby="guestTitle">/);
   assert.match(await memberHome.text(),/<section id="landing" hidden/);
-  assert.equal((await state('')).inviteRequired,true);
+  assert.equal((await state(a)).user.admin,false);
   assert.equal((await state(a)).wallet,true);
   const walletFor=cookie=>fetch(url+'/api/member-wallet',{headers:{Cookie:cookie}});
   const firstWallet=await (await walletFor(a)).json(),secondWallet=await (await walletFor(b)).json();

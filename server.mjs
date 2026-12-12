@@ -1,4 +1,4 @@
-import { chatNumber, rejectedChat, readChatAnswer } from './lib/chat-inference.mjs';
+import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
 import { googleSignIn } from './lib/google-signin.mjs';
 import { communities } from './lib/communities.mjs';
 import { socialVideo } from './lib/social-video.mjs';
@@ -122,7 +122,6 @@ const gateway = process.env.CHAT_GATEWAY_URL;
 const gatewayKey = process.env.CHAT_GATEWAY_KEY;
 const chatModel = process.env.CHAT_MODEL;
 const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
-const chatMaxTokens=chatNumber(process.env.CHAT_MAX_OUTPUT_TOKENS,4096,768,32768);
 const chatTimeout=chatNumber(process.env.CHAT_TIMEOUT_MS,90000,30000,180000);
 const chatStream=process.env.CHAT_GATEWAY_STREAM==='1';
 const requestPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -212,7 +211,7 @@ async function chat(req,res,user,data) {
     }
     const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:chatMaxTokens,stream:streamed&&chatStream})});
+      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:chatOutputBudget(process.env,product.entitlement(user.id).code,Boolean(file)),stream:streamed&&chatStream})});
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)){

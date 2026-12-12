@@ -3,6 +3,7 @@ import os, time, json, threading, subprocess, tempfile, socket, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect
 calls={}
+release_reloaded_response=threading.Event()
 class Upstream(BaseHTTPRequestHandler):
  def do_POST(self):
   p=json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -16,7 +17,11 @@ class Upstream(BaseHTTPRequestHandler):
   def send(choice):
    self.wfile.write(('data: '+json.dumps({"choices":[choice]})+'\n\n').encode());self.wfile.flush()
   send({"delta":{"content":first}})
-  time.sleep(1.5)
+  if content=='Reload while answering':
+   if not release_reloaded_response.wait(timeout=20):
+    raise RuntimeError('Browser did not release the paused response')
+  else:
+   time.sleep(1.5)
   send({"delta":{"content":" plus final text"},"finish_reason":"length" if content=="Recover from quota" else "stop"})
   self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush()
  def log_message(self,*a): pass
@@ -60,11 +65,18 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator('#chatMode').click()
    check=page.get_by_role('button',name='Check last send')
    expect(check).to_be_visible()
-   for i in range(12):
-    check.click()
-    if page.locator('#messages .chat-turns').get_by_text('Recovered after reload plus final text',exact=True).is_visible(): break
-    if not check.is_visible():break
-    time.sleep(.2)
+   request_id=page.evaluate("sessionStorage.getItem('lordai.chat.request.fixturechat')")
+   assert request_id, 'Reload did not preserve the admitted request ID'
+   status_url=origin+'/api/chat/status?id='+request_id
+   assert page.request.get(status_url).json()['state']=='reserved'
+   check.click()
+   expect(page.locator('#notice')).to_contain_text('still running')
+   release_reloaded_response.set()
+   deadline=time.monotonic()+8
+   while page.request.get(status_url).json()['state']!='complete':
+    assert time.monotonic()<deadline, 'Disconnected generation was not persisted'
+    time.sleep(.05)
+   check.click()
    expect(page.locator('#messages .chat-turns').get_by_text('Recovered after reload plus final text',exact=True)).to_be_visible()
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
@@ -72,6 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
    print('PASS: real mobile-size Chromium signup, definitive 429 preserved composer, streamed first text before EOF, rendered length marker and continuation, reloaded pending turn recovered once without replay, exactly two successful quota uses')
    browser.close()
  finally:
+  release_reloaded_response.set()
   app.terminate()
   app.wait(timeout=5)
   stub.shutdown()

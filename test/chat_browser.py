@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator('#prompt')).to_have_value('Recover from quota')
    page.locator('#submit').click()
    expect(page.get_by_text('First browser chunk',exact=True)).to_be_visible()
-   expect(page.get_by_text('First browser chunk plus final text',exact=True)).to_be_visible()
+   expect(page.locator('#messages .chat-turns').get_by_text('First browser chunk plus final text',exact=True)).to_be_visible()
    expect(page.get_by_text('This reply reached the output limit',exact=False)).to_be_visible()
    page.get_by_role('button',name='Continue reply').click()
    expect(page.locator('#prompt')).to_have_value('Continue the last reply where it stopped, without repeating the earlier text.')
@@ -62,10 +62,10 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(check).to_be_visible()
    for i in range(12):
     check.click()
-    if page.get_by_text('Recovered after reload plus final text',exact=True).is_visible(): break
+    if page.locator('#messages .chat-turns').get_by_text('Recovered after reload plus final text',exact=True).is_visible(): break
     if not check.is_visible():break
     time.sleep(.2)
-   expect(page.get_by_text('Recovered after reload plus final text',exact=True)).to_be_visible()
+   expect(page.locator('#messages .chat-turns').get_by_text('Recovered after reload plus final text',exact=True)).to_be_visible()
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
    assert state['user']['membership']['chatUsed']==2,state

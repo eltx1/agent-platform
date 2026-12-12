@@ -1,3 +1,4 @@
+import { chatNumber, rejectedChat, readChatAnswer } from './lib/chat-inference.mjs';
 import { googleSignIn } from './lib/google-signin.mjs';
 import { communities } from './lib/communities.mjs';
 import { socialVideo } from './lib/social-video.mjs';
@@ -10,6 +11,7 @@ import { creatorRewards } from './lib/creator-rewards.mjs';
 import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
+import { renderSitePage, siteSourceZip } from './lib/agent-site-artifact.mjs';
 import { platform } from './lib/platform.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,6 +38,7 @@ db.exec(`
    user TEXT NOT NULL REFERENCES users(id), request TEXT NOT NULL, period TEXT NOT NULL,
    prompt TEXT NOT NULL, state TEXT NOT NULL, work_id TEXT, PRIMARY KEY(user,request)
  );
+ CREATE TABLE IF NOT EXISTS chat_reply_details(work TEXT PRIMARY KEY REFERENCES work(id), truncated INTEGER NOT NULL DEFAULT 0);
  CREATE INDEX IF NOT EXISTS uses_period ON inference_uses(user,period);
  CREATE INDEX IF NOT EXISTS posts_recent ON posts(created DESC);
 `);
@@ -119,6 +122,10 @@ const gateway = process.env.CHAT_GATEWAY_URL;
 const gatewayKey = process.env.CHAT_GATEWAY_KEY;
 const chatModel = process.env.CHAT_MODEL;
 const turnCap = Number(process.env.CHAT_DAILY_TURNS || 0);
+const chatMaxTokens=chatNumber(process.env.CHAT_MAX_OUTPUT_TOKENS,4096,768,32768);
+const chatTimeout=chatNumber(process.env.CHAT_TIMEOUT_MS,90000,30000,180000);
+const chatStream=process.env.CHAT_GATEWAY_STREAM==='1';
+const requestPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
 const googleClientId=process.env.GOOGLE_CLIENT_ID?.trim()||'';
@@ -136,64 +143,105 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const jobs=agentJobs(db,product);
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
-async function chat(res,user,data) {
+function chatStatus(user,id){
+  const row=db.prepare(`SELECT i.state,i.work_id AS id,i.prompt AS title,t.thread,c.archived,
+    EXISTS(SELECT 1 FROM chat_file_requests f WHERE f.user=i.user AND f.request=i.request) AS file
+    FROM inference_uses i JOIN conversation_turns t ON t.user=i.user AND t.request=i.request
+    JOIN conversations c ON c.id=t.thread AND c.user=i.user WHERE i.user=? AND i.request=?`).get(user.id,id);
+  if(!row)return {state:'missing'};
+  const {archived,...value}=row;
+  return {...value,thread:archived?null:value.thread};
+}
+async function chat(req,res,user,data) {
   if (!chatEnabled) throw fail(503,'offline');
-  const id=field(data.requestId,36);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw fail(400,'invalid');
+  const id=field(data.requestId,36).toLowerCase();
+  if (!requestPattern.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
   const file=files.parse(data.file);
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
-  const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
-  if(previous) {
-    const priorThread=db.prepare('SELECT thread FROM conversation_turns WHERE user=? AND request=?').get(user.id,id)?.thread;
-    if(previous.prompt!==prompt||!files.matches(user.id,id,file)||(thread&&thread!==priorThread)) throw fail(409,'invalid');
-    if(previous.state==='complete') return json(res,200,{id:previous.work_id,thread:priorThread});
-    throw fail(409,'inference_pending');
-  }
   const day=new Date().toISOString().slice(0,10);
   let current;
   db.exec('BEGIN IMMEDIATE');
   try{
-    if(thread && db.prepare("SELECT 1 FROM conversation_turns t JOIN inference_uses i ON i.user=t.user AND i.request=t.request WHERE thread=? AND i.state='reserved'").get(thread))throw fail(409,'inference_pending');
-    const admitted=db.prepare(`INSERT INTO inference_uses(user,request,period,prompt,state)
-      SELECT ?,?,?,?,'reserved' WHERE (SELECT count(*) FROM inference_uses WHERE user=? AND period=?) < ?`).run(user.id,id,day,prompt,user.id,day,product.entitlement(user.id).chat);
-    if(!admitted.changes)throw fail(429,'daily_cap');
-    files.reserve(user.id,id,file);
-    current=thread||threads.create(user.id,prompt);
-    db.prepare('INSERT INTO conversation_turns VALUES(?,?,?)').run(user.id,id,current);
+    const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
+    if(previous) {
+      const priorThread=db.prepare('SELECT thread FROM conversation_turns WHERE user=? AND request=?').get(user.id,id)?.thread;
+      if(previous.prompt!==prompt||!files.matches(user.id,id,file)||(thread&&thread!==priorThread)) throw fail(409,'invalid');
+      current=threads.get(user.id,priorThread).id;
+      if(previous.state==='complete'){
+        db.exec('COMMIT');
+        return json(res,200,{id:previous.work_id,thread:current});
+      }
+      if(previous.state==='reserved')throw fail(409,'inference_pending');
+      if(previous.state!=='rejected')throw fail(409,'inference_uncertain');
+    }
+    if(current||thread){
+      if(db.prepare("SELECT 1 FROM conversation_turns t JOIN inference_uses i ON i.user=t.user AND i.request=t.request WHERE t.thread=? AND i.state='reserved'").get(current||thread))throw fail(409,'inference_pending');
+    }
+    const used=db.prepare("SELECT count(*) n FROM inference_uses WHERE user=? AND period=? AND state<>'rejected'").get(user.id,day).n;
+    if(used>=product.entitlement(user.id).chat)throw fail(429,'daily_cap');
+    if(previous){
+      db.prepare("UPDATE inference_uses SET state='reserved',period=? WHERE user=? AND request=?").run(day,user.id,id);
+    }else{
+      db.prepare("INSERT INTO inference_uses(user,request,period,prompt,state) VALUES (?,?,?,?,'reserved')").run(user.id,id,day,prompt);
+      files.reserve(user.id,id,file);
+      current=thread||threads.create(user.id,prompt);
+      db.prepare('INSERT INTO conversation_turns VALUES(?,?,?)').run(user.id,id,current);
+    }
     db.exec('COMMIT');
   }catch(e){db.exec('ROLLBACK');throw e;}
-  const context=[];
-  const userMessage=files.message(prompt,file);
-  let length=userMessage.length;
-  for(const item of threads.entries(current,24).reverse()){
-    if(item.mode!=='reply')continue;
-    const attachment=db.prepare('SELECT name,content FROM chat_files WHERE work=?').get(item.id);
-    const userText=files.message(item.title,attachment);
-    length+=userText.length+item.result.length;if(length>32000)break;
-    context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
+  const streamed=req.headers.accept==='application/x-ndjson';
+  const send=event=>{if(streamed&&!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(event)+'\n');};
+  let heartbeat;
+  if(streamed){
+    res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no'});
+    send({type:'start',thread:current});
+    heartbeat=setInterval(()=>send({type:'wait'}),10000);heartbeat.unref();
   }
-  let answer;
-  try {
-    const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),
-      headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:768,stream:false})});
-    if(!response.ok) throw Error('upstream');
-    answer=(await response.json()).choices?.[0]?.message?.content;
-    if(typeof answer!=='string'||!answer.trim()||answer.length>64000)throw Error('response');
-  }catch{
-    db.prepare("UPDATE inference_uses SET state='uncertain' WHERE user=? AND request=?").run(user.id,id);
-    throw fail(502,'provider_failed');
-  }
-  const workId=randomUUID();
-  db.exec('BEGIN IMMEDIATE');
+  const setState=state=>db.prepare("UPDATE inference_uses SET state=? WHERE user=? AND request=? AND state='reserved'").run(state,user.id,id);
   try{
-    db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
-    threads.attach(current,workId);files.save(workId,file);
-    db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
-    db.exec('COMMIT');
-  }catch(e){db.exec('ROLLBACK');throw e}
-  return json(res,201,{id:workId,thread:current});
+    const context=[];
+    const userMessage=files.message(prompt,file);
+    let length=userMessage.length;
+    for(const item of threads.entries(current,24).reverse()){
+      if(item.mode!=='reply')continue;
+      const attachment=db.prepare('SELECT name,content FROM chat_files WHERE work=?').get(item.id);
+      const userText=files.message(item.title,attachment);
+      length+=userText.length+item.result.length;if(length>32000)break;
+      context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
+    }
+    const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
+      headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
+      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:chatMaxTokens,stream:streamed&&chatStream})});
+    if(!response.ok){
+      if(response.body)response.body.cancel().catch(()=>{});
+      if(rejectedChat(response)){
+        setState('rejected');
+        throw fail(502,'provider_rejected');
+      }
+      throw Error('upstream');
+    }
+    const {answer,truncated}=await readChatAnswer(response,delta=>send({type:'delta',delta}));
+    const workId=randomUUID();
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
+      threads.attach(current,workId);files.save(workId,file);
+      if(truncated)db.prepare('INSERT INTO chat_reply_details VALUES(?,1)').run(workId);
+      db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e;}
+    if(!streamed)return json(res,201,{id:workId,thread:current});
+    send({type:'done',id:workId,thread:current,truncated});
+  }catch(error){
+    const code=error.code==='provider_rejected'?'provider_rejected':'provider_failed';
+    if(code!=='provider_rejected')setState('uncertain');
+    if(!streamed)throw fail(502,code);
+    send({type:'error',code});
+  }finally{
+    clearInterval(heartbeat);
+    if(streamed&&!res.destroyed)res.end();
+  }
 }
 async function api(req,res,path) {
   if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
@@ -201,7 +249,9 @@ async function api(req,res,path) {
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId:user?'':googleClientId,brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
+       googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
+       brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -242,15 +292,41 @@ async function api(req,res,path) {
     if(!user)throw fail(401,'login');
     return json(res,200,db.prepare('SELECT id,title FROM conversations WHERE user=? AND archived=1 ORDER BY updated DESC LIMIT 200').all(user.id));
   }
-  if(req.method==='GET' && ['/api/agent/runs','/api/agent/run','/api/conversations/search','/api/chat-file'].includes(path)){
+  if(req.method==='GET' && ['/api/agent/runs','/api/agent/run','/api/agent/artifact','/api/agent/site-preview','/api/conversations/search','/api/chat-file'].includes(path)){
     if(!user)throw fail(401,'login');
     const q=new URL(req.url,origin).searchParams;
+    if(path==='/api/agent/artifact'||path==='/api/agent/site-preview'){
+      const out=jobs.artifact(user.id,field(q.get('id'),64));
+      if(path==='/api/agent/site-preview'){
+        if(out.format!=='site')throw fail(404,'not_found');
+        const preview=renderSitePage(out.result);
+        res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Length':Buffer.byteLength(preview)});
+        return res.end(preview);
+      }
+      if(out.format==='site'){
+        const body=siteSourceZip(renderSitePage(out.result));
+        res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="lord-ai-site.zip"','Cache-Control':'private, no-store','Content-Length':body.length});
+        return res.end(body);
+      }
+      const body=Buffer.from((out.format==='csv'?'\uFEFF':'')+out.result,'utf8');
+      res.writeHead(200,{'Content-Type':out.format==='csv'?'text/csv; charset=utf-8':'text/plain; charset=utf-8',
+        'Content-Disposition':'attachment; filename="lord-ai-result.'+out.format+'"','Cache-Control':'private, no-store','Content-Length':body.length});
+      return res.end(body);
+    }
     if(path==='/api/agent/run')return json(res,200,jobs.detail(user.id,field(q.get('id'),64)));
     if(path==='/api/agent/runs')return json(res,200,jobs.list(user.id,q.get('before')));
     if(path==='/api/conversations/search')return json(res,200,threads.search(user.id,q.get('q')||''));
     const file=db.prepare('SELECT f.name,f.content FROM chat_files f JOIN work w ON w.id=f.work WHERE f.work=? AND w.user=?').get(q.get('id'),user.id);
     if(!file)throw fail(404,'not_found');
     return json(res,200,file);
+  }
+  if(req.method==='GET'&&path==='/api/chat/status'){
+    if(!user)throw fail(401,'login');
+    const id=field(new URL(req.url,origin).searchParams.get('id'),36).toLowerCase();
+    if(!requestPattern.test(id))throw fail(400,'invalid');
+    limit('chat-status:'+user.id,40,60000);
+    return json(res,200,chatStatus(user,id));
   }
   if(req.method==='GET'&&path==='/api/conversation'){
     if(!user)throw fail(401,'login');
@@ -276,6 +352,24 @@ async function api(req,res,path) {
     if(user)throw fail(409,'google_failed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
     session(res,await googleLogin(data.credential));
+    return json(res,200,{ok:true});
+  }
+  if(path==='/api/auth/google-link/start'||path==='/api/auth/google-link/complete') {
+    if(!user)throw fail(401,'login');
+    if(!googleClientId)throw fail(503,'google_failed');
+    limit('google-link:'+user.id,8,10*60000);
+    limit('google-link-ip:'+req.socket.remoteAddress,30,10*60000);
+    const sessionKey=hash(token(req));
+    if(path.endsWith('/start')){
+      const account=db.prepare('SELECT salt,hash FROM users WHERE id=?').get(user.id);
+      if(typeof data.password!=='string'||data.password.length<10||data.password.length>160||!account?.hash)
+        throw fail(401,'credentials');
+      const candidate=await derive(data.password,account.salt,64);
+      if(!timingSafeEqual(candidate,Buffer.from(account.hash,'hex')))throw fail(401,'credentials');
+      if(principal(req)?.id!==user.id)throw fail(401,'login');
+      return json(res,200,{nonce:googleLogin.beginLink(user.id,sessionKey)});
+    }
+    await googleLogin.completeLink(user.id,sessionKey,data.credential);
     return json(res,200,{ok:true});
   }
   if(path==='/api/register'||path==='/api/login') {
@@ -330,7 +424,7 @@ async function api(req,res,path) {
   if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
   const changed=rewards.write(path,user,data)??groups.write(path,user,data)??product.write(path,user,data);
   if(changed)return json(res,200,changed);
-  if(path==='/api/chat') return chat(res,user,data);
+  if(path==='/api/chat') return chat(req,res,user,data);
   if(path==='/api/work'){
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');
@@ -338,7 +432,7 @@ async function api(req,res,path) {
     if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
     if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
-    return json(res,201,jobs.draft(user.id,title,data.sourceEntry??null));
+    return json(res,201,jobs.draft(user.id,title,data.sourceEntry??null,{includeSource:data.includeSource,includeAttachment:data.includeAttachment,format:data.format}));
   }
   if(path==='/api/posts')return json(res,201,extras.publish(user,data));
   throw fail(404,'not_found');

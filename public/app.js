@@ -8,7 +8,7 @@ import {center} from './center.js';
 const $ = id => document.getElementById(id);
 let language = localStorage.getItem('language') || (navigator.language.startsWith('ar') ? 'ar' : 'en');
 const guestExperience = welcome();
-let requestedExample = null;
+const webGoogleAllowed=()=>!/AgentPlatform(Android|IOS)\//.test(navigator.userAgent);
 let stateReady = false;
 let mode = 'agent', tool = '', register = false, state = {user:null,work:[]}, noticeTimer;
 const labels = {
@@ -19,7 +19,71 @@ Object.assign(labels.ar,{send:'إرسال',reply:'ردّ',inference_pending:'ا�
 Object.assign(labels.en,{send:'Send',reply:'Reply',inference_pending:'Request already recorded. Refresh to check its result.',daily_cap:'Daily chat limit reached.',provider_failed:'The provider result could not be confirmed. The request was not repeated.'});
 Object.assign(labels.ar,{photo_invalid:'أضف وصفًا للصورة أو اختر صورة أصغر.',photo_limit:'وصلت لحد تخزين الصور.',balance:'الرصيد التجريبي غير كافٍ.',monthly_cap:'استهلكت حصة المهام لهذا الشهر.',forbidden:'حسابك معندوش صلاحية الإجراء ده.'});
 Object.assign(labels.en,{photo_invalid:'Add a photo description or choose a smaller photo.',photo_limit:'Image storage limit reached.',balance:'Insufficient demo credits.',monthly_cap:'Monthly task limit reached.',forbidden:'Your account does not have permission for this action.'});
+Object.assign(labels.ar,{provider_rejected:'المزوّد رفض الطلب قبل ما يطلع رد. المحاولة لم تُحسب؛ تقدر تعيد الإرسال.',inference_uncertain:'حالة الطلب عند المزود غير مؤكدة. ما أعدناش إرساله لتفادي التكرار. النص لسه عندك.',inference_pending:'الطلب لسه شغّال. راجع حالته من «آخر إرسال».',chat_check:'تحقق من آخر إرسال',chat_missing:'لم نجد طلبًا مسجّلًا بالمعرّف ده. لو النص لسه في الخانة، أعد إرساله بنفسه.',chat_wait:'جاري انتظار الرد…',chat_truncated:'الرد وقف عند حد الإخراج ومش بالضرورة يكون كامل.',chat_continue:'كمّل الرد',chat_new_attempt:'ابدأ محاولة جديدة',chat_confirm_retry:'المزوّد ممكن يكون نفّذ الطلب الأول. تبدأ محاولة منفصلة تُحسب من حصتك؟'});
+Object.assign(labels.en,{provider_rejected:'The provider rejected the request before returning an answer. It was not counted; you can resend.',inference_uncertain:'The provider result is unconfirmed. It was not resent to avoid a duplicate. Your text is still here.',inference_pending:'This request is still running. Use “Check last send” to see its status.',chat_check:'Check last send',chat_missing:'No recorded request was found. If the draft is still here, send the same draft again.',chat_wait:'Waiting for the reply…',chat_truncated:'This reply reached the output limit and may be incomplete.',chat_continue:'Continue reply',chat_new_attempt:'Start a new attempt',chat_confirm_retry:'The provider may have run the first request. Start a separate attempt that counts against your allowance?'});
 let pendingChat,pendingCompare,currentThread=null,threadVersion=0;
+const chatStorageKey=owner=>'lordai.chat.request.'+owner;
+function lastChat(owner,id){
+ try{
+   const key=chatStorageKey(owner);
+   if(id===null){sessionStorage.removeItem(key);return null;}
+   if(id)sessionStorage.setItem(key,id);
+   return sessionStorage.getItem(key);
+ }catch{return null;}
+}
+async function readChat(payload,onUpdate){
+ const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify(payload)});
+ if(!response.ok||!response.headers.get('content-type')?.startsWith('application/x-ndjson')){
+   const value=await response.json();
+   if(!response.ok)throw Error(value.error||'network');
+   return value;
+ }
+ const reader=response.body.getReader(),decode=new TextDecoder();
+ let buffer='';
+ try{
+   for(;;){
+     const {value,done}=await reader.read();
+     if(done)throw Error('network');
+     buffer+=decode.decode(value,{stream:true});
+     let end;
+     while((end=buffer.indexOf('\n'))>=0){
+       const line=buffer.slice(0,end);buffer=buffer.slice(end+1);
+       if(!line.trim())continue;
+       const event=JSON.parse(line);
+       if(event.type==='done')return event;
+       if(event.type==='error')throw Error(event.code||'network');
+       if(event.type==='delta')onUpdate(event.delta);
+     }
+   }
+ }finally{reader.cancel().catch(()=>{});}
+}
+async function checkChat(owner,id){
+ const status=await request('/api/chat/status?id='+encodeURIComponent(id));
+ if(state.user?.handle!==owner||lastChat(owner)!==id)return;
+ if(status.state==='complete'){
+   lastChat(owner,null);
+   if(pendingChat?.requestId===id&&$('prompt').value===pendingChat.title&&!$('chatFile').files.length)$('prompt').value='';
+   if(pendingChat?.requestId===id)pendingChat=null;
+   if(!$('prompt').value&&!$('chatFile').files.length&&status.thread){currentThread=status.thread;focusEntry=null;}
+   await load();notify(t('saved'));return;
+ }
+ if(status.state==='rejected'&&!status.file&&status.thread&&!$('prompt').value&&!$('chatFile').files.length){
+   currentThread=status.thread;focusEntry=null;$('prompt').value=status.title;
+   pendingChat={title:status.title,thread:status.thread,requestId:id};await threadView();
+ }
+ if(status.state==='uncertain'){
+   const button=chatButton(t('chat_new_attempt'),()=>{
+     if(!confirm(t('chat_confirm_retry')))return;
+     if(state.user?.handle!==owner||lastChat(owner)!==id)return;
+     if(pendingChat?.requestId===id)pendingChat=null;
+     lastChat(owner,null);return threadView();
+   });
+   const rail=$('threadRail');
+   rail.querySelector('.chat-new-attempt')?.remove();
+   button.className='chat-new-attempt';rail.append(button);
+ }
+ notify(t(({reserved:'inference_pending',rejected:'provider_rejected',uncertain:'inference_uncertain'})[status.state]||'chat_missing'));
+}
 const t=k=>labels[language][k]||labels[language].network;
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 async function request(path,data){
@@ -36,6 +100,8 @@ function report(error){notify(t(error.message))}
 function displayAccount(){
  $('account').textContent=state.user?'@'+state.user.handle:(language==='ar'?'تسجيل الدخول':'Sign in');
  $('account').title=state.user?t('signOut'):t('signIn');
+ $('securityAccess').hidden=!(webGoogleAllowed()&&state.user&&state.googleLink);
+ $('securityAccess').textContent=language==='ar'?'أمان الحساب':'Account security';
 }
 function history(){
  const list=$('historyList');list.replaceChildren();
@@ -78,9 +144,10 @@ function chatButton(label,action){
  const n=node('button',label);n.type='button';
  n.onclick=async()=>{n.disabled=true;try{await action();}catch(e){report(e);}finally{n.disabled=false;}};return n;
 }
-function useMessage(body,source){
+let agentSourceFile=null;
+function useMessage(body,source,filename,original){
  if($('prompt').value&&!confirm(language==='ar'?'استبدال النص الحالي؟':'Replace current text?'))return;
- mode='agent';sourceEntry=source;tool='';composer();$('prompt').value=body.slice(0,2000);$('prompt').focus();
+ mode='agent';sourceEntry=source;agentSourceFile=filename||null;tool='';if($('agentIncludeSource'))$('agentIncludeSource').checked=false;if($('agentIncludeFile'))$('agentIncludeFile').checked=false;composer();$('prompt').value=body.length<=2000?body:(original||'');$('prompt').focus();
 }
 async function threadView(){
  const ar=language==='ar',ticket=++threadVersion;
@@ -88,6 +155,8 @@ async function threadView(){
  $('chatLayout').classList.toggle('thread-layout',mode==='chat');
  if(mode!=='chat'){messages.replaceChildren();return;}
  rail.replaceChildren(node('h2',ar?'محادثاتي':'My chats'),chatButton(ar?'＋ محادثة جديدة':'＋ New chat',()=>selectThread(null)));
+ const owner=state.user?.handle,latest=owner&&lastChat(owner);
+ if(latest){const check=chatButton(t('chat_check'),()=>checkChat(owner,latest));check.className='chat-check-send';rail.append(check);}
  if(state.user){
    const search=node('form','','chat-search');const input=document.createElement('input');input.type='search';input.maxLength=160;input.required=true;input.placeholder=ar?'ابحث في محادثاتك':'Search your chats';input.setAttribute('aria-label',input.placeholder);
    const go=node('button',ar?'بحث':'Find');search.append(input,go);rail.append(search);
@@ -126,8 +195,19 @@ async function threadView(){
  function renderEntries(items){const frag=document.createDocumentFragment();for(const item of items){
    const msg=node('div','',item.id===focusEntry?'bubble mine focused-entry':'bubble mine');msg.append(node('small',item.mode==='chat'?t('draftTag'):(ar?'أنت':'You')),node('p',item.title));frag.append(msg);
    if(item.filename)msg.append(chatButton('📎 '+item.filename,async()=>{const f=await request('/api/chat-file?id='+encodeURIComponent(item.id));if(ticket===threadVersion){const preview=node('pre',f.content,'file-text');msg.replaceChildren(node('strong',f.name),preview);}}));
-   if(item.result){const reply=node('div','','bubble');reply.append(node('small','AI'),node('p',item.result));frag.append(reply);}
-   const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id));if(body.length<=2000)frag.append(move);
+    if(item.result){
+      const reply=node('div','','bubble');reply.append(node('small','AI'),node('p',item.result));
+      if(item.truncated){
+        reply.append(node('small',t('chat_truncated'),'muted'));
+        if(item===data.entries.at(-1)&&!focusEntry)reply.append(chatButton(t('chat_continue'),()=>{
+          if($('prompt').value)return $('prompt').focus();
+          $('prompt').value=ar?'كمّل آخر رد من مكان ما وقف من غير ما تعيد اللي اتكتب.':'Continue the last reply where it stopped, without repeating the earlier text.';
+          $('prompt').focus();
+        }));
+      }
+      frag.append(reply);
+    }
+   const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id,item.filename,item.title));if(body.length<=2000||state.agentExtended)frag.append(move);
  }return frag;}turns.append(renderEntries(data.entries));
  messages.scrollTop=messages.scrollHeight;
 }
@@ -137,6 +217,16 @@ function selectThread(id){
 }
 function composer(){
  $('chatAttachment').hidden=mode!=='chat';$('runsButton').hidden=mode!=='agent';
+ const extended=Boolean(state.agentExtended&&mode==='agent'&&tool!=='compare');
+ if($('agentRunOptions')){
+   $('agentRunOptions').hidden=!extended;
+   $('agentContextOptions').hidden=!sourceEntry;
+   $('agentFileOption').hidden=!agentSourceFile;
+   $('agentSourceLabel').textContent=language==='ar'?'أرفق الرسالة المحددة وردها كمرجع':'Include selected message and reply as reference';
+   $('agentFileLabel').textContent=(language==='ar'?'أرفق الملف: ':'Include attachment: ')+(agentSourceFile||'');
+   $('agentFormatLabel').textContent=language==='ar'?'صيغة الملف الناتج':'Result file format';
+   $('agentSiteFormat').textContent=language==='ar'?'صفحة ويب + ZIP':'Website + ZIP';
+ }
  $('desk').classList.toggle('conversation-mode',mode==='chat');
  $('historyList').parentElement.hidden=mode==='chat';
  threadView().catch(report);
@@ -233,13 +323,14 @@ function render(){
  for(const [id,ar,en] of [['extraLabel','وسائط واستطلاع','Media and poll'],['photoLabel','صورة','Photo'],['altLabel','وصف الصورة','Photo description'],['pollLabel','استطلاع ٢٤ ساعة · اكتب من خيارين إلى أربعة، كل خيار في سطر','24-hour poll · 2–4 choices, one per line']])$(id).textContent=language==='ar'?ar:en;
  $('post').placeholder=t('postedAs');displayAccount();composer();history();route();
 }
-function auth(view='login'){
+function auth(view='login', example){
  const hash=view==='signup'?'#signup':'#login';
  const switching=['#login','#signup'].includes(location.hash);
  const authFrom=switching?(window.history.state?.authFrom||'#agent'):(location.hash||'#agent');
  const navigation=window.history;
- if(switching)navigation.replaceState({authFrom,fromLink:navigation.state?.fromLink},'',hash);
- else navigation.pushState({authFrom,fromLink:true},'',hash);
+ const selectedExample=example??(switching?navigation.state?.example:null);
+ if(switching)navigation.replaceState({authFrom,fromLink:navigation.state?.fromLink,example:selectedExample},'',hash);
+ else navigation.pushState({authFrom,fromLink:true,example:selectedExample},'',hash);
  $('authError').textContent='';route();
  if(!$('landing').hidden){
    $('quickAccess').scrollIntoView({block:'nearest'});
@@ -256,49 +347,53 @@ document.addEventListener('click',event=>{
  event.preventDefault();auth(link.hash.slice(1));
 });
 $('auth').addEventListener('cancel',event=>{event.preventDefault();dismissAuth();});
-$('auth').addEventListener('close',()=>{if(!state.user)requestedExample=null;$('authForm').reset();$('authError').textContent='';});
+$('auth').addEventListener('close',()=>{$('authForm').reset();$('authError').textContent='';});
 
-$('useExample').onclick=()=>{requestedExample=guestExperience.example();auth('signup');};
-function startExample(){
- if(!requestedExample)return;
- const {kind,prompt,left,right}=requestedExample;
- requestedExample=null;mode='agent';tool=kind==='compare'?'compare':'';sourceEntry=null;
- composer();$('prompt').value=prompt;
+$('useExample').onclick=()=>auth('signup',guestExperience.example());
+function startExample(example){
+ if(!example)return;
+ const {kind,prompt,left,right}=example;
+ mode='agent';tool=kind==='compare'?'compare':'';sourceEntry=null;
+ $('workForm').reset();composer();$('prompt').value=prompt;
  if(tool){$('left').value=left;$('right').value=right;}
  $('prompt').focus();
+ notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 async function load(){state=await request('/api/state');if(!stateReady)$('authGo').disabled=false;stateReady=true;$('brand').textContent=state.brand;document.title=state.brand;render()}
-$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';tool='';$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
+$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});lastChat(state.user.handle,null);pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';tool='';$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=dismissAuth;
 $('authSwitch').onclick=()=>auth(register?'login':'signup');
-let googleLibrary,googleConfigured=false;
+let googleLibrary,googleConfig='',linkNonce='',linkRevision=0;
 let googleLocale='';
+function ensureGoogle(loaded,failed){
+ const identity=window.google?.accounts?.id;
+ if(identity)return identity;
+ if(!googleLibrary){
+   const script=document.createElement('script');
+   script.src='https://accounts.google.com/gsi/client';
+   script.onload=renderGoogleButton;
+   script.onerror=()=>{script.remove();googleLibrary=null;};
+   googleLibrary=script;
+   document.head.append(script);
+ }
+ if(loaded)googleLibrary.addEventListener('load',loaded,{once:true});
+ if(failed)googleLibrary.addEventListener('error',failed,{once:true});
+ return null;
+}
 function renderGoogleButton(){
  const access=$('googleAccess');
  const clientId=state.googleClientId;
- if(!clientId||state.user||/AgentPlatform(Android|IOS)\//.test(navigator.userAgent)){
+ if(!clientId||state.user||!webGoogleAllowed()){
    access.hidden=true;
    googleLocale='';
    return;
  }
  $('googleOr').textContent=language==='ar'?'أو':'or';
- if(!googleLibrary){
-   googleLibrary=document.createElement('script');
-   googleLibrary.src='https://accounts.google.com/gsi/client';
-   googleLibrary.onload=renderGoogleButton;
-   googleLibrary.onerror=()=>{googleLibrary.remove();googleLibrary=null;};
-   document.head.append(googleLibrary);
-   return;
- }
- const identity=window.google?.accounts?.id;
+ const identity=ensureGoogle();
  if(!identity||googleLocale===language)return;
- if(!googleConfigured){
-   identity.initialize({
-     client_id:clientId,
-     auto_select:false,
-     callback:({credential})=>authenticate('/api/auth/google',{credential})
-   });
-   googleConfigured=true;
+ if(googleConfig!=='signin'){
+   identity.initialize({client_id:clientId,auto_select:false,callback:({credential})=>authenticate('/api/auth/google',{credential})});
+   googleConfig='signin';
  }
  const button=$('googleButton');
  button.replaceChildren();
@@ -308,6 +403,7 @@ function renderGoogleButton(){
 }
 async function authenticate(path,payload){
  if(state.user||$('authGo').disabled)return;
+ const example=window.history.state?.example;
  $('authGo').disabled=true;
  $('authError').textContent='';
  try{
@@ -316,13 +412,86 @@ async function authenticate(path,payload){
    window.history.replaceState(null,'','#agent');
    await load();
    window.scrollTo(0,0);
-   startExample();
+   startExample(example);
  }catch(error){
    $('authError').textContent=error.message==='google_failed'
      ? (language==='ar'?'تعذّر الدخول بجوجل. حاول مرة تانية.':'Google sign-in failed. Please try again.')
      : t(error.message);
  }finally{$('authGo').disabled=false;}
 }
+const securityText=(arabic,english)=>language==='ar'?arabic:english;
+function securityStatus(ar,en){$('linkGoogleStatus').textContent=securityText(ar,en);}
+function resetGoogleLink(){
+ linkRevision++;
+ linkNonce='';
+ $('linkGoogleButton').replaceChildren();
+ $('linkPasswordForm').reset();
+ $('linkContinue').disabled=false;
+ $('linkPasswordForm').hidden=state.googleLink!=='available';
+}
+$('securityAccess').onclick=()=>{
+ if(!state.user||!state.googleLink)return;
+ resetGoogleLink();securityStatus('','');
+ $('securityTitle').textContent=securityText('أمان الحساب','Account security');
+ $('securityClose').setAttribute('aria-label',securityText('إغلاق','Close'));
+ $('securityPassLabel').textContent=securityText('كلمة مرور Lord AI الحالية','Current Lord AI password');
+ $('linkContinue').textContent=securityText('تأكيد كلمة المرور ثم اختيار Google','Verify password and choose Google');
+ $('securityHelp').textContent=state.googleLink==='linked'
+   ? securityText('حساب Google مربوط بالفعل. كلمة مرور Lord AI ما زالت تعمل لو كان الحساب اتعمل بيها.','Google is connected. Your Lord AI password still works if this account was created with one.')
+   : securityText('اربط Google بحسابك الحالي عشان ترجع لنفس محادثاتك. مش هنضم حسابين لبعض.','Link Google to this account to keep the same workspace. Separate accounts are not merged.');
+ $('accountSecurity').showModal();
+};
+$('securityClose').onclick=()=>$('accountSecurity').close();
+$('accountSecurity').addEventListener('close',resetGoogleLink);
+$('linkPasswordForm').onsubmit=async event=>{
+ event.preventDefault();
+ $('linkContinue').disabled=true;
+ securityStatus('','');
+ const generation=++linkRevision;
+ try{
+   const password=$('securityPass').value;
+   $('securityPass').value='';
+   const {nonce}=await request('/api/auth/google-link/start',{password});
+   if(generation!==linkRevision||!$('accountSecurity').open)return;
+   linkNonce=nonce;
+   $('linkPasswordForm').hidden=true;
+   securityStatus('اختار حساب Google اللي عايز تربطه. الكود صالح ٥ دقايق.','Choose the Google account to link. This step expires in 5 minutes.');
+   const onError=()=>{
+     if(generation!==linkRevision)return;
+     resetGoogleLink();securityStatus('تعذّر تحميل Google. جرّب مرة تانية.','Google could not load. Please try again.');
+   };
+   function showButton(){
+     const identity=window.google?.accounts?.id;
+     if(!identity||linkNonce!==nonce||generation!==linkRevision||!$('accountSecurity').open)return;
+     identity.initialize({client_id:state.googleClientId,nonce,auto_select:false,callback:async ({credential})=>{
+       if(linkNonce!==nonce||generation!==linkRevision||!$('accountSecurity').open)return;
+       linkNonce='';$('linkGoogleButton').replaceChildren();
+       try{
+         await request('/api/auth/google-link/complete',{credential});
+         if(generation!==linkRevision)return;
+         state.googleLink='linked';
+         resetGoogleLink();
+         $('securityHelp').textContent=securityText('حساب Google بقى مربوط. شغلك وكلمة مرورك زي ما هم.','Google is connected. Your workspace and password are unchanged.');
+         securityStatus('تم الربط.','Google connected.');
+       }catch(error){
+         if(generation!==linkRevision)return;
+         resetGoogleLink();
+         if(error.message==='google_conflict')
+           securityStatus('الربط غير متاح: حساب Google مستخدم بالفعل أو عندك ربط قائم. مفيش حسابات اتمسحت أو اتدمجت.','Cannot link: this Google account is in use or a link already exists. No accounts were merged.');
+         else securityStatus('الربط ما تمّش. ابدأ من تأكيد كلمة المرور.','Could not link. Start again by confirming your password.');
+       }
+     }});
+     googleConfig='link';googleLocale='';
+     identity.renderButton($('linkGoogleButton'),{type:'standard',theme:'outline',size:'large',text:'continue_with',locale:language});
+   }
+   if(ensureGoogle(showButton,onError))showButton();
+ }catch(error){
+   if(generation!==linkRevision)return;
+   resetGoogleLink();
+   if(error.message==='credentials')securityStatus('كلمة مرور Lord AI مش صحيحة.','Incorrect Lord AI password.');
+   else securityStatus('تعذّر بدء الربط. جرّب مرة تانية بعد شوية.','Could not start linking. Try again later.');
+ }
+};
 $('authForm').onsubmit=event=>{
  event.preventDefault();
  authenticate(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value});
@@ -330,11 +499,11 @@ $('authForm').onsubmit=event=>{
 $('lang').onclick=()=>{language=language==='ar'?'en':'ar';localStorage.setItem('language',language);render()};
 document.documentElement.dataset.theme=localStorage.getItem('theme')||'light';
 $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('theme',next)};
-$('agentMode').onclick=()=>{mode='agent';composer()};$('chatMode').onclick=()=>{mode='chat';composer()};
+$('agentMode').onclick=()=>{mode='agent';composer()};$('chatMode').onclick=()=>{sourceEntry=null;agentSourceFile=null;mode='chat';composer()};
 $('runsButton').onclick=()=>state.user?runs.open():auth();
 $('freeTool').onclick=()=>{sourceEntry=null;tool='';$('workForm').reset();composer();$('prompt').focus()};
 $('compareTool').onclick=()=>{tool='compare';composer();if(!$('prompt').value)$('prompt').value=t('compare');$('left').focus()};
-$('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('submit').disabled=true;try{
+$('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('submit').disabled=true;let preview;try{
  const cmp=mode==='agent'&&tool==='compare';
  const owner=state.user.handle,targetThread=currentThread,submittedMode=mode,submittedText=$('prompt').value;
  const stillEditing=()=>state.user?.handle===owner && mode===submittedMode && currentThread===targetThread && $('prompt').value===submittedText && (submittedMode!=='chat'||$('chatFile').files[0]===selectedFile);
@@ -350,18 +519,43 @@ $('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
  if(mode==='chat'&&state.inference){
    const title=$('prompt').value;
    if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread||pendingChat.file?.name!==file?.name||pendingChat.file?.content!==file?.content)pendingChat={title,file,thread:currentThread,requestId:crypto.randomUUID()};
-   const response=await request('/api/chat',pendingChat);responseThread=response.thread;
-   pendingChat=null;
+    const sent=pendingChat;
+    lastChat(owner,sent.requestId);
+    const rail=$('threadRail');
+    if(!rail.querySelector('.chat-check-send')){
+      const check=chatButton(t('chat_check'),()=>lastChat(owner)&&checkChat(owner,lastChat(owner)));
+      check.className='chat-check-send';rail.append(check);
+    }
+    preview=node('div','','bubble');preview.setAttribute('aria-live','off');
+    const live=node('p',t('chat_wait'));preview.append(node('small','AI'),live);
+    $('messages').append(preview);$('messages').scrollTop=$('messages').scrollHeight;
+    let answer='';
+    const response=await readChat(sent,delta=>{
+      answer+=delta;
+      if(!preview.isConnected||state.user?.handle!==owner||mode!=='chat'||currentThread!==targetThread)return;
+      live.textContent=answer;
+      const messages=$('messages');messages.scrollTop=messages.scrollHeight;
+    });
+    responseThread=response.thread;
+    if(state.user?.handle===owner&&lastChat(owner)===sent.requestId)lastChat(owner,null);
+    if(pendingChat===sent)pendingChat=null;
  }else {
    const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
    if(cmp){const signature=JSON.stringify(payload);if(pendingCompare?.signature!==signature)pendingCompare={signature,id:crypto.randomUUID()};payload.requestId=pendingCompare.id;}
    if(mode==='chat'){payload.thread=currentThread;payload.file=file;}
-   if(mode==='agent'&&!cmp)payload.sourceEntry=sourceEntry;
+   if(mode==='agent'&&!cmp){
+     payload.sourceEntry=sourceEntry;
+     if(state.agentExtended){
+       payload.includeSource=Boolean(sourceEntry&&$('agentIncludeSource').checked);
+       payload.includeAttachment=Boolean(sourceEntry&&agentSourceFile&&$('agentIncludeFile').checked);
+       payload.format=$('agentFormat').value;
+     }
+   }
    const response=await request('/api/work',payload);responseThread=response.thread;pendingCompare=null;
  }
  if(state.user?.handle!==owner)return;
  if(stillEditing()){sourceEntry=null;focusEntry=null;if(responseThread)currentThread=responseThread;$('workForm').reset();}await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
- }catch(err){report(err)}finally{$('submit').disabled=false}};
+  }catch(err){report(err)}finally{preview?.remove();$('submit').disabled=false}};
 $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value,...pages.socialPostExtras()};
  const lines=$('choices').value.trim();if(lines)payload.choices=lines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  const file=$('photoFile').files[0];
@@ -381,7 +575,7 @@ window.addEventListener('hashchange',event=>{
  const authWasOpen=$('auth').open;
  route();
  if(!authWasOpen&&!$('auth').open&&new URL(event.oldURL).hash!==location.hash)window.scrollTo(0,0);
-});if(!document.body.hasAttribute('data-member'))render();load().catch(report);
+});if(!document.body.hasAttribute('data-member')){guestExperience.select(window.history.state?.example?.kind);render();}load().catch(report);
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 

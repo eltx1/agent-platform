@@ -17,7 +17,7 @@ function fixture(){
     INSERT INTO users VALUES('a','salma'),('b','omar'),('c','manager');
     CREATE TABLE posts(id TEXT PRIMARY KEY,user TEXT,body TEXT,created INTEGER);
     CREATE TABLE work(id TEXT PRIMARY KEY,user TEXT,mode TEXT,title TEXT,result TEXT,created INTEGER);
-    CREATE TABLE inference_uses(user TEXT,period TEXT);
+    CREATE TABLE inference_uses(user TEXT,period TEXT,state TEXT DEFAULT 'complete');
     INSERT INTO posts VALUES('p','b','Hello',1);`);
   const product=platform(db,2);
   const bill=subscriptionEvents(db);

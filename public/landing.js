@@ -8,7 +8,7 @@ const translations = {
   agentBody: 'Give the Agent a clear brief. Track the run in My tasks and open the result when you need it.',
   chatTitle: 'Think it through in Chat', chatBody: 'Explore an idea, attach your notes as a text file, or turn a useful reply into a task from the conversation.',
   socialTitle: 'Work with the community', socialBody: 'Exchange ideas with members, or use a public post as the starting point for a private task.',
-  socialLink: 'Explore Social', useExample: 'Try this task'
+  socialLink: 'Explore Social', useExample: 'Try this task', examplePreview:'Example result. Sign in to edit the task and run it yourself.'
 };
 const samples = {
   ar: {
@@ -39,7 +39,11 @@ export function welcome() {
     }));
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.example === selected));
   }
-  for (const button of buttons) button.onclick = () => { selected = button.dataset.example; sample(); };
+  function select(kind) {
+    if(!buttons.some(button=>button.dataset.example===kind))return;
+    selected=kind;sample();
+  }
+  for (const button of buttons) button.onclick = () => select(button.dataset.example);
   function render(locale) {
     language = locale;
     for (const [el, arabic] of elements) el.textContent = language === 'ar' ? arabic : translations[el.dataset.copy];
@@ -54,5 +58,5 @@ export function welcome() {
       right: ar ? 'التصميم\nالاختبار' : 'Design\nTesting'
     };
   }
-  return { render, example };
+  return { render, example, select };
 }

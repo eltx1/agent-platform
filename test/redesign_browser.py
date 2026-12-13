@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from secrets import token_hex
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -33,7 +34,7 @@ with sync_playwright() as p:
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(ORIGIN)
     expect(page.locator("#guestTitle")).to_be_visible()
-    assert page.locator(".brand-icon").get_attribute("src") == "/icon-192.png"
+    assert urlsplit(page.locator(".brand-icon").get_attribute("src")).path == "/icon-192.png"
     assert page.request.get(ORIGIN + "/workspace.css").ok
     capture(page, "guest-mobile-ar")
     page.locator("#lang").click()

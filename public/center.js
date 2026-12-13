@@ -90,9 +90,24 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const container=document.getElementById('feed');
     const privatePanel=stream==='inbox'||stream==='activity';
     renderComposerExtras();
-    document.getElementById('postForm').hidden=privatePanel||stream==='saved'||Boolean(author)||Boolean(threadPost);
+    const visitor=!state().user;
+    document.getElementById('postForm').hidden=visitor||privatePanel||stream==='saved'||Boolean(author)||Boolean(threadPost);
+    document.getElementById('socialGuestAccess').hidden=!visitor;
+    document.getElementById('socialGuestNote').textContent=tr('تقدر تتصفح المجتمع. لو حابب تنشر أو ترد، اعمل حساب.','Browse the community freely. Create an account to post or reply.');
+    document.getElementById('socialJoin').textContent=tr('انضم للمجتمع','Join the community');
     document.getElementById('feedTitle').textContent=({inbox:tr('الرسائل الخاصة','Private messages'),activity:tr('الإشعارات','Notifications'),saved:tr('المحفوظات','Bookmarks')})[stream]||(author?'@'+author:tr('المجتمع','Community'));
     if(threadPost)document.getElementById('feedTitle').textContent=tr('المنشور','Post');
+    const socialView=threadPost?'thread':author?'profile':stream;
+    document.getElementById('social').dataset.socialView=socialView;
+    document.getElementById('socialEyebrow').textContent=tr('مجتمع Lord AI','Lord AI Community');
+    document.getElementById('socialDescription').textContent=({
+      thread:tr('المنشور والردود في مكان واحد.','One post and its conversation.'),
+      profile:tr('معلومات العضو وآخر ما نشره.','Member details and recent posts.'),
+      saved:tr('المنشورات اللي اخترت ترجع لها.','Posts you saved for later.'),
+      inbox:tr('المحادثات الخاصة بينك وبين الأعضاء.','Private conversations with other members.'),
+      activity:tr('آخر التفاعلات معاك ومع منشوراتك.','Recent interactions with you and your posts.')
+    })[socialView]||tr('أفكار ومنشورات عامة. تقدر تبدأ مهمة خاصة من أي فكرة تعجبك.','Public posts and ideas. Turn a useful idea into a private task.');
+    document.getElementById('socialComposerNote').textContent=tr('هينزل في المجتمع باسم حسابك.','This will appear publicly under your handle.');
     if(privatePanel||threadPost)container.replaceChildren();
     const source=threadPost?'/api/thread?post='+encodeURIComponent(threadPost):'/api/posts?'+new URLSearchParams({feed:stream,author,search:query});
     const [posts,{ad}]=privatePanel?[[],{ad:null}]:await Promise.all([request(source),threadPost?{ad:null}:request('/api/placement?surface='+surface())]);
@@ -125,14 +140,35 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     }
     if(author&&!threadPost){
       const profile=await request('/api/profile?handle='+encodeURIComponent(author));if(seq!==sequence)return;
-      const card=section(profile.name||'@'+author,el('p',profile.bio||''),el('small',profile.followers+tr(' متابِع · ',' followers · ')+profile.following+tr(' يتابعهم',' following')));
+      const actions=group('profile-actions');
+      const title=profile.name||'@'+author;
+      const identity=group('profile-identity',el('i',author[0].toUpperCase(),'avatar'),group('profile-name',el('h2',title),el('small','@'+author)));
+      const stats=group('profile-stats',el('span',profile.followers+tr(' متابِع',' followers')),el('span',profile.following+tr(' يتابعهم',' following')));
+      const card=el('section',null,'panel profile-card');
+      card.append(identity);
+      if(profile.bio)card.append(el('p',profile.bio));
+      card.append(stats,actions);
       if(author===state().user?.handle){
-        card.append(button(tr('تعديل الملف','Edit profile'),()=>{
-          const name=input(profile.name||author),bio=input(profile.bio||'');name.maxLength=64;bio.maxLength=240;
-          card.append(linkField(tr('الاسم','Display name'),name),linkField(tr('نبذة','Bio'),bio),button(tr('حفظ','Save'),async()=>{await request('/api/profile',{name:name.value,bio:bio.value});await social();}));
-        }));
-      }else card.append(button(profile.followed?tr('إلغاء المتابعة','Unfollow'):tr('متابعة','Follow'),signed(async()=>{await request('/api/follow',{handle:author,on:!profile.followed});await social();})));
-      if(author!==state().user?.handle)card.append(button(tr('رسالة خاصة','Message'),signed(()=>{peer=author;author='';stream='inbox';return social();})));
+        const editor=el('div',null,'profile-edit');
+        editor.hidden=true;
+        const name=input(profile.name||author),bio=input(profile.bio||'');
+        name.maxLength=64;bio.maxLength=240;
+        const edit=button(tr('تعديل الملف','Edit profile'),()=>{
+          editor.hidden=false;edit.setAttribute('aria-expanded','true');name.focus();
+        });
+        edit.setAttribute('aria-expanded','false');
+        actions.append(edit);
+        const cancel=button(tr('إلغاء','Cancel'),()=>{
+          name.value=profile.name||author;bio.value=profile.bio||'';
+          editor.hidden=true;edit.setAttribute('aria-expanded','false');edit.focus();
+        });
+        const save=button(tr('حفظ','Save'),async()=>{await request('/api/profile',{name:name.value,bio:bio.value});await social();},'primary');
+        editor.append(linkField(tr('الاسم','Display name'),name),linkField(tr('نبذة','Bio'),bio),group('profile-actions',save,cancel));
+        card.append(editor);
+      }else{
+        actions.append(button(profile.followed?tr('إلغاء المتابعة','Unfollow'):tr('متابعة','Follow'),signed(async()=>{await request('/api/follow',{handle:author,on:!profile.followed});await social();})));
+        actions.append(button(tr('رسالة خاصة','Message'),signed(()=>{peer=author;author='';stream='inbox';return social();})));
+      }
       container.append(card);
     }
     const change=(path,data)=>signed(async()=>{await request(path,data);await social();});
@@ -140,8 +176,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       const card=el('article',null,'post');
       const name=button('@'+p.handle,()=>{author=p.handle;stream='all';query='';threadPost='';return social();},'author');
       const top=group('posthead',el('i',p.handle[0].toUpperCase(),'avatar'),name);
-      if(p.handle!==state().user?.handle)top.append(button(p.following?tr('متابَع ✓','Following ✓'):tr('متابعة','Follow'),change('/api/follow',{handle:p.handle,on:!p.following})));
-      top.append(el('time',new Date(p.created).toLocaleDateString(lang()),'meta'));
+      if(p.handle!==state().user?.handle)top.append(button(p.following?tr('متابَع ✓','Following ✓'):tr('متابعة','Follow'),change('/api/follow',{handle:p.handle,on:!p.following}),'post-follow'));
+      top.append(el('time',new Date(p.created).toLocaleDateString(lang()),'meta post-time'));
       if(p.shared)card.append(el('small',tr('أعاد النشر ','Reposted by ')+'@'+p.publisher,'muted'));
       const thread=group('thread');thread.hidden=true;
       const actions=group('postactions',button((p.liked?'♥ ':'♡ ')+p.likes,change('/api/like',{post:p.id,on:!p.liked})));
@@ -186,6 +222,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         }
         poll.append(el('small',new Date(p.poll.expires).toLocaleString(lang()),'muted'));card.append(poll);
       }
+      if(!threadPost&&!p.thread&&!p.shared)actions.append(button(tr('افتح المنشور','Open post'),()=>viewThread(p.id),'post-open'));
       card.append(actions,thread);container.append(card);
       if(p.rewardToken)observeRewardCard(card,p,request);
       if(ad && index===Math.min(2,posts.length-1)){

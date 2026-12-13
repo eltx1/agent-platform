@@ -1,0 +1,194 @@
+/* Authenticated Lord AI: product chrome, work modes and artifacts. */
+body:not(.guest) {
+ --ws-key:#ac350c;--ws-key-hover:#8b2a0b;--ws-key-ink:#fffaf2;--ws-selected:#fff2dc;--ws-focus:#d54813;
+ --ws-contrast-line:#a5998e;--ws-shadow:0 14px 32px #29211c0a;--ws-radius:18px;
+}
+html[data-theme=dark] body:not(.guest) {
+ --ws-key:#fff2dc;--ws-key-hover:#8b2a0b;--ws-key-ink:#fffaf2;--ws-selected:#393032;--ws-focus:#fff2dc;
+ --ws-contrast-line:#7d7279;--ws-shadow:0 14px 32px #0003;
+}
+body:not(.guest) :focus-visible{outline:3px solid var(--ws-focus);outline-offset:3px}
+body:not(.guest) a{scroll-margin-block:1rem}
+body:not(.guest) header{
+ min-height:68px;padding:8px clamp(14px,4vw,56px);gap:14px;background:var(--card);
+ border-bottom:1px solid var(--line);
+}
+body:not(.guest) header>.brand{font-size:1.12rem;white-space:nowrap;letter-spacing:-.045em}
+body:not(.guest) header .settings>a.guest-signup{display:none}
+body:not(.guest) header>.brand img{width:34px;height:34px}
+body:not(.guest) header nav{direction:inherit;background:transparent;gap:4px;padding:0;border-radius:0}
+body:not(.guest) header nav a,
+body:not(.guest) header .settings>a,
+body:not(.guest) header .settings>button{
+ min-height:44px;display:inline-flex;align-items:center;justify-content:center;
+ border-radius:10px;font-size:.86rem;font-weight:650;padding:.45rem .75rem;
+}
+body:not(.guest) header nav a[aria-current=page],
+body:not(.guest) header .settings>a[aria-current=page]{
+ background:var(--ws-selected);color:var(--ws-key);box-shadow:none;
+}
+body:not(.guest) .settings #account{
+ max-width:min(16ch,30vw);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:var(--line);
+}
+body:not(.guest) main{width:min(1120px,calc(100% - 48px));margin:clamp(20px,4vw,52px) auto 52px}
+body:not(.guest) .workspace-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-block-end:16px}
+body:not(.guest) .workspace-toolbar .switch{
+ direction:inherit;display:flex;flex-wrap:wrap;gap:3px;padding:4px;border:1px solid var(--line);border-radius:13px;
+}
+body:not(.guest) .workspace-toolbar .switch button{min-height:44px;font-size:.88rem;box-shadow:none}
+body:not(.guest) .workspace-toolbar .switch [aria-pressed=true]{background:var(--card);color:var(--ws-key);box-shadow:inset 0 0 0 1px var(--line)}
+body:not(.guest) .task-library{min-height:44px;background:var(--card);font-weight:700;white-space:nowrap}
+body:not(.guest) .task-library::before{content:'↗';margin-inline-end:.45rem;color:var(--ws-key)}
+body:not(.guest) .hero{
+ min-height:174px;background:var(--card);color:var(--ink);padding:clamp(20px,4vw,44px);border-radius:var(--ws-radius);
+ display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1rem;align-items:center;
+}
+body:not(.guest) .conversation-mode .hero{display:none}
+body:not(.guest) .hero-text{width:auto;min-width:0}
+body:not(.guest) .hero .eyebrow{color:var(--ws-key);font-size:.78rem}
+body:not(.guest) .hero .eyebrow::before{width:7px;height:7px;border-radius:50%;background:var(--ws-key)}
+body:not(.guest) .hero h1{color:var(--ink);font-size:clamp(2rem,5vw,3.65rem);line-height:1.16}
+body:not(.guest) .hero-text>p:last-child{color:var(--muted);max-width:58ch}
+body:not(.guest) .workspace-emblem{width:clamp(3rem,12vw,7rem);aspect-ratio:1;display:grid;place-items:center;position:relative}
+body:not(.guest) .workspace-emblem img{display:block;width:100%;height:auto;}
+body:not(.guest) .composer{
+ border:1px solid var(--line);border-radius:var(--ws-radius);box-shadow:var(--ws-shadow);padding:clamp(15px,3vw,26px);margin-block-start:14px
+}
+body:not(.guest) .composer:focus-within{border-color:var(--ws-contrast-line)}
+body:not(.guest) .composer textarea{min-height:110px;padding:.8rem .9rem}
+body:not(.guest) .composer #prompt,
+body:not(.guest) .composer #post{
+ background:var(--bg);border:1px solid var(--ws-contrast-line);border-radius:12px;resize:vertical;
+}
+body:not(.guest) .composer-label{font-size:.92rem;font-weight:700;margin-block-end:.6rem;color:var(--ink)}
+body:not(.guest) .composer-bottom{gap:.65rem;flex-wrap:wrap;margin-block-start:.9rem}
+body:not(.guest) .composer-bottom .muted{flex:1 1 17ch}
+body:not(.guest) .composer-bottom .primary{margin-inline-start:auto}
+body:not(.guest) .primary{background:#ac350c;border-color:#ac350c;color:var(--ws-key-ink);border-radius:10px}
+body:not(.guest) .primary:hover{background:var(--ws-key-hover);border-color:var(--ws-key-hover)}
+body:not(.guest) #agentRunOptions{
+ min-inline-size:0;border:1px solid var(--line);border-radius:12px;padding:.55rem .8rem;margin:12px 0 0;background:var(--soft)
+}
+body:not(.guest) #agentRunOptions select{font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--ws-contrast-line);border-radius:8px;padding:.35rem .5rem;margin-inline-start:.4rem;max-width:100%}
+body:not(.guest) #agentContextOptions label{display:flex;min-height:44px;align-items:center;gap:8px;overflow-wrap:anywhere}
+body:not(.guest) #agentContextOptions input{accent-color:var(--ws-key);width:18px;height:18px;flex:none}
+body:not(.guest) .workspace-actions{margin-block:.85rem 1.3rem}
+body:not(.guest) .workspace-actions button{min-height:44px;background:var(--card)}
+body:not(.guest) .workspace-actions button[aria-pressed=true]{background:var(--ws-selected);color:var(--ws-key)}
+body:not(.guest) #workspaceStarters{margin-block:18px 10px}
+body:not(.guest) #workspaceStarterTitle{font-size:.87rem;color:var(--muted);margin-block-end:.55rem}
+body:not(.guest) #workspaceStarterActions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+body:not(.guest) .workspace-starter{min-height:56px;display:flex;align-items:center;gap:.65rem;text-align:start;background:var(--card);font-size:.9rem;font-weight:700}
+body:not(.guest) .workspace-starter:hover{background:var(--ws-selected)}
+body:not(.guest) .workspace-starter::before{content:attr(data-number);font-size:.7rem;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ws-key)}
+body:not(.guest) .history{margin-block:12px 0;padding:clamp(14px,2.5vw,24px);background:var(--card);border:1px solid var(--line);border-radius:var(--ws-radius)}
+body:not(.guest) .history #historyList{display:grid;gap:8px}
+body:not(.guest) .entry{border:1px solid var(--line);border-radius:12px;padding:9px 13px;margin:0}
+body:not(.guest) .entry summary{min-height:44px;align-items:center}
+body:not(.guest) .result{background:var(--soft);border-inline-start:3px solid var(--ws-key);overflow-wrap:anywhere}
+body:not(.guest) .thread-layout{grid-template-columns:minmax(170px,240px) minmax(0,1fr);gap:16px}
+body:not(.guest) #threadRail{align-self:start;min-width:0;margin:0;padding:10px;border:1px solid var(--line);border-radius:var(--ws-radius);background:var(--card)}
+body:not(.guest) #threadRail h2{margin:6px 6px 4px;font-weight:700}
+body:not(.guest) #threadRail button{min-height:44px}
+body:not(.guest) #threadRail button[aria-pressed=true]{background:var(--ws-selected);color:var(--ws-key)}
+body:not(.guest) .thread-layout .composer{margin:0}
+body:not(.guest) #messages{margin:0 0 1rem;padding-block:0 .65rem;border-block-start:0;border-color:var(--line);max-height:min(54vh,580px)}
+body:not(.guest) #messages:empty{margin:0;padding:0;border:0}
+body:not(.guest) .thread-tools{border-block-end:1px solid var(--line);padding-block-end:.65rem}
+body:not(.guest) .thread-tools button,body:not(.guest) #messages>button{min-height:44px}
+body:not(.guest) .bubble{background:var(--soft);border:1px solid var(--line)}
+body:not(.guest) .bubble.mine{background:var(--ws-selected)}
+body:not(.guest) .bubble small{color:var(--ws-key)}
+body:not(.guest) #chatAttachment summary,body:not(.guest) #postOptions summary{
+ cursor:pointer;min-height:44px;align-content:center;font-weight:650
+}
+#social,body:not(.guest) #center{max-width:860px}
+#socialTabs .filterbar{border:0;gap:5px}
+#socialTabs :is(button,a){min-height:44px;border-radius:10px;display:inline-flex;align-items:center;padding-block:.55rem}
+#socialTabs button[aria-pressed=true]{background:var(--ws-selected);color:var(--ws-key)}
+#social #postForm #publish{margin-block-start:.5rem}
+#social .postactions button{min-height:44px}
+#social .post{border-radius:var(--ws-radius);margin-block:.85rem}
+#social .avatar{background:var(--ws-selected);color:var(--ws-key);font-weight:700}
+body:not(.guest) .meter progress{accent-color:var(--ws-key)}
+body:not(.guest) .agent-runs{border-radius:var(--ws-radius);box-shadow:0 20px 80px #0005;max-height:85dvh}
+body:not(.guest) .agent-runs .dialog-head{margin-block-end:12px}
+body:not(.guest) .agent-runs h2{font-size:1.38rem}
+body:not(.guest) .agent-runs :is(button,a){min-height:44px}
+body:not(.guest) .agent-runs a{display:inline-flex;align-items:center;color:var(--ws-key);text-decoration:underline;text-underline-offset:.2em}
+body:not(.guest) .agent-runs .run-timeline li::marker{color:var(--ws-key)}
+body:not(.guest) .agent-runs .result{margin-block:.5rem}
+@media(max-width:850px) {
+ body:not(.guest) header .settings>a,body:not(.guest) header .settings>button{padding-inline:.45rem}
+ body:not(.guest) header{gap:6px}
+}
+@media(max-width:650px) {
+ body:not(.guest) header{padding:7px 12px;align-items:center;justify-content:flex-start}
+ body:not(.guest) header .settings{margin-inline-start:auto;gap:2px;flex:1 1 auto;justify-content:flex-end;min-width:0}
+ body:not(.guest) header .settings #securityAccess{font-size:.72rem;max-width:10ch;overflow-wrap:normal}
+ body:not(.guest) header .settings #walletNav{font-size:.72rem}
+ body:not(.guest) header nav{width:100%;gap:2px;justify-content:space-between}
+ body:not(.guest) header nav a{min-width:0;flex:1;padding-inline:.15rem;font-size:.78rem}
+ body:not(.guest) header>.brand img{width:30px;height:30px}
+ body:not(.guest) header>.brand{font-size:1rem;gap:.3rem}
+ body:not(.guest) main{width:calc(100% - 24px);margin-block:16px 32px}
+ body:not(.guest) .hero{min-height:135px;padding:16px}
+ body:not(.guest) .hero h1{font-size:clamp(1.65rem,7.5vw,2.6rem)}
+ body:not(.guest) .workspace-toolbar{gap:5px;margin-block-end:10px;align-items:stretch}
+ body:not(.guest) .workspace-toolbar .switch button,body:not(.guest) .task-library{padding-inline:.55rem;font-size:.8rem}
+ body:not(.guest) .task-library{align-self:center}
+ body:not(.guest) #workspaceStarterActions{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}
+ body:not(.guest) #threadRail{margin:0 0 10px;padding:5px;border-radius:12px;scrollbar-width:thin;align-items:center}
+ body:not(.guest) #threadRail .chat-search{flex-basis:150px}
+ body:not(.guest) .bubble{max-width:97%}
+ body:not(.guest) .agent-runs{width:calc(100% - 18px);padding:14px}
+}
+@media(max-width:380px){
+ body:not(.guest) header>.brand{align-self:flex-start;min-height:44px}
+ body:not(.guest) header .settings{flex:0 1 auto;flex-wrap:wrap}
+ body:not(.guest) .settings #account{max-width:12ch}
+}
+@media(prefers-reduced-motion:reduce){
+ body:not(.guest) *,body:not(.guest) *::before,body:not(.guest) *::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+
+body.guest #social {
+ --ws-key:#ac350c;--ws-selected:#fff2dc;--ws-radius:18px;--ws-contrast-line:#a5998e;
+}
+html[data-theme=dark] body.guest #social {
+ --ws-key:#fff2dc;--ws-selected:#393032;--ws-contrast-line:#7d7279;
+}
+/* Social: editorial headers, detail mode, and a form that makes public scope explicit. */
+#social>.social-masthead{display:grid;gap:.45rem;padding:clamp(15px,3.5vw,30px);border:1px solid var(--line);border-radius:var(--ws-radius);background:var(--card)}
+#social .social-masthead h1{font-size:clamp(1.85rem,6vw,3rem);line-height:1.18;overflow-wrap:anywhere}
+#social .social-masthead p{color:var(--muted);font-size:.92rem}
+#social .social-masthead .social-eyebrow{font-size:.78rem;font-weight:700;color:var(--ws-key)}
+#social #postForm label[for=post]{font-size:.95rem;font-weight:750;margin-block-end:.45rem}
+#social .social-composer-note{font-size:.86rem;color:var(--muted);margin-block-end:.6rem}
+#social .timeline-search{padding:.55rem;background:var(--card);border:1px solid var(--line);border-radius:12px}
+#social .timeline-search :is(input,button){min-height:44px}
+#social .posthead{gap:.6rem}
+#social .posthead .author{text-decoration:underline;text-decoration-color:transparent;text-underline-offset:.2em}
+#social .posthead .author:hover{text-decoration-color:currentColor}
+#social .posthead .post-follow{min-height:44px;font-size:.76rem}
+#social .posthead .post-time{font-size:.75rem}
+#social .postactions{border-block-start:1px solid var(--line);padding-block-start:.55rem;margin-block-start:.5rem;column-gap:.3rem}
+#social .postactions .post-open{margin-inline-start:auto}
+#social .post .post-photo{width:100%;max-height:62vh;object-fit:contain;background:var(--bg)}
+#social[data-social-view=thread] .post{padding:clamp(17px,3vw,32px)}
+#social[data-social-view=thread] .post>p{font-size:clamp(1rem,2vw,1.18rem);line-height:1.72}
+#social .profile-identity{display:flex;align-items:center;gap:12px}
+#social .profile-identity .avatar{width:50px;height:50px;flex:none;font-size:1.25rem}
+#social .profile-identity h2{overflow-wrap:anywhere}
+#social .profile-stats{display:flex;flex-wrap:wrap;gap:.5rem 1.2rem}
+#social .profile-actions{display:flex;flex-wrap:wrap;gap:8px}
+#social .profile-card button,#social .post-more summary{min-height:44px}
+#social .post-more summary{align-content:center}
+#social .profile-edit{display:grid;gap:10px}
+#social .profile-edit label input{min-height:44px}
+#social .profile-edit button{justify-self:start}
+@media(max-width:650px){#social .posthead .post-time{margin-inline-start:0}#social .postactions .post-open{margin-inline-start:0}}
+
+#social .social-guest-access{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.65rem 1rem;background:var(--card);border:1px solid var(--line);border-radius:var(--ws-radius);padding:clamp(12px,3vw,20px);margin-block:10px;color:var(--muted)}
+#social .social-guest-access a{min-block-size:44px;display:inline-flex;align-items:center;color:var(--ws-key);border:1px solid var(--line);border-radius:10px;padding:.45rem .75rem;font-weight:700}
+#social .social-guest-access a:hover{background:var(--ws-selected)}

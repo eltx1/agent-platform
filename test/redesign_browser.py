@@ -54,6 +54,7 @@ with sync_playwright() as p:
     page.locator("#password").fill("redesign-fixture-not-a-real-password")
     page.locator("#authGo").click()
     expect(page.locator("#desk")).to_be_visible()
+    expect(page.locator("header .guest-signup")).to_be_hidden()
     expect(page.locator("#left")).to_have_value("البحث\nالتصميم")
     capture(page, "agent-mobile-ar")
     page.locator("#chatMode").click()

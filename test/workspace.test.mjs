@@ -14,18 +14,32 @@ test('accounts, private results, public posts and origin checks', async t => {
   const portProbe=net.createServer();portProbe.listen(0,'127.0.0.1');await once(portProbe,'listening');
   const port=portProbe.address().port;await new Promise(ok=>portProbe.close(ok));
   const url='http://127.0.0.1:'+port;
-  let called=0;const sent=[];
+  let called=0,recoveries=0,uncertainCalls=0;const sent=[];
   const upstream=http.createServer(async(req,res)=>{
     assert.equal(req.headers.authorization,'Bearer test-pilot-key');
     let body='';for await(const chunk of req) body+=chunk;
-    assert.equal(JSON.parse(body).max_tokens,768);
+    const payload=JSON.parse(body);
+    assert.equal(payload.max_tokens,4096);
+    if(payload.messages.at(-1).content==='Recover the answer'){
+      assert.equal(payload.stream,true);
+      if(++recoveries===1){res.writeHead(429);res.end();return;}
+      res.writeHead(200,{'Content-Type':'text/event-stream'});
+      res.write('data: {"choices":[{"delta":{"content":"first "}}]}\r\n\r\n');
+      res.write('data: {"choices":[{"delta":{"content":"second"},"finish_reason":"length"}]}\n\n');
+      res.end('data: [DONE]\n\n');return;
+    }
+    if(payload.messages.at(-1).content==='Unconfirmed result'){
+      assert.equal(payload.stream,true);uncertainCalls++;
+      res.writeHead(200,{'Content-Type':'text/event-stream'});
+      res.end('data: {"choices":[{"delta":{"content":"Partial reply"}}]}\n\n');return;
+    }
     called++;sent.push(JSON.parse(body).messages);
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify({choices:[{message:{content:'integration result'}}]}));
   });
   upstream.listen(0,'127.0.0.1');await once(upstream,'listening');
   t.after(()=>upstream.close());
-  const app=spawn(process.execPath,['server.mjs'],{env:{...process.env,VIDEO_R2_BUCKET:'',VIDEO_R2_ACCOUNT_ID:'',VIDEO_R2_ACCESS_KEY_ID:'',VIDEO_R2_SECRET_ACCESS_KEY:'',VIDEO_EDGE_SECRET:'',HOST:'127.0.0.1',DB_PATH:join(dir,'test.sqlite'),APP_ORIGIN:url,PORT:String(port),SIGNUP_CODE:'pilot',CHAT_GATEWAY_URL:'http://127.0.0.1:'+upstream.address().port,CHAT_GATEWAY_KEY:'test-pilot-key',CHAT_MODEL:'test',CHAT_DAILY_TURNS:'1'}});
+  const app=spawn(process.execPath,['server.mjs'],{env:{...process.env,VIDEO_R2_BUCKET:'',VIDEO_R2_ACCOUNT_ID:'',VIDEO_R2_ACCESS_KEY_ID:'',VIDEO_R2_SECRET_ACCESS_KEY:'',VIDEO_EDGE_SECRET:'',HOST:'127.0.0.1',DB_PATH:join(dir,'test.sqlite'),APP_ORIGIN:url,PORT:String(port),SIGNUP_CODE:'pilot',CHAT_GATEWAY_URL:'http://127.0.0.1:'+upstream.address().port,CHAT_GATEWAY_KEY:'test-pilot-key',CHAT_MODEL:'test',CHAT_DAILY_TURNS:'1',CHAT_GATEWAY_STREAM:'1',CHAT_MAX_OUTPUT_TOKENS:'4096'}});
   t.after(async()=>{if(app.exitCode===null){const end=once(app,'exit');app.kill();await end}await rm(dir,{recursive:true,force:true})});
   for(let i=0;i<100;i++){try {if((await fetch(url+'/health')).ok)break}catch{}await new Promise(ok=>setTimeout(ok,30))}
   const post=(path,body,cookie='',origin=url)=>fetch(url+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
@@ -128,4 +142,38 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await state(a)).user,null);
   assert.equal((await post('/api/login',{handle:'salma',password:'bad-pass-123'})).status,401);
   assert.equal((await post('/api/login',{handle:'salma',password:'long-secret-demo'})).status,200);
+  const sendStream=(cookie,body)=>fetch(url+'/api/chat',{method:'POST',headers:{Origin:url,'Content-Type':'application/json',Cookie:cookie,Accept:'application/x-ndjson'},body:JSON.stringify(body)});
+  const status=(cookie,id)=>get('/api/chat/status?id='+encodeURIComponent(id),cookie).then(r=>r.json());
+  const frames=async response=>(await response.text()).trim().split('\n').map(JSON.parse);
+  const recovery={title:'Recover the answer',requestId:randomUUID()};
+  const rejected=await sendStream(b,recovery);
+  assert.ok(rejected.headers.get('content-type').startsWith('application/x-ndjson'));
+  assert.deepEqual((await frames(rejected)).at(-1),{type:'error',code:'provider_rejected'});
+  assert.equal((await state(b)).user.membership.chatUsed,0);
+  assert.equal((await status(b,recovery.requestId)).state,'rejected');
+  assert.deepEqual(await status('',recovery.requestId),{error:'login'});
+  const c=await signup('layla');
+  assert.deepEqual(await status(c,recovery.requestId),{state:'missing'});
+  assert.equal((await sendStream(b,{...recovery,title:'Edited prompt'})).status,409);
+  assert.equal(recoveries,1);
+  const recovered=await frames(await sendStream(b,recovery));
+  assert.deepEqual(recovered.filter(f=>f.type==='delta').map(f=>f.delta),['first ','second']);
+  const completed=recovered.at(-1);
+  assert.equal(completed.type,'done');
+  assert.equal(completed.truncated,true);
+  assert.equal((await status(b,recovery.requestId)).id,completed.id);
+  assert.equal((await state(b)).user.membership.chatUsed,1);
+  const history=(await (await get('/api/conversation?id='+completed.thread,b)).json()).entries.at(-1);
+  assert.equal(history.result,'first second');
+  assert.equal(history.truncated,1);
+  assert.equal((await sendStream(b,recovery)).status,200);
+  assert.equal(recoveries,2);
+  const uncertain={title:'Unconfirmed result',requestId:randomUUID()};
+  const incomplete=await frames(await sendStream(c,uncertain));
+  assert.deepEqual(incomplete.at(-1),{type:'error',code:'provider_failed'});
+  assert.equal((await status(c,uncertain.requestId)).state,'uncertain');
+  assert.equal((await state(c)).user.membership.chatUsed,1);
+  assert.deepEqual(await (await sendStream(c,uncertain)).json(),{error:'inference_uncertain'});
+  assert.equal(uncertainCalls,1);
+
 });

@@ -51,6 +51,9 @@ with sync_playwright() as p:
  page.locator('[data-example="compare"]').click()
  page.locator('#useExample').click()
  expect(page.locator('#handle')).to_be_focused()
+ page.reload()
+ expect(page.locator('#guestTitle')).to_be_visible()
+ expect(page.locator('[data-example="compare"]')).to_have_attribute('aria-pressed','true')
  expect(page.locator('#authForm input')).to_have_count(2)
  page.locator('#landing .login-link').click()
  expect(page.locator('#authGo')).to_have_text('دخول')
@@ -63,6 +66,7 @@ with sync_playwright() as p:
  expect(page.locator('#landing')).to_be_hidden()
  expect(page.locator('#left')).to_have_value('البحث\nالتصميم')
  expect(page.locator('#right')).to_have_value('التصميم\nالاختبار')
+ assert page.request.get(origin+'/api/state').json()['work'] == []
  page.reload()
  expect(page.locator('#account')).to_have_text('@'+handle)
  expect(page.locator('#desk')).to_be_visible()

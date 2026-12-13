@@ -5,14 +5,14 @@ const copy={
     cancel:'إلغاء قبل التنفيذ',offline:'تقدر ترجع وتشغّل المسودة عند تفعيل محرك Agent.',
     queued:'في الانتظار',running:'قيد التنفيذ',cancelled:'أُلغيت قبل التنفيذ',draft:'مسودة',complete:'اكتملت',
     uncertain:'تحتاج مراجعة',review:'تعذّر تأكيد نتيجة التنفيذ. احتفظنا بمعرّف المهمة للمراجعة.',reference:'معرّف المهمة',
-    restored:'أُعيدت حصة هذه المهمة إلى رصيد شهر الحجز.'},
+    download:'نزّل الملف',referenceMessage:'الرسالة المحددة مرفقة كمرجع',attachment:'الملف المرجعي',restored:'أُعيدت حصة هذه المهمة إلى رصيد شهر الحجز.'},
   en:{list:'My tasks',detail:'Task details',back:'All tasks',close:'Close',refresh:'Refresh',more:'Show older tasks',
     empty:'Your tasks appear here after you save a draft.',loading:'Loading…',failed:'Could not refresh this view. You can try again.',
     source:'Source conversation',archived:'Archived',timeline:'Task timeline',result:'Result',start:'Run task',
     cancel:'Cancel before execution',offline:'Return to run this draft when the Agent runtime is enabled.',
     queued:'Queued',running:'Running',cancelled:'Cancelled before execution',draft:'Draft',complete:'Completed',
     uncertain:'Needs review',review:'The execution result is unconfirmed. The task ID is available for review.',reference:'Task ID',
-    restored:'The reserved task was returned to its original monthly quota.'}
+    download:'Download file',referenceMessage:'Selected message included as reference',attachment:'Reference attachment',restored:'The reserved task was returned to its original monthly quota.'}
 };
 
 function element(tag,text,cls){
@@ -96,6 +96,8 @@ export function agentRuns({request,lang,owner,enabled,reload,report,openSource})
         content.append(button(label,()=>{dialog.close();openSource(job.source.thread,job.source.entry);}));
       }else content.append(element('p',label,'meta'));
     }
+    if(job.context?.message)content.append(element('p',t('referenceMessage'),'meta'));
+    if(job.context?.attachment)content.append(element('p',t('attachment')+' · '+job.context.attachment,'meta'));
     const timeline=element('ol',undefined,'run-timeline');
     for(const event of job.events){
       const line=element('li');line.append(element('span',t(event.state)),document.createTextNode(' · '),time(event.created));timeline.append(line);
@@ -108,7 +110,27 @@ export function agentRuns({request,lang,owner,enabled,reload,report,openSource})
     if(job.state==='queued')content.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id)));
     if(job.state==='cancelled')content.append(element('p',t('restored'),'muted'));
     if(job.state==='uncertain')content.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'meta'));
-    if(job.state==='complete')content.append(element('h3',t('result')),element('p',job.result,'result'));
+    if(job.state==='complete'){
+      const isSite=job.format==='site';
+      const extension=isSite?'zip':job.format;
+      const download=element('a',t('download')+' (.'+extension+')');
+      download.href='/api/agent/artifact?'+new URLSearchParams({id:job.id});
+      download.download=isSite?'lord-ai-site.zip':'lord-ai-result.'+extension;
+      content.append(element('h3',t('result')));
+      if(job.csv){
+        const {before,after,columns}=job.csv;
+        const fmt=new Intl.NumberFormat(lang());
+        const result=lang()==='ar'?'صفوف النتيجة: '+fmt.format(after)+' · الأعمدة: '+fmt.format(columns):'Result rows: '+fmt.format(after)+' · Columns: '+fmt.format(columns);
+        const source=before===null?'':(lang()==='ar'?'صفوف الملف الأصلي: ':'Source rows: ')+fmt.format(before)+' · ';
+        content.append(element('p',source+result,'meta'));
+      }
+      if(isSite){
+        const preview=element('a',lang()==='ar'?'افتح معاينة الصفحة':'Open website preview');
+        preview.href='/api/agent/site-preview?'+new URLSearchParams({id:job.id});
+        preview.target='_blank';preview.rel='noopener noreferrer';
+        const links=element('div',undefined,'actions');links.append(preview,download);content.append(links);
+      }else content.append(element('p',job.result,'result'),download);
+    }
   }
   async function refresh(append=false){
     const ticket=++version;

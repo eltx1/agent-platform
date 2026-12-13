@@ -1,0 +1,21 @@
+[Unit]
+Description=Lord AI private task worker
+After=agent-platform-web.service
+[Service]
+User=agent-web
+Group=agent-web
+EnvironmentFile=/etc/agent-platform/web.env
+WorkingDirectory=/srv/agent-platform/releases/current
+ExecStart=/opt/agent-platform/bin/node lib/agent-worker.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=130
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/agent-platform/web-data
+MemoryMax=192M
+UMask=0077
+[Install]
+WantedBy=multi-user.target

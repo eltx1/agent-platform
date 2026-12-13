@@ -90,7 +90,11 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const container=document.getElementById('feed');
     const privatePanel=stream==='inbox'||stream==='activity';
     renderComposerExtras();
-    document.getElementById('postForm').hidden=privatePanel||stream==='saved'||Boolean(author)||Boolean(threadPost);
+    const visitor=!state().user;
+    document.getElementById('postForm').hidden=visitor||privatePanel||stream==='saved'||Boolean(author)||Boolean(threadPost);
+    document.getElementById('socialGuestAccess').hidden=!visitor;
+    document.getElementById('socialGuestNote').textContent=tr('تقدر تتصفح المجتمع. لو حابب تنشر أو ترد، اعمل حساب.','Browse the community freely. Create an account to post or reply.');
+    document.getElementById('socialJoin').textContent=tr('انضم للمجتمع','Join the community');
     document.getElementById('feedTitle').textContent=({inbox:tr('الرسائل الخاصة','Private messages'),activity:tr('الإشعارات','Notifications'),saved:tr('المحفوظات','Bookmarks')})[stream]||(author?'@'+author:tr('المجتمع','Community'));
     if(threadPost)document.getElementById('feedTitle').textContent=tr('المنشور','Post');
     const socialView=threadPost?'thread':author?'profile':stream;

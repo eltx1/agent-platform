@@ -4,6 +4,7 @@ const translations = {
   lead: 'Turn meeting notes into a plan, draft a client email, or spot what changed between two lists. Find each result in your private workspace.',
   signup: 'Create account', login: 'Sign in', demoTitle: 'Workspace example',
   plan: 'Plan', write: 'Write', compare: 'Compare',
+  previewScroll: 'See an example', sampleMode: 'Interactive preview', yourRequest: '1 · Request', sampleResult: '2 · Result',
   howTitle: 'How do you want to work?', agentTitle: 'Delegate a task',
   agentBody: 'Give the Agent a clear brief. Track the run in My tasks and open the result when you need it.',
   chatTitle: 'Think it through in Chat', chatBody: 'Explore an idea, attach your notes as a text file, or turn a useful reply into a task from the conversation.',
@@ -34,7 +35,14 @@ export function welcome() {
     list.dataset.kind = selected;
     list.replaceChildren(...rows.map(line => {
       const item = document.createElement('li');
-      item.textContent = line;
+      const split = line.indexOf(' · ');
+      if (split === -1) item.textContent = line;
+      else {
+        const label = document.createElement('strong');
+        label.className = 'demo-row-prefix';
+        label.textContent = line.slice(0, split + 3);
+        item.append(label, line.slice(split + 3));
+      }
       return item;
     }));
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.example === selected));
@@ -44,6 +52,10 @@ export function welcome() {
     selected=kind;sample();
   }
   for (const button of buttons) button.onclick = () => select(button.dataset.example);
+  document.getElementById('previewScroll').onclick = () => {
+    document.getElementById('workspaceExample').scrollIntoView({block: 'nearest'});
+    buttons.find(button => button.dataset.example === selected)?.focus({preventScroll: true});
+  };
   function render(locale) {
     language = locale;
     for (const [el, arabic] of elements) el.textContent = language === 'ar' ? arabic : translations[el.dataset.copy];

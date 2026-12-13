@@ -215,6 +215,46 @@ function selectThread(id){
  if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
  focusEntry=null;currentThread=id;pendingChat=null;$('chatFile').value='';$('prompt').value='';return threadView();
 }
+const starterCopy={
+ ar:{heading:'ابدأ من هنا',tabs:'طرق الشغل',rail:'المحادثات',agent:'Agent · تنفيذ مهمة',chat:'Chat · دردشة',agentInput:'إيه المطلوب يتسلّم؟',chatInput:'رسالتك',compareInput:'اسم المقارنة',choices:[
+   ['بحث بملخّص','ابحث عن [الموضوع] وسلّمني ملخصًا فيه الاستنتاجات وأهم المصادر.'],
+   ['تنظيم خطة','حوّل الملاحظات دي لخطة عمل مرتبة حسب الأولوية: [اكتب ملاحظاتك].'],
+   ['مقارنة قائمتين','']
+ ]},
+ en:{heading:'Start here',tabs:'Work modes',rail:'Conversations',agent:'Agent · Run a task',chat:'Chat',agentInput:'What should the result include?',chatInput:'Your message',compareInput:'Comparison name',choices:[
+   ['Research brief','Research [topic] and return a brief with findings and sources.'],
+   ['Action plan','Turn these notes into a prioritized action plan: [add notes].'],
+   ['Compare lists','']
+ ]}
+};
+function paintWorkspace(cmp){
+ const copy=starterCopy[language==='ar'?'ar':'en'];
+ const starters=$('workspaceStarters');
+ starters.hidden=mode!=='agent'||cmp;
+ $('workspaceModes').setAttribute('aria-label',copy.tabs);
+ $('threadRail').setAttribute('aria-label',copy.rail);
+ $('agentMode').textContent=copy.agent;
+ $('chatMode').textContent=copy.chat;
+ $('promptLabel').textContent=cmp?copy.compareInput:mode==='chat'?copy.chatInput:copy.agentInput;
+ if(starters.dataset.copy===language)return;
+ starters.dataset.copy=language;
+ $('workspaceStarterTitle').textContent=copy.heading;
+ const cards=copy.choices.map(([label,template],index)=>{
+   const card=node('button',label,'workspace-starter');
+   card.type='button';
+   card.dataset.number='0'+(index+1);
+   card.onclick=()=>{
+     if(!template){$('compareTool').click();return;}
+     const prompt=$('prompt');
+     if(prompt.value.trim()&&prompt.value!==template&&!confirm(language==='ar'?'تستبدل نصّ المسودة بالمثال؟':'Replace the draft with this example?'))return;
+     sourceEntry=null;agentSourceFile=null;$('agentIncludeSource').checked=false;$('agentIncludeFile').checked=false;
+     composer();prompt.value=template;prompt.focus();
+     const start=template.indexOf('[');if(start>=0)prompt.setSelectionRange(start,template.indexOf(']',start)+1);
+   };
+   return card;
+ });
+ $('workspaceStarterActions').replaceChildren(...cards);
+}
 function composer(){
  $('chatAttachment').hidden=mode!=='chat';$('runsButton').hidden=mode!=='agent';
  const extended=Boolean(state.agentExtended&&mode==='agent'&&tool!=='compare');
@@ -234,7 +274,7 @@ function composer(){
  $('agentMode').setAttribute('aria-pressed',String(mode==='agent'));$('chatMode').setAttribute('aria-pressed',String(mode==='chat'));
  $('compareTool').setAttribute('aria-pressed',String(cmp));$('compareTool').hidden=mode==='chat';
  $('compareFields').hidden=!cmp;$('left').required=cmp;$('right').required=cmp;
- $('prompt').placeholder=cmp?t('titleCompare'):t(mode);$('promptLabel').textContent=$('prompt').placeholder;
+ $('prompt').placeholder=cmp?t('titleCompare'):t(mode);paintWorkspace(cmp);
  $('left').placeholder=$('right').placeholder=t('lines');$('submit').textContent=t(cmp?'run':mode==='chat'&&state.inference?'send':'draft');
  if(mode==='agent' && !cmp && state.agentReady){
   $('visibility').textContent=language==='ar'?'احفظ المهمة، وبعدها تقدر تشغّلها من «مهامي».':'Save the task, then run it from My tasks.';
@@ -259,7 +299,7 @@ function route(){
  document.body.classList.toggle('guest',guest);
  document.body.classList.toggle('intro-page',!$('landing').hidden);
  $('plansNav').hidden=guest;
- $('agentNav').textContent=guest?(language==='ar'?'نظرة عامة':'Overview'):'Agent';
+ $('agentNav').textContent=guest?(language==='ar'?'نظرة عامة':'Overview'):(language==='ar'?'مساحة العمل':'Workspace');
  $('socialNav').textContent=language==='ar'?'المجتمع':'Social';
  $('center').replaceChildren();
  $('walletNav').hidden=!state.wallet;$('walletNav').textContent=language==='ar'?'المحفظة':'Wallet';

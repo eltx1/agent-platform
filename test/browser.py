@@ -182,3 +182,8 @@ with sync_playwright() as p:
  assert not errors, errors
  print('Desktop Arabic, registration, list comparison, social publication, English, dark and mobile layouts passed.')
  b.close()
+
+# This suite is loaded here so the existing browser CI also covers redesign reflow.
+if __name__ == "__main__":
+ import runpy
+ runpy.run_path(str(Path(__file__).with_name("redesign_browser.py")))

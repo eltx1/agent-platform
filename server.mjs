@@ -10,6 +10,8 @@ import { memberWallet } from './lib/member-wallet.mjs';
 import { creatorRewards } from './lib/creator-rewards.mjs';
 import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
+import { asDocx, asXlsx } from './lib/agent-office.mjs';
+import { readCsv } from './lib/agent-csv.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
 import { renderSitePage, siteSourceZip } from './lib/agent-site-artifact.mjs';
 import { platform } from './lib/platform.mjs';
@@ -46,7 +48,9 @@ db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for(const [file,type] of Object.entries({'landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript','center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
+for(const [file,type] of Object.entries({'landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
+  'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
+  'center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
   staticFiles.set('/'+file,[file,type]);
 // A single revision for the module graph keeps HTML, CSS, icons and nested imports in sync at the edge.
 const assetBodies = new Map();
@@ -303,6 +307,16 @@ async function api(req,res,path) {
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Length':Buffer.byteLength(preview)});
         return res.end(preview);
       }
+      if(q.has('as')){
+        const as=q.get('as');
+        if(!((as==='docx'&&out.format==='txt')||(as==='xlsx'&&out.format==='csv')))throw fail(400,'invalid');
+        limit('export:'+user.id,30,60000);
+        const body=as==='docx'?asDocx(out.result):asXlsx(readCsv(out.result));
+        const type=as==='docx'?'wordprocessingml.document':'spreadsheetml.sheet';
+        res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.'+type,
+          'Content-Disposition':'attachment; filename="lord-ai-result.'+as+'"','Cache-Control':'private, no-store','Content-Length':body.length});
+        return res.end(body);
+      }
       if(out.format==='site'){
         const body=siteSourceZip(renderSitePage(out.result));
         res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="lord-ai-site.zip"','Cache-Control':'private, no-store','Content-Length':body.length});
@@ -346,7 +360,7 @@ async function api(req,res,path) {
     if(value!==undefined)return json(res,200,['/api/posts','/api/thread'].includes(path)?extras.decorate(value,user):value);
   }
   if(req.method!=='POST')throw fail(404,'not_found');
-  const data=await readBody(req,path==='/api/posts'&&user?1600000:65536);
+  const data=await readBody(req,path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
   if(path==='/api/auth/google') {
     if(user)throw fail(409,'google_failed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
@@ -418,6 +432,10 @@ async function api(req,res,path) {
     else db.prepare('UPDATE conversations SET title=? WHERE id=?').run(field(data.title,80),thread.id);
     return json(res,200,{ok:true});
   }
+  if(path==='/api/agent/reconcile'){
+    return json(res,201,jobs.reconcile(user.id,{title:field(data.title,2000),requestId:data.requestId,
+      left:files.parse(data.left),right:files.parse(data.right),key:data.key,amount:data.amount}));
+  }
   if(path==='/api/agent/cancel')return json(res,200,jobs.cancel(user.id,field(data.id,64)));
   if(path==='/api/agent/submit')return json(res,200,jobs.enqueue(user.id,field(data.id,64)));
   if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
@@ -431,7 +449,10 @@ async function api(req,res,path) {
     if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
     if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
-    return json(res,201,jobs.draft(user.id,title,data.sourceEntry??null,{includeSource:data.includeSource,includeAttachment:data.includeAttachment,format:data.format}));
+    return json(res,201,jobs.draft(user.id,title,data.sourceEntry??null,{
+      includeSource:data.includeSource,includeAttachment:data.includeAttachment,format:data.format,
+      previous:data.previous,file:files.parse(data.file),run:data.run,requestId:data.requestId
+    }));
   }
   if(path==='/api/posts')return json(res,201,extras.publish(user,data));
   throw fail(404,'not_found');

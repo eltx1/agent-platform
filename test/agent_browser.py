@@ -1,5 +1,6 @@
 """Run with Python Playwright and CHROME_BIN. All accounts, services and files are local fixtures."""
 import json
+from zipfile import ZipFile
 import os
 import socket
 import subprocess
@@ -16,9 +17,14 @@ from playwright.sync_api import expect, sync_playwright
 class Broker(BaseHTTPRequestHandler):
  def do_POST(self):
   data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-  assert data["format"] == "csv"
-  assert data["context"] == {"message": "Selected note", "attachment": {"name": "input.csv", "content": "item,qty\nTea,2"}}
-  body = json.dumps({"taskId": data["taskId"], "workspaceId": data["workspaceId"], "result": "item,qty\nTea,2"}).encode()
+  self.server.calls.append(data)
+  if data.get("format") == "site":
+   result = json.dumps({"language": "ar", "theme": "ink", "brand": "North", "title": "تصميم", "summary": "صفحة اختبار", "button": "المزيد", "sections": [{"title":"أعمالنا","body":"مثال"}]})
+  elif data.get("format") == "csv":
+   result = "item,qty\nTea,2"
+  else:
+   result = "## ملخص المبيعات\n\n- عدد الطلبات **٢**\n- الصنف شاي"
+  body = json.dumps({"taskId": data["taskId"], "workspaceId": data["workspaceId"], "result": result}).encode()
   self.send_response(200)
   self.send_header("Content-Type", "application/json")
   self.send_header("Content-Length", str(len(body)))
@@ -28,6 +34,7 @@ class Broker(BaseHTTPRequestHandler):
 
 with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
  broker = ThreadingHTTPServer(("127.0.0.1", 0), Broker)
+ broker.calls = []
  threading.Thread(target=broker.serve_forever, daemon=True).start()
  with socket.socket() as sock:
   sock.bind(("127.0.0.1", 0))
@@ -58,6 +65,17 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.locator("#password").fill("synthetic-password")
    page.locator("#authGo").click()
    expect(page.locator("#desk")).to_be_visible()
+   Path("artifacts").mkdir(exist_ok=True)
+   def capture(name):
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    page.screenshot(path="artifacts/agent-" + name + ".png", animations="disabled")
+   capture("mobile")
+   page.locator("#prompt").fill("راجعلي كشفين")
+   page.locator("#offerReconcile").click()
+   expect(page.locator("#firstFile")).to_be_visible()
+   page.locator("#freeTool").click()
+   expect(page.locator("#prompt")).to_have_value("راجعلي كشفين")
+   page.locator("#prompt").fill("")
    page.locator("#chatMode").click()
    page.locator("#chatAttachment summary").click()
    page.locator("#chatFile").set_input_files({"name": "input.csv", "mimeType": "text/csv", "buffer": b"item,qty\nTea,2"})
@@ -70,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.locator("#agentIncludeFile").check()
    page.locator("#agentFormat").select_option("csv")
    page.locator("#prompt").fill("Export a table")
-   page.locator("#submit").click()
+   page.locator("#saveTask").click()
    expect(page.locator("#prompt")).to_have_value("")
    page.locator("#runsButton").click()
    runs = page.locator("dialog.agent-runs")
@@ -84,6 +102,80 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    file = download.value
    assert file.suggested_filename == "lord-ai-result.csv"
    assert file.path().read_bytes().decode("utf-8-sig") == '"item","qty"\r\n"Tea","2"\r\n'
+   assert broker.calls[0]["format"] == "csv"
+   assert broker.calls[0]["context"] == {"message": "Selected note", "attachment": {"name": "input.csv", "content": "item,qty\nTea,2"}}
+   expect(runs.locator(".run-grid td").first).to_have_text("Tea")
+   with page.expect_download() as excel:
+    runs.locator('a[download$=".xlsx"]').click()
+   with ZipFile(excel.value.path()) as doc:
+    assert b"Tea" in doc.read("xl/worksheets/sheet1.xml")
+   runs.locator(".run-follow-up").click()
+   expect(page.locator("#agentReference")).to_be_visible()
+   page.locator("#prompt").fill("اكتب ملخص المبيعات")
+   page.locator("#submit").click()
+   expect(runs.locator(".run-document strong")).to_have_text("٢", timeout=12000)
+   assert broker.calls[1]["context"] == {"message":"Export a table", "reply":'"item","qty"\r\n"Tea","2"\r\n'}
+   with page.expect_download() as word:
+    runs.locator('a[download$=".docx"]').click()
+   with ZipFile(word.value.path()) as doc:
+    assert "المبيعات" in doc.read("word/document.xml").decode()
+   capture("document")
+   page.keyboard.press("Escape")
+   expect(page.locator("#agentFormat")).to_have_value("auto")
+   page.locator("#prompt").fill("صمم صفحة هبوط لاستوديو تصميم")
+   page.locator("#agentFile").set_input_files({"name":"brief.md","mimeType":"text/markdown","buffer":b"North"})
+   expect(page.locator("#agentFiles")).to_contain_text("brief.md")
+   page.locator("#submit").click()
+   expect(runs.locator(".run-site")).to_contain_text("North", timeout=12000)
+   assert broker.calls[2]["format"] == "site"
+   assert broker.calls[2]["context"] == {"attachment":{"name":"brief.md","content":"North"}}
+   runs.locator(".run-follow-up").click()
+   expect(page.locator("#agentFiles")).to_be_hidden()
+   page.locator("#prompt").fill("غيّر العنوان")
+   expect(page.locator("#formatHint")).to_have_text("صفحة ويب")
+   page.locator("#removeReference").click()
+   expect(page.locator("#formatHint")).to_have_text("مستند")
+   page.locator("#prompt").fill("")
+   page.locator("#agentFile").set_input_files({"name":"tiny.csv","mimeType":"text/csv","buffer":b"key,value\nx,1"})
+   expect(page.locator("#workspaceStarters")).to_be_hidden()
+   page.locator("#lang").click()
+   page.locator("#agentFiles button").click()
+   expect(page.locator("#workspaceStarters")).to_be_visible()
+   page.locator("#lang").click()
+   page.locator("#agentFile").set_input_files([
+     {"name":"GAM.csv","mimeType":"text/csv","buffer":b"Domain,Revenue\na.example,8.10\nb.example,2.40\nd.example,1\na.example,1.05"},
+     {"name":"Horus.csv","mimeType":"text/csv","buffer":b"Revenue,Domain\n9.15,a.example\n1.4,b.example\n3,c.example"}])
+   expect(page.locator("#keyColumn")).to_have_value("Domain")
+   expect(page.locator("#amountColumn")).to_have_value("Revenue")
+   with page.expect_file_chooser() as choose:
+    page.locator("#secondFile").click()
+   choose.value.set_files({"name":"invalid.csv","mimeType":"text/csv","buffer":b"a,b\n1,2"})
+   expect(page.locator("#agentError")).to_be_visible()
+   expect(page.locator("#columnFields")).to_be_hidden()
+   page.locator("#submit").click()
+   expect(page.locator("#agentError")).to_be_visible()
+   assert page.request.get(origin + "/api/state").json()["user"]["membership"]["agentUsed"] == 3
+   with page.expect_file_chooser() as choose:
+    page.locator("#secondFile").click()
+   choose.value.set_files({"name":"Horus.csv","mimeType":"text/csv","buffer":b"Revenue,Domain\n9.15,a.example\n1.4,b.example\n3,c.example"})
+   expect(page.locator("#columnFields")).to_be_visible()
+   capture("columns")
+   page.locator("#submit").click()
+   expect(runs.locator(".run-comparison dd")).to_have_text(["12.55","13.55","1"])
+   expect(runs.locator(".run-grid tbody tr")).to_have_count(4)
+   expect(runs.locator(".run-follow-up")).to_have_count(0)
+   assert len(broker.calls)==3
+   capture("matched")
+   page.keyboard.press("Escape")
+   page.set_viewport_size({"width": 320, "height": 760})
+   page.locator("#lang").click()
+   page.locator("#theme").click()
+   capture("small-en")
+   page.set_viewport_size({"width": 1280, "height": 880})
+   capture("desktop-en")
+   page.locator("#lang").click()
+   page.locator("#theme").click()
+   capture("desktop-ar")
    assert not errors, errors
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  finally:

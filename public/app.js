@@ -1,3 +1,4 @@
+import {agentComposer} from './agent-composer.js';
 import {memberWalletView} from './member-wallet.js';
 import {creatorRewardsPanel,stopRewardObservers} from './creator-rewards.js';
 import {communityPanel} from './communities.js';
@@ -21,6 +22,20 @@ Object.assign(labels.ar,{photo_invalid:'أضف وصفًا للصورة أو اخ
 Object.assign(labels.en,{photo_invalid:'Add a photo description or choose a smaller photo.',photo_limit:'Image storage limit reached.',balance:'Insufficient demo credits.',monthly_cap:'Monthly task limit reached.',forbidden:'Your account does not have permission for this action.'});
 Object.assign(labels.ar,{provider_rejected:'المزوّد رفض الطلب قبل ما يطلع رد. المحاولة لم تُحسب؛ تقدر تعيد الإرسال.',inference_uncertain:'حالة الطلب عند المزود غير مؤكدة. ما أعدناش إرساله لتفادي التكرار. النص لسه عندك.',inference_pending:'الطلب لسه شغّال. راجع حالته من «آخر إرسال».',chat_check:'تحقق من آخر إرسال',chat_missing:'لم نجد طلبًا مسجّلًا بالمعرّف ده. لو النص لسه في الخانة، أعد إرساله بنفسه.',chat_wait:'جاري انتظار الرد…',chat_truncated:'الرد وقف عند حد الإخراج ومش بالضرورة يكون كامل.',chat_continue:'كمّل الرد',chat_new_attempt:'ابدأ محاولة جديدة',chat_confirm_retry:'المزوّد ممكن يكون نفّذ الطلب الأول. تبدأ محاولة منفصلة تُحسب من حصتك؟'});
 Object.assign(labels.en,{provider_rejected:'The provider rejected the request before returning an answer. It was not counted; you can resend.',inference_uncertain:'The provider result is unconfirmed. It was not resent to avoid a duplicate. Your text is still here.',inference_pending:'This request is still running. Use “Check last send” to see its status.',chat_check:'Check last send',chat_missing:'No recorded request was found. If the draft is still here, send the same draft again.',chat_wait:'Waiting for the reply…',chat_truncated:'This reply reached the output limit and may be incomplete.',chat_continue:'Continue reply',chat_new_attempt:'Start a new attempt',chat_confirm_retry:'The provider may have run the first request. Start a separate attempt that counts against your allowance?'});
+Object.assign(labels.ar,{
+  invalid_csv:'راجع تنسيق الملفين. لازم كل كشف يحتوي على أسماء الأعمدة وصف بيانات على الأقل، والقيم مفصولة بفواصل إنجليزية.',
+  invalid_columns:'اختار عمودين مختلفين بنفس الأسماء في الكشفين، من غير عناوين مكررة.',
+  invalid_key:'فيه صف من غير قيمة في عمود المطابقة.',invalid_amount:'راجع عمود المبالغ. استخدم أرقام من غير عملة أو نسبة مئوية.',
+  csv_limit:'صغّر الكشفين أو قسّم المقارنة على دفعات.',file_count:'ارفق ملف واحد، أو كشفين CSV في مراجعة مستقلة.',
+  file_pair:'اختار الكشفين الأول.',file_wait:'استنى لحد ما الملف يجهز.',request_conflict:'الطلب ده اتسجل ببيانات مختلفة. راجع مهامك.'
+});
+Object.assign(labels.en,{
+  invalid_csv:'Choose two comma-separated CSVs with a header and at least one data row.',
+  invalid_columns:'Choose two different columns with matching, unique names in both files.',
+  invalid_key:'A row is missing its matching key.',invalid_amount:'Use numbers without currency symbols or percentages in the amount column.',
+  csv_limit:'Reduce the size of the reports or compare them in batches.',file_count:'Attach one file, or compare two CSVs in a separate task.',
+  file_pair:'Choose both CSV files first.',file_wait:'Wait for the attachment to finish loading.',request_conflict:'This request was already saved with different details. Check My tasks.'
+});
 let pendingChat,pendingCompare,currentThread=null,threadVersion=0;
 const chatStorageKey=owner=>'lordai.chat.request.'+owner;
 function lastChat(owner,id){
@@ -105,7 +120,7 @@ function displayAccount(){
 }
 function history(){
  const list=$('historyList');list.replaceChildren();
- if(!state.work.length){list.append(node('p',t('empty'),'empty'));return}
+ $('historyHeading').parentElement.hidden=mode==='chat'||!state.work.length;
  for(const item of state.work){
   const entry=document.createElement('details');entry.className='entry';
   const head=document.createElement('summary');
@@ -115,26 +130,42 @@ function history(){
    const result=JSON.parse(item.result);
    for(const [key,label] of [['added','newer'],['removed','removed'],['common','common']])
      entry.append(node('div',t(label)+' ('+result[key].length+')\n'+(result[key].join('\n')||t('emptyValue')),'result'));
-  }else entry.append(node('p',item.result||item.title,'result'));
-  if(item.mode==='agent'){
+  }else if(item.mode==='agent'){
     const terms={queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],complete:['مكتملة','Completed'],uncertain:['تحتاج مراجعة','Needs review'],cancelled:['أُلغيت','Cancelled']};
-    entry.append(chatButton(language==='ar'?'تفاصيل المهمة':'Task details',()=>runs.open(item.id)));
-    if(item.job)head.lastChild.textContent=terms[item.job]?.[language==='ar'?0:1]||item.job;
-    else if(state.agentReady){const run=node('button',language==='ar'?'تشغيل المهمة':'Run task');run.onclick=async()=>{run.disabled=true;try{await request('/api/agent/submit',{id:item.id});await load()}catch(e){report(e)}finally{run.disabled=false}};entry.append(run);}
-  }
+    const row=chatButton('',()=>runs.open(item.id));row.className='recent-task';
+    const name=node('span',item.title);name.dir='auto';
+    const status=node('span',terms[item.job]?.[language==='ar'?0:1]||t('draftTag'),'meta');
+    status.dataset.state=item.job||'draft';
+    row.append(name,status,node('time',new Date(item.created).toLocaleDateString(language)));
+    list.append(row);continue;
+  }else entry.append(node('p',item.result||item.title,'result'));
   list.append(entry);
  }
 }
 let focusEntry=null;
-const runs=agentRuns({openSource(thread,entry){
- if(($('prompt').value||$('chatFile').files.length)&&!confirm(language==='ar'?'فتح مصدر المهمة ومسح المسودة غير المرسلة؟':'Open source and discard the unsent draft?'))return;
- $('workForm').reset();sourceEntry=null;currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
+const task=agentComposer({lang:()=>language,state:()=>state,changeTool,translate:t});
+function resetForm(){
+ $('workForm').reset();task.clear();sourceEntry=null;agentSourceFile=null;tool='';
+}
+function mayReplace(){
+ return !($('prompt').value||$('chatFile').files.length||task.hasFiles()||$('left').value||$('right').value)||
+  confirm(language==='ar'?'تستبدل المسودة الحالية؟':'Replace the unsent draft?');
+}
+const runs=agentRuns({
+ canFollowUp:()=>state.agentExtended,
+ followUp(job){
+   if(!mayReplace())return;
+   resetForm();task.follow(job);mode='agent';location.hash='#agent';composer();$('prompt').focus();
+ },
+ openSource(thread,entry){
+ if(!mayReplace())return;
+ resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
 },request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,report});
 const video=videoComposer($('postOptions'),()=>language);
 let sourceEntry=null;
 const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
- if($('prompt').value&&!confirm(language==='ar'?'استبدال المسودة الحالية بنص المنشور؟':'Replace the current draft with this post?'))return;
- mode='agent';sourceEntry=null;tool='';$('prompt').value=body;location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());
+ if(!mayReplace())return;
+ resetForm();mode='agent';$('prompt').value=body;location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());
 }});
 const groups=communityPanel({request,state:()=>state,lang:()=>language,auth,report,openPost(id){pages.selectPost(id);location.hash='#social';}});
 const walletView=memberWalletView({request,state:()=>state,lang:()=>language,auth,report});
@@ -146,8 +177,9 @@ function chatButton(label,action){
 }
 let agentSourceFile=null;
 function useMessage(body,source,filename,original){
- if($('prompt').value&&!confirm(language==='ar'?'استبدال النص الحالي؟':'Replace current text?'))return;
- mode='agent';sourceEntry=source;agentSourceFile=filename||null;tool='';if($('agentIncludeSource'))$('agentIncludeSource').checked=false;if($('agentIncludeFile'))$('agentIncludeFile').checked=false;composer();$('prompt').value=body.length<=2000?body:(original||'');$('prompt').focus();
+ if(!mayReplace())return;
+ resetForm();mode='agent';sourceEntry=source;agentSourceFile=filename||null;
+ $('prompt').value=body.length<=2000?body:(original||'');composer();$('prompt').focus();
 }
 async function threadView(){
  const ar=language==='ar',ticket=++threadVersion;
@@ -215,72 +247,36 @@ function selectThread(id){
  if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
  focusEntry=null;currentThread=id;pendingChat=null;$('chatFile').value='';$('prompt').value='';return threadView();
 }
-const starterCopy={
- ar:{heading:'ابدأ من هنا',tabs:'طرق الشغل',rail:'المحادثات',agent:'Agent · تنفيذ مهمة',chat:'Chat · دردشة',agentInput:'إيه المطلوب يتسلّم؟',chatInput:'رسالتك',compareInput:'اسم المقارنة',choices:[
-   ['بحث بملخّص','ابحث عن [الموضوع] وسلّمني ملخصًا فيه الاستنتاجات وأهم المصادر.'],
-   ['تنظيم خطة','حوّل الملاحظات دي لخطة عمل مرتبة حسب الأولوية: [اكتب ملاحظاتك].'],
-   ['مقارنة قائمتين','']
- ]},
- en:{heading:'Start here',tabs:'Work modes',rail:'Conversations',agent:'Agent · Run a task',chat:'Chat',agentInput:'What should the result include?',chatInput:'Your message',compareInput:'Comparison name',choices:[
-   ['Research brief','Research [topic] and return a brief with findings and sources.'],
-   ['Action plan','Turn these notes into a prioritized action plan: [add notes].'],
-   ['Compare lists','']
- ]}
-};
-function paintWorkspace(cmp){
- const copy=starterCopy[language==='ar'?'ar':'en'];
- const starters=$('workspaceStarters');
- starters.hidden=mode!=='agent'||cmp;
- $('workspaceModes').setAttribute('aria-label',copy.tabs);
- $('threadRail').setAttribute('aria-label',copy.rail);
- $('agentMode').textContent=copy.agent;
- $('chatMode').textContent=copy.chat;
- $('promptLabel').textContent=cmp?copy.compareInput:mode==='chat'?copy.chatInput:copy.agentInput;
- if(starters.dataset.copy===language)return;
- starters.dataset.copy=language;
- $('workspaceStarterTitle').textContent=copy.heading;
- const cards=copy.choices.map(([label,template],index)=>{
-   const card=node('button',label,'workspace-starter');
-   card.type='button';
-   card.dataset.number='0'+(index+1);
-   card.onclick=()=>{
-     if(!template){$('compareTool').click();return;}
-     const prompt=$('prompt');
-     if(prompt.value.trim()&&prompt.value!==template&&!confirm(language==='ar'?'تستبدل نصّ المسودة بالمثال؟':'Replace the draft with this example?'))return;
-     sourceEntry=null;agentSourceFile=null;$('agentIncludeSource').checked=false;$('agentIncludeFile').checked=false;
-     composer();prompt.value=template;prompt.focus();
-     const start=template.indexOf('[');if(start>=0)prompt.setSelectionRange(start,template.indexOf(']',start)+1);
-   };
-   return card;
- });
- $('workspaceStarterActions').replaceChildren(...cards);
+function changeTool(next,withFiles=false){
+ if(!withFiles){
+   if(!mayReplace())return;
+   resetForm();
+ }
+ mode='agent';tool=next;
+ if(!$('prompt').value)$('prompt').value=next==='compare'?t('compare'):(language==='ar'?'مطابقة كشفين':'Reconcile two reports');
+ composer();
+ $(next==='compare'?'left':withFiles&&!$('columnFields').hidden?'keyColumn':task.hasFiles()?'secondFile':'firstFile').focus();
+}
+function startIdea(ar,en){
+ if(!mayReplace())return;
+ resetForm();
+ const field=$('prompt'),text=language==='ar'?ar:en;
+ field.value=text;composer();field.focus();field.setSelectionRange(text.indexOf('['),text.indexOf(']')+1);
 }
 function composer(){
- $('chatAttachment').hidden=mode!=='chat';$('runsButton').hidden=mode!=='agent';
- const extended=Boolean(state.agentExtended&&mode==='agent'&&tool!=='compare');
- if($('agentRunOptions')){
-   $('agentRunOptions').hidden=!extended;
-   $('agentContextOptions').hidden=!sourceEntry;
-   $('agentFileOption').hidden=!agentSourceFile;
-   $('agentSourceLabel').textContent=language==='ar'?'أرفق الرسالة المحددة وردها كمرجع':'Include selected message and reply as reference';
-   $('agentFileLabel').textContent=(language==='ar'?'أرفق الملف: ':'Include attachment: ')+(agentSourceFile||'');
-   $('agentFormatLabel').textContent=language==='ar'?'صيغة الملف الناتج':'Result file format';
-   $('agentSiteFormat').textContent=language==='ar'?'صفحة ويب + ZIP':'Website + ZIP';
- }
- $('desk').classList.toggle('conversation-mode',mode==='chat');
- $('historyList').parentElement.hidden=mode==='chat';
+ const agent=mode==='agent',cmp=agent&&tool==='compare';
+ $('chatAttachment').hidden=agent;$('runsButton').hidden=!agent;
+ $('desk').classList.toggle('conversation-mode',!agent);
+ $('historyList').parentElement.hidden=!agent||!state.work.length;
  threadView().catch(report);
- const cmp=mode==='agent'&&tool==='compare';
- $('agentMode').setAttribute('aria-pressed',String(mode==='agent'));$('chatMode').setAttribute('aria-pressed',String(mode==='chat'));
- $('compareTool').setAttribute('aria-pressed',String(cmp));$('compareTool').hidden=mode==='chat';
+ $('agentMode').setAttribute('aria-pressed',String(agent));$('chatMode').setAttribute('aria-pressed',String(!agent));
  $('compareFields').hidden=!cmp;$('left').required=cmp;$('right').required=cmp;
- $('prompt').placeholder=cmp?t('titleCompare'):t(mode);paintWorkspace(cmp);
- $('left').placeholder=$('right').placeholder=t('lines');$('submit').textContent=t(cmp?'run':mode==='chat'&&state.inference?'send':'draft');
- if(mode==='agent' && !cmp && state.agentReady){
-  $('visibility').textContent=language==='ar'?'احفظ المهمة، وبعدها تقدر تشغّلها من «مهامي».':'Save the task, then run it from My tasks.';
- }else{
-  $('visibility').textContent=t(cmp||(mode==='chat'&&state.inference)?'visibility':'offline');
+ $('left').placeholder=$('right').placeholder=t('lines');
+ if(!agent){
+   $('prompt').placeholder=t('chat');$('submit').textContent=t(state.inference?'send':'draft');
+   $('visibility').textContent=t(state.inference?'visibility':'offline');
  }
+ task.render({agent,tool,source:sourceEntry,sourceFile:agentSourceFile});
 }
 function route(){
  pages.invalidate();walletView.invalidate();stopRewardObservers();
@@ -393,14 +389,14 @@ $('useExample').onclick=()=>auth('signup',guestExperience.example());
 function startExample(example){
  if(!example)return;
  const {kind,prompt,left,right}=example;
- mode='agent';tool=kind==='compare'?'compare':'';sourceEntry=null;
- $('workForm').reset();composer();$('prompt').value=prompt;
+ resetForm();mode='agent';tool=kind==='compare'?'compare':'';
+ $('prompt').value=prompt;composer();
  if(tool){$('left').value=left;$('right').value=right;}
  $('prompt').focus();
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 async function load(){state=await request('/api/state');if(!stateReady)$('authGo').disabled=false;stateReady=true;$('brand').textContent=state.brand;document.title=state.brand;render()}
-$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});lastChat(state.user.handle,null);pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';tool='';$('workForm').reset();$('postForm').reset();await load()}catch(e){report(e)}}};
+$('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});lastChat(state.user.handle,null);pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';resetForm();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=dismissAuth;
 $('authSwitch').onclick=()=>auth(register?'login':'signup');
 let googleLibrary,googleConfig='',linkNonce='',linkRevision=0;
@@ -539,16 +535,46 @@ $('authForm').onsubmit=event=>{
 $('lang').onclick=()=>{language=language==='ar'?'en':'ar';localStorage.setItem('language',language);render()};
 document.documentElement.dataset.theme=localStorage.getItem('theme')||'light';
 $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('theme',next)};
-$('agentMode').onclick=()=>{mode='agent';composer()};$('chatMode').onclick=()=>{sourceEntry=null;agentSourceFile=null;mode='chat';composer()};
+function switchMode(next){
+ if(next===mode)return;
+ if((tool||task.hasFiles()||$('chatFile').files.length)&&!mayReplace())return;
+ const carry=tool?'':$('prompt').value;resetForm();$('prompt').value=carry;mode=next;composer();
+}
+$('agentMode').onclick=()=>switchMode('agent');
+$('chatMode').onclick=()=>switchMode('chat');
 $('runsButton').onclick=()=>state.user?runs.open():auth();
-$('freeTool').onclick=()=>{sourceEntry=null;tool='';$('workForm').reset();composer();$('prompt').focus()};
-$('compareTool').onclick=()=>{tool='compare';composer();if(!$('prompt').value)$('prompt').value=t('compare');$('left').focus()};
-$('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('submit').disabled=true;let preview;try{
+$('freeTool').onclick=()=>{
+ if(tool==='compare'&&($('left').value||$('right').value)&&!mayReplace())return;
+ if(tool==='reconcile'&&task.hasFiles()&&!mayReplace())return;
+ $('workForm').reset();tool='';task.back();composer();$('prompt').focus();
+};
+$('compareTool').onclick=()=>changeTool('compare');
+$('reconcileTool').onclick=()=>changeTool('reconcile');
+$('draftIdea').onclick=()=>startIdea('حوّل الملاحظات دي لخطة مرتبة حسب الأولوية، وحدد الخطوة الجاية لكل بند. [اكتب ملاحظاتك هنا]','Turn these notes into a prioritized plan with next steps. [Add your notes]');
+$('siteIdea').onclick=()=>startIdea('صمّم صفحة هبوط لـ[اسم المشروع ووصفه] تعرض المميزات وطريقة البدء.','Design a landing page for [project name and description] with benefits and getting started steps.');
+$('workForm').onsubmit=async e=>{
+ e.preventDefault();if(!state.user)return auth();if($('submit').disabled)return;
+ $('submit').disabled=$('saveTask').disabled=true;
+ $('agentError').hidden=true;
+ let preview;
+ try{
  const cmp=mode==='agent'&&tool==='compare';
  const owner=state.user.handle,targetThread=currentThread,submittedMode=mode,submittedText=$('prompt').value;
- const stillEditing=()=>state.user?.handle===owner && mode===submittedMode && currentThread===targetThread && $('prompt').value===submittedText && (submittedMode!=='chat'||$('chatFile').files[0]===selectedFile);
- let responseThread;
  const selectedFile=mode==='chat'?$('chatFile').files[0]:null;
+ const originalTool=tool;
+ const stillEditing=()=>state.user?.handle===owner && mode===submittedMode && originalTool===tool && currentThread===targetThread && $('prompt').value===submittedText && (submittedMode!=='chat'||$('chatFile').files[0]===selectedFile);
+ if(mode==='agent'&&!cmp){
+   const run=tool==='reconcile'||(state.agentReady&&e.submitter!==$('saveTask'));
+   const {path,data,revision}=task.payload(submittedText,run);
+   const response=await request(path,data);
+   if(state.user?.handle!==owner)return;
+   const same=stillEditing()&&!task.changed(revision);
+   if(same)resetForm();
+   if(run&&same&&!$('desk').hidden)runs.open(response.id).catch(report);
+   else notify(t('saved'));
+   await load();return;
+ }
+ let responseThread;
  let file;
  if(selectedFile){
    if(selectedFile.size>24000||!(/\.(txt|md|csv)$/i.test(selectedFile.name)))throw Error('invalid_file');
@@ -583,19 +609,13 @@ $('workForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
    const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
    if(cmp){const signature=JSON.stringify(payload);if(pendingCompare?.signature!==signature)pendingCompare={signature,id:crypto.randomUUID()};payload.requestId=pendingCompare.id;}
    if(mode==='chat'){payload.thread=currentThread;payload.file=file;}
-   if(mode==='agent'&&!cmp){
-     payload.sourceEntry=sourceEntry;
-     if(state.agentExtended){
-       payload.includeSource=Boolean(sourceEntry&&$('agentIncludeSource').checked);
-       payload.includeAttachment=Boolean(sourceEntry&&agentSourceFile&&$('agentIncludeFile').checked);
-       payload.format=$('agentFormat').value;
-     }
-   }
    const response=await request('/api/work',payload);responseThread=response.thread;pendingCompare=null;
  }
  if(state.user?.handle!==owner)return;
- if(stillEditing()){sourceEntry=null;focusEntry=null;if(responseThread)currentThread=responseThread;$('workForm').reset();}await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
-  }catch(err){report(err)}finally{preview?.remove();$('submit').disabled=false}};
+ if(stillEditing()){focusEntry=null;if(responseThread)currentThread=responseThread;resetForm();}await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
+  }catch(err){if(mode==='agent')task.error(err);else report(err);}
+ finally{preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
+};
 $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value,...pages.socialPostExtras()};
  const lines=$('choices').value.trim();if(lines)payload.choices=lines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  const file=$('photoFile').files[0];

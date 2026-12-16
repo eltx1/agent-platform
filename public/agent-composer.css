@@ -1,0 +1,149 @@
+/* The task brief and its controls share one surface on all screen sizes. */
+body:has(#desk:not([hidden])){background:var(--bg)}
+#desk:not(.conversation-mode){max-width:894px;margin-inline:auto}
+#desk .workspace-toolbar .switch{background:var(--soft);border:0;border-radius:14px}
+#desk .workspace-toolbar .switch button{min-width:6.25rem;min-height:40px}
+#desk .workspace-toolbar .switch button[aria-pressed=true]{box-shadow:0 1px 4px #22180812;border-radius:11px}
+#desk #runsButton{background:transparent;border-color:transparent;display:flex;align-items:center;gap:9px}
+#desk #runsButton:hover{background:var(--soft)}
+#desk #runsButton::before{content:"";width:15px;height:15px;border:1.6px solid currentColor;border-radius:50%;margin:0;background:linear-gradient(currentColor,currentColor) 50% 32%/1.5px 5px no-repeat,linear-gradient(currentColor,currentColor) 64% 55%/4px 1.5px no-repeat}
+#desk:not(.conversation-mode) .hero{
+ display:flex;justify-content:center;flex-direction:column;gap:12px;background:none;border:0;
+ text-align:center;min-height:auto;padding:clamp(22px,5vh,62px) 0 22px;overflow:visible
+}
+#desk .hero-text{width:100%}
+#desk .hero .eyebrow{display:none}
+#desk .hero h1{font-size:clamp(2rem,4.2vw,3rem);font-weight:690;line-height:1.35;letter-spacing:-.04em}
+#desk:lang(ar) .hero h1{letter-spacing:0}
+#desk .hero .workspace-emblem{width:58px;height:50px}
+#desk .hero-text #subtitle{font-size:1rem;line-height:1.5;margin:6px auto 0}
+#desk:not(.conversation-mode) .composer{
+ margin:0 auto;position:relative;border-radius:24px;border-color:var(--line);
+ padding:20px 22px 13px;box-shadow:0 2px 4px #28150105,0 9px 32px #36260b08;
+ transition:box-shadow .18s ease,border-color .18s ease
+}
+#desk:not(.conversation-mode) .composer:focus-within{border-color:var(--ws-focus);box-shadow:0 7px 28px #8d45100e}
+#desk:not(.conversation-mode) #prompt{
+ padding:0 2px;background:transparent;min-height:100px;margin:0 0 12px;line-height:1.65;font-size:1.1rem;
+ border:0;border-radius:0;outline:0;resize:vertical;max-height:50vh
+}
+#desk:not(.conversation-mode) #prompt::placeholder{color:var(--muted);opacity:.93}
+#desk:not(.conversation-mode) .composer-bottom{margin-top:8px;gap:8px}
+#desk #agentRunOptions{margin:0;padding:0;border:0;background:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#desk :is(#agentFiles,#agentReference,#attachTask,#agentFormat,#saveTask,#freeTool,#submit){font-size:.9rem;min-height:44px;line-height:1.3}
+#desk #attachTask,#desk #agentFormat{display:flex;align-items:center;gap:6px;color:var(--ink);margin:0;background:none;border:1px solid var(--line);border-radius:12px;padding-inline:12px;cursor:pointer}
+#desk #agentFormat{padding-inline-end:5px;background:var(--card);max-width:100%}
+#desk #attachTask:hover,#desk #agentFormat:hover{background:var(--soft)}
+#desk :is(.workspace-starter,#attachTask) svg{stroke:currentColor;fill:none;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}
+#desk :is(#freeTool,#saveTask){margin-inline-start:auto;border-color:transparent;color:var(--muted);font-weight:600}
+#desk #submit{padding-inline:19px;border-radius:13px;display:flex;align-items:center;justify-content:center;gap:9px}
+#desk:not(.tool-mode,.conversation-mode) #submit::after{content:'↑';font:600 1.15rem/1 system-ui}
+#desk :is(#saveTask,#freeTool):not([hidden])~#submit{margin-inline-start:0}
+#desk #agentFoot{border-top:1px solid var(--line);margin-top:13px;padding-top:10px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;color:var(--muted);font-size:.78rem}
+#desk #agentFiles,#desk #agentReference{
+ display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;max-width:100%;width:fit-content;background:var(--soft);border-radius:12px;
+ padding-inline-start:12px;font-size:.85rem;margin-bottom:12px
+}
+#desk #agentReference>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60ch}
+#desk :is(#agentFiles,#agentReference) button{border:0;font-size:1.25rem;min-width:44px;min-height:44px}
+#desk #agentContextOptions{border:1px solid var(--line);border-radius:12px;padding-inline:12px;margin-bottom:12px}
+#desk #agentError{background:var(--ws-selected);color:var(--ws-key);padding:12px;border-radius:12px;font-size:.9rem;margin-block:10px}
+#desk #workspaceStarters{margin-top:20px}
+#desk #workspaceStarterActions{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+#desk #workspaceStarterActions.compact{grid-template-columns:repeat(3,minmax(0,1fr))}
+#desk .workspace-starter{
+ border-radius:16px;align-items:center;display:flex;gap:12px;border:1px solid var(--line);background:transparent;
+ padding:16px;line-height:1.5;font-weight:650;font-size:.94rem;transition:background .16s ease
+}
+#desk .workspace-starter::before{content:none}
+#desk .workspace-starter svg{width:23px;height:23px;color:var(--ws-key)}
+#desk .workspace-starter small{display:block;font-size:.79rem;color:var(--muted);font-weight:450;margin-top:3px}
+#desk .workspace-starter:hover{background:var(--card);border-color:var(--ws-contrast-line)}
+#desk .history{margin-top:32px;background:none;padding:0;border:0}
+#desk #historyHeading{font-size:1rem;line-height:1.6;margin-bottom:10px}
+#desk #historyList{gap:0}
+#desk :is(.recent-task,.entry){border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px;font-weight:500;font-size:.94rem}
+#desk .recent-task{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;text-align:start;min-height:60px}
+#desk .recent-task span:first-child,#desk .entry summary span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#desk .recent-task time{font-size:.8rem;color:var(--muted)}
+#desk .recent-task .meta{font-size:.8rem;padding:4px 10px;border-radius:99px;background:var(--soft)}
+#desk .recent-task [data-state=complete]{background:#e1efe4;color:#155734}
+html[data-theme=dark] #desk .recent-task [data-state=complete]{background:#234039;color:#bcf4cf}
+#desk.tool-mode #prompt{min-height:48px;padding:8px 12px;height:48px;background:var(--bg);border-radius:10px;resize:none;font-size:1rem}
+#desk.tool-mode #prompt:focus-visible{outline:2px solid var(--ws-focus)}
+#desk.tool-mode .hero{padding-block:10px 18px}
+#desk.tool-mode .hero :is(.workspace-emblem,#subtitle){display:none}
+#desk .reconcile-inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+#desk .reconcile-inputs button{min-height:70px;padding:14px;border:1px dashed var(--ws-contrast-line);color:var(--ws-key);font-size:.94rem;font-weight:600;overflow-wrap:anywhere}
+#desk .reconcile-inputs button.has-file{background:var(--ws-selected);border-style:solid}
+#desk #columnFields select{display:block;width:100%;font:inherit;min-height:44px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:6px}
+#desk #reconcileNote{margin-bottom:12px;line-height:1.6}
+@media(max-width:850px){
+ #desk #workspaceStarterActions{gap:8px}
+ #desk .workspace-starter{padding:12px;gap:9px}
+ #desk .workspace-starter small{font-size:.75rem}
+}
+@media(max-width:740px){
+ #desk .hero .workspace-emblem{width:40px;height:35px}
+ #desk:not(.conversation-mode) .hero{padding:20px 0;gap:6px}
+ #desk .hero-text #subtitle{font-size:.88rem}
+ #desk .hero h1{font-size:clamp(1.55rem,6.8vw,2.2rem)}
+ #desk:not(.conversation-mode) .composer{padding:15px 14px 11px;border-radius:19px}
+ #desk:not(.conversation-mode) #prompt{min-height:90px;font-size:1rem}
+ #desk #workspaceStarterActions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #desk #workspaceStarterActions.compact .workspace-starter{flex-direction:column;align-items:center;gap:6px;padding:12px 4px;font-size:.82rem}
+ #desk #workspaceStarterActions.compact small{display:none}
+ #desk .workspace-starter{font-size:.85rem}
+ #desk .workspace-starter svg{width:20px;height:20px}
+ #desk .workspace-toolbar .switch button{min-width:4.4rem}
+ #desk #runsButton{padding-inline:8px}
+ #desk #agentFoot{font-size:.73rem}
+ #desk:not(.conversation-mode) .composer-bottom{gap:6px}
+ #desk #agentRunOptions{flex:1 1 auto}
+ #desk :is(#attachTask,#agentFormat,#saveTask,#freeTool,#submit){font-size:.84rem;padding-inline:10px}
+ #desk .recent-task{gap:6px}
+ #desk .recent-task time{display:none}
+ #desk .history{margin-top:22px}
+}
+@media(max-width:560px){
+ #desk #agentRunOptions{flex-basis:100%}
+ #desk #agentFormat{max-width:100%}
+ #desk :is(#freeTool,#saveTask){margin-inline:0 auto}
+ #desk .reconcile-inputs{grid-template-columns:minmax(0,1fr);gap:8px}
+ #desk .reconcile-inputs button{min-height:48px}
+}
+@media(max-width:360px){
+ #desk .workspace-starter small{display:none}
+ #desk .workspace-starter{gap:6px;padding:10px 6px;font-size:.8rem}
+}
+
+/* Keep the operating system picker available to keyboards and touch users. */
+#desk .format-control{display:flex;align-items:center;min-height:44px;gap:6px;position:relative;max-width:100%;padding:0 10px;font-size:.87rem;color:var(--ws-key);font-weight:600;border-radius:12px}
+#desk .format-control:focus-within{outline:2px solid var(--ws-focus)}
+#desk .format-control:hover{background:var(--soft)}
+#desk #agentFormat{position:absolute;inset:0;opacity:0;width:100%;height:100%;font-size:16px}
+#desk #attachTask{padding-inline:8px;border-color:transparent}
+#desk #offerReconcile{padding:9px 13px;text-align:start;color:var(--ws-key);background:var(--ws-selected);border:0;margin-block-end:10px}
+#desk :is(.format-control,#saveTask) svg{stroke:currentColor;fill:none;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+#desk #saveTask{display:flex;align-items:center;gap:6px}
+#desk #prompt:placeholder-shown{direction:inherit}
+#desk.tool-mode:not(.conversation-mode) #prompt{min-height:46px;height:46px;margin-block-end:14px;padding:8px 10px}
+#desk:not(.conversation-mode) #prompt{resize:none;field-sizing:content}
+body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
+@media(max-width:560px){
+ #desk #agentRunOptions{flex:1 1 auto;gap:0}
+ #desk #attachTask span,#desk #saveTask span{display:none}
+ #desk .format-control{font-size:.81rem;padding-inline:6px}
+ #desk #attachTask,#desk #saveTask{justify-content:center;min-width:40px;padding:0}
+ #desk #submit{min-width:90px}
+ #desk:not(.conversation-mode) .composer-bottom{gap:3px}
+ #desk .recent-task{grid-template-columns:minmax(0,1fr) auto}
+}
+@media(max-width:380px){
+ body:not(.guest) header .settings #account{max-width:8ch}
+ body:not(.guest) header>.brand b{display:none}
+ body:not(.guest) header>.brand{align-items:center}
+ #desk .format-control svg{display:none}
+ #desk .format-control{font-size:.76rem;padding-inline:4px}
+ #desk #submit{min-width:auto;padding-inline:8px}
+}

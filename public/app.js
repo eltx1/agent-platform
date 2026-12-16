@@ -124,17 +124,51 @@ async function checkChat(owner,id){
  notify(t(({reserved:'inference_pending',rejected:'provider_rejected',uncertain:'inference_uncertain'})[status.state]||'chat_missing'));
 }
 const t=k=>labels[language][k]||labels[language].network;
+const authCopy=(ar,en)=>language==='ar'?ar:en;
+function authFailure(error){
+ const reference=error.ray?' · Ray ID '+error.ray:'';
+ if(error.message==='verification')return authCopy('مطلوب تحقق من المتصفح. حدّث الصفحة وأكمل التحقق قبل المتابعة.','Browser verification required. Refresh the page and complete verification before continuing.')+reference;
+ if(error.status===403){
+   const detail=error.message==='origin'
+    ?authCopy('رفض الخادم مصدر الطلب أو صيغته (403). افتح الموقع من عنوانه الرسمي.','Request origin or format not accepted (403). Open the official site directly.')
+    :authCopy('اترفض الطلب (403). لو استمرت المشكلة، تواصل مع الدعم.','Request blocked (403). If this continues, contact support.');
+   return detail+(error.detail?' ('+error.detail+')':'')+reference;
+ }
+ if(error.status===429)return t('too_many');
+ if(error.status>=500)return authCopy('الخدمة غير متاحة مؤقتًا. جرّب بعد شوية.','Service temporarily unavailable. Try again shortly.');
+ if(error.message==='google_failed')return authCopy('تعذّر الدخول بجوجل. حاول مرة تانية.','Google sign-in failed. Please try again.');
+ if(error.message==='unexpected_reply')return authCopy('وصل رد غير متوقع. حدّث الصفحة للتحقق من حالة حسابك.','Unexpected response. Refresh to check your account status.');
+ if(error.name==='AbortError')return authCopy('انتهت مهلة الطلب. حدّث الصفحة للتحقق من حالة حسابك.','Request timed out. Refresh to check your account status.');
+ return t(error.message);
+}
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 async function request(path,data){
  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
- const bounded=['/api/state','/api/register','/api/login','/api/auth/google','/api/preferences/language'].includes(path);
+ const authRequest=['/api/register','/api/login','/api/auth/google'].includes(path);
+ if(authRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
+ const bounded=authRequest||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),20000);
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);
-   const value=await response.json();
-   if(!response.ok)throw Error(value.error||'network');
+   if(!authRequest&&path!=='/api/state'){
+     const value=await response.json();
+     if(!response.ok)throw Error(value.error||'network');
+     return value;
+   }
+   const challenge=response.headers.get('cf-mitigated')==='challenge';
+   const value=challenge?null:await response.json().catch(error=>{
+     if(error.name==='AbortError')throw error;
+     return null;
+   });
+   if(!response.ok||value===null){
+     const ray=response.headers.get('cf-ray')||'';
+     const code=challenge?'verification':value?.error||'unexpected_reply';
+     const cause=response.headers.get('X-Lord-Request-Error');
+     const detail=code==='origin'&&['missing','opaque','mismatch','format'].includes(cause)?cause:'';
+     throw Object.assign(Error(code),{status:response.status,detail,ray:/^[a-f0-9]{12,24}(?:-[A-Z]{3})?$/i.test(ray)?ray:''});
+   }
    return value;
  }finally{if(timer)clearTimeout(timer);}
 }
@@ -351,6 +385,7 @@ function route(){
  const signingUp=authPage?location.hash==='#signup':inline;
  if(register!==signingUp){
    $('authError').textContent='';
+   $('authStatus').textContent='';
    $('password').value='';
  }
  register=signingUp;
@@ -371,6 +406,8 @@ function authLabels(){
    else link.removeAttribute('aria-current');
  }
  const ar=language==='ar';
+ $('authTools').hidden=Boolean(state.user)||!['#signup','#login'].includes(location.hash)||$('landing').hidden;
+ $('authCheck').textContent=authCopy('فحص الاتصال','Check connection');
  $('handle').placeholder=ar?'اسم المستخدم':'Username';
  $('password').placeholder=ar?'كلمة المرور':'Password';
  $('handle').title=t('handleLabel');
@@ -426,13 +463,14 @@ function startExample(example){
  $('prompt').focus();
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
-async function load(){
- state=await request('/api/state');
+function applyState(next){
+ state=next;
  language=resolveLanguage(state.user);
  if(!stateReady)$('authGo').disabled=false;
  stateReady=true;
  $('brand').textContent=state.brand;document.title=state.brand;render();
 }
+async function load(){applyState(await request('/api/state'));}
 $('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});lastChat(state.user.handle,null);pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';resetForm();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=dismissAuth;
 $('authSwitch').onclick=()=>auth(register?'login':'signup');
@@ -474,23 +512,63 @@ function renderGoogleButton(){
  access.hidden=false;
  googleLocale=language;
 }
+$('authCheck').onclick=async()=>{
+ const signup=register, status=$('authStatus'), button=$('authCheck');
+ if(state.user||button.disabled||$('authGo').disabled)return;
+ button.disabled=true;
+ status.removeAttribute('data-failed');
+ status.textContent=authCopy('جارٍ فحص الاتصال…','Checking connection…');
+ try{
+   // Never read or submit either input while testing the route.
+   const result=await request(signup?'/api/register':'/api/login',{check:true});
+   if(result?.ready!==true)throw Error('unexpected_reply');
+   if(register===signup)status.textContent=authCopy('الاتصال جاهز. الفحص ما بعتش أي بيانات دخول.','Connection ready. No login details were sent.');
+ }catch(error){
+   if(register===signup){
+     status.toggleAttribute('data-failed',true);
+     status.textContent=authFailure(error);
+   }
+ }finally{button.disabled=false;}
+};
 async function authenticate(path,payload){
  if(state.user||$('authGo').disabled)return;
  const example=window.history.state?.example;
  $('authGo').disabled=true;
+ $('authTools').hidden=true;
+ $('authStatus').textContent='';
  $('authGo').textContent=language==='ar'?'لحظة…':'Please wait…';
  $('authError').textContent='';
+ let accepted=false;
  try{
-   await request(path,payload);
+   const result=await request(path,payload);
+   if(result?.ok!==true)throw Error('unexpected_reply');
+   accepted=true;
+   $('password').value='';
+   // Retry only the read if a successful signup was followed by a transient outage.
+   const next=await request('/api/state').catch(error=>{
+     if(error.message==='verification'||(error.status&&error.status<500))throw error;
+     return request('/api/state');
+   });
+   if(!next.user)throw Error('session_missing');
    $('authForm').reset();
    window.history.replaceState(null,'','#agent');
-   await load();
+   applyState(next);
    window.scrollTo(0,0);
    startExample(example);
  }catch(error){
-   $('authError').textContent=error.message==='google_failed'
-     ? (language==='ar'?'تعذّر الدخول بجوجل. حاول مرة تانية.':'Google sign-in failed. Please try again.')
-     : t(error.message);
+   if(accepted){
+     const message=path==='/api/register'
+       ?authCopy('اتعمل حسابك. حدّث الصفحة أو سجّل الدخول لفتح مساحة العمل.','Account created. Refresh or sign in to open your workspace.')
+       :authCopy('تم قبول الدخول. تأكد إن الكوكيز مسموحة وحدّث الصفحة.','Sign-in accepted. Allow cookies and refresh the page.');
+     if(state.user)notify(message);
+     else{
+       if(path==='/api/register')auth('login');
+       $('authError').textContent=message;
+     }
+   }else{
+     $('authError').textContent=authFailure(error);
+     $('authTools').hidden=$('landing').hidden;
+   }
  }finally{
    $('authGo').disabled=false;
    $('authGo').textContent=t(register?'signUp':'signIn');

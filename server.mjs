@@ -96,11 +96,14 @@ function principal(req) {
   const id = token(req);
   return id && db.prepare('SELECT users.id,handle FROM sessions JOIN users ON users.id=sessions.user WHERE token=? AND expires>?').get(hash(id), Date.now());
 }
-function session(res, user) {
+function saveSession(user) {
   const value = randomBytes(32).toString('hex');
   db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
   db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(value),user,Date.now()+7*86400000);
-  cookie(res,value,604800);
+  return value;
+}
+function session(res, user) {
+  cookie(res,saveSession(user),604800);
 }
 function cookie(res, value, age) {
   res.setHeader('Set-Cookie', 'workspace='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+age+(secure?'; Secure':''));
@@ -115,7 +118,10 @@ function limit(key, max, windowMs) {
 setInterval(()=>{for(const [key,v] of attempts) if(v.until<=Date.now()) attempts.delete(key)},60000).unref();
 function json(res,status,data) {res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data))}
 async function readBody(req,maximum=65536) {
-  if (req.headers.origin !== origin || req.headers['content-type']?.split(';')[0] !== 'application/json') throw fail(403,'origin');
+  if (req.headers.origin !== origin || req.headers['content-type']?.split(';')[0] !== 'application/json') {
+    const cause=!req.headers.origin?'missing':req.headers.origin==='null'?'opaque':req.headers.origin!==origin?'mismatch':'format';
+    throw Object.assign(fail(403,'origin'),{cause});
+  }
   const chunks=[]; let size=0;
   for await(const chunk of req) {
     size+=chunk.length;
@@ -395,17 +401,31 @@ async function api(req,res,path) {
     return json(res,200,{ok:true});
   }
   if(path==='/api/register'||path==='/api/login') {
+    if(Object.hasOwn(data,'check')){
+      limit('auth-check:'+req.socket.remoteAddress,60,60000);
+      if(data.check!==true||Object.keys(data).length!==1)throw fail(400,'invalid');
+      return json(res,200,{ok:true,ready:true});
+    }
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
     const handle=field(data.handle,32).toLowerCase();
     if(handle.length<3||!/^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/.test(handle)||typeof data.password!=='string'||data.password.length<10||data.password.length>160)throw fail(400,'credentials_format');
-    const exists=db.prepare('SELECT * FROM users WHERE handle=?').get(handle);
     if(path==='/api/register'){
       const salt=randomBytes(16).toString('hex'), id=randomUUID();
       const passwordHash=(await derive(data.password,salt,64)).toString('hex');
-      const row=db.prepare('INSERT OR IGNORE INTO users VALUES(?,?,?,?)').run(id,handle,salt,passwordHash);
-      if(!row.changes)throw fail(409,'handle_used');
-      session(res,id);
+      let value;
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        const row=db.prepare('INSERT INTO users(id,handle,salt,hash) VALUES(?,?,?,?) ON CONFLICT(handle) DO NOTHING').run(id,handle,salt,passwordHash);
+        if(!row.changes)throw fail(409,'handle_used');
+        value=saveSession(id);
+        db.exec('COMMIT');
+      }catch(error){
+        if(db.isTransaction)db.exec('ROLLBACK');
+        throw error;
+      }
+      cookie(res,value,604800);
     } else {
+      const exists=db.prepare('SELECT * FROM users WHERE handle=?').get(handle);
       const candidate=await derive(data.password,exists?.salt||'unauthenticated',64);
       if(!exists?.hash || !timingSafeEqual(candidate,Buffer.from(exists.hash,'hex')))throw fail(401,'credentials');
       session(res,exists.id);
@@ -498,6 +518,12 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(req.method==='HEAD' ? undefined : assetBodies.get(path));return;
     }
     await api(req,res,path);
-  } catch(e) {if(!res.headersSent)json(res,e.status||500,{error:e.code && e.status ? e.code:'server_error'});else res.end()}
+  } catch(e) {
+    if(res.headersSent)return res.end();
+    if(e.code==='origin' && e.cause && ['/api/register','/api/login'].includes(req.url)){
+      res.setHeader('X-Lord-Request-Error',e.cause);
+    }
+    json(res,e.status||500,{error:e.code && e.status ? e.code:'server_error'});
+  }
 });
 server.listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1');

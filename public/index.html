@@ -15,6 +15,10 @@
       <div id="quickAccess">
       <div class="welcome-actions"><a href="#signup" data-copy="signup">Create account</a><a class="login-link" href="#login" data-copy="login">Sign in</a></div>
       <form id="authForm" method="post" aria-labelledby="authTitle"><div class="dialog-head"><h2 id="authTitle"></h2><button type="button" id="close" aria-label="Close">×</button></div><label><span id="handleLabel"></span><input id="handle" autocapitalize="none" spellcheck="false" autocomplete="username" aria-describedby="authError" pattern="(?=.{3,32}$)[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*" minlength="3" maxlength="32" required dir="ltr"></label><label><span id="passLabel"></span><input id="password" type="password" minlength="10" maxlength="160" required></label><p id="authError" role="alert"></p><button id="authGo" disabled class="primary"></button><div id="googleAccess" hidden><span id="googleOr"></span><div id="googleButton"></div></div><button type="button" id="authSwitch"></button></form>
+      <div id="authTools" hidden>
+        <button type="button" id="authCheck" aria-controls="authStatus"></button>
+        <p id="authStatus" role="status" aria-live="polite"></p>
+      </div>
       </div>
     </div>
     <section class="demo" id="workspaceExample" aria-labelledby="demoTitle">

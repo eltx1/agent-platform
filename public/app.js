@@ -1,3 +1,4 @@
+import {privateBrowser} from './private-browser.js';
 import {agentComposer} from './agent-composer.js';
 import {memberWalletView} from './member-wallet.js';
 import {creatorRewardsPanel,stopRewardObservers} from './creator-rewards.js';
@@ -415,7 +416,9 @@ function authLabels(){
  $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
+const showBrowser=privateBrowser({request,language:()=>language,owner:()=>state.user?.handle});
 function render(){
+ showBrowser(state);
  guestExperience.render(language);video.refresh();runs.sync();
  $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق ملف نصي':'Attach a text file';

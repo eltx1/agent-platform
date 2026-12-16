@@ -1,0 +1,17 @@
+{
+  "gateway": {
+    "mode": "local", "auth": {"mode":"token"},
+    "controlUi": {"enabled":false},
+    "http": {"endpoints":{"chatCompletions":{"enabled":true}}}
+  },
+  "tools": {"allow":["session_status","browser"]},
+  "browser": {
+    "enabled":true,
+    "defaultProfile":"openclaw",
+    "headless":true,
+    "noSandbox":false,
+    "evaluateEnabled":false,
+    "executablePath":"/usr/local/bin/browser.sh",
+    "ssrfPolicy":{"dangerouslyAllowPrivateNetwork":false}
+  }
+}

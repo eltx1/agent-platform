@@ -2,17 +2,21 @@ import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 const { BROKER_KEY, GATEWAY_TOKEN } = process.env;
-if (!BROKER_KEY || !GATEWAY_TOKEN) throw new Error('Missing broker credentials');
+const isolated=process.env.LORD_RUNTIME_MODE==='tenant';
+if(process.env.LORD_RUNTIME_MODE && !isolated)throw Error('Unknown runtime mode');
+const runtime=isolated?await (await import('./tenant/docker.mjs')).dockerPool():null;
+if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
 const digest = value => createHash('sha256').update(value).digest();
 const expected = digest('Bearer ' + BROKER_KEY);
 
-createServer(async (req, res) => {
+const authorized=req=>timingSafeEqual(expected,digest(req.headers.authorization||''));
+const server=createServer(async (req, res) => {
   function send(status, body) {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== 'POST' || req.url !== '/run') return send(404, {});
-  if (!timingSafeEqual(expected, digest(req.headers.authorization || ''))) return send(401, {});
+  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser'))) return send(404, {});
+  if (!authorized(req)) return send(401, {});
   try {
     let size = 0;
     const chunks = [];
@@ -23,6 +27,12 @@ createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
+    if(req.url==='/browser'){
+      const {workspaceId,action,session}=job||{};
+      if(!/^[a-f0-9]{64}$/.test(session||''))return send(400,{});
+      if(action==='status')return send(200,runtime.status(workspaceId));
+      return send(200,await runtime.control(workspaceId,action,session));
+    }
     const { taskId, workspaceId, prompt } = job || {};
     if (![1,2].includes(job?.version) || typeof taskId !== 'string' || typeof workspaceId !== 'string' ||
         !/^[\w-]{1,80}$/.test(taskId) || !/^[\w-]{1,80}$/.test(workspaceId) ||
@@ -49,15 +59,29 @@ createServer(async (req, res) => {
       ];
     }
     const session = digest(JSON.stringify([workspaceId, taskId])).toString('hex');
-    const upstream = await fetch('http://127.0.0.1:24189/v1/chat/completions', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(108000),
-      headers: { Authorization: 'Bearer ' + GATEWAY_TOKEN, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openclaw/platform', user: session,
-        messages, stream: false })
-    });
-    if (!upstream.ok) return send(502, {});
-    const result = (await upstream.json()).choices?.[0]?.message?.content;
-    if (typeof result !== 'string' || !result.trim() || result.length > 64000) return send(502, {});
+    const infer=async({base,token})=>{
+      const upstream = await fetch(base+'/v1/chat/completions', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(108000),
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'openclaw/platform', user: session,
+          messages, stream: false })
+      });
+      if (!upstream.ok) throw Error('Gateway error');
+      const result = (await upstream.json()).choices?.[0]?.message?.content;
+      if (typeof result !== 'string' || !result.trim() || result.length > 64000) return send(502, {});
+      return result;
+    };
+    const result=runtime?await runtime.run(workspaceId,infer):await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
     send(200, { workspaceId, taskId, result });
-  } catch { send(502, {}); }
-}).listen(24190, '127.0.0.1');
+  } catch(e) {
+    if(e.status===409)res.setHeader('X-Lord-Dispatch','not-started');
+    send(e.status===409?409:502, {});
+  }
+});
+if(runtime){
+  (await import('./tenant/viewer.mjs')).installViewer(server,runtime,authorized);
+  process.once('SIGTERM',()=>{
+    server.close(async()=>{await runtime.drain();process.exit(0)});
+  });
+}
+server.listen(24190,'127.0.0.1');

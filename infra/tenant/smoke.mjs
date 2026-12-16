@@ -1,0 +1,43 @@
+// Only run on a fresh disposable runner with the tenant image built locally.
+import {execFileSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {resolve} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {keyOf} from './pool.mjs';
+import {options} from './docker.mjs';
+import assert from 'node:assert/strict';
+if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
+const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:120000}).trim();
+const keys=[keyOf('first'),keyOf('second')];
+const name=k=>'lord-tenant-'+k;
+const path=resolve('infra/tenant/openclaw.example.json');
+process.env.OPENCLAW_GATEWAY_TOKEN=randomBytes(32).toString('hex');
+for(const n of ['lord-agent-egress','lord-private-egress'])docker('network','create','--internal',n);
+async function run(key,mode,test){
+  const n=name(key);
+  docker(...options(key,mode,path));
+  try{
+    assert.equal(docker('inspect','-f','{{.State.Running}}',n),'true');
+    const exec=(...args)=>docker('exec',n,...args);
+    if(mode==='agent'){
+      for(let i=0;i<50;i++){
+        if(docker('inspect','-f','{{.State.Running}}',n)!=='true')throw Error('Gateway exited');
+        const state=exec('node','-e',"fetch('http://127.0.0.1:18789/healthz').then(r=>console.log(r.ok)).catch(()=>{})");
+        if(state==='true')break;
+        await delay(1500);
+      }
+      assert.equal(exec('node','-e',"fetch('http://127.0.0.1:18789/healthz').then(r=>console.log(r.ok))"),'true');
+    }else{
+      await delay(4500);
+      assert.equal(docker('inspect','-f','{{.State.Running}}',n),'true','Private Chromium must run with sandbox enabled');
+      exec('bash','-c','test -S /tmp/.X11-unix/X91 && echo > /dev/tcp/127.0.0.1/6080 && test -z "$OPENCLAW_GATEWAY_TOKEN" && test ! -e /etc/lord.json');
+    }
+    test(exec);
+  }finally{docker('rm','-f',n)}
+}
+await run(keys[0],'agent',exec=>exec('sh','-c','touch ~/profile/marker ~/Downloads/file ~/.openclaw/owner'));
+await run(keys[1],'agent',exec=>exec('sh','-c','test ! -e ~/profile/marker && test ! -e ~/Downloads/file && test ! -e ~/.openclaw/owner'));
+await run(keys[0],'private',exec=>exec('sh','-c','test -f ~/profile/marker && test -f ~/Downloads/file && test ! -e ~/.openclaw/owner'));
+docker('volume','rm',name(keys[0])+'-profile');
+await run(keys[0],'agent',exec=>exec('sh','-c','test ! -e ~/profile/marker && test -f ~/Downloads/file && test -f ~/.openclaw/owner'));
+console.log('Isolated gateway health, manual handoff and targeted reset passed');

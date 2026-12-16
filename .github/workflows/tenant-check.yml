@@ -1,0 +1,19 @@
+name: Isolated runtime checks
+on:
+  push:
+    paths: ['infra/tenant/**', '.github/workflows/tenant-check.yml']
+  pull_request:
+    paths: ['infra/tenant/**', '.github/workflows/tenant-check.yml']
+permissions:
+  contents: read
+jobs:
+  tenant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: docker build -t lord-tenant:2026.12.6 infra/tenant
+      - run: node infra/tenant/smoke.mjs

@@ -16,7 +16,7 @@ async function listen(server){
   return 'http://127.0.0.1:'+server.address().port;
 }
 
-async function workspace(t,{brokerEnabled=true,cap=5,mode='inline'}={}){
+async function workspace(t,{brokerEnabled=true,paused=false,cap=5,mode='inline'}={}){
   const dir=await mkdtemp(join(tmpdir(),'agent-workspace-'));
   const path=join(dir,'test.sqlite');
   const calls=[];
@@ -25,6 +25,9 @@ async function workspace(t,{brokerEnabled=true,cap=5,mode='inline'}={}){
     for await(const chunk of req)chunks.push(chunk);
     const job=JSON.parse(Buffer.concat(chunks));
     calls.push({job,key:req.headers['idempotency-key']});
+    if(paused){
+      res.writeHead(409,{'X-Lord-Dispatch':'not-started'});res.end('{}');return;
+    }
     const result=job.format==='csv'?'item,amount\nCoffee,8.5':'مراجعة الأرقام';
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify({taskId:job.taskId,workspaceId:job.workspaceId,result}));
@@ -204,4 +207,22 @@ test('unfinished tasks stay private, cannot be exported or referenced, and faile
   const cancelled=await json(a,'/api/agent/run?id='+started);
   assert.equal(cancelled.state,'cancelled');
   assert.equal((await json(a,'/api/state')).user.membership.agentUsed,0);
+});
+
+test('a private session admission refusal releases the reservation without replay',async t=>{
+  const {a,b,json,api,calls}=await workspace(t,{paused:true,cap:1});
+  const run={mode:'agent',title:'Private session',run:true,requestId:randomUUID()};
+  const first=await json(a,'/api/work',run);
+  let state;
+  for(let i=0;i<60;i++){
+    state=(await json(a,'/api/agent/run?id='+first.id)).state;
+    if(state==='cancelled')break;
+    await delay(100);
+  }
+  assert.equal(state,'cancelled');
+  assert.equal(calls.length,1);
+  assert.equal((await json(a,'/api/state')).user.membership.agentUsed,0);
+  assert.equal((await api(b,'/api/agent/run?id='+first.id)).status,404);
+  assert.equal((await api(a,'/api/browser',{action:'private'})).status,404);
+  assert.equal((await api('','/api/browser',{action:'private'})).status,401);
 });

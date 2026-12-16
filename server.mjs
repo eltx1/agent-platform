@@ -1,3 +1,4 @@
+import {browserAccess} from './lib/browser-access.mjs';
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
 import { localizedHome } from './lib/landing-page.mjs';
 import { supportedLanguage, preferredLanguage, languageCookie } from './public/language.js';
@@ -52,7 +53,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
 staticFiles.set('/language.js',['language.js','text/javascript']);
-for(const [file,type] of Object.entries({'landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
+for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
   'center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
   staticFiles.set('/'+file,[file,type]);
@@ -96,6 +97,8 @@ function principal(req) {
   const id = token(req);
   return id && db.prepare('SELECT users.id,handle FROM sessions JOIN users ON users.id=sessions.user WHERE token=? AND expires>?').get(hash(id), Date.now());
 }
+const browser=browserAccess({principal,token,origin,enabled:process.env.LORD_PRIVATE_BROWSER==='1',
+  assets:process.env.LORD_NOVNC_ROOT,secret:process.env.AGENT_BROKER_KEY});
 function saveSession(user) {
   const value = randomBytes(32).toString('hex');
   db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
@@ -269,7 +272,7 @@ async function api(req,res,path) {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
     return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
-       brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+       privateBrowser:Boolean(user&&browser.enabled),brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -434,7 +437,12 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,product.adEvent(user,data));}
   if(!user)throw fail(401,'login');
+  if(path==='/api/browser'){
+    limit('browser:'+user.id,24,60000);
+    return json(res,200,await browser.control(req,res,user,data));
+  }
   if(path==='/api/logout') {
+    browser.drop(req);
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }
   if(path==='/api/creator-rewards/impression'){
@@ -505,6 +513,7 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',policy.join('; '));
   try {
     const path=new URL(req.url,'http://localhost').pathname;
+    if(req.method==='GET'&&path.startsWith('/viewer/'))return browser.serve(req,res,path);
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
       if(path==='/'){
@@ -526,4 +535,5 @@ const server=http.createServer(async(req,res)=>{
     json(res,e.status||500,{error:e.code && e.status ? e.code:'server_error'});
   }
 });
+browser.install(server);
 server.listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1');

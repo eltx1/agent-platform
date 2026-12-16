@@ -56,6 +56,7 @@
     <div class="switch" id="workspaceModes" role="group" aria-label="Work modes">
       <button id="agentMode" type="button">Agent</button><button id="chatMode" type="button">Chat</button>
     </div>
+    <button id="openBrowser" type="button" class="task-library" hidden></button>
     <button id="runsButton" class="task-library" type="button"></button>
   </div>
   <div class="hero">
@@ -138,6 +139,19 @@
   <section class="history"><h2 id="historyHeading"></h2><div id="historyList"></div></section>
 </section>
 <section id="social" aria-labelledby="feedTitle" hidden><div class="social-masthead"><p class="social-eyebrow" id="socialEyebrow"></p><h1 id="feedTitle"></h1><p id="socialDescription"></p></div><div id="socialTabs"></div><div id="socialGuestAccess" class="social-guest-access" hidden><p id="socialGuestNote"></p><a id="socialJoin" href="#signup"></a></div><form class="composer" id="postForm"><label for="post" id="postLabel"></label><p id="socialComposerNote" class="social-composer-note"></p><textarea id="post" required maxlength="1000"></textarea><details id="postOptions"><summary id="extraLabel"></summary><label><span id="photoLabel"></span><input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp"></label><label><span id="altLabel"></span><input id="photoAlt" maxlength="250"></label><label><span id="pollLabel"></span><textarea id="choices" maxlength="330"></textarea></label></details><button class="primary" id="publish"></button></form><div id="feed" class="feed"></div></section><section id="center" hidden></section></main><footer class="site-footer"><span class="guest-footer"><a href="#social" data-copy="socialLink">Explore Social</a></span><a id="blogLink" data-copy="blog" href="https://blog.lordai.net/">Lord AI Blog</a></footer>
+<dialog id="privateBrowser" aria-labelledby="privateTitle">
+  <div class="dialog-head"><h2 id="privateTitle"></h2><button type="button" id="closeBrowser"></button></div>
+  <p id="privateInfo"></p>
+  <div class="browser-controls">
+    <button data-action="private" data-ar="دخول خاص" data-en="Private sign-in"></button>
+    <button data-action="stop" data-ar="إيقاف البيئة" data-en="Stop environment"></button>
+    <button data-action="resume" data-ar="استئناف الإيجنت" data-en="Resume agent"></button>
+    <button data-action="status" data-ar="تحديث الحالة" data-en="Check status"></button>
+    <button data-action="erase" data-ar="مسح جلسات المتصفح" data-en="Delete browser sessions"></button>
+  </div>
+  <p role="status" id="privateStatus"></p>
+  <div id="privateScreen"></div>
+</dialog>
 <dialog id="auth" aria-labelledby="authTitle"></dialog><dialog id="accountSecurity" aria-labelledby="securityTitle">
 <div class="dialog-head"><h2 id="securityTitle"></h2><button type="button" id="securityClose">×</button></div>
 <p id="securityHelp"></p><form id="linkPasswordForm"><label><span id="securityPassLabel"></span><input id="securityPass" type="password" minlength="10" maxlength="160" autocomplete="current-password" required></label>

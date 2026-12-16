@@ -1,0 +1,8 @@
+FROM ghcr.io/openclaw/openclaw:2026.12.6
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends chromium xvfb x11vnc websockify socat fonts-liberation fonts-noto-core && rm -rf /var/lib/apt/lists/* && \
+    mkdir -p /home/node/.openclaw /home/node/Downloads /home/node/profile /etc/chromium/policies/managed && \
+    chown node:node /home/node/.openclaw /home/node/Downloads /home/node/profile
+COPY policies.json /etc/chromium/policies/managed/lord.json
+COPY --chmod=755 browser.sh private.sh /usr/local/bin/
+USER node

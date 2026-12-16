@@ -11,5 +11,5 @@ output=/dev/null
 if [[ ${LORD_EMPTY_CI_FIXTURE:-} == 1 ]]; then output=/dev/stderr; fi
 /usr/local/bin/browser.sh --window-size=1280,800 --window-position=0,0 about:blank >"$output" 2>&1 &
 browser=$!
-trap 'kill -TERM "$browser" 2>/dev/null || true; wait "$browser" || true' TERM INT
+trap 'kill -HUP "$browser" 2>/dev/null || true; wait "$browser" || true' TERM INT
 wait "$browser"

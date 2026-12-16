@@ -90,6 +90,9 @@ export async function dockerPool(){
     if(!(await active()).includes(name(k)))return;
     const owner=await docker(['inspect','--type','container','--format','{{index .Config.Labels "net.lordai.owner"}}',name(k)]);
     if(owner!==k)throw Error('Unexpected container owner');
+    // SIGTERM may end the desktop session before pending cookie writes flush.
+    // Viewer streams have already been revoked. Never skip container stop.
+    try{await docker(['exec',name(k),'/usr/local/bin/close-browser.sh'])}catch{}
     await docker(['stop','-t','10',name(k)]);
     await docker(['rm',name(k)]);
   }

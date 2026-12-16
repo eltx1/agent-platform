@@ -72,6 +72,9 @@ async function fixture(t){
     const response=await fetch(url+'/api/state',{headers:{Cookie:cookie}});
     assert.equal(response.status,200);
     assert.equal(response.headers.get('cache-control'),'no-store');
+    const policy=response.headers.get('content-security-policy');
+    assert.match(policy,/connect-src [^;]*wss:\/\/workspace\.test\/api\/browser\/view(?:;|$)/);
+    assert.doesNotMatch(policy,/wss:(?:\s|;|\/\/\*)/);
     const body=await response.json();
     assert.equal(body.user?.handle,account?.handle);
     assert.equal(body.privateBrowser,enabled);

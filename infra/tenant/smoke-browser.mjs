@@ -1,6 +1,6 @@
 // Streamed into an empty CI container with docker exec. No browser debugging port.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {existsSync,readFileSync} from 'node:fs';
@@ -112,8 +112,9 @@ try{
   clearTimeout(deadline);
   server.close();
   server.closeAllConnections();
-  if(mode==='agent')browser.kill('SIGTERM');
-  await Promise.race([exited,delay(7000,null,{ref:false}).then(()=>{throw Error('Chromium shutdown timed out')})]);
+  if(mode==='agent')execFileSync('/usr/local/bin/close-browser.sh',{timeout:8000});
+  const [code,signal]=await Promise.race([exited,delay(7000,null,{ref:false}).then(()=>{throw Error('Chromium shutdown timed out')})]);
+  console.log('Chromium launcher exit',code,signal);
 }
 assert.ok(existsSync('/home/node/profile/Local State'),'Missing persistent Chromium profile');
 console.log('Chromium '+mode+' '+before+' → '+after+' passed');

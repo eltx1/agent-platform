@@ -518,8 +518,10 @@ const server=http.createServer(async(req,res)=>{
   const gis=googleClientId?'https://accounts.google.com/gsi/':'';
   res.setHeader('Referrer-Policy',gis?'strict-origin-when-cross-origin':'no-referrer');
   const frames=[adOrigin,gis].filter(Boolean).join(' ')||"'none'";
+  // Some mobile browsers do not map an HTTPS 'self' directive to WSS.
+  const viewer=browser.enabled?' wss://'+new URL(origin).host+'/api/browser/view':'';
   const policy=[
-    "default-src 'self'", "connect-src 'self' "+(videos.uploadOrigin||'')+' '+gis,
+    "default-src 'self'", "connect-src 'self' "+(videos.uploadOrigin||'')+' '+gis+viewer,
     "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "frame-src "+frames
   ];
   if(gis)policy.push("script-src 'self' "+gis+'client',"style-src 'self' "+gis+'style');

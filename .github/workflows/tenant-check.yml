@@ -16,4 +16,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '24' }
       - run: docker build -t lord-tenant:2026.12.6 infra/tenant
-      - run: node infra/tenant/smoke.mjs
+      - name: Verify the pinned Playwright Chromium sandbox policy
+        run: |
+          curl --fail --silent --show-error --retry 3 -o "$RUNNER_TEMP/browser.json" https://raw.githubusercontent.com/microsoft/playwright/v1.56.0/utils/docker/seccomp_profile.json
+          echo "cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849  $RUNNER_TEMP/browser.json" | sha256sum -c -
+          LORD_CHROMIUM_POLICY="$RUNNER_TEMP/browser.json" node infra/tenant/smoke.mjs

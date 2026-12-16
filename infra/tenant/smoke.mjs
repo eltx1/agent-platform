@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
-import {options} from './docker.mjs';
+import {options,sandbox} from './docker.mjs';
 import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:120000}).trim();
@@ -15,7 +15,11 @@ process.env.OPENCLAW_GATEWAY_TOKEN=randomBytes(32).toString('hex');
 for(const n of ['lord-agent-egress','lord-private-egress'])docker('network','create','--internal',n);
 async function run(key,mode,test){
   const n=name(key);
-  docker(...options(key,mode,path));
+  const args=options(key,mode,path);
+  args.splice(1,0,sandbox(),'-e','LORD_EMPTY_CI_FIXTURE=1');
+  args[args.indexOf('--log-driver=none')]='--log-driver=local';
+  docker(...args);
+  console.log('Checking '+mode+' on disposable runner');
   try{
     assert.equal(docker('inspect','-f','{{.State.Running}}',n),'true');
     const exec=(...args)=>docker('exec',n,...args);
@@ -33,6 +37,9 @@ async function run(key,mode,test){
       exec('bash','-c','test -S /tmp/.X11-unix/X91 && echo > /dev/tcp/127.0.0.1/6080 && test -z "$OPENCLAW_GATEWAY_TOKEN" && test ! -e /etc/lord.json');
     }
     test(exec);
+  }catch(e){
+    if(mode==='private')console.error(docker('logs','--tail','15',n));
+    throw e;
   }finally{docker('rm','-f',n)}
 }
 await run(keys[0],'agent',exec=>exec('sh','-c','touch ~/profile/marker ~/Downloads/file ~/.openclaw/owner'));

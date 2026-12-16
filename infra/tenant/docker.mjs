@@ -1,9 +1,9 @@
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {statfsSync,realpathSync} from 'node:fs';
+import {statfsSync,realpathSync,readFileSync} from 'node:fs';
 import {isAbsolute} from 'node:path';
 import {pool} from './pool.mjs';
 
@@ -12,6 +12,11 @@ const image='lord-tenant:2026.12.6';
 const name=k=>'lord-tenant-'+k;
 const label='net.lordai.owner';
 const volume=(k,v)=>name(k)+'-'+v;
+export function sandbox(){
+  const path=realpathSync(process.env.LORD_CHROMIUM_POLICY);
+  if(createHash('sha256').update(readFileSync(path)).digest('hex')!=='cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849')throw Error('Unverified sandbox policy');
+  return '--security-opt=seccomp='+path;
+}
 export function options(k,mode,config){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
@@ -64,7 +69,9 @@ export async function dockerPool(){
       const disk=statfsSync(root);
       if(disk.bavail*disk.bsize<8*1024**3)throw Error('Disk reserve');
       const token=randomBytes(32).toString('hex');
-      await docker(options(k,mode,config),mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
+      const args=options(k,mode,config);
+      args.splice(1,0,sandbox());
+      await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
       if(mode==='private'){
         for(let i=0;i<40;i++){
           try{

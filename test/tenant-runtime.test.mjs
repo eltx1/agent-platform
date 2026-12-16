@@ -4,7 +4,7 @@ import {pool,keyOf} from '../infra/tenant/pool.mjs';
 import {options} from '../infra/tenant/docker.mjs';
 import {browserAccess} from '../lib/browser-access.mjs';
 
-function setup(){
+function setup(options={}){
   const paused=new Set(),log=[];
   let time=0;
   const driver={
@@ -14,7 +14,7 @@ function setup(){
     stop(k){log.push(['stop',k])},
     erase(k){log.push(['erase',k])}
   };
-  const start=()=>pool(driver,{now:()=>time,idle:60000});
+  const start=()=>pool(driver,{now:()=>time,idle:60000,...options});
   return {start,driver,log,advance:n=>{time+=n},p:start()};
 }
 test('isolated storage and gateway configuration never mounted in the manual viewer',()=>{
@@ -79,16 +79,142 @@ test('startup and failed shutdown cannot silently re-enable agent observation',a
   assert.throws(()=>p.connect('a','s',ticket,assert.fail));
   await assert.rejects(p.run('a',assert.fail));
 });
-test('viewer expires without capturing content, and the paused flag survives',async()=>{
-  const {p,advance}=setup();
+test('unused tickets expire exactly at 45s and free the slot for another owner',async()=>{
+  const {p,advance,log}=setup();
   const first=await p.control('a','private','s');
-  advance(45001);
+  advance(45000);
   assert.throws(()=>p.connect('a','s',first.ticket,assert.fail));
-  const second=await p.control('a','private','s');
-  let tick;
-  p.connect('a','s',second.ticket,(_,touch)=>{tick=touch;return {close(){}}});
-  advance(900001);tick();await p.sweep();
+  await p.run('b',async t=>assert.equal(t.k,keyOf('b')));
+  assert.deepEqual(log.slice(-2),[['stop',keyOf('a')],['agent',keyOf('b')]]);
   assert.deepEqual(p.status('a'),{mode:'off',paused:true});
+});
+test('only the connected initiating session can explicitly extend, never past 15 minutes',async()=>{
+  const {p,advance}=setup({idle:300000});
+  const {ticket}=await p.control('a','private','s');
+  await assert.rejects(p.control('a','extend','s'),{status:409});
+  advance(40000);
+  let closed=0;
+  p.connect('a','s',ticket,()=>({close(){closed++}}));
+  assert.equal(p.status('a').remainingMs,300000);
+  for(const action of ['resume','private','extend']){
+    await assert.rejects(p.control('a',action,'other'),{status:409});
+  }
+  assert.equal(closed,0);
+  advance(290000);
+  assert.equal(p.status('a').remainingMs,10000);
+  assert.equal((await p.control('a','extend','s')).remainingMs,300000);
+  advance(290000);
+  assert.equal((await p.control('a','extend','s')).remainingMs,280000);
+  advance(279999);
+  assert.equal((await p.control('a','extend','s')).remainingMs,1);
+  advance(1);
+  await assert.rejects(p.control('a','extend','s'),{status:409});
+  assert.equal(closed,1);
+  assert.deepEqual(p.status('a'),{mode:'off',paused:true});
+});
+test('checks and disconnects never renew a lease or allow a stale extension',async()=>{
+  const {p,advance}=setup();
+  const {ticket}=await p.control('a','private','s');
+  let disconnect;
+  p.connect('a','s',ticket,(_,gone)=>{disconnect=gone;return {close(){}}});
+  advance(50000);
+  assert.equal(p.status('a').remainingMs,10000);
+  disconnect();
+  await assert.rejects(p.control('a','extend','s'),{status:409});
+  advance(10000);
+  await p.sweep();
+  assert.deepEqual(p.status('a'),{mode:'off',paused:true});
+});
+test('a deadline closes the connection even between sweeps and an old deadline cannot close a new viewer',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {p,advance}=setup();
+  let closed=0;
+  const open=()=>({close(){closed++}});
+  p.connect('a','s',(await p.control('a','private','s')).ticket,open);
+  advance(50000);t.mock.timers.tick(50000);
+  await p.control('a','stop','other');
+  p.connect('a','s2',(await p.control('a','private','s2')).ticket,open);
+  advance(10000);t.mock.timers.tick(10000);
+  assert.equal(closed,1);
+  advance(50000);t.mock.timers.tick(50000);
+  assert.equal(closed,2);
+  await p.drain();
+  assert.equal(p.status('a').paused,true);
+});
+test('simultaneous admissions share a strict capacity and shutdown waits for a running task',async()=>{
+  const {p,driver,log}=setup();
+  const started=Promise.withResolvers(),proceed=Promise.withResolvers();
+  driver.start=async(k,mode)=>{started.resolve();await proceed.promise;return {k,mode}};
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  const running=p.run('a',async()=>{entered.resolve();await release.promise});
+  await started.promise;
+  await assert.rejects(p.run('b',assert.fail),{status:409});
+  await assert.rejects(p.run('a',assert.fail),{status:409});
+  proceed.resolve();
+  await entered.promise;
+  const draining=p.drain();
+  await assert.rejects(p.control('b','private','s'),{status:409});
+  assert.deepEqual(log,[]);
+  release.resolve();
+  await Promise.all([draining,running]);
+  assert.deepEqual(log,[['stop',keyOf('a')]]);
+});
+test('one failed cleanup cannot strand another workspace or falsely report a stop',async()=>{
+  const {p,advance,driver}=setup({max:2});
+  await p.run('a',async()=>{});
+  await p.run('b',async()=>{});
+  advance(60000);
+  const stop=driver.stop;
+  driver.stop=k=>{if(k===keyOf('a'))throw Error('unavailable');stop(k)};
+  await assert.rejects(p.sweep(),AggregateError);
+  assert.equal(p.status('a').mode,'busy');
+  assert.equal(p.status('b').mode,'off');
+  driver.stop=stop;
+  await p.sweep();
+  assert.equal(p.status('a').mode,'off');
+});
+test('draining revokes a private screen before waiting for a different running owner',async()=>{
+  const {p,advance}=setup({max:2,idle:600000});
+  let closed=0;
+  const {ticket,remainingMs}=await p.control('a','private','s');
+  assert.equal(remainingMs,300000);
+  p.connect('a','s',ticket,()=>({close(){closed++}}));
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  const task=p.run('b',async()=>{entered.resolve();await release.promise});
+  await entered.promise;
+  advance(1000);
+  const work=p.drain();
+  assert.equal(closed,1);
+  assert.equal(work,p.drain());
+  await assert.rejects(p.run('a',assert.fail),{status:409});
+  release.resolve();
+  await Promise.all([work,task]);
+});
+test('the idle timer prevents stale agent reuse even before the next sweep',async()=>{
+  const {p,advance,log}=setup();
+  await p.run('a',async()=>{});
+  advance(59999);
+  await p.run('a',async()=>{});
+  assert.equal(log.length,1);
+  advance(60000);
+  await p.run('a',async()=>{});
+  const a=keyOf('a');
+  assert.deepEqual(log,[['agent',a],['stop',a],['agent',a]]);
+});
+test('paused storage errors do not open the private browser or allow a running private desktop to become an agent',async()=>{
+  const {p,driver,log}=setup();
+  const original=driver.paused;
+  driver.paused=()=>false;
+  await assert.rejects(p.control('a','private','s'));
+  await assert.rejects(p.control('a','erase','s'));
+  assert.equal(log.length,0);
+  driver.paused=original;
+  const {ticket}=await p.control('a','private','s');
+  driver.paused=()=>false;
+  assert.throws(()=>p.connect('a','s',ticket,assert.fail));
+  await assert.rejects(p.run('a',assert.fail));
+  assert.equal(p.status('a').mode,'busy');
+  await p.drain();
 });
 test('browser control accepts only server identity and rejects arbitrary request fields',async t=>{
   const u={id:'owner-a'};
@@ -101,8 +227,9 @@ test('browser control accepts only server identity and rejects arbitrary request
     assert.equal(data.workspaceId,u.id);assert.match(data.session,/^[a-f0-9]{64}$/);
     return Response.json({mode:'off',paused:true});
   });
+  const binding=access.binding({});
   for(const key of ['workspaceId','token','session','cookie','password','url'])
-    await assert.rejects(access.control({},res,u,{action:'status',[key]:'other'}),{status:400});
-  assert.deepEqual(await access.control({},res,u,{action:'status'}),{mode:'off',paused:true});
+    await assert.rejects(access.control({},res,u,{action:'status',binding,[key]:'other'}),{status:400});
+  assert.deepEqual(await access.control({},res,u,{action:'status',binding}),{mode:'off',paused:true});
   assert.equal(fetch.mock.calls.length,1);
 });

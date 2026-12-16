@@ -1,20 +1,29 @@
 // Only run on a fresh disposable runner with the tenant image built locally.
 import {execFileSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
 import {options,sandbox} from './docker.mjs';
+import {checkLimits,checkVolume,checkNetworks,ownerLabel} from './guards.mjs';
 import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:120000}).trim();
 const keys=[keyOf('first'),keyOf('second')];
 const name=k=>'lord-tenant-'+k;
 const path=resolve('infra/tenant/openclaw.example.json');
+const probe=readFileSync(new URL('./smoke-browser.mjs',import.meta.url));
 process.env.OPENCLAW_GATEWAY_TOKEN=randomBytes(32).toString('hex');
 for(const n of ['lord-agent-egress','lord-private-egress'])docker('network','create','--internal',n);
-async function run(key,mode,test){
+async function run(key,mode,before,after,test){
   const n=name(key);
+  checkNetworks(JSON.parse(docker('network','inspect','lord-agent-egress','lord-private-egress')));
+  for(const kind of mode==='agent'?['state','profile','downloads']:['profile','downloads']){
+    const v=n+'-'+kind;
+    docker('volume','create','--label',ownerLabel+'='+key,'--label','net.lordai.kind='+kind,v);
+    checkVolume(JSON.parse(docker('volume','inspect',v))[0],key,kind);
+  }
   const args=options(key,mode,path);
   args.splice(1,0,sandbox(),'-e','LORD_EMPTY_CI_FIXTURE=1');
   args[args.indexOf('--log-driver=none')]='--log-driver=local';
@@ -23,6 +32,7 @@ async function run(key,mode,test){
   try{
     assert.equal(docker('inspect','-f','{{.State.Running}}',n),'true');
     const exec=(...args)=>docker('exec',n,...args);
+    checkLimits(exec('cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)));
     if(mode==='agent'){
       for(let i=0;i<50;i++){
         if(docker('inspect','-f','{{.State.Running}}',n)!=='true')throw Error('Gateway exited');
@@ -43,15 +53,22 @@ async function run(key,mode,test){
       `);
       assert.equal(hello,'RFB');
     }
-    test(exec);
+    test?.(exec);
+    // Send only the probe source on stdin. The image and production entrypoints stay unchanged.
+    execFileSync('docker',['exec','-i',n,'node','--input-type=module','-',mode,before,after,
+      key===keys[0]?'alpha':'beta'],{input:probe,timeout:40000,stdio:['pipe','inherit','inherit']});
+    docker('stop','-t','10',n);
+    assert.notEqual(docker('inspect','-f','{{.State.ExitCode}}',n),'137','Forced shutdown');
   }catch(e){
     if(mode==='private')console.error(docker('logs','--tail','15',n));
     throw e;
   }finally{docker('rm','-f',n)}
 }
-await run(keys[0],'agent',exec=>exec('sh','-c','touch ~/profile/marker ~/Downloads/file ~/.openclaw/owner'));
-await run(keys[1],'agent',exec=>exec('sh','-c','test ! -e ~/profile/marker && test ! -e ~/Downloads/file && test ! -e ~/.openclaw/owner'));
-await run(keys[0],'private',exec=>exec('sh','-c','test -f ~/profile/marker && test -f ~/Downloads/file && test ! -e ~/.openclaw/owner'));
+await run(keys[0],'agent','guest','alpha',exec=>exec('sh','-c','touch ~/profile/marker ~/Downloads/file ~/.openclaw/owner'));
+await run(keys[1],'agent','guest','beta',exec=>exec('sh','-c','test ! -e ~/profile/marker && test ! -e ~/Downloads/file && test ! -e ~/.openclaw/owner'));
+await run(keys[0],'private','alpha','manual',exec=>exec('sh','-c','test -f ~/profile/marker && test -f ~/Downloads/file && test ! -e ~/.openclaw/owner'));
+await run(keys[0],'agent','manual','manual');
 docker('volume','rm',name(keys[0])+'-profile');
-await run(keys[0],'agent',exec=>exec('sh','-c','test ! -e ~/profile/marker && test -f ~/Downloads/file && test -f ~/.openclaw/owner'));
-console.log('Isolated gateway health, manual handoff and targeted reset passed');
+await run(keys[0],'agent','guest','guest',exec=>exec('sh','-c','test ! -e ~/profile/marker && test -f ~/Downloads/file && test -f ~/.openclaw/owner'));
+await run(keys[1],'agent','beta','beta');
+console.log('Isolated gateway health, Chromium sessions, downloads, manual handoff and targeted reset passed');

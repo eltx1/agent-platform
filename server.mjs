@@ -1,3 +1,4 @@
+import {tenantRouting} from './lib/tenant-routing.mjs';
 import {browserAccess} from './lib/browser-access.mjs';
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
 import { localizedHome } from './lib/landing-page.mjs';
@@ -97,16 +98,25 @@ function principal(req) {
   const id = token(req);
   return id && db.prepare('SELECT users.id,handle FROM sessions JOIN users ON users.id=sessions.user WHERE token=? AND expires>?').get(hash(id), Date.now());
 }
-const browser=browserAccess({principal,token,origin,enabled:process.env.LORD_PRIVATE_BROWSER==='1',
-  assets:process.env.LORD_NOVNC_ROOT,secret:process.env.AGENT_BROKER_KEY});
+const routing=tenantRouting(db);
+const browser=browserAccess({principal,token,origin,enabled:routing.enabled,allowed:routing.allowed,
+  assets:process.env.LORD_NOVNC_ROOT,secret:process.env.LORD_TENANT_KEY});
+function replaceLogin(req,res,value){
+  const prior=token(req);
+  if(prior&&browser.enabled){
+    browser.drop(req);
+    db.prepare('DELETE FROM sessions WHERE token=?').run(hash(prior));
+  }
+  cookie(res,value,604800);
+}
 function saveSession(user) {
   const value = randomBytes(32).toString('hex');
   db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
   db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(value),user,Date.now()+7*86400000);
   return value;
 }
-function session(res, user) {
-  cookie(res,saveSession(user),604800);
+function session(req,res,user) {
+  replaceLogin(req,res,saveSession(user));
 }
 function cookie(res, value, age) {
   res.setHeader('Set-Cookie', 'workspace='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+age+(secure?'; Secure':''));
@@ -162,7 +172,7 @@ const pilotWallet=wallet(db);
 const accounts=memberWallet(db);
 const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
-const jobs=agentJobs(db,product);
+const jobs=agentJobs(db,product,{routing});
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
 function chatStatus(user,id){
   const row=db.prepare(`SELECT i.state,i.work_id AS id,i.prompt AS title,t.thread,c.archived,
@@ -269,10 +279,12 @@ async function api(req,res,path) {
   if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
+    if(user)routing.remember(user.id);
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
     return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
-       privateBrowser:Boolean(user&&browser.enabled),brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+       privateBrowser:routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
+       brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -382,7 +394,7 @@ async function api(req,res,path) {
   if(path==='/api/auth/google') {
     if(user)throw fail(409,'google_failed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
-    session(res,await googleLogin(data.credential));
+    session(req,res,await googleLogin(data.credential));
     return json(res,200,{ok:true});
   }
   if(path==='/api/auth/google-link/start'||path==='/api/auth/google-link/complete') {
@@ -420,18 +432,19 @@ async function api(req,res,path) {
       try{
         const row=db.prepare('INSERT INTO users(id,handle,salt,hash) VALUES(?,?,?,?) ON CONFLICT(handle) DO NOTHING').run(id,handle,salt,passwordHash);
         if(!row.changes)throw fail(409,'handle_used');
+        routing.remember(id);
         value=saveSession(id);
         db.exec('COMMIT');
       }catch(error){
         if(db.isTransaction)db.exec('ROLLBACK');
         throw error;
       }
-      cookie(res,value,604800);
+      replaceLogin(req,res,value);
     } else {
       const exists=db.prepare('SELECT * FROM users WHERE handle=?').get(handle);
       const candidate=await derive(data.password,exists?.salt||'unauthenticated',64);
       if(!exists?.hash || !timingSafeEqual(candidate,Buffer.from(exists.hash,'hex')))throw fail(401,'credentials');
-      session(res,exists.id);
+      session(req,res,exists.id);
     }
     return json(res,200,{ok:true});
   }

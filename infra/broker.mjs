@@ -1,9 +1,12 @@
 import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
-const { BROKER_KEY, GATEWAY_TOKEN } = process.env;
+const { GATEWAY_TOKEN } = process.env;
 const isolated=process.env.LORD_RUNTIME_MODE==='tenant';
 if(process.env.LORD_RUNTIME_MODE && !isolated)throw Error('Unknown runtime mode');
+const BROKER_KEY=isolated?process.env.LORD_TENANT_KEY:process.env.BROKER_KEY;
+if(isolated&&(!BROKER_KEY||BROKER_KEY.length<32||GATEWAY_TOKEN||process.env.BROKER_KEY))
+  throw Error('Isolated broker requires separate credentials');
 const runtime=isolated?await (await import('./tenant/docker.mjs')).dockerPool():null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
 const digest = value => createHash('sha256').update(value).digest();
@@ -17,6 +20,7 @@ const server=createServer(async (req, res) => {
   }
   if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser'))) return send(404, {});
   if (!authorized(req)) return send(401, {});
+  let dispatched=false;
   try {
     let size = 0;
     const chunks = [];
@@ -60,6 +64,7 @@ const server=createServer(async (req, res) => {
     }
     const session = digest(JSON.stringify([workspaceId, taskId])).toString('hex');
     const infer=async({base,token})=>{
+      dispatched=true;
       const upstream = await fetch(base+'/v1/chat/completions', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(108000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -68,20 +73,24 @@ const server=createServer(async (req, res) => {
       });
       if (!upstream.ok) throw Error('Gateway error');
       const result = (await upstream.json()).choices?.[0]?.message?.content;
-      if (typeof result !== 'string' || !result.trim() || result.length > 64000) return send(502, {});
+      if (typeof result !== 'string' || !result.trim() || result.length > 64000) throw Error('Invalid gateway response');
       return result;
     };
     const result=runtime?await runtime.run(workspaceId,infer):await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
     send(200, { workspaceId, taskId, result });
   } catch(e) {
-    if(e.status===409)res.setHeader('X-Lord-Dispatch','not-started');
+    if(runtime&&!dispatched&&req.url==='/run'){
+      res.setHeader('X-Lord-Dispatch','not-started');
+      return send(e.status===409?409:503,{});
+    }
     send(e.status===409?409:502, {});
   }
 });
 if(runtime){
   (await import('./tenant/viewer.mjs')).installViewer(server,runtime,authorized);
   process.once('SIGTERM',()=>{
-    server.close(async()=>{await runtime.drain();process.exit(0)});
+    server.close();
+    runtime.drain().then(()=>process.exit(0),()=>process.exit(1));
   });
 }
-server.listen(24190,'127.0.0.1');
+server.listen(isolated?24191:24190,'127.0.0.1');

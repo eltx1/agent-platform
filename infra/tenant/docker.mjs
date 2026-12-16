@@ -3,15 +3,16 @@ import {promisify} from 'node:util';
 import {randomBytes,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {statfsSync,realpathSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
+import {statfsSync,statSync,realpathSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pool} from './pool.mjs';
+import {claimStore,checkDaemon,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
 const image='lord-tenant:2026.12.6';
 const name=k=>'lord-tenant-'+k;
-const label='net.lordai.owner';
+
 const volume=(k,v)=>name(k)+'-'+v;
 let cachedPolicy;
 export function sandbox(){
@@ -51,6 +52,11 @@ export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
   const config=realpathSync(process.env.LORD_TENANT_CONFIG);
   if(process.env.LORD_RUNTIME_NETWORKS!=='provisioned')throw Error('Private egress networks missing');
+  if(!process.env.DOCKER_HOST?.startsWith('unix:///')||!statSync(process.env.DOCKER_HOST.slice(7)).isSocket())
+    throw Error('A local rootless socket is required');
+  const stat=statSync(root);
+  if(!stat.isDirectory()||stat.mode&0o077||stat.uid!==process.getuid())throw Error('Private runtime directory required');
+  const lease=claimStore(root);
   const db=new DatabaseSync(root+'/runtime.sqlite');
   db.exec('CREATE TABLE IF NOT EXISTS paused(owner TEXT PRIMARY KEY)');
   async function docker(args,extra={}){
@@ -58,15 +64,32 @@ export async function dockerPool(){
     const {stdout}=await execute('docker',args,{timeout:25000,env});
     return stdout.trim();
   }
-  if(!(await docker(['info','--format','{{json .SecurityOptions}}'])).includes('rootless'))
-    throw Error('Dedicated rootless Docker daemon required');
+  const info=JSON.parse(await docker(['info','--format','{{json .}}']));
+  checkDaemon(info);
+  if(statSync(info.DockerRootDir).dev!==stat.dev)throw Error('Runtime and Docker storage must share a filesystem');
+  async function preflight(){
+    if(!lease.isTransaction)throw Error('Runtime ownership lost');
+    const disk=statfsSync(root);
+    if(disk.bavail*disk.bsize<8*1024**3)throw Error('Disk reserve');
+    checkNetworks(JSON.parse(await docker(['network','inspect','lord-agent-egress','lord-private-egress'])));
+  }
+  async function storage(k,kind,create){
+    const v=volume(k,kind);
+    if(create)await docker(['volume','create','--label',label+'='+k,'--label','net.lordai.kind='+kind,v]);
+    const [record]=JSON.parse(await docker(['volume','inspect',v]));
+    checkVolume(record,k,kind);
+    return v;
+  }
   const active=async()=> (await docker(['ps','-a','--filter','label='+label,'--format','{{.Names}}'])).split('\n').filter(Boolean);
   async function stop(k){
     if(!(await active()).includes(name(k)))return;
+    const owner=await docker(['inspect','--type','container','--format','{{index .Config.Labels "net.lordai.owner"}}',name(k)]);
+    if(owner!==k)throw Error('Unexpected container owner');
     await docker(['stop','-t','10',name(k)]);
     await docker(['rm',name(k)]);
   }
   for(const n of await active())if(/^lord-tenant-[0-9a-f]{64}$/.test(n))await stop(n.slice('lord-tenant-'.length));
+  await preflight();
   const driver={
     paused:k=>Boolean(db.prepare('SELECT 1 FROM paused WHERE owner=?').get(k)),
     pause(k,value){
@@ -76,15 +99,20 @@ export async function dockerPool(){
     async erase(k){
       const volumes=(await docker(['volume','ls','--format','{{.Name}}'])).split('\n');
       const v=volume(k,'profile');
-      if(volumes.includes(v))await docker(['volume','rm',v]);
+      if(volumes.includes(v)){
+        await storage(k,'profile',false);
+        if(await docker(['volume','rm',v])!==v)throw Error('Profile removal unconfirmed');
+      }
     },
     async start(k,mode){
-      const disk=statfsSync(root);
-      if(disk.bavail*disk.bsize<8*1024**3)throw Error('Disk reserve');
+      await preflight();
+      for(const kind of mode==='agent'?['state','profile','downloads']:['profile','downloads'])
+        await storage(k,kind,true);
       const token=randomBytes(32).toString('hex');
       const args=options(k,mode,config);
       args.splice(1,0,sandbox());
       await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
+      checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]));
       if(mode==='private'){
         for(let i=0;i<40;i++){
           try{

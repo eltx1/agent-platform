@@ -8,7 +8,7 @@ export function installViewer(server,pool,authorized){
     if(req.url!=='/viewer'||!authorized(req)||h.upgrade?.toLowerCase()!=='websocket'||
        !/^[A-Za-z0-9+/]{22}==$/.test(h['sec-websocket-key']||''))return deny();
     try{
-      pool.connect(h['x-owner'],h['x-session'],h['x-ticket'],(target,touch)=>{
+      pool.connect(h['x-owner'],h['x-session'],h['x-ticket'],(target,disconnected)=>{
         const child=target.open();
         const close=()=>{socket.destroy();child.kill()};
         child.on('error',close).on('exit',deny);
@@ -17,8 +17,7 @@ export function installViewer(server,pool,authorized){
         child.stdin.write(['GET / HTTP/1.1','Host: 127.0.0.1:6080','Upgrade: websocket','Connection: Upgrade',
           'Sec-WebSocket-Version: 13','Sec-WebSocket-Protocol: binary','Sec-WebSocket-Key: '+h['sec-websocket-key'],'',''].join('\r\n'));
         if(head.length)child.stdin.write(head);
-        const keep=setInterval(touch,30000);
-        socket.on('close',()=>clearInterval(keep));
+        socket.once('close',disconnected);
         socket.pipe(child.stdin);
         child.stdout.pipe(socket);
         return {close};

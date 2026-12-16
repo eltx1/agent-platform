@@ -146,10 +146,11 @@ function node(tag,value,cls){const e=document.createElement(tag);e.textContent=v
 async function request(path,data){
  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
  const authRequest=['/api/register','/api/login','/api/auth/google'].includes(path);
- if(authRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
- const bounded=authRequest||path==='/api/state'||path==='/api/preferences/language';
+ const browserRequest=path==='/api/browser';
+ if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
+ const bounded=authRequest||browserRequest||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
- const timer=controller&&setTimeout(()=>controller.abort(),20000);
+ const timer=controller&&setTimeout(()=>controller.abort(),browserRequest?60000:20000);
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);

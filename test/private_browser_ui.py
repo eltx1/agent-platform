@@ -2,27 +2,59 @@
 import os
 from playwright.sync_api import expect, sync_playwright
 
+viewer_module = """
+export default class FixtureViewer extends EventTarget {
+  constructor(screen,url,options) {
+    super();
+    if (!url.endsWith('/api/browser/view') || options.shared !== false ||
+        options.wsProtocols.join(',') !== 'binary,lord-view-'+ 'a'.repeat(64)) {
+      throw Error('Invalid viewer handoff');
+    }
+    screen.textContent='Local viewer';
+    queueMicrotask(()=>this.dispatchEvent(new Event('connect')));
+  }
+  disconnect(){this.dispatchEvent(new Event('disconnect'))}
+}
+"""
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get('CHROME_BIN'),args=['--no-sandbox'])
-    page = browser.new_page(viewport={'width':375, 'height':812}, locale='en-US')
+    page = browser.new_page(viewport={'width':375, 'height':812}, locale='en-US',service_workers='block')
     errors, calls = [], []
+    session = {'stale':False, 'open':False}
     page.on('pageerror',lambda error: errors.append(str(error)))
     def state(route):
         response=route.fetch()
         result=response.json()
-        result.update(user={'handle':'synthetic','language':'en'},privateBrowser=True)
+        result.update(user={'handle':'synthetic','language':'en'},privateBrowser=True,browserBinding='fixture')
         route.fulfill(response=response,json=result)
     def control(route):
         body=route.request.post_data_json
-        assert list(body)==['action']
-        calls.append(body['action'])
-        route.fulfill(json={'mode':'off','paused':body['action']!='resume'})
+        assert body=={'action':body['action'],'binding':'fixture'}
+        action=body['action']
+        calls.append(action)
+        if session['stale']:
+            route.fulfill(status=401,json={'error':'login'})
+            return
+        if action not in ('status','extend'):
+            session['open']=action=='private'
+        if session['open']:
+            result={'mode':'private','paused':True,'remainingMs':300000 if action=='extend' else 60000}
+            if action=='private':
+                result['proof']='a'*64
+        else:
+            result={'mode':'off','paused':action!='resume'}
+        route.fulfill(json=result)
     page.route('**/api/state',state)
     page.route('**/api/browser',control)
+    page.route('**/viewer/core/rfb.js',lambda route:route.fulfill(content_type='text/javascript',body=viewer_module))
     page.goto('http://127.0.0.1:4173/#agent')
     page.locator('#openBrowser').click(timeout=5000)
     status=page.locator('#privateStatus')
+    screen=page.locator('#privateScreen')
+    renew=page.locator('[data-action=extend]')
     expect(status).to_contain_text('paused')
+    expect(renew).to_be_hidden()
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     page.once('dialog',lambda d:d.dismiss())
     page.locator('[data-action=erase]').click()
@@ -30,10 +62,34 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept())
     page.locator('[data-action=erase]').click()
     expect(status).to_contain_text('deleted')
+    page.locator('[data-action=private]').click()
+    expect(screen).to_have_text('Local viewer')
+    expect(renew).to_be_visible()
+    page.locator('[data-action=status]').click()
+    expect(status).to_contain_text('remaining time')
+    expect(screen).to_have_text('Local viewer')
+    renew.click()
+    expect(page.locator('#privateTime')).to_contain_text('Time left')
+    expect(renew).to_be_enabled()
+    expect(screen).to_have_text('Local viewer')
+    page.once('dialog',lambda d:d.dismiss())
+    page.locator('[data-action=resume]').click()
+    expect(screen).to_have_text('Local viewer')
+    page.once('dialog',lambda d:d.accept())
     page.locator('[data-action=resume]').click()
     expect(status).to_contain_text('available')
+    expect(screen).to_be_empty()
+    expect(renew).to_be_hidden()
+    page.locator('[data-action=private]').click()
+    expect(screen).to_have_text('Local viewer')
+    session['stale']=True
+    renew.click()
+    expect(status).to_contain_text('Session changed')
+    expect(screen).to_be_empty()
+    expect(renew).to_be_hidden()
     page.locator('#closeBrowser').click()
     expect(page.locator('#privateBrowser')).to_be_hidden()
-    assert calls==['status','erase','resume']
+    expect(page.locator('#openBrowser')).to_be_hidden()
+    assert calls==['status','erase','private','status','extend','resume','private','extend']
     assert not errors,errors
     browser.close()

@@ -5,77 +5,145 @@ export const keyOf=id=>{
 };
 function busy(){throw Object.assign(Error('Workspace unavailable'),{status:409})}
 
-// Only one broker may own each runtime store. Locks cover startup, shutdown,
-// mode changes and the full inference call. A busy request is never queued
-// across a privacy boundary.
-export function pool(driver,{max=1,idle=300000,now=Date.now}={}){
+const ticketMs=45000,privateIdleMs=300000,privateLimitMs=900000;
+const monotonic=()=>Math.trunc(performance.now());
+
+// One broker owns the runtime store. An admission is never queued across a
+// privacy boundary. A slot remains occupied through startup and shutdown.
+export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
   if(!Number.isSafeInteger(max)||max<1||!Number.isSafeInteger(idle)||idle<1000)throw Error('Bad limits');
-  const entries=new Map(),locks=new Set();
-  const lock=async (key,fn)=>{
+  const entries=new Map(),locks=new Map();
+  let draining=false,drainWork;
+  async function lock(key,fn){
     if(locks.has(key))busy();
-    locks.add(key);
-    try{return await fn()}finally{locks.delete(key)}
-  };
+    const done=Promise.withResolvers();
+    locks.set(key,done.promise);
+    try{return await fn()}finally{locks.delete(key);done.resolve()}
+  }
+  function remaining(e){
+    const time=now();
+    return Math.max(0,Math.min(e.touched+Math.min(idle,privateIdleMs),e.started+privateLimitMs)-time);
+  }
+  function expired(e){
+    if(!e.live)return true;
+    if(e.mode==='agent')return now()-e.touched>=idle;
+    return remaining(e)===0||Boolean(e.ticket&&now()-e.started>=ticketMs);
+  }
+  function revoke(e){
+    clearTimeout(e.timer);
+    e.live=false;
+    e.ticket=null;
+    const viewer=e.viewer;
+    e.viewer=null;
+    viewer?.close();
+  }
   async function stop(key){
-    const entry=entries.get(key);
-    if(!entry)return;
-    entry.live=false;
-    entry.viewer?.close();
-    await driver.stop(key);
-    entries.delete(key);
+    const e=entries.get(key);
+    if(!e)return;
+    // Even a broken viewer must not prevent stopping the actual container.
+    // A failed stop keeps its slot and the durable pause until cleanup works.
+    try{revoke(e)}finally{
+      await driver.stop(key);
+      entries.delete(key);
+    }
+  }
+  // Terminate viewers on their own deadline, without a frame or key listener
+  // and without waiting for the periodic container sweep.
+  function arm(key,e){
+    clearTimeout(e.timer);
+    const delay=e.ticket?Math.min(ticketMs,remaining(e)):remaining(e);
+    e.timer=setTimeout(()=>{
+      if(entries.get(key)!==e||!e.live)return;
+      if(!expired(e))return arm(key,e);
+      if(locks.has(key)||draining)return;
+      lock(key,()=>stop(key)).catch(()=>{}); // failed stops are retried by sweep
+    }, delay).unref();
   }
   async function launch(key,mode){
     const current=entries.get(key);
-    if(current?.mode===mode&&current.live){
+    if(mode==='agent'&&current?.mode==='agent'&&!expired(current)){
       current.touched=now();return current;
     }
     await stop(key);
     if(entries.size>=max){
-      const available=[...entries].filter(([other,e])=>!locks.has(other)&&e.mode==='agent')
+      const available=[...entries].filter(([other,e])=>!locks.has(other)&&(e.mode==='agent'||expired(e)))
         .sort((a,b)=>a[1].touched-b[1].touched);
       if(!available.length)busy();
       const other=available[0][0];
       await lock(other,()=>stop(other));
-      if(entries.size>=max)busy();
     }
+    // Recheck after every asynchronous eviction before reserving this slot.
+    if(draining||entries.size>=max)busy();
     const entry={mode,touched:now(),live:false};
     entries.set(key,entry);
     try{
       entry.target=await driver.start(key,mode);
+      if(draining)busy();
       entry.live=true;
       entry.started=entry.touched=now();
       return entry;
     }catch(e){await stop(key);throw e}
   }
+  async function cleanup(keys){
+    const settled=await Promise.allSettled(keys.map(k=>lock(k,()=>stop(k))));
+    const failures=settled.filter(x=>x.status==='rejected');
+    if(failures.length)throw new AggregateError(failures.map(x=>x.reason),'Runtime cleanup failed');
+  }
+  function privateState(e){
+    return {paused:true,mode:'private',remainingMs:remaining(e)};
+  }
   return {
-    run(id,fn){
+    async run(id,fn){
+      if(draining)busy();
       const k=keyOf(id);
       return lock(k,async()=>{
-        if(driver.paused(k))busy();
+        if(driver.paused(k)||entries.get(k)?.mode==='private')busy();
         const entry=await launch(k,'agent');
-        try{return await fn(entry.target)}
-        catch(e){await stop(k);throw e}
+        try{
+          if(draining||driver.paused(k))busy();
+          return await fn(entry.target);
+        }catch(e){await stop(k);throw e}
         finally{entry.touched=now()}
       });
     },
     status(id){
       const k=keyOf(id),e=entries.get(k);
-      return {paused:driver.paused(k),mode:locks.has(k)?'busy':e?.live?e.mode:'off'};
+      const paused=driver.paused(k);
+      if(draining||locks.has(k)||(e&&(!e.live||e.mode==='private'&&(!paused||expired(e)))))return {paused,mode:'busy'};
+      if(e?.mode==='private')return privateState(e);
+      return {paused,mode:e?.mode??'off'};
     },
-    control(id,action,session){
+    async control(id,action,session){
+      if(draining||typeof session!=='string'||!session)busy();
       const k=keyOf(id);
       return lock(k,async()=>{
+        const current=entries.get(k);
+        // Another login may stop or erase a lost device's browser. It may
+        // never replace or resume that private desktop while it is in use.
+        if(current?.mode==='private'&&current.session!==session&&
+           !['stop','erase'].includes(action)&&!expired(current))busy();
+        if(action==='extend'){
+          if(!current?.viewer||current.session!==session||!driver.paused(k))busy();
+          if(expired(current)){await stop(k);busy()}
+          current.touched=now();
+          arm(k,current);
+          return privateState(current);
+        }
         if(action==='private'){
-          if(!session)busy();
+          if(current?.viewer&&!expired(current))busy();
           driver.pause(k,true);
-          await stop(k);
+          if(!driver.paused(k))busy();
           const e=await launch(k,'private');
           e.session=session;
           e.ticket=randomUUID();
-          return {ticket:e.ticket,paused:true,mode:'private'};
+          arm(k,e);
+          return {...privateState(e),ticket:e.ticket};
         }
         if(!['stop','resume','erase'].includes(action))throw Error('Invalid action');
-        if(action==='erase')driver.pause(k,true);
+        if(action==='erase'){
+          driver.pause(k,true);
+          if(!driver.paused(k))busy();
+        }
         await stop(k);
         if(action==='erase')await driver.erase(k);
         if(action==='resume')driver.pause(k,false);
@@ -84,18 +152,29 @@ export function pool(driver,{max=1,idle=300000,now=Date.now}={}){
     },
     connect(id,session,ticket,open){
       const k=keyOf(id),e=entries.get(k);
-      if(locks.has(k)||!e?.live||e.mode!=='private'||!ticket||
-        now()-e.touched>45000||ticket!==e.ticket||session!==e.session||!driver.paused(k))busy();
+      if(draining||locks.has(k)||e?.mode!=='private'||!ticket||ticket!==e.ticket||
+         session!==e.session||expired(e)||!driver.paused(k))busy();
       e.ticket=null;
-      e.viewer=open(e.target,()=>{e.touched=now()});
+      e.touched=now();
+      arm(k,e);
+      let connected=true;
+      const viewer=open(e.target,()=>{connected=false;e.viewer=null});
+      if(connected)e.viewer=viewer;
     },
     async sweep(){
-      for(const [k,e] of entries){
-        if(!locks.has(k)&&(now()-e.touched>=idle||(e.mode==='private'&&now()-e.started>=900000)))await lock(k,()=>stop(k));
-      }
+      if(draining)return;
+      await cleanup([...entries].filter(([k,e])=>!locks.has(k)&&expired(e)).map(([k])=>k));
     },
-    async drain(){
-      for(const k of entries.keys())await lock(k,()=>stop(k));
+    drain(){
+      if(drainWork)return drainWork;
+      draining=true;
+      // Disconnect idle desktops immediately, even if another owner is
+      // still running. Retry failed stops after the in-flight work settles.
+      const pending=[...locks.values()];
+      for(const k of entries.keys())if(!locks.has(k))pending.push(lock(k,()=>stop(k)));
+      drainWork=Promise.allSettled(pending).then(()=>cleanup([...entries.keys()]))
+        .finally(()=>{drainWork=null});
+      return drainWork;
     }
   };
 }

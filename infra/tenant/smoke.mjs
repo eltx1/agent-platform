@@ -7,7 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
 import {options,sandbox,desktop} from './docker.mjs';
 import {checkViewer} from './smoke-viewer.mjs';
-import {callGateway} from './gateway.mjs';
+import {waitForGateway} from './gateway.mjs';
 import {checkLimits,checkVolume,checkNetworks,ownerLabel} from './guards.mjs';
 import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
@@ -36,14 +36,9 @@ async function run(key,mode,before,after,test){
     const exec=(...args)=>docker('exec',n,...args);
     checkLimits(exec('cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)));
     if(mode==='agent'){
-      for(let i=0;i<50;i++){
-        if(docker('inspect','-f','{{.State.Running}}',n)!=='true')throw Error('Gateway exited');
-        const state=exec('node','-e',"fetch('http://127.0.0.1:18789/healthz').then(r=>console.log(r.ok)).catch(()=>{})");
-        if(state==='true')break;
-        await delay(1500);
-      }
       exec('sh','-c','test -w /opt/lord/browser && test ! -w /opt/lord && test ! -w /opt/lord/lord.json && test -r /opt/lord/lord.json');
-      assert.equal(await callGateway(key),true);
+      const target=await waitForGateway(key);
+      assert.equal(typeof target.complete,'function');
       assert.equal(docker('port',n),'');
     }else{
       await delay(4500);

@@ -7,7 +7,7 @@ import {statfsSync,statSync,realpathSync,readFileSync,writeFileSync,mkdtempSync}
 import {isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pool} from './pool.mjs';
-import {callGateway} from './gateway.mjs';
+import {waitForGateway} from './gateway.mjs';
 import {claimStore,checkDaemon,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
@@ -131,14 +131,7 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
-      const deadline=performance.now()+60000;
-      while(performance.now()<deadline){
-        try{
-          if(await callGateway(k))return {complete:body=>callGateway(k,body)};
-        }catch{}
-        await sleep(600);
-      }
-      throw Error('Gateway unavailable');
+      return waitForGateway(k);
     }
   };
   const runtime=pool(driver);

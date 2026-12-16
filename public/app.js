@@ -5,16 +5,40 @@ import {communityPanel} from './communities.js';
 import {agentRuns} from './agent-runs.js';
 import {videoComposer} from './social-video.js';
 import {welcome} from './landing.js';
+import {languageCookie, preferredLanguage, supportedLanguage} from './language.js';
 import {center} from './center.js';
 const $ = id => document.getElementById(id);
-let language = localStorage.getItem('language') || (navigator.language.startsWith('ar') ? 'ar' : 'en');
+function stored(key){
+ try{return localStorage.getItem(key);}catch{return null;}
+}
+function remember(key,value){
+ try{localStorage.setItem(key,value);}catch{}
+}
+function rememberGuestLanguage(value){
+ remember('language',value);
+ try{document.cookie='lord_language='+value+'; Path=/; Max-Age=31536000; SameSite=Lax'+(location.protocol==='https:'?'; Secure':'');}catch{}
+}
+function guestPreference(){
+ try{
+   const cookie=languageCookie(document.cookie);
+   if(cookie)return cookie;
+ }catch{}
+ const legacy=stored('language');
+ if(!supportedLanguage(legacy))return null;
+ rememberGuestLanguage(legacy);
+ return legacy;
+}
+let guestLanguage=guestPreference();
+const browserLanguage=()=>preferredLanguage(navigator.languages?.length?navigator.languages:[navigator.language]);
+const resolveLanguage=user=>user?.language ?? guestLanguage ?? browserLanguage();
+let language=document.body.hasAttribute('data-member')?document.documentElement.lang:resolveLanguage(null);
 const guestExperience = welcome();
 const webGoogleAllowed=()=>!/AgentPlatform(Android|IOS)\//.test(navigator.userAgent);
 let stateReady = false;
 let mode = 'agent', tool = '', register = false, state = {user:null,work:[]}, noticeTimer;
 const labels = {
-ar:{spaceLabel:'مساحة العمل الخاصة',heading:'عايز تنجز إيه؟',subtitle:'ابدأ بمهمة، أو ارجع لشغلك من حيث توقفت.',leftLabel:'القائمة الأصلية',rightLabel:'القائمة الجديدة',visibility:'خاص بحسابك',historyHeading:'أعمالك الأخيرة',compareTool:'⇄  مقارنة قائمتين',freeTool:'✎  مسودة جديدة',feedTitle:'المجتمع',postLabel:'منشور عام',publish:'نشر',handleLabel:'اسم المستخدم · 3–32 حرفًا إنجليزيًا أو رقمًا أو _',passLabel:'كلمة المرور · 10 أحرف على الأقل',signIn:'دخول',signUp:'إنشاء حساب',signOut:'خروج',existing:'لدي حساب',newAccount:'إنشاء حساب جديد',empty:'هتلاقي هنا المسودات والنتائج اللي حفظتها.',noPosts:'لسه مفيش منشورات. اكتب أول منشور في المجتمع.',agent:'احفظ فكرة المهمة',chat:'اكتب رسالتك',draft:'حفظ مسودة',run:'تشغيل المقارنة',compare:'مقارنة قائمتين',lines:'اكتب عنصرًا واحدًا في كل سطر.',offline:'اتصال الموديل قيد الإعداد. تقدر تحفظ مسودة.',newer:'مضاف',removed:'محذوف',common:'مشترك',saved:'اتحفظ في مساحة عملك.',posted:'تم نشر المنشور.',auth:'سجّل الدخول لحفظ شغلك.',emptyValue:'لا يوجد',titleCompare:'عنوان المقارنة',done:'نتيجة',draftTag:'مسودة',postedAs:'اكتب منشورًا عامًا…',confirmOut:'تسجيل الخروج من الحساب؟',network:'تعذّر الاتصال. جرّب تاني.',invalid:'راجع البيانات المطلوبة.',credentials:'اسم المستخدم أو كلمة المرور غير صحيح.',credentials_format:'راجع شروط الاسم وكلمة المرور.',too_many:'طلبات كتير. جرّب بعد قليل.',handle_used:'الاسم مستخدم بالفعل.',too_large:'النص أكبر من الحد.',login:'سجّل الدخول أولًا.'},
-en:{spaceLabel:'Private workspace',heading:'What will you work on?',subtitle:'Start a task or pick up where you left off.',leftLabel:'Original list',rightLabel:'Updated list',visibility:'Private to you',historyHeading:'Recent work',compareTool:'⇄  Compare two lists',freeTool:'✎  New draft',feedTitle:'Community',postLabel:'Public post',publish:'Publish',handleLabel:'Username · 3–32 letters, numbers or underscores',passLabel:'Password · at least 10 characters',signIn:'Sign in',signUp:'Create account',signOut:'Sign out',existing:'I have an account',newAccount:'Create an account',empty:'Your saved drafts and results appear here.',noPosts:'No posts yet. Start the conversation.',agent:'Describe your task',chat:'Write your message',draft:'Save draft',run:'Compare lists',compare:'List comparison',lines:'Enter one item per line.',offline:'Model connection pending. Drafts are available.',newer:'Added',removed:'Removed',common:'In both',saved:'Saved to your workspace.',posted:'Post published.',auth:'Sign in to save your work.',emptyValue:'None',titleCompare:'Name this comparison',done:'Result',draftTag:'Draft',postedAs:'Write a public post…',confirmOut:'Sign out of this account?',network:'Connection failed. Try again.',invalid:'Check the required fields.',credentials:'Incorrect username or password.',credentials_format:'Check the username and password requirements.',too_many:'Too many requests. Try again later.',handle_used:'That username is taken.',too_large:'Your text exceeds the limit.',login:'Sign in first.'}
+ar:{spaceLabel:'مساحة العمل الخاصة',heading:'عايز تنجز إيه؟',subtitle:'ابدأ بمهمة، أو ارجع لشغلك من حيث توقفت.',leftLabel:'القائمة الأصلية',rightLabel:'القائمة الجديدة',visibility:'خاص بحسابك',historyHeading:'أعمالك الأخيرة',compareTool:'⇄  مقارنة قائمتين',freeTool:'✎  مسودة جديدة',feedTitle:'المجتمع',postLabel:'منشور عام',publish:'نشر',handleLabel:'اسم المستخدم · 3–32 من الحروف الإنجليزية والأرقام و _ والنقطة',passLabel:'كلمة المرور · 10 أحرف على الأقل',signIn:'دخول',signUp:'إنشاء حساب',signOut:'خروج',existing:'لدي حساب',newAccount:'إنشاء حساب جديد',empty:'هتلاقي هنا المسودات والنتائج اللي حفظتها.',noPosts:'لسه مفيش منشورات. اكتب أول منشور في المجتمع.',agent:'احفظ فكرة المهمة',chat:'اكتب رسالتك',draft:'حفظ مسودة',run:'تشغيل المقارنة',compare:'مقارنة قائمتين',lines:'اكتب عنصرًا واحدًا في كل سطر.',offline:'اتصال الموديل قيد الإعداد. تقدر تحفظ مسودة.',newer:'مضاف',removed:'محذوف',common:'مشترك',saved:'اتحفظ في مساحة عملك.',posted:'تم نشر المنشور.',auth:'سجّل الدخول لحفظ شغلك.',emptyValue:'لا يوجد',titleCompare:'عنوان المقارنة',done:'نتيجة',draftTag:'مسودة',postedAs:'اكتب منشورًا عامًا…',confirmOut:'تسجيل الخروج من الحساب؟',network:'تعذّر الاتصال. جرّب تاني.',invalid:'راجع البيانات المطلوبة.',credentials:'اسم المستخدم أو كلمة المرور غير صحيح.',credentials_format:'راجع شروط الاسم وكلمة المرور.',too_many:'طلبات كتير. جرّب بعد قليل.',handle_used:'الاسم مستخدم بالفعل.',too_large:'النص أكبر من الحد.',login:'سجّل الدخول أولًا.'},
+en:{spaceLabel:'Private workspace',heading:'What will you work on?',subtitle:'Start a task or pick up where you left off.',leftLabel:'Original list',rightLabel:'Updated list',visibility:'Private to you',historyHeading:'Recent work',compareTool:'⇄  Compare two lists',freeTool:'✎  New draft',feedTitle:'Community',postLabel:'Public post',publish:'Publish',handleLabel:'Username · 3–32 letters, digits, dots or _',passLabel:'Password · at least 10 characters',signIn:'Sign in',signUp:'Create account',signOut:'Sign out',existing:'I have an account',newAccount:'Create an account',empty:'Your saved drafts and results appear here.',noPosts:'No posts yet. Start the conversation.',agent:'Describe your task',chat:'Write your message',draft:'Save draft',run:'Compare lists',compare:'List comparison',lines:'Enter one item per line.',offline:'Model connection pending. Drafts are available.',newer:'Added',removed:'Removed',common:'In both',saved:'Saved to your workspace.',posted:'Post published.',auth:'Sign in to save your work.',emptyValue:'None',titleCompare:'Name this comparison',done:'Result',draftTag:'Draft',postedAs:'Write a public post…',confirmOut:'Sign out of this account?',network:'Connection failed. Try again.',invalid:'Check the required fields.',credentials:'Incorrect username or password.',credentials_format:'Check the username and password requirements.',too_many:'Too many requests. Try again later.',handle_used:'That username is taken.',too_large:'Your text exceeds the limit.',login:'Sign in first.'}
 };
 Object.assign(labels.ar,{send:'إرسال',reply:'ردّ',inference_pending:'الطلب مسجّل بالفعل. حدّث الصفحة للاطّلاع على النتيجة.',daily_cap:'وصلت لحد المحادثات اليومي.',provider_failed:'تعذّر تأكيد النتيجة من المزود. لم نكرر الطلب تلقائيًا.'});
 Object.assign(labels.en,{send:'Send',reply:'Reply',inference_pending:'Request already recorded. Refresh to check its result.',daily_cap:'Daily chat limit reached.',provider_failed:'The provider result could not be confirmed. The request was not repeated.'});
@@ -103,10 +127,16 @@ const t=k=>labels[language][k]||labels[language].network;
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 async function request(path,data){
  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
- const response=await fetch(path,options);
- const value=await response.json();
- if(!response.ok)throw Error(value.error||'network');
- return value;
+ const bounded=['/api/state','/api/register','/api/login','/api/auth/google','/api/preferences/language'].includes(path);
+ const controller=bounded?new AbortController():null;
+ const timer=controller&&setTimeout(()=>controller.abort(),20000);
+ if(controller)options.signal=controller.signal;
+ try{
+   const response=await fetch(path,options);
+   const value=await response.json();
+   if(!response.ok)throw Error(value.error||'network');
+   return value;
+ }finally{if(timer)clearTimeout(timer);}
 }
 Object.assign(labels.ar,{video_pending:'الفيديو لسه بيتجهّز. جرّب النشر تاني بعد شوية.',video_incomplete:'رفع الفيديو لم يكتمل. جرّب تاني.',reward_preview_changed:'الأرقام اتغيّرت. افتح الشهر تاني وراجع التوزيع.',reward_ineligible:'شروط برنامج المنشئين لسه مش مكتملة.',reward_funded:'ميزانية الشهر معتمدة بقيمة مختلفة.',insufficient_pool:'رصيد ميزانية الشهر غير كافٍ.',community_name_used:'اسم المجتمع مستخدم بالفعل.',transfer_owner:'انقل الملكية لعضو تاني الأول.',community_member_missing:'المستخدم مش عضو في المجتمع.',video_invalid:'اختار فيديو MP4 بترميز H.264 واكتب وصفه.',video_size:'الحد الأقصى للفيديو 16 ميبيبايت.',video_busy:'بيتم تجهيز فيديو آخر. حاول بعد قليل.',video_expired:'انتهت صلاحية الرفع. اختر الفيديو مجددًا.',video_limit:'وصلت لحد تخزين الفيديو.',video_unavailable:'معالجة الفيديو غير متاحة حاليًا.',task_cancelled:'المهمة اتلغت بالفعل.',invalid_file:'اختار ملف نصّي UTF-8 صالح لحد 24 كيلوبايت.',cannot_cancel:'بدأ التنفيذ بالفعل. حدّث حالة المهمة.',not_found:'تعذّر العثور على العنصر في حسابك.'});
 Object.assign(labels.en,{video_pending:'Video is still processing. Try publishing again shortly.',video_incomplete:'Upload incomplete. Try again.',reward_preview_changed:'Totals changed. Refresh and review the allocation.',reward_ineligible:'Creator program eligibility requirements are not met.',reward_funded:'This period already has a different approved budget.',insufficient_pool:'The period budget has insufficient funds.',community_name_used:'Community name already in use.',transfer_owner:'Transfer ownership to another member first.',community_member_missing:'User is not a community member.',video_invalid:'Choose an H.264 MP4 and add its description.',video_size:'Maximum video size is 16 MiB.',video_busy:'Another clip is processing. Try again shortly.',video_expired:'Upload expired. Select the clip again.',video_limit:'Video storage quota reached.',video_unavailable:'Video processing is unavailable.',task_cancelled:'Task already cancelled.',invalid_file:'Choose a valid UTF-8 text file up to 24 KB.',cannot_cancel:'Execution already started. Refresh the task.',not_found:'This item is unavailable.'});
@@ -344,6 +374,7 @@ function authLabels(){
  $('handle').placeholder=ar?'اسم المستخدم':'Username';
  $('password').placeholder=ar?'كلمة المرور':'Password';
  $('handle').title=t('handleLabel');
+ if($('handle').hasAttribute('aria-invalid'))showHandleHint(true);
  $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
@@ -395,7 +426,13 @@ function startExample(example){
  $('prompt').focus();
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
-async function load(){state=await request('/api/state');if(!stateReady)$('authGo').disabled=false;stateReady=true;$('brand').textContent=state.brand;document.title=state.brand;render()}
+async function load(){
+ state=await request('/api/state');
+ language=resolveLanguage(state.user);
+ if(!stateReady)$('authGo').disabled=false;
+ stateReady=true;
+ $('brand').textContent=state.brand;document.title=state.brand;render();
+}
 $('account').onclick=async()=>{if(!state.user)return auth();if(confirm(t('confirmOut'))){try{await request('/api/logout',{});lastChat(state.user.handle,null);pages.reset();video.reset();focusEntry=null;sourceEntry=null;currentThread=null;pendingChat=null;pendingCompare=null;mode='agent';resetForm();$('postForm').reset();await load()}catch(e){report(e)}}};
 $('close').onclick=dismissAuth;
 $('authSwitch').onclick=()=>auth(register?'login':'signup');
@@ -441,6 +478,7 @@ async function authenticate(path,payload){
  if(state.user||$('authGo').disabled)return;
  const example=window.history.state?.example;
  $('authGo').disabled=true;
+ $('authGo').textContent=language==='ar'?'لحظة…':'Please wait…';
  $('authError').textContent='';
  try{
    await request(path,payload);
@@ -453,7 +491,10 @@ async function authenticate(path,payload){
    $('authError').textContent=error.message==='google_failed'
      ? (language==='ar'?'تعذّر الدخول بجوجل. حاول مرة تانية.':'Google sign-in failed. Please try again.')
      : t(error.message);
- }finally{$('authGo').disabled=false;}
+ }finally{
+   $('authGo').disabled=false;
+   $('authGo').textContent=t(register?'signUp':'signIn');
+ }
 }
 const securityText=(arabic,english)=>language==='ar'?arabic:english;
 function securityStatus(ar,en){$('linkGoogleStatus').textContent=securityText(ar,en);}
@@ -528,13 +569,51 @@ $('linkPasswordForm').onsubmit=async event=>{
    else securityStatus('تعذّر بدء الربط. جرّب مرة تانية بعد شوية.','Could not start linking. Try again later.');
  }
 };
+function showHandleHint(submitted=false){
+ const input=$('handle'), value=input.value, ar=language==='ar';
+ let hint='';
+ if(value.includes('@')){
+   hint=ar?'اكتب اسم مستخدم من غير البريد الإلكتروني، زي sara.ali.':'Enter a username such as sara.ali. Email addresses aren’t accepted here.';
+ }else if(value.startsWith('.')||value.includes('..')||(submitted&&value.endsWith('.'))){
+   hint=ar?'النقطة بين أجزاء الاسم فقط، من غير نقطتين ورا بعض.':'Use single dots between parts of your username.';
+ }else if(/[^a-zA-Z0-9_.]/.test(value)||(submitted&&!input.validity.valid)){
+   hint=t('handleLabel');
+ }
+ if(hint)input.setAttribute('aria-invalid','true');
+ else input.removeAttribute('aria-invalid');
+ $('authError').textContent=hint;
+}
+$('handle').addEventListener('input',()=>showHandleHint());
+$('handle').addEventListener('invalid',()=>showHandleHint(true));
+$('authForm').addEventListener('reset',()=>$('handle').removeAttribute('aria-invalid'));
 $('authForm').onsubmit=event=>{
  event.preventDefault();
  authenticate(register?'/api/register':'/api/login',{handle:$('handle').value,password:$('password').value});
 };
-$('lang').onclick=()=>{language=language==='ar'?'en':'ar';localStorage.setItem('language',language);render()};
-document.documentElement.dataset.theme=localStorage.getItem('theme')||'light';
-$('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;localStorage.setItem('theme',next)};
+$('lang').onclick=async()=>{
+ const next=language==='ar'?'en':'ar', member=state.user;
+ if(!member){
+   guestLanguage=next;
+   rememberGuestLanguage(next);
+ }else{
+   member.language=next;
+   $('lang').disabled=true;
+ }
+ language=next;
+ render();
+ if(!member)return;
+ try{
+   await request('/api/preferences/language',{language:next,handle:member.handle});
+ }catch{
+   if(state.user?.handle===member.handle)notify(next==='ar'?'تعذّر حفظ اللغة في حسابك.':'Could not save your language to your account.');
+ }finally{$('lang').disabled=false;}
+};
+window.addEventListener('languagechange',()=>{
+ const next=resolveLanguage(state.user);
+ if(next!==language){language=next;render();}
+});
+document.documentElement.dataset.theme=stored('theme')==='dark'?'dark':'light';
+$('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;remember('theme',next)};
 function switchMode(next){
  if(next===mode)return;
  if((tool||task.hasFiles()||$('chatFile').files.length)&&!mayReplace())return;
@@ -635,7 +714,13 @@ window.addEventListener('hashchange',event=>{
  const authWasOpen=$('auth').open;
  route();
  if(!authWasOpen&&!$('auth').open&&new URL(event.oldURL).hash!==location.hash)window.scrollTo(0,0);
-});if(!document.body.hasAttribute('data-member')){guestExperience.select(window.history.state?.example?.kind);render();}load().catch(report);
+});
+if(!document.body.hasAttribute('data-member')){guestExperience.select(window.history.state?.example?.kind);render();}
+load().catch(()=>{
+ const retry=node('button',language==='ar'?'إعادة المحاولة':'Retry');
+ retry.type='button';retry.onclick=()=>location.reload();
+ $('notice').replaceChildren(t('network')+' ',retry);
+});
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 

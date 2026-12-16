@@ -34,6 +34,10 @@ See [worker rollout and checks](docs/agent-worker-rollout.md) for deployment, re
 
 ## Visitor experience
 
+English is the fallback. The initial page and language switch honor a signed-in member's saved choice, then a guest choice on that browser, then the browser's supported languages in preference order. Only explicit changes while signed in save a preference to the account. Changes while signed out stay on that browser.
+
+Usernames accept 3–32 ASCII letters, digits, underscores and single internal dots. Case is normalized. Dots are significant, so `sara.ali` and `saraali` are separate usernames. The username is public and the form does not accept email addresses.
+
 The home screen introduces the Super Intelligent Agent in Arabic and English. Visitors can switch between three labeled, locally rendered examples of planning, writing and list comparison. The examples make no model calls. Try this task carries the selected example into an editable workspace after authentication. A compact form below the landing page actions defaults to registration. The same form switches to sign-in in place. Create account and Sign in link directly to `/#signup` and `/#login`. Registration takes a username and password and signs the new member in immediately. Authenticated members land in their private workspace. Social and the blog remain accessible to visitors.
 
 ## Google sign-in on the web

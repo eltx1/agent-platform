@@ -1,5 +1,5 @@
 from playwright.sync_api import expect, sync_playwright
-import os, secrets
+import os, re, secrets
 from pathlib import Path
 from social_browser import social_flows
 from messages_browser import messages_flow
@@ -9,6 +9,36 @@ with sync_playwright() as p:
  errors=[]
  page.on('pageerror',lambda e: errors.append(str(e)))
  origin='http://127.0.0.1:4173'
+ visitor=b.new_page(locale='fr-FR')
+ visitor.on('pageerror',lambda e: errors.append(str(e)))
+ visitor.goto(origin)
+ for language,hint in [('en',re.compile('username',re.I)),('ar','اسم مستخدم')]:
+  expect(visitor.locator('#authGo')).to_be_enabled()
+  expect(visitor.locator('html')).to_have_attribute('lang',language)
+  visitor.locator('#landing .launch').click()
+  visitor.locator('#handle').fill('guest@example.com')
+  expect(visitor.locator('#authError')).to_contain_text(hint)
+  for invalid in ['.name','test..name','test.']:
+   visitor.locator('#handle').fill(invalid)
+   assert not visitor.locator('#handle').evaluate('el => el.validity.valid')
+  visitor.locator('#handle').fill('sample.member')
+  assert visitor.locator('#handle').evaluate('el => el.validity.valid')
+  visitor.locator('#handle').fill('demo_member')
+  expect(visitor.locator('#authError')).to_be_empty()
+  if language=='en':
+   visitor.locator('#lang').click()
+   visitor.reload()
+ visitor.close()
+ no_storage=b.new_page(locale='en-US')
+ no_storage.on('pageerror',lambda e: errors.append(str(e)))
+ no_storage.add_init_script("Object.defineProperty(window,'localStorage',{get(){throw new Error('storage disabled')}})")
+ no_storage.goto(origin)
+ expect(no_storage.locator('#authGo')).to_be_enabled()
+ no_storage.locator('#lang').click()
+ expect(no_storage.locator('#guestTitle')).to_contain_text('سلّم المهمة')
+ no_storage.reload()
+ expect(no_storage.locator('html')).to_have_attribute('lang','ar')
+ no_storage.close()
  page.goto(origin)
  expect(page.locator('#guestTitle')).to_be_visible()
  expect(page.locator('#googleAccess')).to_be_hidden()
@@ -58,7 +88,7 @@ with sync_playwright() as p:
  page.locator('#landing .login-link').click()
  expect(page.locator('#authGo')).to_have_text('دخول')
  page.locator('#landing .launch').click()
- handle='user_'+secrets.token_hex(4)
+ handle='user.'+secrets.token_hex(4)
  password='testing-only-password'
  page.locator('#handle').fill(handle);page.locator('#password').fill(password);page.locator('#authGo').click()
  expect(page.locator('#auth')).to_be_hidden()

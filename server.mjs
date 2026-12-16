@@ -1,4 +1,6 @@
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
+import { localizedHome } from './lib/landing-page.mjs';
+import { supportedLanguage, preferredLanguage, languageCookie } from './public/language.js';
 import { googleSignIn } from './lib/google-signin.mjs';
 import { communities } from './lib/communities.mjs';
 import { socialVideo } from './lib/social-video.mjs';
@@ -32,6 +34,7 @@ db.exec(`
  PRAGMA journal_mode=WAL;
  PRAGMA foreign_keys=ON;
  CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS account_languages(user TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, language TEXT NOT NULL CHECK(language IN ('ar','en')));
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS work(id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), mode TEXT NOT NULL, title TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS work_owner ON work(user,created DESC);
@@ -48,6 +51,7 @@ db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
+staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
   'center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
@@ -76,10 +80,15 @@ for (const [path, [, type]] of staticFiles) {
     assetBodies.set(path, Buffer.from(JSON.stringify(manifest)));
   }
 }
-const guestHome = assetBodies.get('/');
-const memberHome = Buffer.from(guestHome.toString()
-  .replace('<body class="guest intro-page">','<body data-member>')
-  .replace('<section id="landing"','<section id="landing" hidden'));
+const homes = new Map();
+for (const language of ['en','ar']) {
+  const html = localizedHome(assetBodies.get('/').toString(),language);
+  homes.set(language,{guest:Buffer.from(html), member:Buffer.from(html
+    .replace('<body class="guest intro-page">','<body data-member>')
+    .replace('<section id="landing"','<section id="landing" hidden'))});
+}
+const readLanguage = db.prepare('SELECT language FROM account_languages WHERE user=?');
+const accountLanguage = user => user ? readLanguage.get(user.id)?.language ?? null : null;
 const fail = (status, code) => Object.assign(new Error(code), {status, code});
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = req => (req.headers.cookie || '').match(/(?:^|; *)workspace=([0-9a-f]{64})(?:;|$)/)?.[1];
@@ -252,7 +261,7 @@ async function api(req,res,path) {
   const user=principal(req);
   if(req.method==='GET' && path==='/api/state') {
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
+    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
@@ -388,7 +397,7 @@ async function api(req,res,path) {
   if(path==='/api/register'||path==='/api/login') {
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
     const handle=field(data.handle,32).toLowerCase();
-    if(!/^[a-z0-9_]{3,32}$/.test(handle)||typeof data.password!=='string'||data.password.length<10||data.password.length>160)throw fail(400,'credentials_format');
+    if(handle.length<3||!/^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/.test(handle)||typeof data.password!=='string'||data.password.length<10||data.password.length>160)throw fail(400,'credentials_format');
     const exists=db.prepare('SELECT * FROM users WHERE handle=?').get(handle);
     if(path==='/api/register'){
       const salt=randomBytes(16).toString('hex'), id=randomUUID();
@@ -413,6 +422,12 @@ async function api(req,res,path) {
     return json(res,200,rewards.write(path,user,data));
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/preferences/language'){
+    if(!supportedLanguage(data.language))throw fail(400,'invalid');
+    if(data.handle!==undefined && data.handle!==user.handle)throw fail(409,'login');
+    db.prepare('INSERT INTO account_languages(user,language) VALUES(?,?) ON CONFLICT(user) DO UPDATE SET language=excluded.language').run(user.id,data.language);
+    return json(res,200,{language:data.language});
+  }
   if(path==='/api/videos/prepare'){
     limit('upload:'+user.id,12,60000);
     return json(res,201,await videos.prepare(user,data));
@@ -473,8 +488,11 @@ const server=http.createServer(async(req,res)=>{
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
       if(path==='/'){
-        const body=principal(req)?memberHome:guestHome;
-        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Vary':'Cookie'});
+        const user=principal(req);
+        const language=accountLanguage(user) ?? languageCookie(req.headers.cookie) ??
+          preferredLanguage((req.headers['accept-language']||'').split(','));
+        const body=homes.get(language)[user?'member':'guest'];
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Language':language,'Cache-Control':'private, no-store','Vary':'Cookie, Accept-Language'});
         res.end(req.method==='HEAD'?undefined:body);return;
       }
       res.writeHead(200,{'Content-Type':file[1]+(file[1].startsWith('image/')?'':'; charset=utf-8'),'Cache-Control':'no-cache'});res.end(req.method==='HEAD' ? undefined : assetBodies.get(path));return;

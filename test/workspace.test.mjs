@@ -53,7 +53,7 @@ test('accounts, private results, public posts and origin checks', async t => {
   const guestHome=await fetch(url);
   const memberHome=await fetch(url,{headers:{Cookie:a}});
   assert.match(guestHome.headers.get('cache-control'),/no-store/);
-  assert.equal(memberHome.headers.get('vary'),'Cookie');
+  assert.equal(memberHome.headers.get('vary'),'Cookie, Accept-Language');
   assert.match(await guestHome.text(),/<section id="landing" aria-labelledby="guestTitle">/);
   assert.match(await memberHome.text(),/<section id="landing" hidden/);
   assert.equal((await state(a)).user.admin,false);

@@ -1,17 +1,37 @@
-// Arabic is rendered in the initial document. Keep the same content when switching back.
-const translations = {
-  headline: 'Put your Agent', headlineEnd: 'to work.',
-  lead: 'Turn meeting notes into a plan, draft a client email, or spot what changed between two lists. Find each result in your private workspace.',
-  signup: 'Create account', login: 'Sign in', demoTitle: 'Workspace example',
-  plan: 'Plan', write: 'Write', compare: 'Compare',
-  previewScroll: 'See an example', sampleMode: 'Interactive preview', yourRequest: '1 · Request', sampleResult: '2 · Result',
-  howTitle: 'How do you want to work?', agentTitle: 'Delegate a task',
-  agentBody: 'Give the Agent a clear brief. Track the run in My tasks and open the result when you need it.',
-  chatTitle: 'Think it through in Chat', chatBody: 'Explore an idea, attach your notes as a text file, or turn a useful reply into a task from the conversation.',
-  socialTitle: 'Work with the community', socialBody: 'Exchange ideas with members, or use a public post as the starting point for a private task.',
-  socialLink: 'Explore Social', useExample: 'Try this task', examplePreview:'Example result. Sign in to edit the task and run it yourself.'
+export const translations = {
+  ar: {
+    description: 'Lord AI وكيل ذكاء اصطناعي يحوّل ملاحظاتك إلى خطط، ويكتب المسودات ويقارن القوائم في مساحة عمل خاصة.',
+    workspace: 'مساحة العمل', overview: 'نظرة عامة', social: 'المجتمع', plans: 'الباقات', theme: 'المظهر',
+    security: 'أمان الحساب', switchLanguage: 'EN', blog: 'مدونة Lord AI',
+    productType: 'وكيل فائق الذكاء', headline: 'سلّم المهمة', headlineEnd: 'لوكيلك الذكي.',
+    lead: 'حوّل ملاحظات الاجتماع لخطة عمل، واكتب رسالة لعميل، أو اعرف إيه اللي اتغيّر بين قائمتين. هتلاقي كل نتيجة في مساحة شغلك الخاصة.',
+    signup: 'إنشاء حساب', login: 'تسجيل الدخول', demoTitle: 'مثال من مساحة العمل',
+    plan: 'تخطيط', write: 'كتابة', compare: 'مقارنة',
+    previewScroll: 'شوف مثال', sampleMode: 'معاينة تفاعلية', yourRequest: '١ · الطلب', sampleResult: '٢ · النتيجة',
+    howTitle: 'اختار طريقة الشغل', agentTitle: 'كلّف الـAgent بمهمة',
+    agentBody: 'ابدأ بتكليف واضح. تابع حالة المهمة من «مهامي»، وافتح النتيجة وقت ما تحتاجها.',
+    chatTitle: 'فكّر بصوت عالٍ في الشات', chatBody: 'ناقش فكرة، أرفق ملاحظاتك كملف نصي، أو حوّل ردًّا مفيدًا لمهمة من نفس المحادثة.',
+    socialTitle: 'شارك في المجتمع', socialBody: 'انشر فكرة وناقشها مع الأعضاء، أو خُد منشور ملهم وابدأ منه مهمة خاصة.',
+    socialLink: 'استكشف المجتمع', useExample: 'جرّب المهمة دي', examplePreview: 'دي معاينة للنتيجة. تقدر تعدّل المهمة وتشغّلها بعد الدخول.'
+  },
+  en: {
+    description: 'Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace.',
+    workspace: 'Workspace', overview: 'Overview', social: 'Social', plans: 'Plans', theme: 'Theme',
+    security: 'Account security', switchLanguage: 'عربي', blog: 'Lord AI Blog',
+    productType: 'Super Intelligent Agent',
+    headline: 'Put your Agent', headlineEnd: 'to work.',
+    lead: 'Turn meeting notes into a plan, draft a client email, or spot what changed between two lists. Find each result in your private workspace.',
+    signup: 'Create account', login: 'Sign in', demoTitle: 'Workspace example',
+    plan: 'Plan', write: 'Write', compare: 'Compare',
+    previewScroll: 'See an example', sampleMode: 'Interactive preview', yourRequest: '1 · Request', sampleResult: '2 · Result',
+    howTitle: 'How do you want to work?', agentTitle: 'Delegate a task',
+    agentBody: 'Give the Agent a clear brief. Track the run in My tasks and open the result when you need it.',
+    chatTitle: 'Think it through in Chat', chatBody: 'Explore an idea, attach your notes as a text file, or turn a useful reply into a task from the conversation.',
+    socialTitle: 'Work with the community', socialBody: 'Exchange ideas with members, or use a public post as the starting point for a private task.',
+    socialLink: 'Explore Social', useExample: 'Try this task', examplePreview:'Example result. Sign in to edit the task and run it yourself.'
+  }
 };
-const samples = {
+export const samples = {
   ar: {
     plan: ['«إطلاق النشرة يوم الخميس. ليلى بتكتب، وعمر بيراجع. رتّب لي الخطوات.»', 'خطة إطلاق النشرة', ['الثلاثاء · ليلى تكتب المسودة الأولى.', 'الأربعاء · عمر يراجع النص والروابط.', 'الخميس · اعتماد النسخة وإرسال النشرة.']],
     write: ['«اكتب إيميل قصير لعميل. موعد التسليم اتغيّر من الثلاثاء للخميس.»', 'مسودة الرسالة', ['أهلًا يا سامي،', 'موعد تسليم النسخة اتأجّل من الثلاثاء للخميس. هنبعتهالك فور ما تجهز.', 'شكرًا لتفهّمك، ومستني رأيك بعد المراجعة.']],
@@ -24,9 +44,10 @@ const samples = {
   }
 };
 export function welcome() {
-  const elements = [...document.querySelectorAll('[data-copy]')].map(el => [el, el.textContent]);
+  const elements = document.querySelectorAll('[data-copy]');
+  const labels = document.querySelectorAll('[data-label]');
   const buttons = [...document.querySelectorAll('[data-example]')];
-  let language = 'ar', selected = 'plan';
+  let language = document.documentElement.lang === 'ar' ? 'ar' : 'en', selected = 'plan';
   function sample() {
     const [prompt, title, rows] = samples[language][selected];
     document.getElementById('demoPrompt').textContent = prompt;
@@ -57,8 +78,11 @@ export function welcome() {
     buttons.find(button => button.dataset.example === selected)?.focus({preventScroll: true});
   };
   function render(locale) {
-    language = locale;
-    for (const [el, arabic] of elements) el.textContent = language === 'ar' ? arabic : translations[el.dataset.copy];
+    language = locale === 'ar' ? 'ar' : 'en';
+    const copy = translations[language];
+    document.querySelector('meta[name="description"]').content = copy.description;
+    for (const el of elements) el.textContent = copy[el.dataset.copy];
+    for (const el of labels) el.setAttribute('aria-label', copy[el.dataset.label]);
     sample();
   }
   function example() {

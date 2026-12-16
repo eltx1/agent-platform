@@ -35,17 +35,18 @@ export function sandbox(){
 export function options(k,mode,config){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
-  const mount=(v,p)=>['--mount','type=volume,src='+volume(k,v)+',dst=/home/node/'+p];
+  const mount=(v,p)=>['--mount','type=volume,src='+volume(k,v)+',dst='+p];
   const flags=['run','-d','--pull=never','--name',name(k),'--label',label+'='+k,'--init',
     '--hostname','lord-workspace','--user','node','--cap-drop=ALL','--security-opt=no-new-privileges',
     '--pids-limit=384','--memory=2560m','--memory-swap=2560m','--cpus=2','--shm-size=384m',
     '--log-driver=none','--network',agent?'lord-agent-egress':'lord-private-egress',
-    '--tmpfs','/tmp:rw,nosuid,nodev,size=256m',...mount('profile','profile'),...mount('downloads','Downloads')];
+    '--tmpfs','/tmp:rw,nosuid,nodev,size=256m',...mount('profile','/opt/lord/browser'),...mount('downloads','/home/node/Downloads')];
   if(!agent)return [...flags,'--entrypoint','/usr/local/bin/private.sh',image];
   if(!isAbsolute(config)||config.includes(','))throw Error('Invalid configuration path');
-  return [...flags,...mount('state','.openclaw'),
-    '--mount','type=bind,src='+config+',dst=/etc/lord.json,readonly',
-    '-e','OPENCLAW_CONFIG_PATH=/etc/lord.json','-e','OPENCLAW_GATEWAY_TOKEN',
+  return [...flags,...mount('state','/home/node/.openclaw'),
+    '--mount','type=bind,src='+config+',dst=/opt/lord/lord.json,readonly',
+    '-e','OPENCLAW_STATE_DIR=/home/node/.openclaw',
+    '-e','OPENCLAW_CONFIG_PATH=/opt/lord/lord.json','-e','OPENCLAW_GATEWAY_TOKEN',
     '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint','/usr/local/bin/agent.sh',image];
 }
 export function desktop(k){

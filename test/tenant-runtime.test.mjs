@@ -26,6 +26,9 @@ test('isolated storage and gateway configuration never mounted in the manual vie
     assert.ok(args.includes(a+'-'+m));assert.ok(view.includes(a+'-'+m));
     assert.ok(!options(b,'agent','/tenant.json').join(' ').includes(a));
   }
+  for(const flags of [args,view])assert.ok(flags.includes(a+'-profile,dst=/opt/lord/browser'));
+  assert.ok(args.includes('dst=/opt/lord/lord.json,readonly'));
+  assert.ok(args.includes('OPENCLAW_STATE_DIR=/home/node/.openclaw'));
   assert.match(args,/--entrypoint \/usr\/local\/bin\/agent\.sh/);
   assert.doesNotMatch(args,/ -p |--publish|--network host|docker\.sock/);
   assert.ok(args.includes(a+'-state'));

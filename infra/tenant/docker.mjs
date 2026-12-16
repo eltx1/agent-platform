@@ -3,8 +3,9 @@ import {promisify} from 'node:util';
 import {randomBytes,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {statfsSync,realpathSync,readFileSync} from 'node:fs';
-import {isAbsolute} from 'node:path';
+import {statfsSync,realpathSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
+import {isAbsolute,join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {pool} from './pool.mjs';
 
 const execute=promisify(execFile);
@@ -12,10 +13,22 @@ const image='lord-tenant:2026.12.6';
 const name=k=>'lord-tenant-'+k;
 const label='net.lordai.owner';
 const volume=(k,v)=>name(k)+'-'+v;
+let cachedPolicy;
 export function sandbox(){
+  if(cachedPolicy)return cachedPolicy;
   const path=realpathSync(process.env.LORD_CHROMIUM_POLICY);
-  if(createHash('sha256').update(readFileSync(path)).digest('hex')!=='cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849')throw Error('Unverified sandbox policy');
-  return '--security-opt=seccomp='+path;
+  const raw=readFileSync(path);
+  if(createHash('sha256').update(raw).digest('hex')!=='cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849')throw Error('Unverified sandbox policy');
+  // Chromium seals the zygote filesystem inside its own user namespace.
+  // Keep all container capabilities dropped. chroot still requires an
+  // in-namespace capability, and clone3 stays denied with libc fallback.
+  const policy=JSON.parse(raw);
+  policy.syscalls.push({names:['chroot'],action:'SCMP_ACT_ALLOW'},
+    {names:['clone3'],action:'SCMP_ACT_ERRNO',errnoRet:38});
+  const target=join(mkdtempSync(join(tmpdir(),'lord-policy-')),'sandbox.json');
+  writeFileSync(target,JSON.stringify(policy),{mode:0o600});
+  cachedPolicy='--security-opt=seccomp='+target;
+  return cachedPolicy;
 }
 export function options(k,mode,config){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');

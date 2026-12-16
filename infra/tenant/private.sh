@@ -1,6 +1,8 @@
 #!/bin/bash
 set -eu
 export DISPLAY=:91
+mkdir -p /tmp/.X11-unix
+chmod 1777 /tmp/.X11-unix
 Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp &
 for i in {1..50}; do [[ -S /tmp/.X11-unix/X91 ]] && break; sleep .1; done
 x11vnc -display "$DISPLAY" -localhost -rfbport 5900 -nopw -forever -nosel -quiet >/dev/null 2>&1 &

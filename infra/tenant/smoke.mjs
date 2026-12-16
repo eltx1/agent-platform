@@ -35,6 +35,13 @@ async function run(key,mode,test){
       await delay(4500);
       assert.equal(docker('inspect','-f','{{.State.Running}}',n),'true','Private Chromium must run with sandbox enabled');
       exec('bash','-c','test -S /tmp/.X11-unix/X91 && echo > /dev/tcp/127.0.0.1/6080 && test -z "$OPENCLAW_GATEWAY_TOKEN" && test ! -e /etc/lord.json');
+      const hello=exec('node','-e',`
+        const ws=new WebSocket('ws://127.0.0.1:6080/',['binary']);
+        ws.binaryType='arraybuffer';
+        setTimeout(()=>process.exit(1),6000);
+        ws.onmessage=e=>{console.log(Buffer.from(e.data).subarray(0,3).toString());process.exit(0)};
+      `);
+      assert.equal(hello,'RFB');
     }
     test(exec);
   }catch(e){

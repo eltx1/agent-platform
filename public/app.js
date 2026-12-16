@@ -380,7 +380,7 @@ function route(){
    form.reset();
    $('authError').textContent='';
    googleLocale='';
-   container.append(form);
+   container.append(form,$('authTools'));
  }
  const signingUp=authPage?location.hash==='#signup':inline;
  if(register!==signingUp){
@@ -406,7 +406,7 @@ function authLabels(){
    else link.removeAttribute('aria-current');
  }
  const ar=language==='ar';
- $('authTools').hidden=Boolean(state.user)||!['#signup','#login'].includes(location.hash)||$('landing').hidden;
+ $('authTools').hidden=Boolean(state.user)||!['#signup','#login'].includes(location.hash);
  $('authCheck').textContent=authCopy('فحص الاتصال','Check connection');
  $('handle').placeholder=ar?'اسم المستخدم':'Username';
  $('password').placeholder=ar?'كلمة المرور':'Password';
@@ -550,6 +550,11 @@ async function authenticate(path,payload){
      return request('/api/state');
    });
    if(!next.user)throw Error('session_missing');
+   if(payload.handle && next.user.handle!==payload.handle.trim().toLowerCase()){
+     $('authForm').reset();
+     $('authError').textContent=authCopy('الجلسة اتغيّرت في تبويب تاني. راجع الحساب المفتوح قبل ما تكمّل.','Session changed in another tab. Check which account is open before continuing.');
+     return;
+   }
    $('authForm').reset();
    window.history.replaceState(null,'','#agent');
    applyState(next);
@@ -567,7 +572,7 @@ async function authenticate(path,payload){
      }
    }else{
      $('authError').textContent=authFailure(error);
-     $('authTools').hidden=$('landing').hidden;
+     $('authTools').hidden=false;
    }
  }finally{
    $('authGo').disabled=false;

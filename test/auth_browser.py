@@ -53,6 +53,23 @@ with sync_playwright() as pw:
         assert 'private-block-details' not in guest.content()
     guest.close()
 
+    switched = signup_page(browser)
+    switched.route(register, lambda route: route.fulfill(json={'ok': True}))
+    switched.route(origin + '/api/state', lambda route: route.fulfill(json={'user': {'handle': 'other.member'}}))
+    switched.locator('#authGo').click()
+    expect(switched.locator('#authError')).to_contain_text('Session changed')
+    expect(switched.locator('#desk')).to_be_hidden()
+    expect(switched.locator('#password')).to_have_value('')
+    switched.close()
+
+    dialog = browser.new_page(locale='en-US')
+    dialog.goto(origin + '/#social')
+    expect(dialog.locator('#authGo')).to_be_enabled()
+    dialog.locator('#account').click()
+    dialog.locator('#auth #authCheck').click()
+    expect(dialog.locator('#auth #authStatus')).to_contain_text('Connection ready')
+    dialog.close()
+
     page = signup_page(browser)
     submit, error = page.locator('#authGo'), page.locator('#authError')
     calls = []

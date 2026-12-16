@@ -7,6 +7,7 @@ import {statfsSync,statSync,realpathSync,readFileSync,writeFileSync,mkdtempSync}
 import {isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pool} from './pool.mjs';
+import {callGateway} from './gateway.mjs';
 import {claimStore,checkDaemon,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
@@ -45,8 +46,12 @@ export function options(k,mode,config){
   return [...flags,...mount('state','.openclaw'),
     '--mount','type=bind,src='+config+',dst=/etc/lord.json,readonly',
     '-e','OPENCLAW_CONFIG_PATH=/etc/lord.json','-e','OPENCLAW_GATEWAY_TOKEN',
-    '-e','OPENCLAW_DISABLE_BONJOUR=1','-p','127.0.0.1::18789',image,
-    'node','dist/index.js','gateway','--bind','lan','--port','18789'];
+    '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint','/usr/local/bin/agent.sh',image];
+}
+export function desktop(k){
+  if(!/^[a-f0-9]{64}$/.test(k))throw Error('Invalid workspace');
+  return spawn('docker',['exec','-i',name(k),'socat','STDIO','TCP:127.0.0.1:6080'],
+              {stdio:['pipe','pipe','ignore'],env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
 }
 export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
@@ -117,22 +122,17 @@ export async function dockerPool(){
         for(let i=0;i<40;i++){
           try{
             await docker(['exec',name(k),'bash','-c','test -S /tmp/.X11-unix/X91 && echo > /dev/tcp/127.0.0.1/6080']);
-            return {open:()=>spawn('docker',['exec','-i',name(k),'socat','STDIO','TCP:127.0.0.1:6080'],
-              {stdio:['pipe','pipe','ignore'],env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}})};
+            return {open:()=>desktop(k)};
           }catch{await sleep(250)}
         }
         throw Error('Private browser unavailable');
       }
-      const bind=await docker(['port',name(k),'18789/tcp']);
-      if(!/^127\.0\.0\.1:\d+$/.test(bind))throw Error('Unexpected bind');
-      const base='http://'+bind;
-      for(let i=0;i<60;i++){
+      const deadline=performance.now()+60000;
+      while(performance.now()<deadline){
         try{
-          const ping=await fetch(base+'/healthz',{redirect:'error',signal:AbortSignal.timeout(800)});
-          await ping.body?.cancel();
-          if(ping.ok)return {base,token};
+          if(await callGateway(k))return {complete:body=>callGateway(k,body)};
         }catch{}
-        await sleep(500);
+        await sleep(600);
       }
       throw Error('Gateway unavailable');
     }

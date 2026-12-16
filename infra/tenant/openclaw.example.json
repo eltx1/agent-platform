@@ -8,7 +8,7 @@
   "browser": {
     "enabled":true,
     "defaultProfile":"openclaw",
-    "headless":true,
+    "headless":false,
     "noSandbox":false,
     "evaluateEnabled":false,
     "executablePath":"/usr/local/bin/browser.sh",

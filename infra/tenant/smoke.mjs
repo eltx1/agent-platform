@@ -5,7 +5,9 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
-import {options,sandbox} from './docker.mjs';
+import {options,sandbox,desktop} from './docker.mjs';
+import {checkViewer} from './smoke-viewer.mjs';
+import {callGateway} from './gateway.mjs';
 import {checkLimits,checkVolume,checkNetworks,ownerLabel} from './guards.mjs';
 import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
@@ -40,7 +42,8 @@ async function run(key,mode,before,after,test){
         if(state==='true')break;
         await delay(1500);
       }
-      assert.equal(exec('node','-e',"fetch('http://127.0.0.1:18789/healthz').then(r=>console.log(r.ok))"),'true');
+      assert.equal(await callGateway(key),true);
+      assert.equal(docker('port',n),'');
     }else{
       await delay(4500);
       assert.equal(docker('inspect','-f','{{.State.Running}}',n),'true','Private Chromium must run with sandbox enabled');
@@ -52,11 +55,19 @@ async function run(key,mode,before,after,test){
         ws.onmessage=e=>{console.log(Buffer.from(e.data).subarray(0,3).toString());process.exit(0)};
       `);
       assert.equal(hello,'RFB');
+      await checkViewer(()=>desktop(key));
     }
     test?.(exec);
     // Send only the probe source on stdin. The image and production entrypoints stay unchanged.
     execFileSync('docker',['exec','-i',n,'node','--input-type=module','-',mode,before,after,
       key===keys[0]?'alpha':'beta'],{input:probe,timeout:40000,stdio:['pipe','inherit','inherit']});
+    if(mode==='agent'&&before==='beta'){
+      console.log('Checking the genuine OpenClaw browser launcher');
+      exec('node','dist/index.js','browser','--browser-profile','openclaw','start');
+      exec('sh','-c','test -L /home/node/profile/SingletonLock');
+      exec('node','dist/index.js','browser','--browser-profile','openclaw','stop');
+      console.log('OpenClaw launched and stopped Chromium with the dedicated profile');
+    }
     docker('stop','-t','10',n);
     assert.notEqual(docker('inspect','-f','{{.State.ExitCode}}',n),'137','Forced shutdown');
   }catch(e){

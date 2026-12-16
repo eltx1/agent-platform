@@ -74,10 +74,10 @@ const server=createServer(async(req,res)=>{
     const expected=step==='before'?before:after;
     const marker=expected==='guest'?null:expected;
     const cookie=/(?:^|;\s*)fixture=([^;]*)/.exec(req.headers.cookie||'')?.[1];
-    assert.ok((cookie??null)===marker,'Unexpected persistent HttpOnly cookie at '+step);
     let body='';
     for await(const chunk of req)body+=chunk;
     assert.deepEqual(JSON.parse(body),[marker,marker,marker,false],'Unexpected browser storage at '+step);
+    assert.ok((cookie??null)===marker,'Unexpected persistent HttpOnly cookie at '+step);
     if(step==='before'){
       step='after';
       if(before===after)return res.end();
@@ -93,9 +93,9 @@ server.listen(port,host);
 await once(server,'listening');
 // A second invocation in private mode opens a tab in the running Xvfb browser.
 // In agent mode start Chromium ourselves with the same production wrapper and profile.
-const args=mode==='private'?['--new-tab']:['--headless=new','--disable-background-networking','--disable-sync'];
+const args=mode==='private'?['--new-tab']:['--disable-background-networking','--disable-sync'];
 const browser=spawn('/usr/local/bin/browser.sh',[...args,'http://'+host+':'+port+path],{
-  env:{DISPLAY:mode==='private'?':91':''},stdio:['ignore','ignore','inherit']
+  env:{DISPLAY:':91'},stdio:['ignore','ignore','inherit']
 });
 const exited=once(browser,'exit');
 exited.then(([code])=>{
@@ -115,4 +115,5 @@ try{
   if(mode==='agent')browser.kill('SIGTERM');
   await Promise.race([exited,delay(7000,null,{ref:false}).then(()=>{throw Error('Chromium shutdown timed out')})]);
 }
+assert.ok(existsSync('/home/node/profile/Local State'),'Missing persistent Chromium profile');
 console.log('Chromium '+mode+' '+before+' → '+after+' passed');

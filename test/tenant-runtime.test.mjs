@@ -26,7 +26,8 @@ test('isolated storage and gateway configuration never mounted in the manual vie
     assert.ok(args.includes(a+'-'+m));assert.ok(view.includes(a+'-'+m));
     assert.ok(!options(b,'agent','/tenant.json').join(' ').includes(a));
   }
-  assert.match(args,/127.0.0.1::18789/);
+  assert.match(args,/--entrypoint \/usr\/local\/bin\/agent\.sh/);
+  assert.doesNotMatch(args,/ -p |--publish|--network host|docker\.sock/);
   assert.ok(args.includes(a+'-state'));
   assert.doesNotMatch(view,/GATEWAY|lord\.json|-state|18789|docker\.sock|--privileged|--publish/);
   assert.throws(()=>options(a,'agent','/x,ro=false'));

@@ -63,13 +63,14 @@ const server=createServer(async (req, res) => {
       ];
     }
     const session = digest(JSON.stringify([workspaceId, taskId])).toString('hex');
-    const infer=async({base,token})=>{
+    const infer=async({base,token,complete})=>{
+      const body={model:'openclaw/platform',user:session,messages,stream:false};
       dispatched=true;
+      if(runtime)return complete(body);
       const upstream = await fetch(base+'/v1/chat/completions', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(108000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'openclaw/platform', user: session,
-          messages, stream: false })
+        body: JSON.stringify(body)
       });
       if (!upstream.ok) throw Error('Gateway error');
       const result = (await upstream.json()).choices?.[0]?.message?.content;

@@ -4,5 +4,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium xvfb x
     mkdir -p /home/node/.openclaw /home/node/Downloads /home/node/profile /etc/chromium/policies/managed && \
     chown node:node /home/node/.openclaw /home/node/Downloads /home/node/profile
 COPY policies.json /etc/chromium/policies/managed/lord.json
-COPY --chmod=755 browser.sh private.sh /usr/local/bin/
+COPY --chmod=755 browser.sh private.sh agent.sh /usr/local/bin/
 USER node

@@ -1,5 +1,6 @@
 import {monitor} from './lib/monitor.mjs';
 import {adSettings} from './lib/ad-settings.mjs';
+import {checkPage,probeStatus} from './lib/placement-health.mjs';
 import {placementFrame,publisherOrigin} from './lib/placement-frame.mjs';
 import {inventorySeed,publisherInventory} from './lib/publisher-inventory.mjs';
 import {operations} from './lib/operations.mjs';
@@ -574,6 +575,11 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET'&&path.startsWith('/viewer/'))return browser.serve(req,res,path);
+    if(path==='/publisher-check.html')return checkPage(res,req,origin,publisher);
+    if(path==='/api/ads/placement-check'&&req.method==='GET'){
+      const id=new URL(req.url,origin).searchParams.get('id');
+      return json(res,200,{stage:probeStatus(id)});
+    }
     if(path==='/publisher-slot.html')return placementFrame(res,req,ads,new URL(req.url,origin).searchParams,origin);
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){

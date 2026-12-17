@@ -192,6 +192,13 @@ export function renderAdManager({root,request,tr,notify}){
         }));
       }
       panel.append(action);
+      if(web){
+        const check=node('a','gam-link',tr('فحص إطار الإعلان ↗','Check ad frame ↗'));
+        check.href='/publisher-check.html';check.target='_blank';check.rel='noopener noreferrer';
+        panel.append(box('gam-tools',hint(tr(
+          'يفحص اتصال إطار الإعلان وعزله عن جلسة الحساب من دون طلب إعلان أو التحقق من توفّره.',
+          'Checks frame connectivity and session isolation without requesting an ad or verifying fill.')),check));
+      }
       return panel;
     }
     function save(){

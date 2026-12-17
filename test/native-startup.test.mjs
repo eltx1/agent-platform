@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readyForDispatch} from '../infra/tenant/gateway.mjs';
 import {startupCheck} from '../infra/tenant/docker.mjs';
 const k='f'.repeat(64),container='b'.repeat(64);
 test('initial cold start can recover a single confirmed exit without a second dispatch',async()=>{
@@ -31,4 +32,15 @@ test('a recovered container must pass network and limit verification before a re
   },async()=>{throw Error('limits not confirmed')});
   await assert.rejects(check(44000),/limits not confirmed/);
   await assert.rejects(check(30000));assert.equal(started,1);
+});
+
+test('the private gateway must be ready for chat before admitting a task',()=>{
+  const probe=Function('return ('+readyForDispatch.toString()+')')();
+  for(const [code,body] of [[200,{ok:true}],[200,{ready:true,coreReady:false}],
+    [503,{ready:false,coreReady:false}],[503,{ready:false}],[404,{coreReady:true}],[200,null]]){
+    assert.equal(probe(code,body),false);
+  }
+  assert.equal(probe(200,{ready:true,coreReady:true}),true);
+  assert.equal(probe(200,{ready:true}),true);
+  assert.equal(probe(503,{ready:false,coreReady:true}),true);
 });

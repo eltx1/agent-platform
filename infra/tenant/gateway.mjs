@@ -196,12 +196,17 @@ async function readPage(k,{job,ar}){
 
 // No published gateway port. Use an internal loopback request with data on
 // stdin so task text and the gateway credential cannot enter process arguments.
+// v2026.12.6 /healthz reports liveness even during chat startup.
+// /readyz distinguishes a blocked core from an optional channel outage.
+export function readyForDispatch(status,data){
+  if(status===200)return data?.ready===true&&data.coreReady!==false;
+  return status===503&&data?.ready===false&&data.coreReady===true;
+}
 const client=`
   (async()=>{
     if(process.argv[1]==='health'){
-      const response=await fetch('http://127.0.0.1:18789/healthz',{redirect:'error',signal:AbortSignal.timeout(1200)});
-      if(!response.ok)throw Error();
-      await response.text();
+      const response=await fetch('http://127.0.0.1:18789/readyz',{redirect:'error',signal:AbortSignal.timeout(1200)});
+      if(!(${readyForDispatch})(response.status,await response.json()))throw Error();
       console.log('true');
       return;
     }

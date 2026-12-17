@@ -305,7 +305,9 @@ for(;;){
   console.log('Native thread projection',JSON.stringify({found:session.found,editable:session.editable,branches:session.branches?.length,turns:session.turns?.length}));
   assert.equal(session.found,true);
   assert.ok(!session.key&&!session.sessionId&&!session.model&&!session.messages);
-  if(session.editable&&session.branches?.length===1&&session.branches[0].active&&!session.goal){
+  assert.equal(session.editable,true,'Synthetic thread must support controls after the task settles');
+  assert.ok(session.turns?.length>=1,'Verified user turns are required');
+  if(session.branches?.length===1&&session.branches[0].active&&!session.goal){
     const verified=await b.call('project-session',{action:'session.change',project:p.id,role:'research',
       revision:session.revision,setting:'trim',value:'250',confirm:true});
     assert.equal(verified.applied,false);

@@ -168,7 +168,9 @@ async function run(){
     const session=await ask('session.status',{role,sessionGroup});
     assert.equal(session.found,true);
     const view={editable:session.editable,branches:session.branches?.length,turns:session.turns?.length};
-    if(session.editable&&session.branches?.length===1&&session.branches[0].active&&!session.goal){
+    assert.equal(session.editable,true,'Synthetic thread must support controls after the task settles');
+    assert.ok(session.turns?.length>=1,'Verified user turns are required');
+    if(session.branches?.length===1&&session.branches[0].active&&!session.goal){
       const change=await ask('session.change',{role,sessionGroup,setting:'trim',value:'250',revision:session.revision});
       assert.equal(change.applied,false);view.trim='verified no-op';
     }

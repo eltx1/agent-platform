@@ -72,7 +72,9 @@ export async function projectSession(job,rpc){
     // the branch headline, a model's rationale or the user message outside.
     const [tips,history]=await Promise.all([
       rpc('sessions.branches.list',thread).catch(()=>null),
-      rpc('chat.history',{...thread,sessionId,limit:40,maxBytes:96000,maxChars:80,toolResultMaxChars:1}).catch(()=>null)
+      // In v4 a sessionId selector requires a messageId. Request the current
+      // page by the owner-derived key and verify BOTH response IDs below.
+      rpc('chat.history',{...thread,limit:40,maxBytes:96000,maxChars:80,toolResultMaxChars:1}).catch(()=>null)
     ]);
     const branchIds=new Map(),turnIds=new Map();
     let branches=null,turns=null;

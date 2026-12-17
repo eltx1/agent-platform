@@ -29,7 +29,9 @@ function fixture(){
     switch(method){
       case 'sessions.describe':return {session:structuredClone(session)};
       case 'sessions.branches.list':return {branches};
-      case 'chat.history':return history;
+      case 'chat.history':
+        if(p.sessionId!==undefined&&p.messageId===undefined)throw Error('sessionId requires messageId');
+        return history;
       case 'sessions.compact':return {ok:true,key,compacted:false,kept:4};
       case 'sessions.patch':
         session.thinkingLevel=p.thinkingLevel??undefined;
@@ -63,6 +65,8 @@ test('session controls bind the actual OpenAI-compatible project key; no transcr
   assert.equal(result.tokens,500);
   assert.equal(result.thinking,'default');
   assert.deepEqual(f.calls.map(x=>x[0]),['sessions.describe','sessions.branches.list','chat.history']);
+  assert.deepEqual(f.calls.find(([m])=>m==='chat.history')[1],
+    {sessionKey:key,agentId:role,limit:40,maxBytes:96000,maxChars:80,toolResultMaxChars:1});
   for(const value of [key,sessionGroup,sessionId,user.id,secret,'user-entry','a-tip'])assert(!JSON.stringify(result).includes(value));
   const runtime={run:async(id,fn)=>{assert.equal(id,user.id);return fn()}};
   assert.deepEqual(await queryNative(runtime,request,()=>f.read()),result);

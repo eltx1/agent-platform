@@ -114,13 +114,16 @@ def exercise_delivery(admin):
             page.route('https://pagead2.googlesyndication.com/**', lambda r: r.fulfill(
                 content_type='application/javascript', headers={'Access-Control-Allow-Origin': '*'}, body=fake))
             if ua:
-                page.add_init_script("""window.units=[];
-                  const bridge={postMessage:msg=>window.units.push(JSON.parse(msg).unit)};
-                  window.LordNativeAds=bridge;window.webkit={messageHandlers:{LordNativeAds:bridge}};""")
+                page.add_init_script("""(() => {
+                  const bridge={postMessage(msg){
+                    document.documentElement.dataset.nativeUnit=JSON.parse(msg).unit;
+                  }};
+                  window.LordNativeAds=bridge;window.webkit={messageHandlers:{LordNativeAds:bridge}};
+                })();""")
             page.goto(origin + '/#social')
             expect(page.locator('#feed article.post')).to_have_count(5)
             if ua:
-                page.wait_for_function("name=>window.units.at(-1)==='/12345/'+name", arg=surface)
+                expect(page.locator('html')).to_have_attribute('data-native-unit', '/12345/' + surface)
                 expect(page.locator('.lord-placement')).to_have_count(0)
             else:
                 expect(page.locator('.lord-placement-rail.filled')).to_have_count(1)
@@ -129,7 +132,7 @@ def exercise_delivery(admin):
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.locator('#agentNav').click()
             if ua:
-                page.wait_for_function("window.units.at(-1)===''")
+                expect(page.locator('html')).to_have_attribute('data-native-unit', '')
             expect(page.locator('.lord-placement')).to_have_count(0)
             ctx.close()
     finally:

@@ -13,7 +13,8 @@ concurrency:
   group: lord-availability
   cancel-in-progress: false
 jobs:
-  availability:
+  edge:
+    name: Public HTTPS and edge reachability
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -27,12 +28,14 @@ jobs:
             status="$(curl --proto '=https' --max-time 15 -sS -H 'Cache-Control: no-cache' \
                -D headers -o response -w '%{http_code}' https://lordai.net/health)" || status=000
             if [ "$status" = 200 ] && jq -se 'length == 1 and .[0].status == "ok"' response >/dev/null 2>&1; then
-              echo 'Lord AI health check passed.' | tee -a "$GITHUB_STEP_SUMMARY"
+              echo 'verified=true' >> "$GITHUB_OUTPUT"
               exit 0
             fi
             if [ "$status" = 403 ] && grep -Eiq '^cf-mitigated:[[:space:]]*challenge[[:space:]]*$' headers; then
-              echo 'Cloudflare requires browser verification. Application status is unknown.' >> "$GITHUB_STEP_SUMMARY"
-              echo 'browser=true' >> "$GITHUB_OUTPUT"
+              echo '::warning::Public HTTPS is reachable. Cloudflare challenged this monitor. Application status is unknown.'
+              echo '### Coverage gap' >> "$GITHUB_STEP_SUMMARY"
+              echo 'Cloudflare returned a browser challenge. Only public HTTPS reachability was verified. The origin check is skipped. Review the internal monitor and confirm the application from an authenticated session.' >> "$GITHUB_STEP_SUMMARY"
+              echo 'verified=false' >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "Probe attempt $attempt returned HTTP $status."
@@ -40,33 +43,8 @@ jobs:
           done
           echo "::error::Health check failed three times (HTTP $status). Check public HTTPS and origin availability."
           exit 1
-      - name: Check the user-facing page and health response in standard Chrome
-        if: steps.probe.outputs.browser == 'true'
+      - name: Confirm application status from the live health JSON
+        if: steps.probe.outputs.verified == 'true'
         run: |
-          python -m venv health-check
-          health-check/bin/pip install --disable-pip-version-check -q playwright==1.56.0
-          health-check/bin/python - <<'PY'
-          import os, json, shutil
-          from playwright.sync_api import sync_playwright, TimeoutError
-          with sync_playwright() as pw:
-              browser = pw.chromium.launch(executable_path=shutil.which('google-chrome'))
-              page = browser.new_page()
-              site = 'https://lordai.net'
-              for route, selector in [('/', 'a.brand[href="#agent"]'), ('/health', 'pre')]:
-                  page.goto(site + route, wait_until='commit', timeout=25000)
-                  try:
-                      page.locator(selector).first.wait_for(state='visible', timeout=30000)
-                  except TimeoutError:
-                      if page.title().startswith('Just a moment'):
-                          print('::error::Cloudflare verification prevented the external check. Application status is unknown. Check monitoring coverage.')
-                      else:
-                          print('::error::Public page did not render as expected. Check site and network availability.')
-                      raise SystemExit(1)
-                  if page.url != site + route:
-                      raise SystemExit('Unexpected public redirect')
-              if json.loads(page.locator('pre').first.inner_text()).get('status') != 'ok':
-                  raise SystemExit('Health response is not OK')
-              browser.close()
-              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-                  print('Verified the public page and health JSON in Chrome.', file=summary)
-          PY
+          jq -se 'length == 1 and .[0].status == "ok"' response >/dev/null
+          echo 'Public HTTPS and application health both verified.' >> "$GITHUB_STEP_SUMMARY"

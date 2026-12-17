@@ -238,6 +238,56 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(latest).to_have_text("Page text received")
    expect(runs.locator(".run-timeline li")).to_have_count(5)
    capture("activity-en")
+   page.keyboard.press('Escape')
+   expect(runs).not_to_be_visible()
+   import re
+   def studio_caps(route):
+    reply=route.fetch()
+    assert reply.ok
+    data=reply.json()
+    data['engine']['enabled']=True
+    data['projects']=[{'id':'demo','name':'Sandbox'}]
+    route.fulfill(response=reply,json=data)
+   page.route('**/api/studio',studio_caps)
+   page.route('**/api/agent-memory',lambda route:route.fulfill(json={
+    'role':'platform','revision':'f'*64,'note':route.request.post_data_json.get('note','')}))
+   page.route('**/api/agent-preferences',lambda route:route.fulfill(json={
+    'role':'platform','revision':'f'*64,'choices':route.request.post_data_json.get('choices',
+     {'language':'auto','tone':'auto','format':'auto','detail':'auto'})}))
+   page.route('**/api/agent-skills',lambda route:route.fulfill(json={'role':route.request.post_data_json['role'],
+    'items':[{'id':'summarize','state':'eligible','missing':[]}]}))
+   page.route('**/api/project-session',lambda route:route.fulfill(json={
+    'found':True,'role':'research','state':'idle','editable':True,'thinking':'default','levels':['low','high'],
+    'tokens':530,'context':4096,'turns':[],'branches':[{'active':True,'count':2}]}))
+   page.locator('#openStudio').click()
+   tools=page.locator('dialog.suite-dialog')
+   def pick(name):
+    tools.get_by_role('button',name=name,exact=True).click()
+   pick('Workspace')
+   tools.get_by_text('Language and response style',exact=True).click()
+   pick('Load preferences')
+   tools.get_by_label('Reply language').select_option('ar')
+   pick('Save preferences')
+   expect(tools.get_by_text('Agent preferences saved for new tasks.',exact=True)).to_be_visible()
+   tools.get_by_text('Persistent memory',exact=True).click()
+   pick('Load note')
+   tools.get_by_label('Saved note',exact=True).fill('UI fixture')
+   pick('Save note')
+   expect(tools.get_by_text('Note saved.',exact=True)).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   capture('owner-settings')
+   tools.get_by_text('Explore skills',exact=True).click()
+   tools.get_by_label('Skills for agent').select_option('research')
+   pick('Check skills')
+   tools.get_by_text('Task idea',exact=True).click()
+   pick('Review task draft')
+   expect(tools.get_by_label('Task instructions')).to_have_value(re.compile('.*summarize.*',re.S))
+   tools.get_by_label('Project',exact=True).select_option('demo')
+   pick('Manage session')
+   expect(tools.get_by_label('Thinking level')).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   capture('native-session')
+   page.keyboard.press('Escape')
    assert not errors, errors
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  finally:

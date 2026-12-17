@@ -67,7 +67,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['experience.css','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/language.js',['language.js','text/javascript']);
@@ -602,9 +602,11 @@ async function api(req,res,path) {
     limit('sessions:'+user.id,12,60000);
     return json(res,200,await desk.session(user,data,engineLink,()=>principal(req)?.id===user.id));
   }
-  if(['/api/agent-skills','/api/agent-preferences','/api/engine','/api/admin/engine/inspect'].includes(path)){
-    limit('engine:'+user.id,10,60000);
-    const kind=path==='/api/agent-skills'?'skills':path==='/api/agent-preferences'?'preferences':path==='/api/engine'?'inspect':'admin';
+  const nativeActions={'/api/agent-skills':'skills','/api/agent-preferences':'preferences','/api/agent-memory':'memory',
+    '/api/engine':'inspect','/api/admin/engine/inspect':'admin','/api/admin/engine/catalog':'catalog'};
+  if(Object.hasOwn(nativeActions,path)){
+    const kind=nativeActions[path];
+    limit('engine:'+user.id,20,60000);
     return json(res,200,await engineLink.request(user,data,kind,()=>principal(req)?.id===user.id));
   }
   if(path==='/api/studio'){

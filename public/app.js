@@ -161,9 +161,10 @@ async function request(path,data){
  const browserRequest=path==='/api/browser';
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
  const adLookup=path.startsWith('/api/placement?');
- const bounded=adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const nativeRequest=['/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
+ const bounded=nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
- const timer=controller&&setTimeout(()=>controller.abort(),path==='/api/admin/engine/inspect'?100000:browserRequest?60000:adLookup?6500:20000);
+ const timer=controller&&setTimeout(()=>controller.abort(),nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);

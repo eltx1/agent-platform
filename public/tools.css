@@ -51,3 +51,15 @@
 .engine-thread{display:grid;gap:8px}
 .engine-panel small,.suite-panel .engine-thread small{line-height:1.55}
 .engine-panel .ai-stats strong{overflow-wrap:anywhere}
+.suite-panel .workspace-section{border:1px solid var(--line);border-radius:14px;min-width:0}
+.workspace-section>summary,.engine-thread summary,.engine-result summary{cursor:pointer;line-height:1.55;font-weight:650}
+.workspace-section>summary{padding:14px 16px}
+.workspace-section[open]>summary{color:var(--teal);border-bottom:1px solid var(--line)}
+.workspace-section>.engine-panel{padding-inline:16px}
+.workspace-section .engine-panel section{padding:0}
+.workspace-section [hidden]{display:none!important}
+.engine-panel .suite-row>*{min-width:0;max-width:100%}
+.engine-panel .suite-row select{max-width:100%}
+.engine-result details,.engine-result .ai-plan-line{min-width:0;overflow-wrap:anywhere}
+.engine-panel .suite-row input[type=search]{max-width:100%;min-width:0}
+.engine-panel button:disabled{opacity:.55}

@@ -176,17 +176,17 @@ test('member skill access honors the workspace enrollment, plan, role and curren
   };
   const service=engine(db,{product,ai:{select:()=>({})},routing,transport,capacity});
   const request=(d=member,authorized=()=>true)=>service.request(user,d,'skills',authorized);
-  const deny=async changes=>{
+  const update=async changes=>{
     const plan=(await service.status(admin,true)).plans[0];
     service.change(admin,{...plan,access:{...plan.access,...changes}});
   };
   for(const d of [{...member,action:'skills.update'},{...member,role:'staff'},{...member,workspaceId:admin.id},{...member,enabled:true}])
     await assert.rejects(request(d),e=>e.status===400);
-  await deny({skills:false});
+  await update({skills:false});
   await assert.rejects(request(),e=>e.status===403);
-  await deny({skills:true,marketing:false});
+  await update({skills:true,marketing:false});
   await assert.rejects(request(),e=>e.status===403);
-  await deny({marketing:true,inspect:false,preferences:false});
+  await update({marketing:true,inspect:false,preferences:false});
   await assert.rejects(request(member,()=>false),e=>e.status===403);
   db.prepare("INSERT INTO agent_jobs VALUES(?,'running')").run(user.id);
   await assert.rejects(request(),e=>e.status===409);
@@ -194,6 +194,11 @@ test('member skill access honors the workspace enrollment, plan, role and curren
   assert.equal(calls.length,0);
   assert.deepEqual(await request(),{role:member.role,items:catalog.map(id=>item(id))});
   assert.deepEqual(calls,[{...member,workspaceId:user.id}]);
+  tamper=r=>({...r,workspaceDir:secret,items:r.items.map(x=>({...x,description:secret}))});
+  assert.deepEqual(await request(),{role:member.role,items:catalog.map(id=>item(id))});
+  let authorized=true;
+  tamper=r=>{authorized=false;return r};
+  await assert.rejects(request(member,()=>authorized),e=>e.status===403);
   for(const mutate of [r=>({...r,role:'research'}),r=>({...r,items:[item(secret)]})]){
     tamper=mutate;
     await assert.rejects(request(),e=>e.status===502);

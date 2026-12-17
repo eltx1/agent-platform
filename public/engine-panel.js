@@ -1,3 +1,5 @@
+import {preferences} from './agent-preferences.js';
+import {memory} from './agent-memory.js';
 import {skills} from './agent-skills.js';
 const node=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
 const button=(label,click,cls='')=>{
@@ -7,9 +9,9 @@ const button=(label,click,cls='')=>{
 };
 function labels(t){return {
   platform:t('العام','General'),coding:t('البرمجة','Programming'),marketing:t('التسويق','Marketing'),
-  research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تفضيلات الإيجنت','Agent preferences'),
+  research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تعديل تفضيلات الرد','Edit agent preferences'),
   continuity:t('متابعة جلسة المشروع','Project conversations'),browser:t('استخدام الإيجنت للمتصفح','Agent browser access'),
-  inspect:t('فحص مساحة العمل','Workspace check'),skills:t('دليل المهارات','Skill catalog')
+  inspect:t('فحص مساحة العمل','Workspace check'),skills:t('دليل المهارات','Skill catalog'),memory:t('تعديل ذاكرة الإيجنت','Edit agent memory')
 }}
 function stats(items){
   const grid=node('div','','ai-stats');
@@ -58,14 +60,24 @@ function inspector({root,request,tr:t,active,admin=false,access,show}){
 export function workspacePanel(opts){
   const {root,tr:t,engine,open}=opts,access=engine.access;
   root.append(node('strong',t('مساحة الإيجنت','Agent workspace')));
-  if(!engine.enabled)root.append(node('p',t('الفحص المباشر وتفضيلات الإيجنت غير متاحين على هذا الخادم حاليًا.','Direct checks and agent preferences are currently unavailable on this host.')));
+  if(!engine.enabled)root.append(node('p',t('الاتصال المباشر بمساحة الإيجنت غير متاح حاليًا. تقدر تستخدم أدوات المشاريع والجدولة.','The agent workspace is offline. Projects and scheduling are still available.')));
   else if(access.inspect)inspector({...opts,access});
   const links=node('div','','engine-chips');
   for(const [key,label] of [['projects',t('المشاريع والذاكرة','Projects and memory')],['reviews',t('الموافقات','Approvals')],['links',t('الأدوات المتصلة','Connected tools')],['routines',t('مواعيد التشغيل','Schedules')]]){
     links.append(button(label,()=>open(key)));
   }
   root.append(links);
-  if(engine.enabled&&access.skills)skills({...opts,access});
+  if(!engine.enabled)return;
+  function section(key,title,render){
+    if(!access[key])return;
+    const box=node('details','','workspace-section'),body=node('div','','engine-panel');
+    box.append(node('summary',title),body);
+    root.append(box);
+    render({...opts,root:body,access});
+  }
+  section('preferences',t('لغة الرد وأسلوبه','Language and response style'),preferences);
+  section('memory',t('الذاكرة الدائمة','Persistent memory'),memory);
+  section('skills',t('استكشاف المهارات','Explore skills'),skills);
 }
 export async function engineAdmin({root,request,tr:t,active}){
   const panel=node('div','','engine-panel'),notice=node('p','','muted');
@@ -110,10 +122,16 @@ export async function engineAdmin({root,request,tr:t,active}){
     }
     picker.onchange=draw;draw();log();
     if(!d.enabled){
-      picker.disabled=true;
       rules.querySelectorAll('input,button').forEach(i=>i.disabled=true);
+      picker.onchange=()=>{draw();rules.querySelectorAll('input,button').forEach(i=>i.disabled=true)};
     }
     panel.append(wrap,node('small',t('تطبّق الخيارات على بدء المهام المتخصصة والجدولة وطلبات الأدوات التالية. تظل قيود الحساب والحصة سارية.','Applies to new specialist tasks, schedules and subsequent tool requests. Account and quota restrictions still apply.')),rules,saveNote,history);
-    if(d.enabled)inspector({root:panel,request,tr:t,active:current,admin:true});
+    panel.append(node('small',t('إيقاف تعديل الذاكرة أو التفضيلات يحجب أدوات التعديل والقراءة. تظل البيانات المحفوظة متاحة للإيجنت حتى يمسحها صاحبها.',
+      'Disabling the editors blocks reading and editing from the interface. Existing notes and preferences may still be used until cleared by their owner.')));
+    if(d.enabled){
+      inspector({root:panel,request,tr:t,active:current,admin:true});
+      const {catalog}=await import('./engine-catalog.js');
+      if(current())catalog({root:panel,request,tr:t,active:current});
+    }
   }catch{notice.textContent=t('تعذر تحميل صلاحيات الإيجنت.','Unable to load agent permissions.')}
 }

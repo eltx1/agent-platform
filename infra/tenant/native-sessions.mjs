@@ -100,10 +100,11 @@ export async function projectSession(job,rpc){
     const available=levels.filter(l=>Array.isArray(entry.thinkingLevels)&&entry.thinkingLevels.some(x=>x?.id===l));
     const thinking=entry.thinkingLevel==null?'default':levels.includes(entry.thinkingLevel)?entry.thinkingLevel:null;
     const goal=goals.includes(entry.goal?.status)&&id(entry.goal.id)?entry.goal.status:null;
+    const queue=history?.pendingInputs;
     const busy=entry.hasActiveRun||entry.hasActiveSubagentRun||entry.activeRunIds?.length||entry.backgroundProcessCount||
-      ['running','queued'].includes(entry.status)||history?.inFlightRun||history?.pendingInputs?.length;
+      ['running','queued'].includes(entry.status)||history?.inFlightRun||queue?.hasQueuedInput||queue?.queuedCount||queue?.total||queue?.items?.length;
     const state=busy?'busy':entry.archived?'archived':['done','failed','interrupted','timeout','killed'].includes(entry.status)?entry.status:'idle';
-    const editable=Boolean(!busy&&!entry.archived&&trustedHistory&&date(entry.updatedAt)&&!entry.hasAutomation);
+    const editable=Boolean(!busy&&!entry.archived&&trustedHistory&&queue?.total===0&&Array.isArray(queue.items)&&date(entry.updatedAt)&&!entry.hasAutomation);
     const revision=hash(['lord-session-v1',key,sessionId,entry.lifecycleRevision,entry.updatedAt,entry.activeLeafEntryId,
       entry.lastRunId,state,thinking,available,entry.goal?.id,entry.goal?.updatedAt,goal,branches,turns]);
     const view={role,found:true,revision,state,updated:date(entry.updatedAt),context:count(entry.contextTokens),

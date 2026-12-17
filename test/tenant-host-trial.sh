@@ -247,6 +247,18 @@ for(;;){
   assert.ok(Array.isArray(catalog.items));
   assert.ok(catalog.items.every(x=>!x.description&&!x.filePath&&!x.workspace));
   console.log('PASS native per-role skill projection',catalog.items.length);
+  const getNote=role=>b.call('agent-memory',{action:'memory.get',role});
+  const initial=await getNote('marketing');
+  assert.equal(initial.note,'');
+  const taskNote={action:'memory.set',role:'marketing',revision:initial.revision,note:'Example packaging is green.'};
+  const changedNote=await b.call('agent-memory',taskNote);
+  assert.equal((await getNote('marketing')).note,taskNote.note);
+  assert.equal((await getNote('research')).note,'');
+  await b.call('agent-memory',taskNote,409);
+  const cleared=await b.call('agent-memory',{...taskNote,revision:changedNote.revision,note:''});
+  assert.equal(cleared.note,'');
+  await b.call('admin/engine/catalog',{action:'catalog'},403);
+  console.log('PASS native memory save, conflict, per-role isolation and clear');
   const p=await b.call('studio',{action:'project',name:'Disposable project',memory:''});
   async function invoke(title,role='research'){
     const run=await b.call('studio',{action:'start',title,project:p.id,role,request:randomUUID(),continuity:true});
@@ -265,6 +277,12 @@ for(;;){
   console.log('Native thread projection',JSON.stringify({found:session.found,editable:session.editable,branches:session.branches?.length,turns:session.turns?.length}));
   assert.equal(session.found,true);
   assert.ok(!session.key&&!session.sessionId&&!session.model&&!session.messages);
+  if(session.editable&&session.branches?.length===1&&session.branches[0].active&&!session.goal){
+    const verified=await b.call('project-session',{action:'session.change',project:p.id,role:'research',
+      revision:session.revision,setting:'trim',value:'250',confirm:true});
+    assert.equal(verified.applied,false);
+    console.log('PASS inspected a short test thread and verified a no-op trim without inference');
+  }
   await b.call('studio',{action:'resetSession',project:p.id,role:'research'});
   assert.equal(await invoke('PROJECT_SECOND'),'CONTEXT CLEAR');
   console.log('PASS actual OpenClaw continuity, specialist isolation, fresh session and event projection');

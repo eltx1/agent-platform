@@ -84,6 +84,29 @@ with sync_playwright() as p:
     assert user.get('/api/admin/ai').status == 403
     assert user.post('/api/admin/ai',data={'action':'provider','name':'nope','enabled':True,'version':0}).status==403
     assert user.post('/api/chat',data={'model':'forbidden','title':'test'}).status==403
+    assert user.get('/api/admin/engine').status == 403
+    assert user.post('/api/admin/engine/catalog',data={'action':'catalog'}).status == 403
+    assert user.post('/api/admin/engine/inspect',data={'action':'inspect'}).status == 403
+    # Render the shipped controls using a synthetic gateway on this web-only runner.
+    # The separate tenant workflow calls the actual pinned engine.
+    def native_caps(route):
+        reply=route.fetch()
+        assert reply.ok
+        route.fulfill(response=reply,json={**reply.json(),'enabled':True})
+    page.route('**/api/admin/engine',native_caps)
+    page.route('**/api/admin/engine/catalog',lambda route:route.fulfill(json={
+        'version':1,'reported':'f'*145+'7','checkedAt':1700000000000,'engineVersion':'2026.12.6'}))
+    section.get_by_text('OpenClaw and agent permissions',exact=True).click()
+    expect(section.get_by_role('button',name='Save permissions')).to_be_enabled()
+    expect(section.locator('.engine-rules input')).to_have_count(10)
+    section.get_by_text('OpenClaw method catalog',exact=True).click()
+    section.get_by_role('button',name='Check my gateway methods').click()
+    expect(section.get_by_text('Matching methods 583',exact=True)).to_be_visible()
+    section.get_by_label('Search methods').fill('sessions.describe')
+    expect(section.get_by_text('sessions.describe',exact=True)).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.screenshot(path='artifacts/admin-engine.png')
+    section.get_by_text('OpenClaw and agent permissions',exact=True).click()
     # The disposable server starts with no routes. Exercise authenticated writes only here.
     def save_ai(form):
         page.once('dialog',lambda d:d.accept())

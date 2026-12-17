@@ -3,6 +3,8 @@
 import {spawn} from 'node:child_process';
 import {validSkills,cleanSkills,skills} from './native-skills.mjs';
 import {validSession,cleanSession,projectSession} from './native-sessions.mjs';
+import {validMemory,cleanMemory,memory} from './native-memory.mjs';
+import {validCatalog,cleanCatalog,catalog} from './native-catalog.mjs';
 import {keyOf} from './pool.mjs';
 import {validPreferences,preferences,cleanPreferences} from './native-preferences.mjs';
 
@@ -11,6 +13,8 @@ export function validRequest(job){
      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.workspaceId))return false;
   if(job.action==='inspect')return Object.keys(job).length===2&&Object.hasOwn(job,'workspaceId')&&Object.hasOwn(job,'action');
   if(job.action==='skills.status')return validSkills(job);
+  if(job.action==='catalog')return validCatalog(job);
+  if(['memory.get','memory.set'].includes(job.action))return validMemory(job);
   if(['session.status','session.change'].includes(job.action))return validSession(job);
   return ['preferences.get','preferences.set'].includes(job.action)&&validPreferences(job);
 }
@@ -156,17 +160,19 @@ export async function withGateway(socket,token,write,run){
   }
 }
 
-async function inTenant(connect,inspect,clean,profile,skillList,session){
+async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
-  const write=['preferences.set','session.change'].includes(job.action);
+  const write=['preferences.set','session.change','memory.set'].includes(job.action);
+  const isMemory=job.action.startsWith('memory.');
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
     (hello,rpc)=>job.action==='inspect'?inspect(hello,rpc,clean):
+      job.action==='catalog'?index(job,hello):
       job.action==='skills.status'?skillList(job,rpc):
       job.action.startsWith('session.')?session(job,rpc):
-      profile(job,(method,params)=>{
-      if(params?.name!=='USER.md'||params.agentId!==job.role||
+      (isMemory?notes:profile)(job,(method,params)=>{
+      if(params?.name!==(isMemory?'MEMORY.md':'USER.md')||params.agentId!==job.role||
          !(method==='agents.files.get'||(write&&method==='agents.files.set')))throw Error('Blocked');
       return rpc(method,params);
     }));
@@ -175,7 +181,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session){
 
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
-const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession].join(',')+').catch(()=>process.exit(1))';
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog].join(',')+').catch(()=>process.exit(1))';
 async function execute(k,job){
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
@@ -210,7 +216,8 @@ export async function queryNative(runtime,job,invoke=execute){
   if(!result)throw Error('Gateway unavailable');
   if(job.action==='inspect')return cleanInspection(result);
   if(job.action.startsWith('session.'))return cleanSession(result,job);
-  const verified=job.action==='skills.status'?cleanSkills(result):cleanPreferences(result);
+  if(job.action==='catalog')return cleanCatalog(result);
+  const verified=job.action==='skills.status'?cleanSkills(result):job.action.startsWith('memory.')?cleanMemory(result):cleanPreferences(result);
   if(!verified.error&&verified.role!==job.role)throw Error('Gateway unavailable');
   return verified;
 }

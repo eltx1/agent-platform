@@ -47,7 +47,10 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      modal.close();serial++;owner=handle;draft='';selected='';role='coding';content.replaceChildren();
    }
    trigger.hidden=!handle;trigger.textContent=tr('أدوات العمل','Work tools');
-   if(handle&&location.hash==='#tools'){history.replaceState(null,'','#agent');open('links').catch(report)}
+   if(handle&&['#tools','#agent-workspace'].includes(location.hash)){
+     const section=location.hash==='#agent-workspace'?'workspace':'links';
+     history.replaceState(null,'','#agent');open(section).catch(report);
+   }
  }
  function threadControls({root,agent,project,current,reset}){
    const panel=add('div','','engine-result'),notice=add('small','','muted');
@@ -179,12 +182,6 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      if(!current())return;
      workspacePanel({root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
        compose:(id,text)=>{if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}}});
-     if(d.engine?.enabled&&access.preferences){
-       const {preferences}=await import('./agent-preferences.js');
-       if(!current())return;
-       const root=add('div','','engine-panel');content.append(root);
-       preferences({root,request,tr,active:current,access});
-     }
    }
    if(tab==='start'&&!allowedAgents.length)content.append(add('p',tr('الباقة الحالية لا تشمل متخصصين.','This plan has no active specialists.')));
    if(tab==='start'&&allowedAgents.length){
@@ -208,6 +205,9 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      project.onchange=()=>{selected=project.value;adjust()};adjust();content.append(track);
      const title=field(content,tr('وصف المهمة','Task instructions'),draft,'area');
      title.oninput=()=>draft=title.value;
+     if(d.engine?.enabled&&access.browser)content.append(add('small',tr(
+       'للتصفح أضف روابط HTTPS المباشرة إلى وصف المهمة. راجع العنوان قبل كل موافقة. أدخل كلمات السر في جلسة التحكم الخاص فقط.',
+       'For browsing, include direct HTTPS links in the task. Review each destination before approving. Enter passwords only in private control.')));
      content.append(add('small',tr('تُرفق ذاكرة المشروع المختار بكل تشغيل. تخصم المهام من حصتك المعتادة.','The selected project shares its notes with each run. Normal task quotas apply.')));
      const payload=()=>({title:title.value.trim(),role:agent.value,project:project.value||null});
      let key='',requestId='';

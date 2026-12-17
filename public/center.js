@@ -255,7 +255,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
   const tokenLabel=()=>tr('أقصى عدد توكنات لكل رد شات','Max tokens per chat reply');
   function usage(m){
     const meter=(label,used,max,reset)=>{
-      const bar=el('progress');bar.max=max||1;bar.value=Math.min(used,max);bar.setAttribute('aria-label',label);
+      const bar=el('progress');bar.max=max||1;bar.value=Math.min(used,max);bar.setAttribute('aria-label',tr('الاستهلاك · ','Usage · ')+label);
       return group('meter',el('span',label),el('bdi',number(used)+' / '+number(max)),bar,
         el('small',tr('التجديد ','Resets ')+when(reset)));
     };
@@ -337,6 +337,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
             metric(tr('بانتظار متصفح','Waiting for browser'),browserWaiting),
             metric(tr('نتيجة غير مؤكدة','Uncertain outcomes'),j.uncertain)),
           el('small',number(j.deferred)+tr(' مهمة مؤجلة في الطابور. لا يُعاد تنفيذ المهام غير مؤكدة النتيجة تلقائيًا.',' deferred tasks in queue. Uncertain outcomes are never replayed automatically.'))));
+        if(w?.online)summary.append(el('small',tr('المعالجات المتاحة للعامل ','Worker CPUs ')+w.processors+
+          tr(' · سقف المهام المحدد ',' · Configured task ceiling ')+(p.parallel??tr('تلقائي','Automatic'))));
         if(version===undefined){
           version=p.version;
           const parallel=input(p.parallel,'number');parallel.min='1';parallel.placeholder=tr('تلقائي','Automatic');
@@ -413,24 +415,28 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         const days=input(30,'number'),chat=input(m.chatOverride,'number'),agent=input(m.agentOverride,'number'),tokens=tokenInput(m.outputTokensOverride);
         days.min='1';days.max='3660';days.required=true;
         const overrides=()=>({handle:m.handle,chat:optional(chat),agent:optional(agent),outputTokens:optional(tokens)});
-        const explain=el('small');
+        const explain=el('small'),chatField=linkField(chatLabel(m),chat),taskField=linkField(taskLabel(m),agent);
         function updateHints(){
           const p=data.plans.find(x=>x.code===choice.value);
+          chatField.firstChild.textContent=chatLabel(p);
+          taskField.firstChild.textContent=taskLabel(p);
           chat.placeholder=p.chat;agent.placeholder=p.agent;tokens.placeholder=p.outputTokens??tr('تلقائي','Automatic');
           explain.textContent=tr('القيم الفارغة تتبع الباقة المحددة. ','Blank fields inherit the selected plan. ')+chatLabel(p)+' · '+taskLabel(p);
         }
-        choice.onchange=updateHints;updateHints();
+        const quotaButton=button(tr('حفظ الكوتا فقط','Save quota only'),()=>{
+          if(valid(chat,agent,tokens))return save('quota',overrides());
+        });
+        choice.onchange=()=>{updateHints();quotaButton.disabled=choice.value!==m.code};
+        choice.onchange();
         row.append(usage(m));
         if(m.until)row.append(el('small',tr('ينتهي التفعيل في ','Active until ')+when(m.until)));
         row.append(group('fields',linkField(tr('الباقة','Plan'),choice),linkField(tr('أيام التفعيل من اليوم','Activation days from today'),days)),
-          group('fields',linkField(chatLabel(m),chat),linkField(taskLabel(m),agent),linkField(tokenLabel(),tokens)),explain);
+          group('fields',chatField,taskField,linkField(tokenLabel(),tokens)),explain);
         const assign=button(m.requested?tr('موافقة وتفعيل','Approve and activate'):tr('تفعيل الباقة','Activate plan'),()=>{
           if(valid(days,chat,agent,tokens))return save('member',{...overrides(),plan:choice.value,days:Number(days.value),requested:m.requested||undefined});
         },'primary');
         if(m.requested)choice.disabled=true;
-        row.append(group('filterbar',assign,button(tr('حفظ الكوتا فقط','Save quota only'),()=>{
-          if(valid(chat,agent,tokens))return save('quota',overrides());
-        }),button(tr('رجوع لحدود الباقة','Inherit plan limits'),()=>save('quota',{handle:m.handle,chat:null,agent:null,outputTokens:null}))));
+        row.append(group('filterbar',assign,quotaButton,button(tr('رجوع لحدود الباقة','Inherit plan limits'),()=>save('quota',{handle:m.handle,chat:null,agent:null,outputTokens:null}))));
         if(m.assigned)row.append(button(tr('إنهاء التفعيل اليدوي','End manual assignment'),()=>save('release',{handle:m.handle})));
         root.append(row);
       }
@@ -442,7 +448,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     if(tab==='plans')for(const p of data.plans){
       const free=p.code==='Starter',chat=input(p.chat,'number'),agent=input(p.agent,'number'),adfree=input('','checkbox');adfree.checked=Boolean(p.adfree);
       chat.required=agent.required=true;
-      const price=input(p.monthly_cents==null?'':p.monthly_cents/100,'number');price.step='0.01';price.disabled=free;
+      const price=input(p.monthly_cents==null?'':p.monthly_cents/100,'number');price.step='0.01';price.disabled=free;if(!free)price.min='0.01';
       const tokens=tokenInput(p.outputTokens),daily=input(p.agentDaily,'number');
       const cycle=value=>{const n=select(['day','month'],value);n.options[0].textContent=tr('يومي','Daily');n.options[1].textContent=tr('شهري','Monthly');return n};
       const chats=cycle(p.chatPeriod),tasks=cycle(p.agentPeriod);chats.disabled=free;

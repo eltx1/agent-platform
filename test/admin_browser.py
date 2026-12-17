@@ -37,7 +37,7 @@ with sync_playwright() as p:
     section.get_by_label('Search username').fill(member)
     section.get_by_role('button', name='Search', exact=True).click()
     row = section.locator('details').filter(has_text='@' + member)
-    row.get_by_label('Chats per day').fill('13')
+    row.get_by_role('spinbutton', name='Chats per day', exact=True).fill('13')
     with page.expect_response(lambda r: r.url.endswith('/api/admin/quota') and r.request.method == 'POST') as saved:
         row.get_by_role('button', name='Save quota only').click()
     assert saved.value.ok

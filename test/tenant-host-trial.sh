@@ -115,6 +115,7 @@ echo 'PASS live multi-user installation, restart and two independent networks'
 stage=$(mktemp -d /opt/agent-platform/review.XXXXXXXX)
 cp -R infra lib public server.mjs "$stage/"
 bash "$stage/infra/tenant/live/upgrade-shared.sh" "$rev"
+node "$stage/infra/tenant/live/rollout.mjs" shared "$(id -u agent-tenant)"
 # This machine has only a local model fixture. Exercise the actual web and
 # external worker services together after the switch and broker restart.
 node --input-type=module <<'JS'

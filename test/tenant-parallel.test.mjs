@@ -45,7 +45,7 @@ function fixture(t,{parallelism=4,live=true}={}){
     for(const worker of workers)await worker.stop();
     db.close();
   });
-  return {jobs,start,tasks,probes:()=>calls,setProbe:fn=>{probe=fn},
+  return {jobs,start,tasks,ownerId:owners[0],probes:()=>calls,setProbe:fn=>{probe=fn},
     policy:(paused,parallel=null)=>db.prepare('UPDATE operation_policy SET paused=?,parallel=?,version=version+1 WHERE id=1').run(+paused,parallel),
     submit:index=>{
       const id=jobs.draft(owners[index],'example',null,{run:true,requestId:randomUUID()}).id;
@@ -194,6 +194,7 @@ test('live maintenance and explicit privacy waits require proof of non-dispatch 
   assert.equal(f.state(id),'queued');
   await f.tick(6000);
   f.tasks[1].refuse(409,'privacy-wait');await turn();
+  assert.equal(f.jobs.detail(f.ownerId,id).waitingFor,'privacy-wait');
   assert.equal(f.state(id),'queued');
   await f.tick(6000);
   f.tasks[2].refuse(503,'unavailable','started');await turn();

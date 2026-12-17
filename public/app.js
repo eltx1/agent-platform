@@ -1,3 +1,4 @@
+import {documentFile} from './documents.js';
 import {privateBrowser} from './private-browser.js';
 import {agentComposer} from './agent-composer.js';
 import {memberWalletView} from './member-wallet.js';
@@ -124,6 +125,8 @@ async function checkChat(owner,id){
  }
  notify(t(({reserved:'inference_pending',rejected:'provider_rejected',uncertain:'inference_uncertain'})[status.state]||'chat_missing'));
 }
+Object.assign(labels.en,{service_disabled:'This service is disabled for your plan.',document_long:'Split the document into smaller parts. Up to 12 MB, 24 KB of text and 3 scanned pages.',invalid_file:'Choose a readable PDF, DOCX, XLSX, TXT, CSV, MD or image.',vision_unavailable:'Image analysis needs a vision route enabled by the administrator. Please try a text document.'});
+Object.assign(labels.ar,{service_disabled:'الخدمة غير مفعلة لباقتك.',document_long:'قسّم الملف لأجزاء أصغر. الحد ١٢ ميجا و٢٤ كيلوبايت نص و٣ صفحات ممسوحة.',invalid_file:'اختار ملف سليم بصيغة PDF أو DOCX أو XLSX أو TXT أو CSV أو MD أو صورة.',vision_unavailable:'تحليل الصور محتاج تفعيل من الإدارة. تقدر تستخدم ملف نصّي.'});
 const t=k=>labels[language][k]||labels[language].network;
 const authCopy=(ar,en)=>language==='ar'?ar:en;
 function authFailure(error){
@@ -425,8 +428,8 @@ function render(){
  showBrowser(state);
  guestExperience.render(language);video.refresh();runs.sync();
  $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
- $('attachmentLabel').textContent=language==='ar'?'إرفاق ملف نصي':'Attach a text file';
- $('attachmentHint').textContent=language==='ar'?'TXT أو CSV أو MD · لحد 24 كيلوبايت. الملف بيتبعت مع الرسالة للموديل عند الإرسال.':'TXT, CSV or MD · up to 24 KB. Sent to the model with your message when live chat is enabled.';
+ $('attachmentLabel').textContent=language==='ar'?'إرفاق مستند أو صورة':'Attach a document or image';
+ $('attachmentHint').textContent=language==='ar'?'PDF وDOCX وXLSX وTXT وCSV وMD وصور. نرسل النص المستخرج والصور للتحليل. الحد ١٢ ميجا و٢٤ كيلوبايت نص.':'PDF, DOCX, XLSX, TXT, CSV, MD and images. Extracted text and images are sent for analysis. Up to 12 MB and 24 KB of text.';
  $('blogLink').textContent=language==='ar'?'مدونة Lord AI':'Lord AI Blog';
  document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
  $('lang').textContent=language==='ar'?'EN':'عربي';
@@ -746,14 +749,12 @@ $('workForm').onsubmit=async e=>{
  let responseThread;
  let file;
  if(selectedFile){
-   if(selectedFile.size>24000||!(/\.(txt|md|csv)$/i.test(selectedFile.name)))throw Error('invalid_file');
-   let content;try{content=new TextDecoder('utf-8',{fatal:true}).decode(await selectedFile.arrayBuffer());}catch{throw Error('invalid_file');}
-   file={name:selectedFile.name,content};
+   file=await documentFile(selectedFile,state.inference);
  }
  if(!stillEditing())return;
  if(mode==='chat'&&state.inference){
    const title=$('prompt').value;
-   if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread||pendingChat.file?.name!==file?.name||pendingChat.file?.content!==file?.content)pendingChat={title,file,thread:currentThread,requestId:crypto.randomUUID()};
+   if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread||pendingChat.file?.name!==file?.name||pendingChat.file?.content!==file?.content||JSON.stringify(pendingChat.file?.images)!==JSON.stringify(file?.images))pendingChat={title,file,thread:currentThread,requestId:crypto.randomUUID()};
     const sent=pendingChat;
     lastChat(owner,sent.requestId);
     const rail=$('threadRail');

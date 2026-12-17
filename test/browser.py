@@ -115,6 +115,8 @@ with sync_playwright() as p:
  page.locator('#center .plan-grid .panel').nth(1).get_by_role('button').click()
  page.get_by_role('button',name='إلغاء طلب الباقة').wait_for()
  page.screenshot(path='artifacts/membership-mobile-ar.png')
+ from document_browser import document_checks
+ document_checks(page)
  page.locator('#socialNav').click()
  page.locator('.post').first.get_by_role('button',name='استخدم في Agent').click()
  assert page.locator('#prompt').input_value()=='تجربة واجهة'

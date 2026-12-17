@@ -1,4 +1,5 @@
 import {resolveAgentFormat} from './agent-intent.js';
+import {documentFile} from './documents.js';
 import {readCsv} from './agent-csv.js';
 
 const $=id=>document.getElementById(id);
@@ -16,12 +17,7 @@ function icon(name){
 }
 
 async function readFile(file){
-  if(file.size>24000||!file.name.match(/\.(csv|md|txt)$/i))throw Error('invalid_file');
-  let content;
-  try{content=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
-  catch{throw Error('invalid_file');}
-  if(!content.trim())throw Error('invalid_file');
-  return {name:file.name,content};
+  return documentFile(file);
 }
 
 function columnsOf(file){
@@ -37,7 +33,7 @@ export function agentComposer({state,lang,changeTool,translate}){
   const tr=(ar,en)=>lang()==='ar'?ar:en;
   function clear(){
     revision++;files=[];previous=null;pending=null;slot=null;loading=false;failedFile=null;priorDraft=null;
-    $('agentFile').multiple=true;$('agentFile').accept='.csv,.md,.txt';
+    $('agentFile').multiple=true;$('agentFile').accept='.csv,.md,.txt,.pdf,.docx,.xlsx';
     $('agentFile').value='';$('agentFormat').value='auto';
     $('agentIncludeSource').checked=$('agentIncludeFile').checked=false;
     $('keyColumn').replaceChildren();$('amountColumn').replaceChildren();
@@ -111,7 +107,7 @@ export function agentComposer({state,lang,changeTool,translate}){
   function choose(index){
     slot=index;
     const input=$('agentFile');
-    input.value='';input.accept=index===null?'.csv,.md,.txt':'.csv';
+    input.value='';input.accept=index===null?'.csv,.md,.txt,.pdf,.docx,.xlsx':'.csv';
     input.multiple=index===null;input.click();
   }
   async function addFiles(list,index){
@@ -202,7 +198,7 @@ export function agentComposer({state,lang,changeTool,translate}){
     $('removeReference').setAttribute('aria-label',tr('إزالة المرجع','Remove reference'));
     $('attachTask').lastElementChild.textContent=tr('إرفاق','Attach');
     $('attachTask').setAttribute('aria-label',tr('إرفاق ملف','Attach a file'));
-    $('attachTask').title=tr('ملف نصي أو كشفين CSV، حتى ٢٤ كيلوبايت لكل ملف','TXT, MD or CSV, or two CSVs · up to 24 KB each');
+    $('attachTask').title=tr('PDF نصي أو DOCX أو XLSX أو نص حتى ٢٤ كيلوبايت أو كشفين CSV','Text PDF, DOCX, XLSX, TXT, MD or CSV · 24 KB of text per file');
     $('reconcileFields').hidden=!match;
     $('keyLabel').textContent=tr('طابق الصفوف حسب','Match rows by');
     $('amountLabel').textContent=tr('قارن إجمالي','Compare totals for');

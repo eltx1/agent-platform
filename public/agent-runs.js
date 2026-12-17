@@ -104,7 +104,7 @@ function documentView(text){
   return article;
 }
 
-export function agentRuns({request,lang,owner,enabled,reload,report,openSource,followUp,canFollowUp=()=>true}){
+export function agentRuns({review,request,lang,owner,enabled,reload,report,openSource,followUp,canFollowUp=()=>true}){
   const dialog=element('dialog',undefined,'agent-runs');
   const heading=element('h2');
   heading.id='agentRunHeading';heading.tabIndex=-1;
@@ -186,7 +186,7 @@ export function agentRuns({request,lang,owner,enabled,reload,report,openSource,f
     const user=session;
     stop();
     let failure;
-    try{await request(path,{id});}catch(e){failure=e;}
+    try{const response=await request(path,{id});if(response?.review&&owner()===user){dialog.close();await review();return}}catch(e){failure=e;}
     if(!dialog.open||session!==user||owner()!==user||selected!==id)return;
     await refresh();
     if(session!==user||owner()!==user)return;

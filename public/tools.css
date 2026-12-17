@@ -9,3 +9,14 @@
 .ai-stats div{border:1px solid var(--line);border-radius:12px;padding:14px}
 .ai-stats strong{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums;margin-block-start:6px}
 #center .plan-grid > .panel:nth-child(4) h2::before{background:#7554cb}
+.suite-dialog{background:var(--card);color:var(--ink);width:min(740px,94vw);max-width:94vw;max-height:90dvh;padding:clamp(14px,3vw,28px);border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 80px #0003;overscroll-behavior:contain}
+.suite-dialog::backdrop{background:#10192785}
+.suite-dialog h2{margin:0;margin-inline-end:auto;font-size:1.4rem}
+.suite-dialog>.suite-row{align-items:center;padding-top:0;margin-bottom:16px}
+.suite-dialog button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.suite-dialog button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.suite-dialog pre{max-height:230px;overflow:auto;white-space:pre-wrap;word-break:break-word;width:100%;text-align:start;font-size:.9rem;background:var(--bg);border-radius:12px;padding:12px;margin:0}
+.suite-dialog .suite-panel{padding-block:5px}
+.suite-dialog textarea{resize:vertical;line-height:1.55}
+.suite-dialog p{margin:0}
+.suite-dialog :where(strong,span){overflow-wrap:anywhere}

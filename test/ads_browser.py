@@ -27,7 +27,8 @@ def exercise_ads(page, section):
     expect(check).to_be_visible()
     expect(check).to_have_attribute('target', '_blank')
     expect(check).to_have_attribute('rel', 'noopener noreferrer')
-    diagnostic = page.context.new_page()
+    # Run the public check in its own browser context without the admin session.
+    diagnostic = page.context.browser.new_page(locale='en-US')
     tags = []
     diagnostic.route('https://**/*', lambda r: (tags.append(r.request.url), r.abort()))
     diagnostic.goto('http://127.0.0.1:4173/publisher-check.html')

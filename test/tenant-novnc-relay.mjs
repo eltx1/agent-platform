@@ -36,11 +36,27 @@ const broker=httpServer(async(req,res)=>{
 installViewer(broker,runtime,allowed);
 broker.listen(24191,host,()=>{
   const proxy=tlsServer({key:readFileSync(env.TLS_KEY),cert:readFileSync(env.TLS_CERT)},client=>{
-    const upstream=connect(Number(env.HTTP_PORT),host);
-    const close=()=>{client.destroy();upstream.destroy()};
+    let upstream;
+    const close=()=>{client.destroy();upstream?.destroy()};
     client.on('error',close).on('close',close);
-    upstream.on('error',close).on('close',close);
-    client.pipe(upstream).pipe(client);
+    // Simulate a real proxy refusing or silently dropping the initial upgrade.
+    // Check just the request prefix on a new TLS connection in disposable CI.
+    const prefix=Buffer.from('GET /api/browser/view HTTP/');
+    function relay(){
+      const start=client.read(prefix.length);
+      if(!start)return;
+      client.off('readable',relay);
+      if(start.equals(prefix)){
+        const mode=readFileSync(env.PROXY_MODE,'utf8');
+        if(mode==='refuse')return client.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+        if(mode==='stall'){client.setTimeout(30000,close);return}
+      }
+      upstream=connect(Number(env.HTTP_PORT),host);
+      upstream.on('error',close).on('close',close);
+      upstream.write(start);
+      client.pipe(upstream).pipe(client);
+    }
+    client.on('readable',relay);
   });
   proxy.listen(Number(env.HTTPS_PORT),host);
 });

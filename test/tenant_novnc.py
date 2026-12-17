@@ -134,7 +134,10 @@ with ExitStack() as stack:
                  LORD_TENANT_OWNERS="*", LORD_TENANT_KEY=secret,
                  LORD_NOVNC_ROOT=os.environ["LORD_NOVNC_ROOT"])
     wait_server(app, http)
+    proxy_mode = tmp / "proxy-mode"
+    proxy_mode.write_text("pass")
     relay = launch("node", "test/tenant-novnc-relay.mjs", GITHUB_ACTIONS="true",
+                   PROXY_MODE=str(proxy_mode),
                    RUNNER_ENVIRONMENT="github-hosted", HTTP_PORT=str(http), HTTPS_PORT=str(https),
                    WS_PORT=str(ws), LORD_TENANT_KEY=secret, TLS_KEY=key, TLS_CERT=cert)
     wait_server(relay, https)
@@ -147,6 +150,7 @@ with ExitStack() as stack:
     def check_viewer(block_wss, stall=False):
         transport = ("stalled WSS" if stall else "unavailable WSS") if block_wss else "WSS"
         print(f"Testing private viewer via {transport}", flush=True)
+        proxy_mode.write_text(("stall" if stall else "refuse") if block_wss else "pass")
         context = chrome.new_context(ignore_https_errors=True, service_workers="block",
                                      locale="en-US", viewport={"width": 390, "height": 844})
         context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
@@ -166,18 +170,7 @@ with ExitStack() as stack:
         page = context.new_page()
         page.set_default_timeout(12000)
         imports = {}
-        blocked = []
         relay_posts = set()
-
-        def refuse_socket(route):
-            # No connection to the backend, so no server-side ticket is consumed.
-            blocked.append(True)
-            if not stall:
-                route.close(code=1001, reason="Fixture WebSocket unavailable")
-
-        if block_wss:
-            page.route_web_socket("**/api/browser/view", refuse_socket)
-
         errors = []
 
         def track(response):
@@ -195,13 +188,15 @@ with ExitStack() as stack:
         assert "default-src 'self'" in policy and "object-src 'none'" in policy
         initial = paint(colors)
         page.locator("#openBrowser").click()
+        started = time.monotonic()
         page.locator("[data-action=private]").click()
         expect(page.locator("#privateStatus")).to_contain_text("Agent stopped", timeout=22000)
+        if stall:
+            assert time.monotonic() - started >= 9, "Expected the handshake deadline to elapse"
         expect(page.locator("#privateScreen canvas").first).to_be_visible()
         expect_pixels(page, initial)
         expect_pixels(page, paint(colors[::-1]))
         if block_wss:
-            assert blocked, "The initial WebSocket attempt was never intercepted"
             assert {"open", "read", "write"} <= relay_posts, relay_posts
         else:
             assert not relay_posts, "The baseline must exercise real WebSocket transport"

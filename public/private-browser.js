@@ -371,7 +371,8 @@ export function privateBrowser({request,language,owner}){
       buttons();
     }
   }
-  watch.onclick=async()=>{
+  watch.onclick=()=>observe(null);
+  async function observe(initialTask){
     if(watching){disconnect();message('اتقفلت المشاهدة.','Preview closed.');return}
     if(view||waiting||busy||!dialog.open||currentOwner!==owner())return;
     disconnect();watching=true;buttons();
@@ -380,7 +381,7 @@ export function privateBrowser({request,language,owner}){
     image.alt=copy('معاينة للقراءة فقط','Read-only desktop');
     image.className='watch-frame';
     message('معاينة فقط. استخدم الاستلام للدخول الخاص.','Read only. Use Take over to sign in privately.');
-    let shown=null,decided=null,job=null,waitingSince=0,hadFrame=false;
+    let shown=null,decided=null,job=initialTask,waitingSince=0,hadFrame=false;
     function showReview(review){
       if(!review||review.expires<=Date.now()||review.id===decided){
         shown=null;step.hidden=true;step.replaceChildren();buttons();return;
@@ -480,6 +481,11 @@ export function privateBrowser({request,language,owner}){
   window.addEventListener('pagehide',()=>{if(dialog.open)close()});
   el('closeBrowser').onclick=close;
   button.onclick=()=>{currentOwner=owner();dialog.showModal();change('status')};
+  button.addEventListener('preview-task',event=>{
+    if(button.hidden||busy||dialog.open||!binding||!owner()||typeof event.detail!=='string'||!/^[\w-]{1,64}$/.test(event.detail))return;
+    if(!live)return button.click();
+    currentOwner=owner();dialog.showModal();observe(event.detail);
+  });
   for(const b of controls)b.onclick=()=>change(b.dataset.action);
   return state=>{
     const next=state.privateBrowser&&state.user&&state.browserBinding;

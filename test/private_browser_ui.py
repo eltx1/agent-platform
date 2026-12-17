@@ -122,5 +122,11 @@ with sync_playwright() as pw:
     expect(review).to_be_hidden()
     page.get_by_role('button',name='Close preview').click()
     expect(screen).to_be_empty()
+    page.locator('#closeBrowser').click()
+    expect(page.locator('#privateBrowser')).to_be_hidden()
+    count=calls.count('watch')
+    page.locator('#openBrowser').evaluate("el=>el.dispatchEvent(new CustomEvent('preview-task',{detail:'job-a'}))")
+    expect(screen.locator('img')).to_be_visible()
+    assert calls.count('watch')==count+1
     assert not errors,errors
     browser.close()

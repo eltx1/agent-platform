@@ -1,3 +1,6 @@
+import {studio,sensitive} from './lib/studio.mjs';
+import {connections} from './lib/connections.mjs';
+import {codeCell} from './lib/code-cell.mjs';
 import {monitor} from './lib/monitor.mjs';
 import {adSettings} from './lib/ad-settings.mjs';
 import {checkPage,probeStatus} from './lib/placement-health.mjs';
@@ -61,7 +64,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','ai-admin.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['experience.css','ai-admin.js','studio.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/language.js',['language.js','text/javascript']);
@@ -185,6 +188,9 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
+const desk=studio(db,{jobs});
+const links=connections(db,{origin});
+setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
 const ads=adSettings(db,{admin:product.admin,entitlement:product.entitlement,seed:origin==='https://lordai.net'?inventorySeed:{}});
@@ -308,6 +314,19 @@ async function api(req,res,path) {
     res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'public, max-age=60, must-revalidate',
       'Content-Length':Buffer.byteLength(contents)});
     return res.end(req.method==='GET'?contents:undefined);
+  }
+  if(req.method==='GET'&&path==='/api/studio'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,{...desk.list(user.id),github:links.status(user.id)});
+  }
+  if(req.method==='GET'&&path==='/api/links/github'){
+    if(!user)throw fail(401,'login');
+    await links.finish(user.id,token(req),new URL(req.url,origin).searchParams);
+    res.writeHead(303,{Location:'/#tools','Cache-Control':'no-store'});return res.end();
+  }
+  if(req.method==='GET'&&path==='/api/code-cell'){
+    if(!user)throw fail(401,'login');
+    return codeCell(res);
   }
   if(req.method==='GET'&&path==='/api/admin/ai')return json(res,200,ai.read(user,new URL(req.url,origin).searchParams.get('month')));
   if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,{...ads.read(user),inventory:publisherInventory});
@@ -512,6 +531,11 @@ async function api(req,res,path) {
     return json(res,200,rewards.write(path,user,data));
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/studio')return json(res,200,desk.write(user.id,data));
+  if(path==='/api/links'){
+    limit('links:'+user.id,10,60000);
+    return json(res,200,await links.action(user.id,token(req),data));
+  }
   if(path==='/api/preferences/language'){
     if(!supportedLanguage(data.language))throw fail(400,'invalid');
     if(data.handle!==undefined && data.handle!==user.handle)throw fail(409,'login');
@@ -542,7 +566,7 @@ async function api(req,res,path) {
       left:files.parse(data.left),right:files.parse(data.right),key:data.key,amount:data.amount}));
   }
   if(path==='/api/agent/cancel')return json(res,200,jobs.cancel(user.id,field(data.id,64)));
-  if(path==='/api/agent/submit')return json(res,200,jobs.enqueue(user.id,field(data.id,64)));
+  if(path==='/api/agent/submit')return json(res,200,desk.submit(user.id,field(data.id,64)));
   if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
   const changed=rewards.write(path,user,data)??groups.write(path,user,data)??product.write(path,user,data);
   if(changed)return json(res,200,changed);
@@ -554,10 +578,13 @@ async function api(req,res,path) {
     if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
     if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
-    return json(res,201,jobs.draft(user.id,title,data.sourceEntry??null,{
+    const review=data.run===true&&sensitive(title);
+    const draft=jobs.draft(user.id,title,data.sourceEntry??null,{
       includeSource:data.includeSource,includeAttachment:data.includeAttachment,format:data.format,
-      previous:data.previous,file:files.parse(data.file),run:data.run,requestId:data.requestId
-    }));
+      previous:data.previous,file:files.parse(data.file),run:review?false:data.run,requestId:data.requestId
+    });
+    if(review&&desk.requireReview(user.id,draft.id,title))draft.review=true;
+    return json(res,201,draft);
   }
   if(path==='/api/posts')return json(res,201,extras.publish(user,data));
   throw fail(404,'not_found');
@@ -567,7 +594,7 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   const gis=googleClientId?'https://accounts.google.com/gsi/':'';
   res.setHeader('Referrer-Policy',gis?'strict-origin-when-cross-origin':'no-referrer');
-  const frames=[publisher&&publisher+'/publisher-slot.html',adOrigin,gis].filter(Boolean).join(' ')||"'none'";
+  const frames=[origin+'/api/code-cell',publisher&&publisher+'/publisher-slot.html',adOrigin,gis].filter(Boolean).join(' ')||"'none'";
   // Some mobile browsers do not map an HTTPS 'self' directive to WSS.
   const viewer=browser.enabled?' wss://'+new URL(origin).host+'/api/browser/view':'';
   const policy=[

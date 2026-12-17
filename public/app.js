@@ -1,3 +1,4 @@
+import {taskStudio} from './studio.js';
 import {documentFile} from './documents.js';
 import {privateBrowser} from './private-browser.js';
 import {agentComposer} from './agent-composer.js';
@@ -232,7 +233,7 @@ const runs=agentRuns({
  openSource(thread,entry){
  if(!mayReplace())return;
  resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
-},request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,report});
+},review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,report});
 const video=videoComposer($('postOptions'),()=>language);
 let sourceEntry=null;
 const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
@@ -423,9 +424,10 @@ function authLabels(){
  $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
+const studioUI=taskStudio({request,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
 const showBrowser=privateBrowser({request,language:()=>language,owner:()=>state.user?.handle});
 function render(){
- showBrowser(state);
+ showBrowser(state);studioUI.sync();
  guestExperience.render(language);video.refresh();runs.sync();
  $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق مستند أو صورة':'Attach a document or image';
@@ -742,7 +744,8 @@ $('workForm').onsubmit=async e=>{
    if(state.user?.handle!==owner)return;
    const same=stillEditing()&&!task.changed(revision);
    if(same)resetForm();
-   if(run&&same&&!$('desk').hidden)runs.open(response.id).catch(report);
+   if(response.review)await studioUI.open('reviews');
+   else if(run&&same&&!$('desk').hidden)runs.open(response.id).catch(report);
    else notify(t('saved'));
    await load();return;
  }

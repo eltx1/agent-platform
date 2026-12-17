@@ -182,12 +182,12 @@ export async function dockerPool(){
         if(await docker(['volume','rm',v])!==v)throw Error('Profile removal unconfirmed');
       }
     },
-    async start(k,mode){
+    async start(k,mode,hosts){
       await preflight();
       for(const kind of mode==='agent'?['state','profile','downloads']:['profile','downloads'])
         await storage(k,kind,true);
       const token=randomBytes(32).toString('hex');
-      const link=await links?.prepare(k,mode);
+      const link=await links?.prepare(k,mode,hosts);
       const args=options(k,mode,link?.config||config,pilotDir,link);
       args.splice(1,0,sandbox());
       await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});

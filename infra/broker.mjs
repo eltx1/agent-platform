@@ -13,6 +13,7 @@ if(live&&(!isolated||process.env.LORD_PILOT_DIR||process.env.LORD_RUNTIME_NETWOR
 const allowed=live?id=>typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id):
   isolated?(await import('./tenant/pilot/owner.mjs')).pilotOwner(process.env.LORD_PILOT_DIR,process.env.LORD_TENANT_OWNERS):()=>true;
 const runtime=isolated?await (await import('./tenant/docker.mjs')).dockerPool():null;
+const taskHosts=live?(await import('./tenant/live/network.mjs')).taskHosts:null;
 const native=live?await import('./tenant/native.mjs'):null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
 const digest = value => createHash('sha256').update(value).digest();
@@ -106,7 +107,7 @@ const server=createServer(async (req, res) => {
         return send(409,{});
       }
     }
-    const result=runtime?await runtime.run(workspaceId,infer):await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
+    const result=runtime?await runtime.run(workspaceId,infer,taskHosts?.(prompt)):await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
     send(200, { workspaceId, taskId, result });
   } catch(e) {
     if(runtime&&!dispatched&&req.url==='/run'){

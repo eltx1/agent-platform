@@ -65,7 +65,7 @@ ready
 gate idle
 snapshot=$(mktemp -d /var/backups/lord-shared.XXXXXXXX)
 echo "Protected recovery directory $snapshot"
-files=(infra/broker.mjs infra/tenant/{pool,guards,docker,gateway,native,native-preferences}.mjs infra/tenant/openclaw.example.json infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network,rollout}.mjs)
+files=(infra/broker.mjs infra/tenant/{pool,guards,docker,gateway,native,native-preferences,native-skills,native-sessions}.mjs infra/tenant/openclaw.example.json infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network,rollout}.mjs)
 changed=()
 destination(){
   if [[ $1 == infra/tenant/pilot/host-model.mjs ]]; then echo "$pilot/$1"; else echo "$live/$1"; fi
@@ -75,7 +75,7 @@ for file in "${files[@]}"; do
   [[ $(realpath "$(dirname "$dest")") == "$(dirname "$dest")" && $(stat -c %u "$(dirname "$dest")") == 0 ]]
   if [[ $file == *.json ]]; then node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$file"
   else node --check "$file"; fi
-  if [[ ! -e $dest && ! -L $dest && ( $file == infra/tenant/native.mjs || $file == infra/tenant/native-preferences.mjs ) ]]; then
+  if [[ ! -e $dest && ! -L $dest && ( $file == infra/tenant/native.mjs || $file == infra/tenant/native-preferences.mjs || $file == infra/tenant/native-skills.mjs || $file == infra/tenant/native-sessions.mjs ) ]]; then
     touch "$snapshot/${file//\//-}.absent"
     changed+=("$file")
     continue

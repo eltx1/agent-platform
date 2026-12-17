@@ -90,3 +90,27 @@ test('browser dispatch confines the target, profile, scheme and operation before
   }
   assert.equal(warn.mock.callCount(),invalid.length);
 });
+
+import {taskHosts} from '../infra/tenant/live/network.mjs';
+import {pool} from '../infra/tenant/pool.mjs';
+
+test('only bounded direct HTTPS hosts in this task can receive an exact navigation grant',()=>{
+  const hosts=taskHosts('اقرأ https://www.iana.org/help/example-domains و https://Docs.Example.com/ لخص https://www.iana.org/a');
+  assert.deepEqual(hosts,['docs.example.com','www.iana.org']);
+  assert.deepEqual(taskHosts('Read page https://www.iana.org/help/example-domains\nHeading?'),[]);
+  assert.deepEqual(taskHosts('http://example.org https://127.1/ https://internal.local https://a.lordai.net https://host.invalid/ https://secret@example.com/ https://example.net:1234/ https://*.example.org/ https://[::1]'),[]);
+  assert.equal(taskHosts(Array.from({length:12},(_,i)=>'https://h'+i+'.example.org/').join(' ')).length,8);
+  const policy=configFor('b'.repeat(64),hosts).browser.ssrfPolicy;
+  assert.deepEqual(policy,{dangerouslyAllowPrivateNetwork:false,allowedHostnames:hosts});
+  for(const bad of [['*'],['127.0.0.1'],['internal.local'],['*.example.com'],['lordai.net']])
+    assert.throws(()=>configFor('c'.repeat(64),bad));
+});
+test('warm browser scopes do not survive a change of task hosts, diagnostics never widen them',async()=>{
+  const starts=[];
+  const runtime=pool({paused:()=>false,async start(k,mode,hosts){starts.push(hosts);return {}},async stop(){}});
+  const task=hosts=>runtime.run('owner',async()=>{},hosts);
+  await task(['a.example.org']);await task(['a.example.org']);await task();
+  await task(['b.example.org']);await task([]);await task([]);
+  assert.deepEqual(starts,[['a.example.org'],['b.example.org'],[]]);
+  await runtime.drain();
+});

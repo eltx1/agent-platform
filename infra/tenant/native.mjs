@@ -1,6 +1,8 @@
 // Runs only in the production broker and in the selected owner's isolated
 // runtime. Keep the WebSocket on loopback. Only a bounded projection may exit.
 import {spawn} from 'node:child_process';
+import {validSkills,cleanSkills,skills} from './native-skills.mjs';
+import {validSession,cleanSession,projectSession} from './native-sessions.mjs';
 import {keyOf} from './pool.mjs';
 import {validPreferences,preferences,cleanPreferences} from './native-preferences.mjs';
 
@@ -8,6 +10,8 @@ export function validRequest(job){
   if(!job||typeof job!=='object'||Array.isArray(job)||typeof job.workspaceId!=='string'||
      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.workspaceId))return false;
   if(job.action==='inspect')return Object.keys(job).length===2&&Object.hasOwn(job,'workspaceId')&&Object.hasOwn(job,'action');
+  if(job.action==='skills.status')return validSkills(job);
+  if(['session.status','session.change'].includes(job.action))return validSession(job);
   return ['preferences.get','preferences.set'].includes(job.action)&&validPreferences(job);
 }
 
@@ -19,7 +23,7 @@ export function cleanInspection(data){
   const channels='telegram whatsapp slack discord signal imessage matrix irc mattermost googlechat msteams line bluebubbles feishu zalo zalo-personal twitch wechat webchat nextcloud-talk nostr synology-chat';
   const agents=num(data.agents), profiles=agents===null?null:list(data.profiles,'platform coding marketing research data');
   const skills=data.skills, cron=data.cron, nodes=data.nodes;
-  const names=list(skills?.names,'1password apple-notes apple-reminders bear-notes blogwatcher blucli bluebubbles camsnap canvas clawhub coding-agent discord eightctl gh-issues gifgrep github gog goplaces healthcheck himalaya imsg mcporter memo nano-pdf notion obsidian ordercli peekaboo sag session-logs sherpa-onnx-tts skill-creator slack songsee sonoscli spotify-player summarize things-mac tmux trello video-frames voice-call wacli weather xurl');
+  const names=list(skills?.names,'creative-project diagram-maker meme-maker visualize 1password apple-notes apple-reminders bear-notes blogwatcher blucli bluebubbles camsnap canvas clawhub coding-agent discord eightctl gh-issues gifgrep github gog goplaces healthcheck himalaya imsg mcporter memo nano-pdf notion obsidian ordercli peekaboo sag session-logs sherpa-onnx-tts skill-creator slack songsee sonoscli spotify-player summarize things-mac tmux trello video-frames voice-call wacli weather xurl');
   const fields={
     health:typeof data.healthy==='boolean'?data.healthy:null,
     agents, skills:names&&num(skills.total)!==null&&num(skills.eligible)!==null&&num(skills.bundled)!==null&&
@@ -87,35 +91,44 @@ export async function inspectGateway(hello,rpc,clean){
 // Private v4 RPC transport. The bearer secret is read only inside the tenant
 // process. No generic call, client-supplied endpoint or secret can be relayed.
 export async function withGateway(socket,token,write,run){
-  if(!token)throw Error('Gateway unavailable');
+  // v4 preserves this helper's requested scopes only on direct loopback.
+  // Session operations can use operator.write without a gateway admin grant.
+  const scope=write===false?'operator.read':write===true?'operator.admin':
+    write==='operator.write'?'operator.write':null;
+  if(!scope||typeof token!=='string'||!token.trim()||
+     socket.url!==undefined&&!['ws://127.0.0.1:18789/','ws://127.0.0.1:18789'].includes(socket.url)){
+    socket.close();throw Error('Gateway unavailable');
+  }
   const pending=new Map();
   let seq=0,challenged=false,closed=false;
-  const fail=()=>{
+  const ready=Promise.withResolvers();
+  const fail=(message='Gateway unavailable')=>{
     closed=true;
-    for(const request of pending.values())request.reject(Error('Gateway unavailable'));
+    ready.reject(Error(message));
+    for(const request of pending.values())request.reject(Error(message));
     pending.clear();
   };
   function rpc(method,params){
+    if(closed||seq>=24)throw Error('Request unavailable');
     const id=String(++seq),call=Promise.withResolvers();
-    if(closed||seq>16)throw Error('Request unavailable');
     const timeout=setTimeout(()=>call.reject(Error('Gateway timeout')),10000);
     pending.set(id,call);
     try{socket.send(JSON.stringify({type:'req',id,method,params}))}catch{call.reject(Error('Gateway unavailable'))}
     return call.promise.finally(()=>{clearTimeout(timeout);pending.delete(id)});
   }
-  const ready=Promise.withResolvers();
-  const timer=setTimeout(()=>ready.reject(Error('Gateway timeout')),9000);
-  const close=()=>{fail();ready.reject(Error('Gateway unavailable'))};
-  socket.addEventListener('close',close);
-  socket.addEventListener('error',close);
-  socket.addEventListener('message',({data})=>{
+  // Leave time for cleanup before the container's independent 26 s kill.
+  const timeout=()=>fail('Gateway timeout');
+  const handshake=setTimeout(timeout,9000),deadline=setTimeout(timeout,24000);
+  const close=()=>fail();
+  const receive=({data})=>{
     try{
       if(closed||typeof data!=='string'||data.length>4194304)throw Error();
       const frame=JSON.parse(data);
-      if(frame.type==='event'&&frame.event==='connect.challenge'&&!challenged){
-        if(!Number.isSafeInteger(frame.payload?.ts)||frame.payload.ts<0||typeof frame.payload.nonce!=='string'||!frame.payload.nonce)throw Error();
+      if(frame.type==='event'&&frame.event==='connect.challenge'){
+        if(challenged||!Number.isSafeInteger(frame.payload?.ts)||frame.payload.ts<0||
+           typeof frame.payload.nonce!=='string'||!frame.payload.nonce.trim())throw Error();
         challenged=true;
-        rpc('connect',{minProtocol:4,maxProtocol:4,role:'operator',scopes:[write?'operator.admin':'operator.read'],
+        rpc('connect',{minProtocol:4,maxProtocol:4,role:'operator',scopes:[scope],
           client:{id:'gateway-client',mode:'backend',platform:'linux',version:'1.0.0'},auth:{token}}).then(ready.resolve,ready.reject);
       }else if(frame.type==='res'){
         const call=pending.get(frame.id);
@@ -126,22 +139,33 @@ export async function withGateway(socket,token,write,run){
         call.reject(error);
       }
     }catch{close()}
-  });
+  };
+  const listeners={close,error:close,message:receive};
+  for(const [event,listener] of Object.entries(listeners))socket.addEventListener(event,listener);
   try{
     const hello=await ready.promise;
-    if(hello?.type!=='hello-ok'||hello.protocol!==4||hello.auth?.role!=='operator'||
-       !Array.isArray(hello.auth.scopes)||!hello.auth.scopes.includes(write?'operator.admin':'operator.read'))throw Error('Not authorized');
-    return await run(hello,rpc);
-  }finally{clearTimeout(timer);fail();socket.close()}
+    clearTimeout(handshake);
+    if(closed||hello?.type!=='hello-ok'||hello.protocol!==4||hello.auth?.role!=='operator'||
+       !Array.isArray(hello.auth.scopes)||!hello.auth.scopes.includes(scope))throw Error('Not authorized');
+    // Never pass the raw hello snapshot, device credential, or connection id.
+    return await run({server:{version:hello.server?.version},features:{methods:hello.features?.methods}},rpc);
+  }finally{
+    clearTimeout(handshake);clearTimeout(deadline);fail();
+    for(const [event,listener] of Object.entries(listeners))socket.removeEventListener?.(event,listener);
+    socket.close();
+  }
 }
 
-async function inTenant(connect,inspect,clean,profile){
+async function inTenant(connect,inspect,clean,profile,skillList,session){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
-  const write=job.action==='preferences.set';
+  const write=['preferences.set','session.change'].includes(job.action);
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
-    (hello,rpc)=>job.action==='inspect'?inspect(hello,rpc,clean):profile(job,(method,params)=>{
+    (hello,rpc)=>job.action==='inspect'?inspect(hello,rpc,clean):
+      job.action==='skills.status'?skillList(job,rpc):
+      job.action.startsWith('session.')?session(job,rpc):
+      profile(job,(method,params)=>{
       if(params?.name!=='USER.md'||params.agentId!==job.role||
          !(method==='agents.files.get'||(write&&method==='agents.files.set')))throw Error('Blocked');
       return rpc(method,params);
@@ -151,7 +175,7 @@ async function inTenant(connect,inspect,clean,profile){
 
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
-const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences].join(',')+').catch(()=>process.exit(1))';
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession].join(',')+').catch(()=>process.exit(1))';
 async function execute(k,job){
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
@@ -185,7 +209,8 @@ export async function queryNative(runtime,job,invoke=execute){
   });
   if(!result)throw Error('Gateway unavailable');
   if(job.action==='inspect')return cleanInspection(result);
-  const verified=cleanPreferences(result);
+  if(job.action.startsWith('session.'))return cleanSession(result,job);
+  const verified=job.action==='skills.status'?cleanSkills(result):cleanPreferences(result);
   if(!verified.error&&verified.role!==job.role)throw Error('Gateway unavailable');
   return verified;
 }

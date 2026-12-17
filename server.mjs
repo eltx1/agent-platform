@@ -67,7 +67,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['experience.css','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/language.js',['language.js','text/javascript']);
@@ -192,7 +192,7 @@ const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
 const engineLink=engine(db,{product,ai,routing});
-const agentAccess=agentPolicy(db,{browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
+const agentAccess=agentPolicy(db,{canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
@@ -593,10 +593,18 @@ async function api(req,res,path) {
     return json(res,200,rewards.write(path,user,data));
   }
   limit('write:'+user.id,90,60000);
-  if(path==='/api/admin/engine')return json(res,200,engineLink.change(user,data));
-  if(['/api/agent-preferences','/api/engine','/api/admin/engine/inspect'].includes(path)){
+  if(path==='/api/admin/engine'){
+    if(!(await engineLink.status(user,true)).enabled)throw fail(503,'upgrade_pending');
+    if(principal(req)?.id!==user.id)throw fail(403,'forbidden');
+    return json(res,200,engineLink.change(user,data));
+  }
+  if(path==='/api/project-session'){
+    limit('sessions:'+user.id,12,60000);
+    return json(res,200,await desk.session(user,data,engineLink,()=>principal(req)?.id===user.id));
+  }
+  if(['/api/agent-skills','/api/agent-preferences','/api/engine','/api/admin/engine/inspect'].includes(path)){
     limit('engine:'+user.id,10,60000);
-    const kind=path==='/api/agent-preferences'?'preferences':path==='/api/engine'?'inspect':'admin';
+    const kind=path==='/api/agent-skills'?'skills':path==='/api/agent-preferences'?'preferences':path==='/api/engine'?'inspect':'admin';
     return json(res,200,await engineLink.request(user,data,kind,()=>principal(req)?.id===user.id));
   }
   if(path==='/api/studio'){

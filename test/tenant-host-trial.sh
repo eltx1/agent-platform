@@ -102,11 +102,12 @@ createServer(async(q,r)=>{
     const targetId=output.match(/"targetId"\s*:\s*"([A-Za-z0-9_-]{1,96})"/)?.[1];
     const verified=prior?.action==='snapshot'&&!!prior.targetId&&/Example Domains/i.test(output)&&/documentation purposes/i.test(output);
     const args=!result&&!call?{action:'open',targetUrl:'https://www.iana.org/help/example-domains'}:
-      prior?.action==='open'&&targetId?{action:'snapshot',targetId,snapshotFormat:'ai',interactive:false,maxChars:16000}:null;
+      prior?.action==='navigate'&&prior.targetId&&prior.targetUrl==='https://www.iana.org/help/example-domains'?{action:'snapshot',targetId:prior.targetId,snapshotFormat:'ai',interactive:false,maxChars:16000}:null;
     console.log('Native tab fixture',JSON.stringify({prior:prior?.action,hasTab:!!targetId,verified}));
     if(result&&!verified&&!args)console.log('Synthetic tab diagnostic',JSON.stringify({
       hasTitle:/Example Domains/i.test(output),hasBody:/documentation purposes/i.test(output),
       policy:/private|policy|denied|blocked|forbidden/i.test(output),startup:/launch|start|cdp|sandbox/i.test(output),
+      hostname:/hostname-based|IP-literal/i.test(output),redirect:/redirect-hop/i.test(output),proxy:/proxy-routed/i.test(output),
       timeout:/timed? ?out/i.test(output),tab:/unknown tab|tab not found/i.test(output),length:output.length
     }));
     const message=args?{role:'assistant',content:null,tool_calls:[{id:'call_browser_'+args.action,type:'function',function:{name:'browser',arguments:JSON.stringify(args)}}]}:
@@ -241,6 +242,11 @@ for(;;){
   assert.equal((await getPrefs('coding')).choices.detail,'auto');
   await b.call('agent-preferences',save,409);
   console.log('PASS per-agent native preference write, readback and stale revision denial');
+  const catalog=await b.call('agent-skills',{action:'skills.status',role:'research'});
+  assert.equal(catalog.role,'research');
+  assert.ok(Array.isArray(catalog.items));
+  assert.ok(catalog.items.every(x=>!x.description&&!x.filePath&&!x.workspace));
+  console.log('PASS native per-role skill projection',catalog.items.length);
   const p=await b.call('studio',{action:'project',name:'Disposable project',memory:''});
   async function invoke(title,role='research'){
     const run=await b.call('studio',{action:'start',title,project:p.id,role,request:randomUUID(),continuity:true});
@@ -255,6 +261,10 @@ for(;;){
   assert.equal(await invoke('PROJECT_FIRST'),'PILOT READY');
   assert.equal(await invoke('PROJECT_SECOND'),'CONTEXT FOUND');
   assert.equal(await invoke('PROJECT_SECOND','coding'),'CONTEXT CLEAR');
+  const session=await b.call('project-session',{action:'session.status',role:'research',project:p.id});
+  console.log('Native thread projection',JSON.stringify({found:session.found,editable:session.editable,branches:session.branches?.length,turns:session.turns?.length}));
+  assert.equal(session.found,true);
+  assert.ok(!session.key&&!session.sessionId&&!session.model&&!session.messages);
   await b.call('studio',{action:'resetSession',project:p.id,role:'research'});
   assert.equal(await invoke('PROJECT_SECOND'),'CONTEXT CLEAR');
   console.log('PASS actual OpenClaw continuity, specialist isolation, fresh session and event projection');
@@ -305,7 +315,7 @@ assert.equal((await b.browser('stop')).mode,'off');
 assert.equal((await a.browser('resume')).paused,false);
 console.log('PASS two new registrations, private handoff, selective reset and an owner-bound external worker result');
 {
-  const {id}=await c.call('work',{mode:'agent',title:'LORD_NATIVE_TAB',requestId:randomUUID(),run:true},201);
+  const {id}=await c.call('work',{mode:'agent',title:'LORD_NATIVE_TAB https://www.iana.org/help/example-domains',requestId:randomUUID(),run:true},201);
   const until=Date.now()+195000;
   let decided=false;
   for(;;){

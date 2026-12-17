@@ -37,7 +37,11 @@ export function preferences({root,request,tr,active,access}){
   let current=null,busy=false;
   for(const k of keys){
     controls[k]=select(fields,...options[k]);
-    controls[k].onchange=()=>{status.textContent='';sync()};
+    controls[k].onchange=()=>{
+      status.textContent=changed()?tr('احفظ التغييرات أو تراجع عنها قبل اختيار إيجنت آخر.',
+        'Save or discard your changes before selecting another agent.'):'';
+      sync();
+    };
   }
   const load=button(picker,tr('تحميل التفضيلات','Load preferences'),()=>send(false));
   const save=button(buttons,tr('حفظ التفضيلات','Save preferences'),()=>send(true),'primary');
@@ -66,7 +70,8 @@ export function preferences({root,request,tr,active,access}){
     }
     busy=true;sync();
     status.textContent=writing?tr('جارٍ الحفظ والتحقق…','Saving and verifying…'):
-      tr('جارٍ تحميل التفضيلات من مساحتك الخاصة…','Loading preferences from your private workspace…');
+      tr('جارٍ تحميل التفضيلات من مساحتك الخاصة. قد يستغرق التشغيل دقيقة.',
+        'Loading preferences from your private workspace. Startup can take a minute.');
     try{
       const result=await request('/api/agent-preferences',body);
       if(!active()||!panel.isConnected||role.value!==agent)return;
@@ -79,9 +84,9 @@ export function preferences({root,request,tr,active,access}){
     }catch(e){
       if(!active()||!panel.isConnected||role.value!==agent)return;
       fill(null);
-      status.textContent=e.message==='conflict'?tr('اتغيّرت التفضيلات. حمّلها من جديد قبل التعديل.','Preferences changed. Load them again before editing.'):
-        e.message==='workspace_busy'?tr('المساحة مشغولة. حمّل التفضيلات بعد انتهاء المهمة أو التحكم الخاص.','Workspace busy. Load preferences after the current task or private session ends.'):
-        e.message==='forbidden'||e.message==='service_disabled'?tr('التفضيلات غير متاحة لهذا الحساب الآن.','Preferences are unavailable for this account.'):
+      status.textContent=e?.message==='conflict'?tr('اتغيّرت التفضيلات. حمّلها من جديد قبل التعديل.','Preferences changed. Load them again before editing.'):
+        e?.message==='workspace_busy'?tr('المساحة مشغولة. حمّل التفضيلات بعد انتهاء المهمة أو التحكم الخاص.','Workspace busy. Load preferences after the current task or private session ends.'):
+        e?.message==='forbidden'||e?.message==='service_disabled'?tr('التفضيلات غير متاحة لهذا الحساب الآن.','Preferences are unavailable for this account.'):
         writing?tr('تعذّر تأكيد الحفظ. حمّل التفضيلات للتحقق من حالتها.','Save not confirmed. Load preferences to check their current state.'):
         tr('تعذّر التحقق من تفضيلات الإيجنت. حاول التحميل لاحقًا.','Unable to verify agent preferences. Try loading them later.');
     }finally{busy=false;sync()}

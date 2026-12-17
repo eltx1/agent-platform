@@ -67,9 +67,10 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       lock(key,()=>stop(key)).catch(()=>{}); // failed stops are retried by sweep
     }, delay).unref();
   }
-  async function launch(key,mode){
+  async function launch(key,mode,hosts){
     const current=entries.get(key);
-    if(mode==='agent'&&current?.mode==='agent'&&!expired(current)){
+    if(mode==='agent'&&current?.mode==='agent'&&!expired(current)&&
+       (hosts===undefined||current.scope===JSON.stringify(hosts))){
       current.touched=now();return current;
     }
     await stop(key);
@@ -85,10 +86,10 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       await lock(other,()=>stop(other));
     }
     if(draining)busy();
-    const entry={mode,touched:now(),live:false,starting:true};
+    const entry={mode,scope:JSON.stringify(hosts??[]),touched:now(),live:false,starting:true};
     entries.set(key,entry);
     try{
-      entry.target=await driver.start(key,mode);
+      entry.target=await driver.start(key,mode,hosts);
       if(draining)busy();
       entry.starting=false;
       entry.live=true;
@@ -120,12 +121,12 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
         canStartAgent:!draining&&!cpuPressure&&memory?.canStartAgent===true,
         canStartPrivate:!draining&&!cpuPressure&&memory?.canStartPrivate===true,draining};
     },
-    async run(id,fn){
+    async run(id,fn,hosts){
       if(draining)busy();
       const k=keyOf(id);
       return lock(k,async()=>{
         if(driver.paused(k)||entries.get(k)?.mode==='private')busy();
-        const entry=await launch(k,'agent');
+        const entry=await launch(k,'agent',hosts);
         try{
           if(draining||driver.paused(k))busy();
           entry.running=true;

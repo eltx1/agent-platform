@@ -1,3 +1,4 @@
+import {skills} from './agent-skills.js';
 const node=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
 const button=(label,click,cls='')=>{
   const b=node('button',label,cls);b.type='button';
@@ -8,7 +9,7 @@ function labels(t){return {
   platform:t('العام','General'),coding:t('البرمجة','Programming'),marketing:t('التسويق','Marketing'),
   research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تفضيلات الإيجنت','Agent preferences'),
   continuity:t('متابعة جلسة المشروع','Project conversations'),browser:t('استخدام الإيجنت للمتصفح','Agent browser access'),
-  inspect:t('فحص مساحة العمل','Workspace check')
+  inspect:t('فحص مساحة العمل','Workspace check'),skills:t('دليل المهارات','Skill catalog')
 }}
 function stats(items){
   const grid=node('div','','ai-stats');
@@ -64,6 +65,7 @@ export function workspacePanel(opts){
     links.append(button(label,()=>open(key)));
   }
   root.append(links);
+  if(engine.enabled&&access.skills)skills({...opts,access});
 }
 export async function engineAdmin({root,request,tr:t,active}){
   const panel=node('div','','engine-panel'),notice=node('p','','muted');
@@ -107,6 +109,10 @@ export async function engineAdmin({root,request,tr:t,active}){
       },'primary'));
     }
     picker.onchange=draw;draw();log();
+    if(!d.enabled){
+      picker.disabled=true;
+      rules.querySelectorAll('input,button').forEach(i=>i.disabled=true);
+    }
     panel.append(wrap,node('small',t('تطبّق الخيارات على بدء المهام المتخصصة والجدولة وطلبات الأدوات التالية. تظل قيود الحساب والحصة سارية.','Applies to new specialist tasks, schedules and subsequent tool requests. Account and quota restrictions still apply.')),rules,saveNote,history);
     if(d.enabled)inspector({root:panel,request,tr:t,active:current,admin:true});
   }catch{notice.textContent=t('تعذر تحميل صلاحيات الإيجنت.','Unable to load agent permissions.')}

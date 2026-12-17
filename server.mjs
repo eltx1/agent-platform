@@ -1,7 +1,7 @@
 import {monitor} from './lib/monitor.mjs';
 import {adSettings} from './lib/ad-settings.mjs';
 import {placementFrame} from './lib/placement-frame.mjs';
-import {inventorySeed} from './lib/publisher-inventory.mjs';
+import {inventorySeed,publisherInventory} from './lib/publisher-inventory.mjs';
 import {operations} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
 import {browserAccess} from './lib/browser-access.mjs';
@@ -298,7 +298,7 @@ async function api(req,res,path) {
       'Content-Length':Buffer.byteLength(contents)});
     return res.end(req.method==='GET'?contents:undefined);
   }
-  if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,ads.read(user));
+  if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,{...ads.read(user),inventory:publisherInventory});
   if(req.method==='GET'&&path==='/api/admin/alerts')return json(res,200,alerts.read(user));
   if(req.method==='GET'&&path==='/api/ads/slot')return placementFrame(res,req,ads,user,new URL(req.url,origin).searchParams,origin);
   if(req.method==='GET'&&path==='/api/ads/delivery'){
@@ -481,7 +481,8 @@ async function api(req,res,path) {
   if(!user)throw fail(401,'login');
   if(path==='/api/admin/ads'||path==='/api/admin/alerts'){
     limit('operator:'+user.id,45,60000);
-    return json(res,200,(path==='/api/admin/ads'?ads:alerts).write(user,data));
+    if(path==='/api/admin/ads')return json(res,200,{...ads.write(user,data),inventory:publisherInventory});
+    return json(res,200,alerts.write(user,data));
   }
   if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){

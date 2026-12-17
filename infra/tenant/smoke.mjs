@@ -36,14 +36,15 @@ async function run(key,mode,before,after,test){
     const exec=(...args)=>docker('exec',n,...args);
     checkLimits(exec('cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)));
     if(mode==='agent'){
-      exec('sh','-c','test -w /opt/lord/browser && test ! -w /opt/lord && test ! -w /opt/lord/lord.json && test -r /opt/lord/lord.json');
+      exec('sh','-c','test -w /opt/lord/runtime/browser && test ! -w /opt/lord && test ! -w /opt/lord/lord.json && test -r /opt/lord/lord.json');
       const target=await waitForGateway(key);
       assert.equal(typeof target.complete,'function');
+      exec('sh','-c','test -w /opt/lord/runtime/openclaw.json && test ! -w /opt/lord/lord.json');
       assert.equal(docker('port',n),'');
     }else{
       await delay(4500);
       assert.equal(docker('inspect','-f','{{.State.Running}}',n),'true','Private Chromium must run with sandbox enabled');
-      exec('bash','-c','test -S /tmp/.X11-unix/X91 && echo > /dev/tcp/127.0.0.1/6080 && test -z "$OPENCLAW_GATEWAY_TOKEN" && test ! -e /opt/lord/lord.json');
+      exec('bash','-c','test -S /tmp/.X11-unix/X91 && echo > /dev/tcp/127.0.0.1/6080 && test -z "$OPENCLAW_GATEWAY_TOKEN" && test ! -e /opt/lord/lord.json && test ! -e /opt/lord/runtime/openclaw.json');
       const hello=exec('node','-e',`
         const ws=new WebSocket('ws://127.0.0.1:6080/',['binary']);
         ws.binaryType='arraybuffer';
@@ -60,7 +61,7 @@ async function run(key,mode,before,after,test){
     if(mode==='agent'&&before==='beta'){
       console.log('Checking the genuine OpenClaw browser launcher');
       exec('node','dist/index.js','browser','--browser-profile','openclaw','start');
-      exec('sh','-c','test -L /opt/lord/browser/openclaw/user-data/SingletonLock');
+      exec('sh','-c','test -L /opt/lord/runtime/browser/openclaw/user-data/SingletonLock');
       exec('node','dist/index.js','browser','--browser-profile','openclaw','stop');
       console.log('OpenClaw launched and stopped Chromium with the dedicated profile');
     }
@@ -71,11 +72,11 @@ async function run(key,mode,before,after,test){
     throw e;
   }finally{docker('rm','-f',n)}
 }
-await run(keys[0],'agent','guest','alpha',exec=>exec('sh','-c','touch /opt/lord/browser/marker ~/Downloads/file ~/.openclaw/owner'));
-await run(keys[1],'agent','guest','beta',exec=>exec('sh','-c','test ! -e /opt/lord/browser/marker && test ! -e ~/Downloads/file && test ! -e ~/.openclaw/owner'));
-await run(keys[0],'private','alpha','manual',exec=>exec('sh','-c','test -f /opt/lord/browser/marker && test -f ~/Downloads/file && test ! -e ~/.openclaw/owner'));
+await run(keys[0],'agent','guest','alpha',exec=>exec('sh','-c','touch /opt/lord/runtime/browser/marker ~/Downloads/file ~/.openclaw/owner'));
+await run(keys[1],'agent','guest','beta',exec=>exec('sh','-c','test ! -e /opt/lord/runtime/browser/marker && test ! -e ~/Downloads/file && test ! -e ~/.openclaw/owner'));
+await run(keys[0],'private','alpha','manual',exec=>exec('sh','-c','test -f /opt/lord/runtime/browser/marker && test -f ~/Downloads/file && test ! -e ~/.openclaw/owner'));
 await run(keys[0],'agent','manual','manual');
 docker('volume','rm',name(keys[0])+'-profile');
-await run(keys[0],'agent','guest','guest',exec=>exec('sh','-c','test ! -e /opt/lord/browser/marker && test -f ~/Downloads/file && test -f ~/.openclaw/owner'));
+await run(keys[0],'agent','guest','guest',exec=>exec('sh','-c','test ! -e /opt/lord/runtime/browser/marker && test -f ~/Downloads/file && test -f ~/.openclaw/owner'));
 await run(keys[1],'agent','beta','beta');
 console.log('Isolated gateway health, Chromium sessions, downloads, manual handoff and targeted reset passed');

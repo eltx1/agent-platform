@@ -19,7 +19,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ProtectHome=yes
+# The dedicated socket lives under /run/user. Preserve access to its inode.
+ProtectHome=read-only
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 ReadWritePaths=/srv/agent-platform/agent-tenant/runtime

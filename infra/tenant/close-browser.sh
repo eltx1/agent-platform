@@ -2,7 +2,7 @@
 # Ask only this container's profile owner to perform a normal browser exit.
 # A bounded wait leaves docker stop available if the process is unresponsive.
 set -eu
-lock=/opt/lord/browser/openclaw/user-data/SingletonLock
+lock=/opt/lord/runtime/browser/openclaw/user-data/SingletonLock
 target=$(readlink "$lock") || exit 0
 [[ $target =~ ^lord-workspace-([0-9]+)$ ]] || exit 0
 pid=${BASH_REMATCH[1]}

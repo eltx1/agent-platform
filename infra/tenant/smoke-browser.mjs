@@ -116,5 +116,5 @@ try{
   const [code,signal]=await Promise.race([exited,delay(7000,null,{ref:false}).then(()=>{throw Error('Chromium shutdown timed out')})]);
   console.log('Chromium launcher exit',code,signal);
 }
-assert.ok(existsSync('/opt/lord/browser/openclaw/user-data/Local State'),'Missing persistent Chromium profile');
+assert.ok(existsSync('/opt/lord/runtime/browser/openclaw/user-data/Local State'),'Missing persistent Chromium profile');
 console.log('Chromium '+mode+' '+before+' → '+after+' passed');

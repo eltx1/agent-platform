@@ -2,6 +2,10 @@
 set -eu
 # Match private Chromium's display backend so the same persistent profile
 # works on both sides of a handoff. No VNC server runs alongside OpenClaw.
+# The pinned gateway uses atomic configuration replacement for provider
+# activation. Stage its disposable working copy outside all user volumes.
+umask 077
+install -m 0600 /opt/lord/lord.json /opt/lord/runtime/openclaw.json
 export DISPLAY=:91
 mkdir -p /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix

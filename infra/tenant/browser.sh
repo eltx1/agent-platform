@@ -22,4 +22,4 @@ for arg in "$@"; do
   esac
 done
 exec env -i PATH=/usr/bin:/bin HOME=/home/node LANG=C.UTF-8 DISPLAY="${DISPLAY:-}" \
-  /usr/bin/chromium --user-data-dir=/opt/lord/browser/openclaw/user-data --no-first-run --no-default-browser-check "${args[@]}"
+  /usr/bin/chromium --user-data-dir=/opt/lord/runtime/browser/openclaw/user-data --no-first-run --no-default-browser-check "${args[@]}"

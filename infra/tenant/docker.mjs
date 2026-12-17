@@ -41,13 +41,13 @@ export function options(k,mode,config,pilotDir){
     '--hostname','lord-workspace','--user','node','--cap-drop=ALL','--security-opt=no-new-privileges',
     '--pids-limit=384','--memory=2560m','--memory-swap=2560m','--cpus=2','--shm-size=384m',
     '--log-driver=none','--network',agent?'lord-agent-egress':'lord-private-egress',
-    '--tmpfs','/tmp:rw,nosuid,nodev,size=256m',...(pilotDir?pilotMounts(pilotDir):[]),...mount('profile','/opt/lord/browser'),...mount('downloads','/home/node/Downloads')];
+    '--tmpfs','/tmp:rw,nosuid,nodev,size=256m',...(pilotDir?pilotMounts(pilotDir):[]),...mount('profile','/opt/lord/runtime/browser'),...mount('downloads','/home/node/Downloads')];
   if(!agent)return [...flags,'--entrypoint','/usr/local/bin/private.sh',image];
   if(!isAbsolute(config)||config.includes(','))throw Error('Invalid configuration path');
   return [...flags,...mount('state','/home/node/.openclaw'),
     '--mount','type=bind,src='+config+',dst=/opt/lord/lord.json,readonly',
     '-e','OPENCLAW_STATE_DIR=/home/node/.openclaw',
-    '-e','OPENCLAW_CONFIG_PATH=/opt/lord/lord.json','-e','OPENCLAW_GATEWAY_TOKEN',
+    '-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json','-e','OPENCLAW_GATEWAY_TOKEN',
     '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint','/usr/local/bin/agent.sh',image];
 }
 export function desktop(k){

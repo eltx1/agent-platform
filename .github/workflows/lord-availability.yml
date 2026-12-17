@@ -1,0 +1,28 @@
+name: Lord AI public availability
+on:
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: lord-availability
+  cancel-in-progress: false
+jobs:
+  availability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check HTTPS and application response from outside the server
+        shell: bash
+        run: |
+          set -eu
+          for attempt in 1 2 3; do
+            if curl --proto '=https' --max-time 15 -fsS -H 'Cache-Control: no-cache' https://lordai.net/health |
+               jq -se 'length == 1 and .[0].status == "ok"' >/dev/null; then
+              echo 'Lord AI health check passed.'
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep 20; fi
+          done
+          echo '::error::The external probe could not verify Lord AI after three attempts. Check the edge and origin.'
+          exit 1

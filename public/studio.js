@@ -75,6 +75,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
          notice.textContent=tr('مفيش جلسة حالية. فعّل المتابعة وشغّل مهمة في المشروع مع المتخصص ده.','No current session. Enable continuation and run a task with this project and specialist.');return;
        }
        render(result,active);
+       if(!change)panel.scrollIntoView({block:'nearest'});
        notice.textContent=result.applied===true?tr('اتأكدنا من التغيير.','Change verified.'):
          result.applied===false?tr('لم يُقتطع أي سجل.','No records were trimmed.'):'';
      }catch(e){
@@ -98,7 +99,9 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      const stats=add('div','','ai-stats');
      function stat(label,value){const n=add('div',label);n.append(add('strong',value));stats.append(n)}
      stat(tr('آخر حالة','Last status'),names[r.state]);
-     stat(tr('توكنات السياق','Context tokens'),[r.tokens,r.context].map(x=>x?.toLocaleString()??'—').join(' / '));
+     const numbers=new Intl.NumberFormat(tr('ar-EG','en'));
+     stat(tr('توكنات السياق','Context tokens'),[r.tokens,r.context].map(x=>x==null?'—':numbers.format(x)).join(' / '));
+     stats.lastChild.lastChild.dir='ltr';
      if(r.branches)stat(tr('الفروع','Branches'),String(r.branches.length));
      if(r.goal)stat(tr('الهدف الحالي','Current goal'),names[r.goal]);
      panel.append(stats);
@@ -167,6 +170,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    const head=add('h2',tr('أدوات العمل','Work tools'));head.id='tools-heading';
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
+   tabs.classList.add('tools-navigation');
    for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }

@@ -115,13 +115,14 @@ export function startupCheck(k,container,docker,verify){
       '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{index .Config.Labels "net.lordai.owner"}}',container]);
     const [status,code,oom,owner,...extra]=state.split(' ');
     if(extra.length||owner!==k||!/^\d{1,3}$/.test(code)||!['true','false'].includes(oom))throw Error('Unknown runtime state');
-    if(status==='running')return;
+    if(status==='running')return false;
     if(status!=='exited')throw Error('Gateway unavailable');
     console.warn('Gateway exited during startup, code '+code+', OOM '+oom);
     if(attempted||remaining<12000)throw Error('Gateway unavailable');
     attempted=true;
     if(await docker(['start',container])!==container)throw Error('Startup not confirmed');
     await verify();
+    return true;
   };
 }
 export async function dockerPool(){
@@ -211,8 +212,15 @@ export async function dockerPool(){
       const args=options(k,mode,link?.config||config,pilotDir,link);
       args.splice(1,0,sandbox());
       const container=await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
-      if(links)await links.verify(k);
-      checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
+      const verify=async()=>{
+        if(links)await links.verify(k);
+        checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
+      };
+      const recover=mode==='agent'?startupCheck(k,container,docker,verify):null;
+      const deadline=performance.now()+60000;
+      try{await verify()}catch(e){
+        if(!recover||!await recover(deadline-performance.now()))throw e;
+      }
       if(mode==='private'){
         for(let i=0;i<40;i++){
           try{
@@ -222,10 +230,7 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
-      return waitForGateway(k,startupCheck(k,container,docker,async()=>{
-        if(links)await links.verify(k);
-        checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),'agent');
-      }));
+      return waitForGateway(k,recover,deadline);
     }
   };
   const runtime=live?pool(withMemoryReservations(driver),{max:null}):pool(driver);

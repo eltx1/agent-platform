@@ -148,7 +148,7 @@ function results(root,rows,t){
   summary.setAttribute('role','status');
   const surfaces={
     handshake:t('اتصال البوابة','Gateway handshake'),inspection:t('فحص البوابة','Gateway inspection'),
-    skills:t('مهارات الإيجنت','Agent skills'),files:t('التفضيلات والذاكرة','Preferences and memory'),
+    skills:t('مهارات الإيجنت','Agent skills'),files:t('التفضيلات والهوية والذاكرة','Preferences, identity and memory'),
     sessions:t('إدارة جلسة المشروع','Project session controls'),reference:t('للمرجع فقط','Reference only')
   };
   function add(label,field){
@@ -230,7 +230,10 @@ export function catalog({root,request,tr:t,active}){
         [t('معلنة من البوابة','Reported by gateway'),reported],[t('لم تُعلن','Unreported'),rows.length-reported]]){
         const tile=el('div',label);tile.append(el('strong',String(value)));totals.append(tile);
       }
-      result.append(totals);
+      const wired=rows.filter(r=>r.surface!=='reference');
+      result.append(totals,el('small',t(
+        'عمليات يستخدمها كود المنصة · '+wired.length+'، منها '+wired.filter(r=>r.reported).length+' معلنة في هذا الفحص. قد تتطلب الميزة أكثر من عملية.',
+        'The platform uses '+wired.length+' methods. This gateway reported '+wired.filter(r=>r.reported).length+' of them. One feature can use multiple methods.')));
       results(result,rows,t);
     }catch(e){
       if(active()&&panel.isConnected)notice.textContent=e?.message==='workspace_busy'?

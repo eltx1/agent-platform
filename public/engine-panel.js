@@ -14,7 +14,7 @@ function labels(t){return {
   platform:t('العام','General'),coding:t('البرمجة','Programming'),marketing:t('التسويق','Marketing'),
   research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تعديل التفضيلات والهوية','Edit agent preferences and identity'),
   continuity:t('متابعة جلسة المشروع','Project conversations'),browser:t('استخدام الإيجنت للمتصفح','Agent browser access'),
-  inspect:t('فحص مساحة العمل','Workspace check'),skills:t('دليل المهارات','Skill catalog'),memory:t('تعديل ذاكرة الإيجنت','Edit agent memory')
+  inspect:t('فحص المساحة والاستخدام','Workspace checks and usage'),skills:t('دليل المهارات','Skill catalog'),memory:t('تعديل ذاكرة الإيجنت','Edit agent memory')
 }}
 function stats(items){
   const grid=node('div','','ai-stats');
@@ -141,10 +141,7 @@ export async function engineAdmin({root,request,tr:t,active}){
         panel.append(report);
         insights({root:report,request,tr:t,active:current});
       }
-      const health=node('details','','workspace-section');
-      health.append(node('summary',t('تشخيص بوابة OpenClaw','OpenClaw gateway diagnostics')));
-      panel.append(health);
-      diagnostics({root:health,request,tr:t,active:current});
+      diagnostics({root:panel,request,tr:t,active:current});
       const {catalog}=await import('./engine-catalog.js');
       if(current())catalog({root:panel,request,tr:t,active:current});
     }

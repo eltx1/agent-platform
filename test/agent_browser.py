@@ -253,6 +253,9 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     'days':route.request.post_data_json['days'],'tools':{'calls':4,'browser':3,'sessionStatus':1},
     'usage':{'tokens':700,'input':550,'output':150,'cacheRead':0,'cacheWrite':0,'daily':[{'date':'2026-12-15','tokens':700}]},
     'voice':None,'nodes':None,'channels':None,'search':'unavailable'}))
+   page.route('**/api/agent-identity',lambda route:route.fulfill(json={
+    'role':'platform','revision':'b'*64,'displayName':route.request.post_data_json.get('displayName',''),
+    'description':route.request.post_data_json.get('description','')}))
    page.route('**/api/agent-memory',lambda route:route.fulfill(json={
     'role':'platform','revision':'f'*64,'note':route.request.post_data_json.get('note','')}))
    page.route('**/api/agent-preferences',lambda route:route.fulfill(json={
@@ -273,6 +276,12 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    tools.get_by_label('Reply language').select_option('ar')
    pick('Save preferences')
    expect(tools.get_by_text('Agent preferences saved for new tasks.',exact=True)).to_be_visible()
+   tools.get_by_text('Agent name and description',exact=True).click()
+   pick('Load identity')
+   tools.get_by_label('Agent nickname',exact=True).fill('Nova')
+   tools.get_by_label('Role description, optional').fill('Research')
+   pick('Save identity')
+   expect(tools.get_by_text('Agent identity saved.',exact=True)).to_be_visible()
    tools.get_by_text('Persistent memory',exact=True).click()
    pick('Load note')
    tools.get_by_label('Saved note',exact=True).fill('UI fixture')
@@ -296,7 +305,14 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    pick('Manage session')
    expect(tools.get_by_label('Thinking level')).to_be_visible()
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   tools.get_by_label('Thinking level').scroll_into_view_if_needed()
    capture('native-session')
+   page.keyboard.press('Escape')
+   page.locator('#lang').click()
+   page.goto(origin+'/#agent-workspace')
+   expect(tools.get_by_text('الذاكرة الدائمة',exact=True)).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   capture('workspace-ar')
    page.keyboard.press('Escape')
    assert not errors, errors
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

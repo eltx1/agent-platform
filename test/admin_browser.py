@@ -87,6 +87,7 @@ with sync_playwright() as p:
     assert user.get('/api/admin/engine').status == 403
     assert user.post('/api/admin/engine/catalog',data={'action':'catalog'}).status == 403
     assert user.post('/api/admin/engine/inspect',data={'action':'inspect'}).status == 403
+    assert user.post('/api/admin/engine/diagnostics',data={'action':'diagnostics'}).status == 403
     # Render the shipped controls using a synthetic gateway on this web-only runner.
     # The separate tenant workflow calls the actual pinned engine.
     def native_caps(route):
@@ -99,6 +100,13 @@ with sync_playwright() as p:
     section.get_by_text('OpenClaw and agent permissions',exact=True).click()
     expect(section.get_by_role('button',name='Save permissions')).to_be_enabled()
     expect(section.locator('.engine-rules input')).to_have_count(10)
+    page.route('**/api/admin/engine/diagnostics',lambda route:route.fulfill(json={
+        'version':1,'checkedAt':1700000000000,'metrics':{'coreReady':True,'healthy':True,'uptimeMs':3800000,'mainQueued':0}}))
+    section.get_by_text('My gateway performance and backups',exact=True).click()
+    section.get_by_role('button',name='Check performance').click()
+    expect(section.locator('.engine-result .ai-stats > div').filter(has_text='Core ready').locator('strong')).to_have_text('Yes')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    section.get_by_text('My gateway performance and backups',exact=True).click()
     section.get_by_text('OpenClaw method catalog',exact=True).click()
     section.get_by_role('button',name='Check my gateway methods').click()
     expect(section.get_by_text('Matching methods 583',exact=True)).to_be_visible()

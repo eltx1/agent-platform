@@ -845,6 +845,7 @@ $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
  await video.attach(payload);payload.requestId=pages.socialRequestId(payload);await request('/api/posts',payload);video.reset();pages.resetSocialPost();$('postForm').reset();$('postOptions').open=false;await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
 window.addEventListener('hashchange',event=>{
  const authWasOpen=$('auth').open;
+ if(['#agent-workspace','#tools'].includes(location.hash))studioUI.sync();
  route();
  if(!authWasOpen&&!$('auth').open&&new URL(event.oldURL).hash!==location.hash)window.scrollTo(0,0);
 });

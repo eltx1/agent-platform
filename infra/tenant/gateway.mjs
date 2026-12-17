@@ -253,9 +253,8 @@ export function callGateway(k,body,reading=false){
   });
 }
 
-export async function waitForGateway(k,checkStart){
+export async function waitForGateway(k,checkStart,deadline=performance.now()+60000){
   let attempts=0;
-  const deadline=performance.now()+60000;
   while(performance.now()<deadline){
     try{if(await callGateway(k))return {complete:async(body,reader)=>{
       if(reader){

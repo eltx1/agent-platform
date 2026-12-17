@@ -9,8 +9,8 @@ test('initial cold start can recover a single confirmed exit without a second di
     if(args[0]==='start'){starts++;return container}
     return state+' 1 false '+k;
   },()=>verified++);
-  await check(53000);assert.equal(starts,0);
-  state='exited';await check(47000);
+  assert.equal(await check(53000),false);assert.equal(starts,0);
+  state='exited';assert.equal(await check(47000),true);
   assert.equal(starts,1);assert.equal(verified,1);
   await assert.rejects(check(40000));assert.equal(starts,1);
 });
@@ -21,4 +21,14 @@ test('startup refuses a foreign container or an uncertain state and keeps the or
     const check=startupCheck(k,container,async args=>{if(args[0]==='start')started=true;return reply},assert.fail);
     await assert.rejects(check(remaining));assert.equal(started,false);
   }
+});
+
+test('a recovered container must pass network and limit verification before a request',async()=>{
+  let started=0;
+  const check=startupCheck(k,container,async args=>{
+    if(args[0]==='start'){started++;return container}
+    return 'exited 1 false '+k;
+  },async()=>{throw Error('limits not confirmed')});
+  await assert.rejects(check(44000),/limits not confirmed/);
+  await assert.rejects(check(30000));assert.equal(started,1);
 });

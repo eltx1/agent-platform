@@ -14,6 +14,10 @@ Open [Agent workspace](https://lordai.net/#agent-workspace) as a member. A host 
 
 In Admin → AI & costs → OpenClaw and agent permissions, verify that the gateway inventory distinguishes reference entries, methods observed at handshake and methods wired to the application. Inspect a test plan and its change history. Confirm that members cannot access admin calls or select another owner. The [Arabic reference](openclaw-features.ar.md) maps the controls to the pinned implementation and records remaining gaps.
 
+### Offline gateway verification
+
+On a shared host with an idle runtime and sufficient reserved capacity, use the reviewed `infra/tenant/live/verify-native.mjs` as the unprivileged `agent-tenant` user with Node 24 and the existing rootless Docker socket. Extract the reviewed `infra/tenant` source to a temporary root-owned directory readable by that account. Keep production credentials and environments outside the directory. The script uses the installed image with networking disabled, no customer volumes, and a deterministic in-container model. It checks the actual gateway protocol, profile isolation, managed writes, discovery, usage, and project continuity. Verify its exit status and final cleanup line. This test does not exercise the public internet, a real provider, production permissions, or deployment rollback. Never run `test/tenant-host-trial.sh` on an installed server.
+
 ### Guided page reading
 
 In Work tools → Connections → Read a webpage, specify a public HTTPS page and the question to answer. The task consumes one Agent allowance. Avoid sign-in pages, credentials, private addresses, query strings and URL fragments. Use the task details or Watch agent to read the exact browser action before choosing Approve once or Decline. During startup, the preview waits for the same task for up to 90 seconds. Only the reviewed destination may be opened. The reader uses the returned target ID for the snapshot and removes all tools before sending up to 20,000 characters of page data for analysis.

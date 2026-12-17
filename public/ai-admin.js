@@ -24,6 +24,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    for(const [key,label,value,type='text',fixed=false] of fields){
      const wrap=el('label',label);
      const node=el(Array.isArray(type)?'select':'input');
+     node.setAttribute('aria-label',label);
      if(Array.isArray(type)){for(const v of type)node.add(new Option(v,v))}
      else node.type=type;
      if(type==='checkbox')node.checked=!!value;

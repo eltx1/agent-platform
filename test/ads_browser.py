@@ -73,6 +73,24 @@ def exercise_ads(page, section):
     editor.fill('example.org, app, RESELLER')
     save('Publish app-ads.txt', original + 2, confirmation=True)
     expect(panel.get_by_text('Public URL matches the saved file.')).to_be_visible()
+    # A CDN challenge says nothing about Google's crawler or file validity.
+    # Never import a challenge response or overwrite unsaved work.
+    editor.fill('example.org, pending, RESELLER')
+    for headers, status, warning in [
+        ({'cf-mitigated': 'challenge'}, 403, 'Cloudflare challenged the check'),
+        ({}, 404, 'HTTP 404'),
+    ]:
+        page.route('**/app-ads.txt', lambda route: route.fulfill(
+            status=status, headers=headers, content_type='text/html', body='<html>Check</html>'))
+        button('Check URL').click()
+        expect(panel.get_by_text(warning, exact=False)).to_be_visible()
+        expect(editor).to_have_value('example.org, pending, RESELLER')
+        expect(button('Import public copy')).to_be_hidden()
+        page.unroute('**/app-ads.txt')
+    button('Check URL').click()
+    expect(panel.get_by_text('Public URL matches the saved file.')).to_be_visible()
+    button('Discard file draft').click()
+    expect(editor).to_have_value('example.org, app, RESELLER')
     # Publishing an unrelated file must leave the web draft intact.
     button('ads.txt').click()
     expect(editor).to_have_value('example.org, test, DIRECT')

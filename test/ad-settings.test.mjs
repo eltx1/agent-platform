@@ -5,6 +5,8 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {adSettings} from '../lib/ad-settings.mjs';
+import {importWebSellers} from '../lib/import-web-sellers.mjs';
+import {createHash} from 'node:crypto';
 
 const operator={id:'operator_id'},subscriber={id:'ad_free'};
 const seller='google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0';
@@ -24,6 +26,58 @@ function fixture(t,seed){
   return {db,open,api,read:()=>api.read(operator),write:patch=>api.write(operator,patch),
     audit:()=>db.prepare('SELECT * FROM audit ORDER BY id').all()};
 }
+
+const sha=source=>createHash('sha256').update(source).digest('hex');
+test('web seller migration is exact, reversible, audited and limited to the first inventory rollout',t=>{
+  const {db,api,open,read,write,audit}=fixture(t);
+  const source=Buffer.from('OWNERDOMAIN=example.org\n# إعلان\n'+seller+'\n'+app);
+  const run=mode=>importWebSellers(db,source,sha(source),mode);
+  assert.throws(()=>run('--apply'),/untouched/);
+  open({surfaces,files:{'app-ads.txt':app}});
+  const first=read();
+  assert.deepEqual(run('--check'),{version:1,bytes:source.length,sha256:sha(source)});
+  assert.deepEqual(read(),first);
+  assert.equal(audit().length,1);
+  assert.equal(run('--apply').version,2);
+  assert.deepEqual(read().surfaces,first.surfaces);
+  assert.equal(read().enabled,first.enabled);
+  assert.equal(api.file('app-ads.txt'),app);
+  assert.deepEqual(Buffer.from(api.file('ads.txt')),source);
+  assert.deepEqual(audit().map(e=>[e.actor,e.target]),[['system','imported → v1'],['system','ads.txt import → v2']]);
+  assert.throws(()=>run('--apply'),/untouched/);
+  assert.throws(()=>write({version:1,name:'ads.txt',content:app}),{code:'stale_ads'});
+  assert.deepEqual(write({version:2,restore:1}).files,first.files);
+  assert.throws(()=>run('--apply'),/untouched/);
+});
+
+test('web seller migration rejects altered bytes, concurrent saves and audit failures',t=>{
+  const {db,read,open,write,audit}=fixture(t);
+  const source=Buffer.from(seller);
+  const apply=data=>importWebSellers(db,data,sha(data),'--apply');
+  open({surfaces,files:{'app-ads.txt':app}});
+  const before=read();
+  assert.throws(()=>importWebSellers(db,source,sha(app),'--apply'),/differs/);
+  assert.throws(()=>importWebSellers(db,source,sha(source),'--force'),/Choose/);
+  for(const text of [seller+'\r\n','\uFEFF'+seller,'<html>',seller+'\n#'+'z'.repeat(128*1024)])
+    assert.throws(()=>apply(Buffer.from(text)));
+  assert.throws(()=>apply(Buffer.concat([source,Buffer.from('\n#'),Buffer.from([255])])),/change/);
+  db.exec("CREATE TRIGGER prevent_log BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'audit failed'); END");
+  assert.throws(()=>apply(source),/audit failed/);
+  assert.deepEqual(read(),before);
+  assert.equal(audit().length,1);
+  db.exec('DROP TRIGGER prevent_log');
+  importWebSellers(db,source,sha(source),'--check');
+  const saved=write({version:1,enabled:false,surfaces});
+  assert.throws(()=>apply(source),/untouched/);
+  assert.deepEqual(read(),saved);
+});
+
+test('a web seller file already present in v1 is never overwritten by the operator import',t=>{
+  const {db,open,read}=fixture(t);
+  open({surfaces,files:{'app-ads.txt':app,'ads.txt':seller}});
+  assert.throws(()=>importWebSellers(db,Buffer.from(app),sha(app),'--apply'),/untouched/);
+  assert.equal(read().files['ads.txt'],seller);
+});
 
 test('fresh databases preserve direct placements without serving GAM paths or claiming seller files',t=>{
   const {api,read,audit}=fixture(t);

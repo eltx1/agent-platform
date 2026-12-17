@@ -278,7 +278,18 @@ export function renderAdManager({root,request,tr,notify}){
     label.textContent=tr('جارٍ فحص الرابط العام…','Checking public URL…');
     try{
       const response=await fetch('/'+key,{cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(9000)});
-      if(!response.ok||!/^text\/plain\b/i.test(response.headers.get('content-type')||'')||
+      if(response.headers.get('cf-mitigated')==='challenge'){
+        label.textContent=tr('طلب Cloudflare التحقق عند الفحص بدون ملفات تعريف الارتباط. راجع حالة الزحف في Google Ad Manager.',
+          'Cloudflare challenged the check without cookies. Check crawler status in Google Ad Manager.');
+        label.dataset.warn='';
+        return;
+      }
+      if(!response.ok){
+        label.textContent=tr('تعذّر فحص الملف العام. استجابة الخادم ','Could not verify the public file. Server response ')+ 'HTTP '+response.status;
+        label.dataset.warn='';
+        return;
+      }
+      if(!/^text\/plain\b/i.test(response.headers.get('content-type')||'')||
          Number(response.headers.get('content-length'))>maxBytes)throw Error();
       const copy=(await response.text()).replace(/\r\n?/g,'\n');
       if(!copy.trim()||bytes(copy)>maxBytes||/[<>\0]/.test(copy))throw Error();

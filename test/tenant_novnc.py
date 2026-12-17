@@ -121,7 +121,6 @@ with ExitStack() as stack:
     number = int(display.stdout.readline())
     paint = test_display(stack, number)
     colors = [0xED3030, 0x28D965, 0x3250E0, 0xF6CE28]
-    initial = paint(colors)
     vnc = launch("x11vnc", "-display", f":{number}", "-localhost", "-listen", host,
                  "-no6", "-rfbport", str(rfb), "-nopw", "-forever", "-nosel", "-quiet")
     wait_server(vnc, rfb)
@@ -141,46 +140,80 @@ with ExitStack() as stack:
     pw = stack.enter_context(sync_playwright())
     chrome = pw.chromium.launch(executable_path=os.environ["CHROME_BIN"])
     stack.callback(chrome.close)
-    context = chrome.new_context(ignore_https_errors=True, service_workers="block",
-                                 locale="en-US", viewport={"width": 390, "height": 844})
-    context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
-    api = context.request
-    module = origin + "/viewer/core/rfb.js"
-    assert (api.get(module)).status == 404
-    registration = api.post(origin + "/api/register", headers={"Origin": origin},
-                            data={"handle": "view.fixture", "password": secrets.token_hex(20)})
-    assert registration.status == 200, registration.status
-    page = context.new_page()
-    page.set_default_timeout(12000)
-    imports = {}
-    errors = []
+    fixture = {"handle": "view.fixture", "password": secrets.token_hex(20)}
 
-    def track(response):
-        path = urlsplit(response.url).path
-        if path.startswith("/viewer/"):
-            imports[path] = response.status
+    def check_viewer(block_wss):
+        context = chrome.new_context(ignore_https_errors=True, service_workers="block",
+                                     locale="en-US", viewport={"width": 390, "height": 844})
+        context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+        api = context.request
+        module = origin + "/viewer/core/rfb.js"
+        assert (api.get(module)).status == 404
+        auth = api.post(origin + ("/api/login" if block_wss else "/api/register"),
+                        headers={"Origin": origin}, data=fixture)
+        assert auth.status == 200, auth.status
+        if block_wss:
+            # Logout revoked the viewer, but the single private runtime stays paused.
+            # The same owner, in a new session, can explicitly stop it before reuse.
+            binding = api.get(origin + "/api/state").json()["browserBinding"]
+            stopped = api.post(origin + "/api/browser", headers={"Origin": origin},
+                               data={"action": "stop", "binding": binding})
+            assert stopped.status == 200 and stopped.json()["mode"] == "off"
+        page = context.new_page()
+        page.set_default_timeout(12000)
+        imports = {}
+        blocked = []
+        relay_posts = set()
 
-    page.on("response", track)
-    page.on("pageerror", lambda err: errors.append(err.name))
-    document = page.goto(origin + "/#agent")
-    policy = document.headers["content-security-policy"].split("; ")
-    assert [rule for rule in policy if "data:" in rule] == ["img-src 'self' data:"]
-    assert "default-src 'self'" in policy and "object-src 'none'" in policy
-    page.locator("#openBrowser").click()
-    page.locator("[data-action=private]").click()
-    expect(page.locator("#privateStatus")).to_contain_text("Agent stopped", timeout=15000)
-    expect(page.locator("#privateScreen canvas").first).to_be_visible()
-    expect_pixels(page, initial)
-    expect_pixels(page, paint(colors[::-1]))
-    assert imports.get("/viewer/core/rfb.js") == 200
-    assert any(path.startswith("/viewer/vendor/") for path in imports)
-    assert all(status == 200 for status in imports.values()), imports
-    page.locator("[data-action=extend]").click()
-    expect(page.locator("#privateStatus")).to_contain_text("remaining time")
-    logout = api.post(origin + "/api/logout", headers={"Origin": origin}, data={})
-    assert logout.status == 200
-    expect(page.locator("#privateScreen canvas")).to_have_count(0)
-    expect(page.locator("#privateStatus")).to_contain_text("Viewer closed")
-    assert api.get(module).status == 404
-    assert not errors, errors
-    print(f"PASS real noVNC ({len(imports)} JS modules), HTTPS/WSS, two rendered frames, renewal and logout on mobile Chromium")
+        def refuse_socket(route):
+            # No connection to the backend, so no server-side ticket is consumed.
+            blocked.append(True)
+            route.close(code=1001, reason="Fixture WebSocket unavailable")
+
+        if block_wss:
+            page.route_web_socket("**/api/browser/view", refuse_socket)
+
+        errors = []
+
+        def track(response):
+            path = urlsplit(response.url).path
+            if path.startswith("/viewer/"):
+                imports[path] = response.status
+            if path.startswith("/api/browser/view/") and response.request.method == "POST" and response.ok:
+                relay_posts.add(path.rsplit("/", 1)[-1])
+
+        page.on("response", track)
+        page.on("pageerror", lambda err: errors.append(err.name))
+        document = page.goto(origin + "/#agent")
+        policy = document.headers["content-security-policy"].split("; ")
+        assert [rule for rule in policy if "data:" in rule] == ["img-src 'self' data:"]
+        assert "default-src 'self'" in policy and "object-src 'none'" in policy
+        initial = paint(colors)
+        page.locator("#openBrowser").click()
+        page.locator("[data-action=private]").click()
+        expect(page.locator("#privateStatus")).to_contain_text("Agent stopped", timeout=15000)
+        expect(page.locator("#privateScreen canvas").first).to_be_visible()
+        expect_pixels(page, initial)
+        expect_pixels(page, paint(colors[::-1]))
+        if block_wss:
+            assert blocked, "The initial WebSocket attempt was never intercepted"
+            assert {"open", "read", "write"} <= relay_posts, relay_posts
+        else:
+            assert not relay_posts, "The baseline must exercise real WebSocket transport"
+        assert imports.get("/viewer/core/rfb.js") == 200
+        assert any(path.startswith("/viewer/vendor/") for path in imports)
+        assert all(status == 200 for status in imports.values()), imports
+        page.locator("[data-action=extend]").click()
+        expect(page.locator("#privateStatus")).to_contain_text("remaining time")
+        logout = api.post(origin + "/api/logout", headers={"Origin": origin}, data={})
+        assert logout.status == 200
+        expect(page.locator("#privateScreen canvas")).to_have_count(0)
+        expect(page.locator("#privateStatus")).to_contain_text("Viewer closed")
+        assert api.get(module).status == 404
+        assert not errors, errors
+        context.close()
+        transport = "HTTPS fallback" if block_wss else "WSS"
+        print(f"PASS real noVNC ({len(imports)} JS modules), {transport}, two rendered frames, renewal and logout on mobile Chromium")
+
+    check_viewer(block_wss=False)
+    check_viewer(block_wss=True)

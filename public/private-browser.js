@@ -1,3 +1,89 @@
+// noVNC also accepts a binary channel. Use a single outstanding poll and
+// serialized input, and never replay keys after an ambiguous write failure.
+function httpsViewer(proof){
+  const controller=new AbortController();
+  const pending=[];
+  let session=null,readSeq=0,writeSeq=0,size=0,sending=false;
+  class ViewerChannel {
+    readyState=0;binaryType='arraybuffer';protocol='binary';
+    onopen=null;onmessage=null;onerror=null;onclose=null;
+    send(data){
+      if(channel.readyState!==1||!data.byteLength)return;
+      if(size+data.byteLength>262144||pending.length>=2048)return finish(false);
+      // noVNC immediately reuses the underlying send buffer.
+      const bytes=data instanceof Uint8Array?data.slice():new Uint8Array(data).slice();
+      size+=bytes.byteLength;
+      for(let i=0;i<bytes.length;i+=65536)pending.push(bytes.subarray(i,i+65536));
+      if(!sending)flush().catch(()=>finish(false));
+    }
+    close(){finish(true)}
+    start(){receive().catch(()=>finish(false))}
+  }
+  const channel=new ViewerChannel();
+  async function post(action,seq,body){
+    const headers={'Content-Type':'application/octet-stream','X-Lord-View':session||proof};
+    if(seq!==undefined)headers['X-Lord-Seq']=String(seq);
+    const closing=action==='close';
+    const timer=closing?null:setTimeout(()=>finish(false),20000);
+    try{
+      const response=await fetch('/api/browser/view/'+action,{
+        method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+        headers,body,keepalive:closing,signal:closing?undefined:controller.signal
+      });
+      if(response.status!==200)throw Error('Viewer unavailable');
+      if(action==='read'){
+        if(Number(response.headers.get('Content-Length'))>524288)throw Error('Frame limit');
+        const data=await response.arrayBuffer();
+        if(data.byteLength>524288)throw Error('Frame limit');
+        return data;
+      }
+      return response.headers.get('X-Lord-View');
+    }finally{clearTimeout(timer)}
+  }
+  function finish(clean){
+    if(channel.readyState===3)return;
+    channel.readyState=3;
+    controller.abort();
+    pending.length=0;
+    if(session)post('close').catch(()=>{});
+    session=null;
+    queueMicrotask(()=>channel.onclose?.({wasClean:clean,code:clean?1000:1006,reason:''}));
+  }
+  async function receive(){
+    const key=await post('open');
+    if(controller.signal.aborted)return;
+    if(!/^[a-f0-9]{64}$/.test(key||'')||key===proof)throw Error('Invalid viewer');
+    session=key;
+    channel.readyState=1;
+    channel.onopen?.();
+    while(channel.readyState===1){
+      const data=await post('read',readSeq++);
+      if(channel.readyState===1&&data.byteLength)channel.onmessage?.({data});
+    }
+  }
+  async function flush(){
+    sending=true;
+    while(pending.length&&channel.readyState===1){
+      const batch=pending.shift();
+      let body=batch;
+      if(pending.length&&batch.length+pending[0].length<=65536){
+        const buffer=new Uint8Array(Math.min(size,65536));
+        buffer.set(batch);
+        let n=batch.length;
+        while(pending.length&&n+pending[0].length<=buffer.length){
+          const part=pending.shift();
+          buffer.set(part,n);n+=part.length;
+        }
+        body=buffer.subarray(0,n);
+      }
+      await post('write',writeSeq++,body);
+      size-=body.length;
+    }
+    sending=false;
+  }
+  return channel;
+}
+
 export function privateBrowser({request,language,owner}){
   const el=id=>document.getElementById(id);
   const dialog=el('privateBrowser'),screen=el('privateScreen'),status=el('privateStatus');
@@ -9,7 +95,7 @@ export function privateBrowser({request,language,owner}){
   status.after(clock);
   const copy=(ar,en)=>language()==='ar'?ar:en;
   const message=(ar,en)=>{status.textContent=copy(ar,en)};
-  let view=null,connected=false,generation=0,busy=false,currentOwner,binding,timer;
+  let view=null,channel=null,connected=false,generation=0,busy=false,currentOwner,binding,timer;
   function buttons(){
     button.disabled=busy;
     for(const b of controls){
@@ -22,9 +108,9 @@ export function privateBrowser({request,language,owner}){
     clearInterval(timer);
     clock.hidden=true;
     clock.textContent='';
-    const active=view;
-    view=null;connected=false;
-    try{active?.disconnect()}finally{screen.replaceChildren();buttons()}
+    const active=view,transport=channel;
+    view=null;channel=null;connected=false;
+    try{active?.disconnect()}finally{transport?.close();screen.replaceChildren();buttons()}
   }
   function closed(){
     disconnect();
@@ -58,8 +144,8 @@ export function privateBrowser({request,language,owner}){
     if(action==='extend'&&!connected)return;
     busy=true;
     if(action!=='status'&&action!=='extend')disconnect();
-    const id=generation;
-    const active=()=>id===generation&&currentOwner===owner()&&dialog.open;
+    const id=generation,sessionBinding=binding;
+    const active=()=>id===generation&&currentOwner===owner()&&binding===sessionBinding&&dialog.open;
     buttons();
     message('لحظة…','Please wait…');
     try{
@@ -71,18 +157,33 @@ export function privateBrowser({request,language,owner}){
       if(!active())return;
       if(action==='private'){
         if(!result.paused||result.mode!=='private'||!/^[a-f0-9]{64}$/.test(result.proof||''))throw Error();
-        view=new RFB(screen,'wss://'+location.host+'/api/browser/view',{
-          wsProtocols:['binary','lord-view-'+result.proof],shared:false
-        });
-        view.scaleViewport=true;
-        view.addEventListener('connect',()=>{
-          if(!active())return;
-          connected=true;buttons();
-          message('الإيجنت موقوف. سجّل الدخول هنا واقفل صفحات البيانات الحساسة قبل الاستئناف.',
-            'Agent stopped. Sign in here and close sensitive tabs before resuming.');
-        });
-        view.addEventListener('disconnect',()=>{if(active()){view=null;closed()}});
         showLease(result.remainingMs);
+        function attach(fallback){
+          if(!active())return;
+          screen.replaceChildren();
+          channel=fallback?httpsViewer(result.proof):null;
+          const options=fallback?{shared:false}:{shared:false,wsProtocols:['binary','lord-view-'+result.proof]};
+          const client=new RFB(screen,channel||'wss://'+location.host+'/api/browser/view',options);
+          view=client;
+          client.scaleViewport=true;
+          client.addEventListener('connect',()=>{
+            if(!active()||view!==client)return;
+            connected=true;buttons();
+            message('الإيجنت موقوف. سجّل الدخول هنا واقفل صفحات البيانات الحساسة قبل الاستئناف.',
+              'Agent stopped. Sign in here and close sensitive tabs before resuming.');
+          });
+          client.addEventListener('disconnect',()=>{
+            if(!active()||view!==client)return;
+            view=null;
+            // Only a failed initial handshake can use the same unspent ticket.
+            // Never reconnect to a desktop after user input could have begun.
+            if(!fallback&&!connected){
+              try{attach(true)}catch{closed()}
+            }else closed();
+          });
+          channel?.start();
+        }
+        try{attach(false)}catch{attach(true)}
       }else if(view&&result.mode==='private'&&result.paused){
         showLease(result.remainingMs);
         message('الإيجنت موقوف. راجع الوقت المتبقي.','Agent paused. Check the remaining time.');

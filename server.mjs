@@ -528,6 +528,15 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',policy.join('; '));
   try {
     const path=new URL(req.url,'http://localhost').pathname;
+    if(req.method==='POST'&&path.startsWith('/api/browser/view/')){
+      if(path==='/api/browser/view/open'){
+        const user=principal(req);
+        if(!routing.allowed(user))throw fail(404,'not_found');
+        limit('viewer:'+user.id,24,60000);
+      }
+      await browser.transport(req,res,path);
+      return;
+    }
     if(req.method==='GET'&&path.startsWith('/viewer/'))return browser.serve(req,res,path);
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){

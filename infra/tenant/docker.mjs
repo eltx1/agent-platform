@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os';
 import {pool} from './pool.mjs';
 import {pilotMounts,checkPeers} from './pilot/guard.mjs';
 import {waitForGateway} from './gateway.mjs';
+import {networkManager} from './live/network.mjs';
 import {claimStore,checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
@@ -33,14 +34,15 @@ export function sandbox(){
   cachedPolicy='--security-opt=seccomp='+target;
   return cachedPolicy;
 }
-export function options(k,mode,config,pilotDir){
+export function options(k,mode,config,pilotDir,link){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
+  const memory=link&&!agent?'1280m':'2560m';
   const mount=(v,p)=>['--mount','type=volume,src='+volume(k,v)+',dst='+p];
   const flags=['run','-d','--pull=never','--name',name(k),'--label',label+'='+k,'--init',
     '--hostname','lord-workspace','--user','node','--cap-drop=ALL','--security-opt=no-new-privileges',
-    '--pids-limit=384','--memory=2560m','--memory-swap=2560m','--cpus=2','--shm-size=384m',
-    '--log-driver=none','--network',agent?'lord-agent-egress':'lord-private-egress',
+    '--pids-limit=384','--memory='+memory,'--memory-swap='+memory,'--cpus=2','--shm-size=384m',
+    '--log-driver=none','--network',link?.network||(agent?'lord-agent-egress':'lord-private-egress'),...(link?.flags||[]),
     '--tmpfs','/tmp:rw,nosuid,nodev,size=256m',...(pilotDir?pilotMounts(pilotDir):[]),...mount('profile','/opt/lord/runtime/browser'),...mount('downloads','/home/node/Downloads')];
   if(!agent)return [...flags,'--entrypoint','/usr/local/bin/private.sh',image];
   if(!isAbsolute(config)||config.includes(','))throw Error('Invalid configuration path');
@@ -57,9 +59,10 @@ export function desktop(k){
 }
 export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
-  const config=realpathSync(process.env.LORD_TENANT_CONFIG);
+  const live=process.env.LORD_TENANT_LIVE==='1';
+  const config=live?null:realpathSync(process.env.LORD_TENANT_CONFIG);
   const pilotDir=process.env.LORD_PILOT_DIR&&realpathSync(process.env.LORD_PILOT_DIR);
-  if(process.env.LORD_RUNTIME_NETWORKS!=='provisioned')throw Error('Private egress networks missing');
+  if(process.env.LORD_RUNTIME_NETWORKS!==(live?'per-owner':'provisioned')||(live&&pilotDir))throw Error('Private egress networks missing');
   if(!process.env.DOCKER_HOST?.startsWith('unix:///')||!statSync(process.env.DOCKER_HOST.slice(7)).isSocket())
     throw Error('A local rootless socket is required');
   const stat=statSync(root);
@@ -71,13 +74,15 @@ export async function dockerPool(){
   }
   const info=JSON.parse(await docker(['info','--format','{{json .}}']));
   checkDaemon(info);
-  checkStorage(process.env.LORD_RUNTIME_DIR,info.DockerRootDir,pilotDir);
+  checkStorage(process.env.LORD_RUNTIME_DIR,info.DockerRootDir,pilotDir||live);
   const lease=claimStore(root);
+  const links=live?networkManager(docker,root,image):null;
   const db=new DatabaseSync(root+'/runtime.sqlite');
   db.exec('CREATE TABLE IF NOT EXISTS paused(owner TEXT PRIMARY KEY)');
   async function preflight(){
     if(!lease.isTransaction)throw Error('Runtime ownership lost');
-    checkStorage(root,info.DockerRootDir,pilotDir);
+    checkStorage(root,info.DockerRootDir,pilotDir||live);
+    if(live)return;
     const networks=JSON.parse(await docker(['network','inspect','lord-agent-egress','lord-private-egress']));
     checkNetworks(networks);
     if(pilotDir)checkPeers(pilotDir,config,networks,JSON.parse(await docker(['inspect','--type','container','lord-agent-proxy','lord-private-proxy'])));
@@ -90,7 +95,7 @@ export async function dockerPool(){
     return v;
   }
   const active=async()=> (await docker(['ps','-a','--filter','label='+label,'--format','{{.Names}}'])).split('\n').filter(Boolean);
-  async function stop(k){
+  async function stopContainer(k){
     if(!(await active()).includes(name(k)))return;
     const owner=await docker(['inspect','--type','container','--format','{{index .Config.Labels "net.lordai.owner"}}',name(k)]);
     if(owner!==k)throw Error('Unexpected container owner');
@@ -100,7 +105,12 @@ export async function dockerPool(){
     await docker(['stop','-t','10',name(k)]);
     await docker(['rm',name(k)]);
   }
+  async function stop(k){
+    await stopContainer(k);
+    if(links)await links.stop(k);
+  }
   for(const n of await active())if(/^lord-tenant-[0-9a-f]{64}$/.test(n))await stop(n.slice('lord-tenant-'.length));
+  if(links)await links.cleanup();
   await preflight();
   const driver={
     paused:k=>Boolean(db.prepare('SELECT 1 FROM paused WHERE owner=?').get(k)),
@@ -118,17 +128,24 @@ export async function dockerPool(){
     },
     async start(k,mode){
       await preflight();
+      if(live){
+        const available=Number(readFileSync('/proc/meminfo','utf8').match(/MemAvailable:\s+(\d+)/)?.[1]);
+        if(!(available>1024*(mode==='private'?2304:3584)))
+          throw Object.assign(Error('Memory reserve'),{status:409,capacity:true});
+      }
       for(const kind of mode==='agent'?['state','profile','downloads']:['profile','downloads'])
         await storage(k,kind,true);
       const token=randomBytes(32).toString('hex');
-      const args=options(k,mode,config,pilotDir);
+      const link=await links?.prepare(k,mode);
+      const args=options(k,mode,link?.config||config,pilotDir,link);
       args.splice(1,0,sandbox());
       await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
+      if(links)await links.verify(k);
       checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]));
       if(mode==='private'){
         for(let i=0;i<40;i++){
           try{
-            await docker(['exec',name(k),'bash','-c','test -S /tmp/.X11-unix/X91 && echo > /dev/tcp/127.0.0.1/6080']);
+            await docker(['exec',name(k),'bash','-c','test -S /tmp/.X11-unix/X91 && exec 3<>/dev/tcp/127.0.0.1/5900 && read -t 2 -r banner <&3 && [[ $banner == RFB* ]] && exec 4<>/dev/tcp/127.0.0.1/6080']);
             return {open:()=>desktop(k)};
           }catch{await sleep(250)}
         }
@@ -137,7 +154,7 @@ export async function dockerPool(){
       return waitForGateway(k);
     }
   };
-  const runtime=pool(driver);
+  const runtime=pool(driver,{max:live?2:1});
   setInterval(()=>runtime.sweep().catch(()=>console.error('Runtime cleanup pending')),10000).unref();
   return runtime;
 }

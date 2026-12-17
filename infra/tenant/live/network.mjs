@@ -1,0 +1,104 @@
+// A separate internal bridge and a least-privilege forwarding peer per launch.
+// The only durable mounts are the owner's existing volumes, selected by docker.mjs.
+import {readFileSync,writeFileSync,chmodSync,mkdirSync,statSync,realpathSync,rmSync,readdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {isIPv4} from 'node:net';
+import {randomBytes} from 'node:crypto';
+import {setTimeout as sleep} from 'node:timers/promises';
+const src=fileURLToPath(new URL('.',import.meta.url));
+const tag='net.lordai.link',isolation='com.docker.network.bridge.gateway_mode_ipv4';
+const bridge=k=>'lord-net-'+k,peer=k=>'lord-netpeer-'+k;
+const valid=k=>/^[0-9a-f]{64}$/.test(k);
+const ensure=ok=>{if(!ok)throw Error('Workspace network configuration failed')};
+const mount=(path,dst)=>['--mount','type=bind,src='+path+',dst='+dst+',readonly'];
+export function verifyBridge(net,k,connected=false){
+  const names=Object.values(net.Containers||{}).map(c=>c.Name);
+  ensure(valid(k)&&net.Name===bridge(k)&&net.Labels?.[tag]===k&&net.Driver==='bridge'&&
+    net.Internal===true&&net.EnableIPv6===false&&net.Options?.[isolation]==='isolated'&&
+    names.length===(connected?2:1)&&names.includes(peer(k))&&(!connected||names.includes('lord-tenant-'+k)));
+}
+export function configFor(token){
+  ensure(/^[a-f0-9]{64}$/.test(token));
+  const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
+  config.models={mode:'replace',providers:{pilot:{baseUrl:'http://lord-agent-proxy:8080/v1',
+    apiKey:token,api:'openai-completions',models:[{id:'lord-pilot',name:'Lord AI',input:['text'],contextWindow:64000,maxTokens:4096}]}}};
+  config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},list:[{id:'platform',default:true}]};
+  return config;
+}
+export const policies={
+  ...JSON.parse(readFileSync(join(src,'../policies.json'))),
+  URLBlocklist:['*'],URLAllowlist:['https://*','about:blank'],
+  ProxySettings:{ProxyMode:'fixed_servers',ProxyServer:'http://lord-browser-proxy:3128',ProxyBypassList:'<-loopback>'},
+  DnsOverHttpsMode:'off',QuicAllowed:false,BackgroundModeEnabled:false,WebRtcIPHandling:'disable_non_proxied_udp',
+  EncryptedClientHelloEnabled:false,ExtensionInstallBlocklist:['*'],DefaultNotificationsSetting:2,
+  DiskCacheSize:67108864,DefaultPopupsSetting:2,TranslateEnabled:false
+};
+export function networkManager(docker,root,image){
+  const links=join(root,'links');
+  mkdirSync(links,{recursive:true,mode:0o700});
+  const sockets=join(root,'../bridge');
+  for(const dir of [links,sockets]){
+    const st=statSync(dir);
+    ensure(realpathSync(dir)===dir&&st.uid===process.getuid()&&st.isDirectory()&&!(st.mode&0o077)&&!/[,\r\n]/.test(dir));
+  }
+  const list=async(type,k='')=>(await docker([type,'ls',...(type==='container'?['-a']:[]),
+      '--filter','label='+tag+(k?'='+k:''),'--format',type==='container'?'{{.Names}}':'{{.Name}}'])).split('\n').filter(Boolean);
+  const inspect=async k=>JSON.parse(await docker(['network','inspect',bridge(k)]))[0];
+  async function stop(k){
+    ensure(valid(k));
+    if((await list('container',k)).includes(peer(k)))await docker(['rm','-f',peer(k)]);
+    if((await list('network',k)).includes(bridge(k)))await docker(['network','rm',bridge(k)]);
+    rmSync(join(links,k),{recursive:true,force:true});
+  }
+  async function cleanup(){
+    const keys=new Set([...await list('network'),...await list('container'),...readdirSync(links)]
+      .map(n=>n.replace(/^lord-(net|netpeer)-/,'')));
+    for(const k of keys)await stop(k);
+  }
+  async function prepare(k,role){
+    ensure(valid(k)&&['agent','private'].includes(role));
+    const agent=role==='agent';
+    const dir=join(links,k);
+    mkdirSync(dir,{mode:0o700});
+    const file=f=>join(dir,f);
+    const write=(f,data)=>{
+      writeFileSync(file(f),typeof data==='string'?data:JSON.stringify(data),{mode:0o444,flag:'wx'});
+      // Docker maps uid node to a subordinate uid. The parent stays private.
+      chmodSync(file(f),0o444);
+    };
+    const bind=(f,dst)=>mount(file(f),dst);
+    const socket=name=>{
+      const path=join(sockets,name+'.sock');
+      ensure(realpathSync(path)===path&&statSync(path).isSocket());
+      return mount(path,'/run/'+name+'.sock');
+    };
+    const token=randomBytes(32).toString('hex');
+    write('policies.json',policies);
+    if(agent){write('model.token',token);write('config.json',configFor(token))}
+    await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,
+      '--opt',isolation+'=isolated',bridge(k)]);
+    await docker(['run','-d','--name',peer(k),'--label',tag+'='+k,'--pull=never','--no-healthcheck',
+      '--user','node','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--log-driver=none',
+      '--network',bridge(k),'--dns','127.0.0.1','--sysctl','net.ipv4.ip_unprivileged_port_start=0',
+      '--pids-limit=64','--cpus=0.4','--memory=128m','--memory-swap=128m',
+      ...mount(join(src,'peer.mjs'),'/run/live.mjs'),...socket('egress'),
+      ...(agent?[...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),...socket('model')]:[]),
+      '--entrypoint','node',image,'/run/live.mjs',role]);
+    const n=await inspect(k);
+    verifyBridge(n,k);
+    const ip=Object.values(n.Containers)[0].IPv4Address.split('/')[0];
+    ensure(isIPv4(ip));
+    write('resolv.conf','nameserver '+ip+'\noptions attempts:2 timeout:3\n');
+    for(let i=0;i<15;i++){
+      try{
+        await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
+        return {network:bridge(k),config:file('config.json'),flags:[
+          '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
+          ...bind('resolv.conf','/etc/resolv.conf'),...bind('policies.json','/etc/chromium/policies/managed/lord.json')]};
+      }catch{await sleep(150)}
+    }
+    throw Error('Workspace proxy unavailable');
+  }
+  return {prepare,stop,cleanup,verify:async k=>verifyBridge(await inspect(k),k,true)};
+}

@@ -1,0 +1,113 @@
+import {DatabaseSync,backup} from 'node:sqlite';
+import {readFileSync,writeFileSync,statSync,statfsSync,realpathSync} from 'node:fs';
+import {parseEnv} from 'node:util';
+import {randomUUID,randomBytes} from 'node:crypto';
+import {keyOf} from '../pool.mjs';
+import {execFileSync} from 'node:child_process';
+
+const [op,uid,snapshot]=process.argv.slice(2);
+const base='/srv/agent-platform',home=base+'/agent-tenant',conf='/etc/agent-platform';
+function check(ok,label){if(!ok)throw Error(label)}
+const read=name=>parseEnv(readFileSync(conf+'/'+name+'.env','utf8'));
+const web=read('web'),app=read('tenant-pilot/app'),broker=read('tenant-pilot/broker');
+const path=base+'/web-data/workspace.sqlite';
+check(realpathSync(web.DB_PATH)===path&&web.APP_ORIGIN==='https://lordai.net'&&web.AGENT_WORKER_MODE==='external','Web instance');
+check(/^[1-9]\d+$/.test(uid)&&statSync(home).uid===Number(uid)&&realpathSync(home)===home&&
+  !(statSync(home).mode&0o077)&&statSync(home).dev!==statSync(base).dev,'Runtime mount');
+check(broker.DOCKER_HOST==='unix:///run/user/'+uid+'/docker.sock'&&broker.LORD_RUNTIME_DIR===home+'/runtime','Runtime path');
+check(app.LORD_TENANT_KEY===broker.LORD_TENANT_KEY&&/^[a-f0-9]{80}$/.test(app.LORD_TENANT_KEY)&&
+  app.LORD_TENANT_KEY!==web.AGENT_BROKER_KEY&&app.LORD_TENANT_OWNERS===broker.LORD_TENANT_OWNERS,'Pilot key');
+const owner=app.LORD_TENANT_OWNERS;
+const json=async (workspaceId,action,session='0'.repeat(64))=>{
+  const r=await fetch('http://127.0.0.1:24191/browser',{method:'POST',redirect:'error',signal:AbortSignal.timeout(50000),
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+app.LORD_TENANT_KEY},
+    body:JSON.stringify({workspaceId,action,session})});
+  if(!r.ok)return {code:r.status};
+  return {code:r.status,...await r.json()};
+};
+const db=new DatabaseSync(path,{readOnly:true,timeout:5000});
+const count=sql=>db.prepare('SELECT count(*) AS n FROM '+sql).get().n;
+const idle=()=>check(!count("agent_jobs WHERE state IN ('running','queued')"),'Tasks are active');
+const ensureOff=async()=>check((await json(owner,'status')).mode==='off','Active pilot session');
+check(db.prepare('SELECT id FROM users WHERE handle=?').get('mohamedwahieed')?.id===owner,'Pilot owner');
+const write=(name,settings)=>{
+  const text=Object.entries(settings).map(([k,v])=>{
+    check(!/[\r\n'\\]/.test(v),'Unexpected value');return k+"='"+v+"'\n";
+  }).join('');
+  writeFileSync(conf+'/tenant-live/'+name+'.env',text,{flag:'wx',mode:0o600});
+};
+if(op==='preflight'||op==='backup'){
+  idle();
+  check(!count("isolated_owners WHERE owner!='"+owner+"'"),'Unexpected enrollment');
+  const disk=statfsSync(base);
+  check(disk.bavail*disk.bsize>8*1024**3+statSync(path).size*2,'Disk reserve');
+  await ensureOff();
+  if(op==='preflight'){
+    check((await json(randomUUID(),'status')).code===403,'Prior broker mode');
+    const common={LORD_TENANT_LIVE:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:app.LORD_TENANT_KEY};
+    write('app',{...common,LORD_NOVNC_ROOT:app.LORD_NOVNC_ROOT,LORD_PRIVATE_BROWSER:'1'});
+    write('broker',{...common,LORD_RUNTIME_MODE:'tenant',LORD_RUNTIME_NETWORKS:'per-owner',
+      DOCKER_HOST:broker.DOCKER_HOST,LORD_CHROMIUM_POLICY:broker.LORD_CHROMIUM_POLICY,LORD_RUNTIME_DIR:broker.LORD_RUNTIME_DIR});
+  }else{
+    await backup(db,snapshot+'/workspace.sqlite');
+    const copy=new DatabaseSync(snapshot+'/workspace.sqlite',{readOnly:true});
+    check(copy.prepare('PRAGMA quick_check').get().quick_check==='ok','Database snapshot');
+    copy.close();
+  }
+}else if(op==='verify'){
+  const users=count('users');
+  check(users>0&&users===count('isolated_owners')&&!count('users WHERE id NOT IN (SELECT owner FROM isolated_owners)')&&
+    count("sqlite_schema WHERE type='trigger' AND name='isolate_new_accounts'")===1,'Enrollment coverage');
+  check((await json('not-a-user','status')).code===403,'Malformed identity');
+  check((await json(randomUUID(),'status')).mode==='off','Live mode');
+  console.log('Automatic isolation confirmed for '+users+' of '+users+' current accounts and registration trigger active');
+}else if(op==='trial'){
+  const ids=[randomUUID(),randomUUID()];
+  const docker=(...args)=>execFileSync('runuser',['-u','agent-tenant','--','env','HOME='+home,
+    'DOCKER_HOST='+broker.DOCKER_HOST,'docker',...args],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:45000}).trim();
+  const name=id=>'lord-tenant-'+keyOf(id);
+  const session=randomBytes(32).toString('hex');
+  const volumes=docker('volume','ls','--format','{{.Name}}').split('\n');
+  for(const id of ids)check(!volumes.some(v=>v.startsWith(name(id)))&&!db.prepare('SELECT 1 FROM users WHERE id=?').get(id),'Test identity');
+  try{
+    const replies=await Promise.all(ids.map(id=>json(id,'private',session)));
+    check(replies.every(r=>r.mode==='private'&&r.paused&&r.ticket)&&replies[0].ticket!==replies[1].ticket,'Two private desktops');
+    const networks=new Set();
+    for(const id of ids){
+      const n=name(id);
+      const s=JSON.parse(docker('inspect','--format','{{json .NetworkSettings.Networks}}',n));
+      check(Object.keys(s).length===1&&s['lord-net-'+keyOf(id)],'Network ownership');
+      networks.add(Object.keys(s)[0]);
+      const mounts=JSON.parse(docker('inspect','--format','{{json .Mounts}}',n));
+      const own=mounts.filter(x=>x.Type==='volume').map(x=>x.Name);
+      check(own.length===2&&own.includes(n+'-profile')&&own.includes(n+'-downloads')&&!mounts.some(m=>m.Destination.endsWith('.sock')),'Private mounts');
+      check(!docker('top',n,'-eo','pid,comm').match(/openclaw|node /i),'Private processes');
+    }
+    check(networks.size===2,'Shared bridge');
+    console.log('Two isolated desktops and separate volumes confirmed');
+    const a=name(ids[0]),b=name(ids[1]);
+    docker('exec',a,'touch','/home/node/Downloads/verification.txt');
+    docker('exec',b,'test','!','-e','/home/node/Downloads/verification.txt');
+    check((await json(ids[1],'resume',session)).mode==='off','Stop second desktop');
+    const code='const net=require("node:net");const s=net.connect(3128,"lord-browser-proxy",()=>s.write("CONNECT localhost:443 HTTP/1.1\\r\\nHost: localhost:443\\r\\n\\r\\n"));s.setTimeout(6000,()=>process.exit(1));s.on("data",x=>process.exit(x.toString().includes("403")?0:1))';
+    docker('exec',a,'node','-e',code);
+    console.log('Confirmed internal host refusal');
+    const testUrl='https://example.com/';
+    const response=docker('exec',a,'bash','-c',
+      'timeout 28 chromium --headless --no-first-run --disable-gpu --user-data-dir=/tmp/verify --dump-dom '+testUrl+' 2>/dev/null');
+    check(response.includes('Example Domain')&&!response.includes('chrome-error://'),'Real HTTPS through restricted browser');
+    console.log('Public TLS verified through Chromium');
+  }finally{
+    for(const id of ids){
+      check((await json(id,'resume',session)).mode==='off','Test shutdown');
+      for(const kind of ['profile','downloads']){
+        const v=name(id)+'-'+kind;
+        if(!docker('volume','ls','--format','{{.Name}}').split('\n').includes(v))continue;
+        const metadata=JSON.parse(docker('volume','inspect',v))[0];
+        check(metadata.Driver==='local'&&metadata.Labels['net.lordai.owner']===keyOf(id)&&metadata.Labels['net.lordai.kind']===kind,'Temporary volume owner');
+        docker('volume','rm',v);
+      }
+    }
+  }
+}else throw Error('Unknown operator step');
+db.close();

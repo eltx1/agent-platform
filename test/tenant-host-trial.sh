@@ -99,3 +99,16 @@ done
 bash "$host/activate.sh" mohamedwahieed
 curl -fsS http://127.0.0.1:24417/health
 echo 'Validated a disposable one-owner installation and cutover with local stub.'
+node test/tenant-all-users.mjs
+live=/opt/agent-platform/tenant-live
+mkdir "$live"
+cp -R infra lib public server.mjs "$live/"
+if ! bash "$live/infra/tenant/live/activate.sh" "$rev"; then
+  journalctl --no-pager -n 14 -u lord-live-egress -u lord-live-broker -u agent-platform-web
+  exit 1
+fi
+systemctl restart lord-live-broker
+for i in {1..30}; do if [[ $(curl -sS --max-time 2 -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:24191/browser 2>/dev/null || true) == 401 ]]; then break; fi; sleep 1; done
+systemctl is-active --quiet lord-live-broker
+node "$live/infra/tenant/live/rollout.mjs" verify "$(id -u agent-tenant)"
+echo 'PASS live multi-user installation, restart and two independent networks'

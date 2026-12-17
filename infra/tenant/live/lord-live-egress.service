@@ -1,0 +1,21 @@
+[Unit]
+Description=Lord restricted public HTTPS forwarding
+Requires=lord-live-egress.socket
+After=lord-live-egress.socket network.target
+[Service]
+DynamicUser=yes
+ExecStart=/opt/agent-platform/bin/node /opt/agent-platform/tenant-live/infra/tenant/live/egress.mjs
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+MemoryMax=192M
+LimitCORE=0
+UMask=0077

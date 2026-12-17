@@ -4,6 +4,14 @@ def uri = new URI(base)
 if (uri.scheme != 'https' || !uri.host || uri.userInfo || uri.query || uri.fragment || !(uri.path in ['', '/'])) {
     throw new GradleException('workspaceOrigin must be an HTTPS origin')
 }
+// The app identifier is fixed at build time. The unit path is leased by the
+// authenticated Social page. Never use the developer sample ID in Release.
+def liveApp = providers.gradleProperty('gamAppId').orElse('').get().trim()
+def testAds = providers.gradleProperty('gamTestAds').orElse('false').get().toBoolean()
+def exampleApp = 'ca-app-pub-3940256099942544~3347511713'
+if (liveApp && (!(liveApp ==~ /ca-app-pub-[0-9]{16}~[0-9]{10}/) || liveApp.startsWith('ca-app-pub-3940256099942544~'))) {
+    throw new GradleException('Set gamAppId to the Android GAM application ID, or remove it')
+}
 android {
     namespace 'app.superintelligent.workspace'
     compileSdk 35
@@ -11,10 +19,30 @@ android {
         applicationId 'app.superintelligent.workspace'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1'
+        versionCode 2
+        versionName '0.2'
         resValue 'string', 'workspace_origin', uri.toASCIIString()
+    }
+    // No real ad traffic in debug builds. A build without a GAM app ID
+    // uses only Google's WebView integration and does not initialize native ads.
+    buildTypes {
+        debug {
+            manifestPlaceholders = [gamKey: testAds ? 'APPLICATION_ID' : 'INTEGRATION_MANAGER',
+                                    gamValue: testAds ? exampleApp : 'webview']
+            resValue 'bool', 'gam_native', testAds.toString()
+            resValue 'bool', 'gam_test', testAds.toString()
+        }
+        release {
+            manifestPlaceholders = [gamKey: liveApp ? 'APPLICATION_ID' : 'INTEGRATION_MANAGER',
+                                    gamValue: liveApp ?: 'webview']
+            resValue 'bool', 'gam_native', liveApp ? 'true' : 'false'
+            resValue 'bool', 'gam_test', 'false'
+        }
     }
 }
 
-dependencies { implementation 'com.google.android.gms:play-services-ads:24.7.0' }
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.google.android.gms:play-services-ads:25.6.0'
+    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
+}

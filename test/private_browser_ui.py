@@ -30,14 +30,17 @@ with sync_playwright() as pw:
         route.fulfill(response=response,json=result)
     def control(route):
         body=route.request.post_data_json
-        assert body=={'action':body['action'],'binding':'fixture'}
+        assert body=={'action':body['action'],'binding':'fixture',**({'task':'job-a'} if body.get('task') else {})}
         action=body['action']
         calls.append(action)
         if session['stale']:
             route.fulfill(status=401,json={'error':'login'})
             return
         if action=='watch':
-            route.fulfill(json={'frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            if calls.count('watch')==1:
+                route.fulfill(json={'task':'job-a','preparing':True})
+                return
+            route.fulfill(json={'task':'job-a','frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
                                 'review':{'id':'test-decision','detail':'Click the confirmation button','expires':4102444800000}})
             return
         if action not in ('status','extend'):
@@ -104,6 +107,7 @@ with sync_playwright() as pw:
     page.reload()
     page.locator('#openBrowser').click()
     page.get_by_role('button',name='Watch agent').click()
+    expect(status).to_contain_text('automatically')
     review=page.locator('.watch-review')
     expect(review).to_contain_text('Click the confirmation button')
     expect(screen.locator('img')).to_be_visible()

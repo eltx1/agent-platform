@@ -104,6 +104,7 @@ const server=createServer(async (req, res) => {
       return send(e.status===409?409:503,{});
     }
     if(live&&req.url==='/browser'&&e.status===409&&e.capacity===true)res.setHeader('X-Lord-Reason','capacity');
+    if(live&&req.url==='/browser'&&e.status===409&&e.starting===true)res.setHeader('X-Lord-Reason','starting');
     send(e.status===409?409:502, {});
   }
 });

@@ -76,7 +76,9 @@ createServer(async(q,r)=>{
   if(q.headers.authorization!=='Bearer fixture-local-only'||q.url!=='/v1/chat/completions')return r.writeHead(401).end();
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
-  const message={role:'assistant',content:'PILOT READY'};
+  const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
+  const seen=guided&&!payload.tools&&payload.messages.at(-1)?.content?.includes('Example Domain');
+  const message={role:'assistant',content:guided?(seen?'VERIFIED HEADING':'UNVERIFIED PAGE'):'PILOT READY'};
   if(stream){
     const part=(delta,finish_reason)=>'data: '+JSON.stringify({...common,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n';
     r.writeHead(200,{'Content-Type':'text/event-stream'}).end(part(message,null)+part({},'stop')+'data: [DONE]\n\n');
@@ -169,6 +171,35 @@ for(;;){
   assert.ok(['queued','running'].includes(job.state)&&Date.now()<deadline,'Unexpected job state '+job.state);
   await wait(2000);
 }
+async function readPage(decision){
+  const {id}=await b.call('studio',{action:'page',url:'https://example.com/',question:'Read the heading.',request:randomUUID()});
+  const until=Date.now()+155000;
+  let decided=false;
+  for(;;){
+    const job=await b.call('agent/run?id='+id);
+    if(job.state==='complete'){
+      console.log('Guided browser outcome',job.result.slice(0,115));
+      assert.ok(decided);
+      if(decision==='approve')assert.equal(job.result.trim(),'VERIFIED HEADING');
+      else assert.match(job.result,/declined/);
+      break;
+    }
+    assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Browser check '+job.state);
+    if(job.review&&!decided){
+      assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',url:'https://example.com/'}]);
+      const frame=await b.browser('watch');
+      assert.ok(frame.frame.startsWith('iVBORw0KGgo')&&frame.task===id&&frame.review.id===job.review.id);
+      await a.call('studio',{action:'approve',id:job.review.id},409);
+      await b.call('studio',{action:decision,id:job.review.id});
+      await b.call('studio',{action:'approve',id:job.review.id},409);
+      decided=true;
+    }
+    await wait(1300);
+  }
+}
+await readPage('decline');
+await readPage('approve');
+console.log('PASS owner-bound decline, single approval, real Chromium page heading and snapshot');
 assert.equal((await a.browser('status')).paused,true);
 assert.equal((await b.browser('stop')).mode,'off');
 assert.equal((await a.browser('resume')).paused,false);

@@ -19,7 +19,8 @@ const client=`
     const options={method:'POST',body,headers:{
       'Content-Type':'application/json',Authorization:'Bearer '+process.env.OPENCLAW_GATEWAY_TOKEN
     }};
-    const response=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(108000)});
+    // Include browser startup, the human decision and subsequent tool turns.
+    const response=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(198000)});
     if(!response.ok)throw Error();
     const answer=(await response.json()).choices?.[0]?.message?.content;
     if(typeof answer!=='string'||!answer.trim()||answer.length>64000)throw Error();
@@ -31,7 +32,7 @@ export function callGateway(k,body){
   const payload=body===undefined?'':JSON.stringify(body);
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec',...(payload?['-i']:[]),'lord-tenant-'+k,'node','-e',client,payload?'task':'health'],{
-      stdio:[payload?'pipe':'ignore','pipe','ignore'],timeout:payload?112000:3500,
+      stdio:[payload?'pipe':'ignore','pipe','ignore'],timeout:payload?202000:3500,
       env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
     const chunks=[];
     let size=0;

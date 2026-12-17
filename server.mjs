@@ -1,6 +1,6 @@
 import {monitor} from './lib/monitor.mjs';
 import {adSettings} from './lib/ad-settings.mjs';
-import {placementFrame} from './lib/placement-frame.mjs';
+import {placementFrame,publisherOrigin} from './lib/placement-frame.mjs';
 import {inventorySeed,publisherInventory} from './lib/publisher-inventory.mjs';
 import {operations} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
@@ -56,6 +56,7 @@ db.exec(`
 `);
 db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
+const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
 for (const file of ['experience.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
@@ -300,7 +301,6 @@ async function api(req,res,path) {
   }
   if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,{...ads.read(user),inventory:publisherInventory});
   if(req.method==='GET'&&path==='/api/admin/alerts')return json(res,200,alerts.read(user));
-  if(req.method==='GET'&&path==='/api/ads/slot')return placementFrame(res,req,ads,user,new URL(req.url,origin).searchParams,origin);
   if(req.method==='GET'&&path==='/api/ads/delivery'){
     const surface=new URL(req.url,origin).searchParams.get('surface');
     return json(res,200,ads.delivery(user,surface));
@@ -553,7 +553,7 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   const gis=googleClientId?'https://accounts.google.com/gsi/':'';
   res.setHeader('Referrer-Policy',gis?'strict-origin-when-cross-origin':'no-referrer');
-  const frames=[origin+'/api/ads/slot',adOrigin,gis].filter(Boolean).join(' ');
+  const frames=[publisher&&publisher+'/publisher-slot.html',adOrigin,gis].filter(Boolean).join(' ')||"'none'";
   // Some mobile browsers do not map an HTTPS 'self' directive to WSS.
   const viewer=browser.enabled?' wss://'+new URL(origin).host+'/api/browser/view':'';
   const policy=[
@@ -574,6 +574,7 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET'&&path.startsWith('/viewer/'))return browser.serve(req,res,path);
+    if(path==='/publisher-slot.html')return placementFrame(res,req,ads,new URL(req.url,origin).searchParams,origin);
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
       if(path==='/'){

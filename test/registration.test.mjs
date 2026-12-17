@@ -11,6 +11,29 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const credentials={handle:'local.member',password:'local-test-pass'};
 
+async function waitForServer(app,url){
+  // CI starts many fixtures concurrently. Never proceed to credential checks
+  // or create the SQLite file if the child hasn't actually finished startup.
+  const timeout=20000,deadline=performance.now()+timeout;
+  let last;
+  for(;;){
+    if(app.exitCode!==null||app.signalCode!==null){
+      throw new Error(`Registration server exited before readiness (${app.signalCode??'code '+app.exitCode})`);
+    }
+    const remaining=Math.ceil(deadline-performance.now());
+    if(remaining<=0)throw new Error(`Registration server not ready after ${timeout} ms`,{cause:last});
+    try{
+      const response=await fetch(url+'/health',{
+        redirect:'error',signal:AbortSignal.timeout(Math.min(1000,remaining))
+      });
+      const health=await response.json();
+      if(response.status===200&&health?.status==='ok')return;
+      last=new Error(`Unexpected /health response (HTTP ${response.status})`);
+    }catch(error){last=error}
+    await delay(Math.max(0,Math.min(50,deadline-performance.now())));
+  }
+}
+
 async function fixture(t){
   const probe=createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
@@ -24,15 +47,13 @@ async function fixture(t){
   let db;
   t.after(async()=>{
     db?.close();
-    if(app.exitCode===null&&app.signalCode===null){
+    if(app.pid!==undefined&&app.exitCode===null&&app.signalCode===null){
       const stopped=once(app,'exit');app.kill();await stopped;
     }
     await rm(dir,{recursive:true,force:true});
   });
-  for(let i=0;i<100;i++){
-    try{if((await fetch(url+'/health')).ok)break;}catch{}
-    await delay(30);
-  }
+  await once(app,'spawn');
+  await waitForServer(app,url);
   db=new DatabaseSync(path);
   const counts=()=>db.prepare('SELECT (SELECT count(*) FROM users) users,(SELECT count(*) FROM sessions) sessions').get();
   async function post(route,body,{origin=url,type='application/json',cookie=''}={}){

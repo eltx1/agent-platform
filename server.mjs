@@ -66,7 +66,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','ai-admin.js','studio.js','live.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['experience.css','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/language.js',['language.js','text/javascript']);
@@ -190,7 +190,7 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
-const agentAccess=agentPolicy(db,{key:gatewayKey,live:routing.live,product,ai});
+const agentAccess=agentPolicy(db,{key:gatewayKey,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs});
@@ -599,6 +599,7 @@ async function api(req,res,path) {
     if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
     if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
+    if(data.run===true&&!routing.route(user.id))throw fail(503,'offline');
     const review=data.run===true&&sensitive(title);
     const draft=jobs.draft(user.id,title,data.sourceEntry??null,{
       includeSource:data.includeSource,includeAttachment:data.includeAttachment,format:data.format,
@@ -647,6 +648,11 @@ const server=http.createServer(async(req,res)=>{
       return json(res,200,{stage:probeStatus(id)});
     }
     if(path==='/publisher-slot.html')return placementFrame(res,req,ads,new URL(req.url,origin).searchParams,origin);
+    // A navigation may be replayed as a form POST by a challenge/interstitial.
+    // Never treat it as an API request, or carry its form data into the workspace.
+    if(path==='/'&&req.method==='POST'&&req.headers['sec-fetch-mode']==='navigate'&&req.headers['sec-fetch-dest']==='document'){
+      res.writeHead(303,{'Cache-Control':'no-store',Location:'/'});return res.end();
+    }
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
       if(path==='/'){

@@ -19,7 +19,7 @@ function runCell(code,target){
     frame.src='/api/code-cell';target.append(frame);
   });
 }
-export function taskStudio({request,lang,user,refresh,show,report}){
+export function taskStudio({request,video,lang,user,refresh,show,report}){
  const tr=(ar,en)=>lang()==='ar'?ar:en;
  const trigger=document.getElementById('openStudio');
  const modal=add('dialog','','suite-dialog'),status=add('p','','muted'),content=add('section','','suite-panel');
@@ -138,6 +138,14 @@ export function taskStudio({request,lang,user,refresh,show,report}){
      }
    }
    if(tab==='links'){
+     const check=add('p','','muted');check.setAttribute('role','status');
+     content.append(add('strong',tr('فحص رفع الفيديو','Video upload check')),
+       add('small',tr('يستخدم مقطع ألوان مدته ثانية ويحذفه النظام تلقائيًا ضمن الملفات المؤقتة. مفيش نشر.','Uses a one-second color sample. It expires with temporary files and is never published.')),
+       button(tr('اختبار رفع خاص','Test private upload'),async()=>{
+         try{await video.testUpload(msg=>check.textContent=msg);
+           check.textContent=tr('نجح الرفع والفحص. لم يُنشر شيء.','Upload and processing passed. Nothing was published.');
+         }catch(e){check.textContent=tr('تعذّر إكمال الفحص. ','Check failed. ')+check.textContent;throw e}
+       }),check);
      const gh=action=>request('/api/links',{action});
      content.append(add('strong','GitHub'));
      if(d.github.login){

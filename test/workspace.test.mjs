@@ -73,6 +73,10 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.deepEqual((await state(b)).work,[]);
   assert.equal((await fetch(url+'/api/admin/ai',{headers:{Cookie:a}})).status,403);
   assert.equal((await post('/api/chat',{title:'force',model:'my-route',requestId:randomUUID()},a)).status,403);
+  const rootPost=await fetch(url+'/',{method:'POST',redirect:'manual',headers:{'sec-fetch-mode':'navigate','sec-fetch-dest':'document'}});
+  // Fetch supplies its own mode. A non-navigation must never reach an action.
+  assert.ok([303,403].includes(rootPost.status));
+  assert.equal((await post('/_local/agent-policy',{action:'select'},a)).status,403);
   const turn={title:'one turn',requestId:randomUUID()};
   assert.equal((await post('/api/chat',turn,a)).status,201);
   assert.equal((await post('/api/chat',turn,a)).status,200);

@@ -22,6 +22,7 @@ import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { asDocx, asXlsx } from './lib/agent-office.mjs';
 import { readCsv } from './lib/agent-csv.mjs';
+import {aiControl,identity,forbidOverrides} from './lib/ai-control.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
 import { renderSitePage, siteSourceZip } from './lib/agent-site-artifact.mjs';
 import { platform } from './lib/platform.mjs';
@@ -60,7 +61,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['experience.css','ai-admin.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/language.js',['language.js','text/javascript']);
@@ -182,7 +183,8 @@ const pilotWallet=wallet(db);
 const accounts=memberWallet(db);
 const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
-const jobs=agentJobs(db,product,{routing});
+const ai=aiControl(db,{admin:product.admin,model:chatModel});
+const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
 const ads=adSettings(db,{admin:product.admin,entitlement:product.entitlement,seed:origin==='https://lordai.net'?inventorySeed:{}});
@@ -203,7 +205,7 @@ async function chat(req,res,user,data) {
   const prompt=field(data.title,2000);
   const file=files.parse(data.file);
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
-  let current,outputBudget;
+  let current,outputBudget,policy;
   db.exec('BEGIN IMMEDIATE');
   try{
     const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
@@ -223,6 +225,7 @@ async function chat(req,res,user,data) {
     }
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
+    policy=ai.select(access.code,'chat');
     if(access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
     outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
     if(previous){
@@ -257,7 +260,7 @@ async function chat(req,res,user,data) {
     }
     const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:outputBudget,stream:streamed&&chatStream})});
+      body:JSON.stringify({model:policy.route,messages:[...(product.admin(user)?[]:[identity]),...context,{role:'user',content:userMessage}],max_tokens:outputBudget,stream:streamed&&chatStream})});
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)){
@@ -266,11 +269,16 @@ async function chat(req,res,user,data) {
       }
       throw Error('upstream');
     }
-    const {answer,truncated}=await readChatAnswer(response,delta=>send({type:'delta',delta}));
+    const filter=ai.filter(user);
+    let answer='';
+    const append=delta=>{if(delta){answer+=delta;send({type:'delta',delta})}};
+    const {truncated,usage}=await readChatAnswer(response,delta=>append(filter.push(delta)));
+    append(filter.push('',true));
     const workId=randomUUID();
     db.exec('BEGIN IMMEDIATE');
     try{
       db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
+      ai.meter(workId,user.id,policy,usage);
       threads.attach(current,workId);files.save(workId,file);
       if(truncated)db.prepare('INSERT INTO chat_reply_details VALUES(?,1)').run(workId);
       db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
@@ -300,6 +308,7 @@ async function api(req,res,path) {
       'Content-Length':Buffer.byteLength(contents)});
     return res.end(req.method==='GET'?contents:undefined);
   }
+  if(req.method==='GET'&&path==='/api/admin/ai')return json(res,200,ai.read(user,new URL(req.url,origin).searchParams.get('month')));
   if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,{...ads.read(user),inventory:publisherInventory});
   if(req.method==='GET'&&path==='/api/admin/alerts')return json(res,200,alerts.read(user));
   if(req.method==='GET'&&path==='/api/ads/delivery'){
@@ -309,7 +318,7 @@ async function api(req,res,path) {
   if(req.method==='GET' && path==='/api/state') {
     if(user)routing.remember(user.id);
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
+    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work:work.map(item=>ai.clean(user,item)),threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
        brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
@@ -357,7 +366,7 @@ async function api(req,res,path) {
     if(!user)throw fail(401,'login');
     const q=new URL(req.url,origin).searchParams;
     if(path==='/api/agent/artifact'||path==='/api/agent/site-preview'){
-      const out=jobs.artifact(user.id,field(q.get('id'),64));
+      const out=ai.clean(user,jobs.artifact(user.id,field(q.get('id'),64)));
       if(path==='/api/agent/site-preview'){
         if(out.format!=='site')throw fail(404,'not_found');
         const preview=renderSitePage(out.result);
@@ -385,7 +394,7 @@ async function api(req,res,path) {
         'Content-Disposition':'attachment; filename="lord-ai-result.'+out.format+'"','Cache-Control':'private, no-store','Content-Length':body.length});
       return res.end(body);
     }
-    if(path==='/api/agent/run')return json(res,200,jobs.detail(user.id,field(q.get('id'),64)));
+    if(path==='/api/agent/run')return json(res,200,ai.clean(user,jobs.detail(user.id,field(q.get('id'),64))));
     if(path==='/api/agent/runs')return json(res,200,jobs.list(user.id,q.get('before')));
     if(path==='/api/conversations/search')return json(res,200,threads.search(user.id,q.get('q')||''));
     const file=db.prepare('SELECT f.name,f.content FROM chat_files f JOIN work w ON w.id=f.work WHERE f.work=? AND w.user=?').get(q.get('id'),user.id);
@@ -402,7 +411,8 @@ async function api(req,res,path) {
   if(req.method==='GET'&&path==='/api/conversation'){
     if(!user)throw fail(401,'login');
     const thread=threads.get(user.id,new URL(req.url,origin).searchParams.get('id'));
-    return json(res,200,{...thread,...threads.page(user.id,thread.id,new URL(req.url,origin).searchParams.get('before'),new URL(req.url,origin).searchParams.get('focus'))});
+    const page=threads.page(user.id,thread.id,new URL(req.url,origin).searchParams.get('before'),new URL(req.url,origin).searchParams.get('focus'));
+    return json(res,200,{...thread,...page,entries:page.entries.map(item=>ai.clean(user,item))});
   }
   if(req.method==='GET'&&path==='/api/admin/operations')return json(res,200,await controlRoom.status(user));
   if(req.method==='GET'&&path==='/api/member-wallet'){
@@ -480,6 +490,8 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  if(path==='/api/admin/ai'){limit('operator:'+user.id,45,60000);return json(res,200,ai.write(user,data))}
+  if(path==='/api/chat'||path==='/api/work'||path.startsWith('/api/agent/'))forbidOverrides(data);
   if(path==='/api/admin/ads'||path==='/api/admin/alerts'){
     limit('operator:'+user.id,45,60000);
     if(path==='/api/admin/ads')return json(res,200,{...ads.write(user,data),inventory:publisherInventory});

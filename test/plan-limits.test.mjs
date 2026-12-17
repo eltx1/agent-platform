@@ -37,7 +37,7 @@ test('Starter always displays free with daily chats and preserves monthly tasks,
   const {db,limits,plans,write}=fixture(t);
   db.exec("INSERT INTO pricing VALUES('Starter',3800),('Plus',2500)");
   assert.deepEqual(plans().map(p=>[p.code,p.monthly_cents,p.chatPeriod,p.agentPeriod]),[
-    ['Starter',0,'day','month'],['Plus',2500,'day','month'],['Studio',null,'day','month']
+    ['Starter',0,'day','month'],['Plus',2500,'day','month'],['Studio',null,'day','month'],['Business',null,'day','month']
   ]);
   assert.ok(plans().every(p=>p.agentDaily===null));
   for(const bad of [{chatPeriod:'month'},{agentPeriod:'year'},{monthly_cents:1},{outputTokens:127},{outputTokens:32769}]){
@@ -176,11 +176,11 @@ test('admin listing is paged, matches literal prefixes and excludes private soci
   const account=list({handle:'member'}).accounts[0];
   assert.equal(account.enrolled,true);
   for(const key of ['id','blocked','work','prompt','user'])assert.equal(Object.hasOwn(account,key),false);
-  assert.deepEqual(first.planCounts,{Starter:87,Plus:0,Studio:1});
+  assert.deepEqual(first.planCounts,{Starter:87,Plus:0,Studio:1,Business:0});
   write('member',{...assignment,handle:'axfirst',days:1});
-  assert.deepEqual(list().planCounts,{Starter:87,Plus:1,Studio:0});
+  assert.deepEqual(list().planCounts,{Starter:87,Plus:1,Studio:0,Business:0});
   t.mock.timers.tick(day);
-  assert.deepEqual(list().planCounts,{Starter:87,Plus:0,Studio:1});
+  assert.deepEqual(list().planCounts,{Starter:87,Plus:0,Studio:1,Business:0});
 });
 
 test('decline and approval require the current request and admin rights, with an audit trail',t=>{

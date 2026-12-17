@@ -71,6 +71,8 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await post('/api/work',{mode:'compare',title:'Private comparison',left:'a\nb\nb',right:'b\nc'},a)).status,201);
   assert.deepEqual(JSON.parse((await state(a)).work[0].result),{added:['c'],removed:['a'],common:['b']});
   assert.deepEqual((await state(b)).work,[]);
+  assert.equal((await fetch(url+'/api/admin/ai',{headers:{Cookie:a}})).status,403);
+  assert.equal((await post('/api/chat',{title:'force',model:'my-route',requestId:randomUUID()},a)).status,403);
   const turn={title:'one turn',requestId:randomUUID()};
   assert.equal((await post('/api/chat',turn,a)).status,201);
   assert.equal((await post('/api/chat',turn,a)).status,200);
@@ -98,7 +100,8 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await post('/api/work',{mode:'chat',title:'follow up',thread},a)).status,201);
   assert.equal((await (await readThread(a)).json()).entries.length,2);
   assert.equal((await post('/api/chat',{thread,title:'second turn',requestId:randomUUID()},a)).status,201);
-  assert.deepEqual(sent.at(-1),[{role:'user',content:'one turn'},{role:'assistant',content:'integration result'},{role:'user',content:'second turn'}]);
+  assert.equal(sent.at(-1)[0].role,'system');
+  assert.deepEqual(sent.at(-1).slice(1),[{role:'user',content:'one turn'},{role:'assistant',content:'integration result'},{role:'user',content:'second turn'}]);
   const file={name:'private-ledger.csv',content:'item,qty\ninvoice,2'};
   const withFile={thread,title:'Check the ledger',file,requestId:randomUUID()};
   const admitted=await post('/api/chat',withFile,a);
@@ -157,7 +160,7 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await sendStream(b,{...recovery,title:'Edited prompt'})).status,409);
   assert.equal(recoveries,1);
   const recovered=await frames(await sendStream(b,recovery));
-  assert.deepEqual(recovered.filter(f=>f.type==='delta').map(f=>f.delta),['first ','second']);
+  assert.equal(recovered.filter(f=>f.type==='delta').map(f=>f.delta).join(''),'first second');
   const completed=recovered.at(-1);
   assert.equal(completed.type,'done');
   assert.equal(completed.truncated,true);

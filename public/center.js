@@ -398,6 +398,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
   const icons={
     overview:'M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z',
     members:'M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2 M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4a3 3 0 0 1 0 6 M18 14q3 1 3 6',
+    intelligence:'M3 4h18v16H3z M8 4v16 M8 10h13 M13 15h4',
     operations:'M2 12h5l3-8 4 16 3-8h5',
     alerts:'M18 10c0-9-12-9-12 0 0 4-1 4-2 7h16c-1-3-2-3-2-7 M10 20q2 2 4 0 M12 2v1',
     plans:'M4 5h16q1 0 1 1v12q0 1-1 1H4q-1 0-1-1V6q0-1 1-1 M3 9h18 M7 15h4',
@@ -499,7 +500,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const sections=[
       ['overview',tr('نظرة عامة','Overview')],['members',tr('الحسابات','Members')],
       ['operations',tr('التشغيل','Operations')],['alerts',tr('التنبيهات','Alerts')],
-      ['plans',tr('الباقات','Plans')],['ads',tr('الإعلانات','Ads')],
+      ['plans',tr('الباقات','Plans')],['intelligence',tr('الذكاء والتكلفة','AI & costs')],['ads',tr('الإعلانات','Ads')],
       ['reports',tr('البلاغات','Reports')],['audit',tr('سجل التعديلات','Audit log')]
     ];
     const tabs=group('admin-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',tr('أقسام الإدارة','Admin sections'));
@@ -532,6 +533,11 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const monitor={root,request,tr,notify,active,onChange};
     watchMonitor(monitor);
     if(tab==='alerts')return renderMonitor(monitor);
+    if(tab==='intelligence'){
+      const {aiAdmin}=await import('./ai-admin.js');
+      if(active())await aiAdmin({root,request,tr,notify,active});
+      return;
+    }
     if(tab==='operations')return operationsPanel(root,seq);
     if(tab==='ads'){
       try{

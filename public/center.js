@@ -31,7 +31,6 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     n.value=value;return n;
   }
   const section=(title,...children)=>group('panel',el('h2',title),...children);
-  const limitText=(p)=>tr(p.chat+' رسالة يوميًا · '+p.agent+' مهمة شهريًا',p.chat+' chats/day · '+p.agent+' tasks/month');
   const surface=()=>{
     if(navigator.userAgent.includes('AgentPlatformAndroid/'))return 'android';
     if(navigator.userAgent.includes('AgentPlatformIOS/'))return 'ios';
@@ -245,14 +244,34 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     }
     if(!posts.length)container.append(el('p',tr('لا توجد منشورات هنا حتى الآن.','No posts here yet.'),'empty'));
   }
+  const period=(unit)=>unit==='month'?tr('شهريًا','monthly'):tr('يوميًا','daily');
+  const number=n=>new Intl.NumberFormat(lang()).format(n);
+  const when=time=>new Date(time).toLocaleString(lang(),{dateStyle:'medium',timeStyle:'short'});
+  const freeTitle=p=>p.code==='Starter'?tr('Starter · مجانًا','Starter · Free'):p.code;
+  const priceLabel=p=>p.code==='Starter'?tr('مجانًا','Free'):p.monthly_cents==null?
+    tr('السعر عند الطلب','Price on request'):new Intl.NumberFormat(lang(),{style:'currency',currency:'USD'}).format(p.monthly_cents/100)+tr(' / شهر',' / month');
+  const chatLabel=p=>p.chatPeriod==='month'?tr('رسائل شهريًا','Chats per month'):tr('رسائل يوميًا','Chats per day');
+  const taskLabel=p=>p.agentPeriod==='day'?tr('مهام يوميًا','Tasks per day'):tr('مهام شهريًا','Tasks per month');
+  const tokenLabel=()=>tr('أقصى عدد توكنات لكل رد شات','Max tokens per chat reply');
+  function usage(m){
+    const meter=(label,used,max,reset)=>{
+      const bar=el('progress');bar.max=max||1;bar.value=Math.min(used,max);bar.setAttribute('aria-label',tr('الاستهلاك · ','Usage · ')+label);
+      return group('meter',el('span',label),el('bdi',number(used)+' / '+number(max)),bar,
+        el('small',tr('التجديد ','Resets ')+when(reset)));
+    };
+    const meters=group('meters',meter(chatLabel(m),m.chatUsed,m.chat,m.chatResetAt),meter(taskLabel(m),m.agentUsed,m.agent,m.agentResetAt));
+    if(m.agentDaily!=null)meters.append(meter(tr('سقف المهام اليومي','Daily task ceiling'),m.agentDailyUsed,m.agentDaily,m.agentDailyResetAt));
+    return meters;
+  }
   async function plans(){
     const seq=++sequence;const catalog=await request('/api/plans');if(seq!==sequence)return;
     const root=document.getElementById('center');const m=state().user?.membership;
     root.replaceChildren(el('h1',tr('اشتراكي','Membership')));
     if(m){
-      const day=tr('المحادثات اليوم','Chats today'),month=tr('المهام هذا الشهر','Tasks this month');
-      const meter=(label,used,max)=>{const bar=el('progress');bar.max=max||1;bar.value=Math.min(used,max);bar.setAttribute('aria-label',label);return group('meter',el('span',label),el('b',used+' / '+max),bar);};
-      root.append(section(m.code,group('meters',meter(day,m.chatUsed,m.chat),meter(month,m.agentUsed,m.agent)),el('small',m.until?tr('ينتهي ','Ends ')+new Date(m.until).toLocaleDateString(lang()):tr('الباقة الأساسية','Default membership'))));
+      const details=section(freeTitle(m),usage(m));
+      if(m.outputTokens)details.append(el('small',tokenLabel()+' · '+number(m.outputTokens)));
+      if(m.until)details.append(el('small',tr('ينتهي الاشتراك في ','Membership ends ')+when(m.until)));
+      root.append(details);
     }
     if(m?.blocked?.length)root.append(section(tr('حسابات محظورة','Blocked accounts'),...m.blocked.map(handle=>button(tr('إلغاء الحظر ','Unblock ')+'@'+handle,async()=>{await request('/api/block',{handle,on:false});await reload();}))));
     if(m?.requested)root.append(button(tr('إلغاء طلب الباقة','Withdraw plan request'),async()=>{await request('/api/subscription/cancel',{});await reload();}));
@@ -261,44 +280,190 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       const current=p.code===m?.code,pending=p.code===m?.requested;
       const action=button(current?tr('باقتك الحالية','Current plan'):pending?tr('الطلب قيد المراجعة','Request pending'):tr('طلب الباقة','Request access'),signed(async()=>{await request('/api/subscription',{plan:p.code});await reload();}),current?'':'primary');
       action.disabled=current||pending;
-      const price=p.monthly_cents==null?tr('تجربة مغلقة','Private pilot'):new Intl.NumberFormat(lang(),{style:'currency',currency:'USD'}).format(p.monthly_cents/100)+tr(' / شهر',' / month');
-      grid.append(section(p.code,el('strong',price),el('p',limitText(p)),el('small',p.adfree?tr('بدون إعلانات','Ad-free'):tr('إعلانات في المجتمع','Ads in Social')),action));
+      const features=el('ul',null,'plan-features');
+      features.append(el('li',number(p.chat)+tr(' رسالة ',' chats ')+period(p.chatPeriod)),
+        el('li',number(p.agent)+tr(' مهمة إيجنت ',' agent tasks ')+period(p.agentPeriod)));
+      if(p.agentDaily!=null)features.append(el('li',tr('منها يوميًا حتى ','Up to ')+number(p.agentDaily)+tr(' مهمة',' tasks per day')));
+      if(p.outputTokens)features.append(el('li',number(p.outputTokens)+tr(' توكن كحد أقصى للرد',' tokens max per reply')));
+      features.append(el('li',tr('متصفح وملفات خاصة','Private browser and files')),el('li',p.adfree?tr('بدون إعلانات','Ad-free'):tr('إعلانات في المجتمع','Ads in Social')));
+      const card=section(p.code,el('strong',priceLabel(p),'plan-price'),features);
+      if(current)card.classList.add('active-plan');
+      if(p.code==='Starter'&&!current)card.append(el('small',tr('متاحة تلقائيًا بدون اشتراك مدفوع.','Included automatically without a paid subscription.')));
+      else card.append(action);
+      grid.append(card);
     }
-    root.append(grid,el('p',tr('طلبات الباقات في النسخة التجريبية يفعّلها المسؤول. لا يتم تحصيل أي مبلغ هنا.','Pilot memberships are activated by an administrator. No payment is collected here.'),'muted'));
+    root.append(grid,el('p',tr('يُفعّل المسؤول طلبات الاشتراك. لا تُحصّل مبالغ هنا. تظهر مواعيد التجديد بتوقيت جهازك.','An administrator activates plan requests. No payment is taken here. Reset times use your device time zone.'),'muted'));
   }
-  let tab='members',search='';
+  let tab='members',search='',cursors=[''];
+  const optional=n=>n.value===''?null:Number(n.value);
+  const metric=(label,value)=>group('admin-metric',el('small',label),el('bdi',value));
+  function operationsPanel(root,seq){
+    const summary=group('operation-summary'),controls=group('operation-controls');
+    let version,refreshing=false;
+    const sync=async()=>{
+      if(refreshing||seq!==sequence||!state().user?.admin)return;
+      refreshing=true;
+      try{
+        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting}=await request('/api/admin/operations');
+        if(seq!==sequence)return;
+        const healthy=automatic&&enrolled===accounts,applied=w?.online&&w.version===p.version;
+        const stateLabel=!w?.online?tr('لا توجد إشارة حديثة من عامل المهام','No recent worker heartbeat'):
+          !applied?tr('في انتظار تطبيق التعديل','Waiting for worker acknowledgement'):p.paused?tr('إسناد المهام متوقف','Dispatch paused'):tr('عامل المهام متصل','Worker online');
+        summary.replaceChildren(group('admin-metrics',
+          metric(tr('حسابات معزولة','Enrolled accounts'),enrolled+' / '+accounts),
+          metric(tr('مهام جارية','Running tasks'),j.running),
+          metric(tr('مهام منتظرة','Queued tasks'),j.queued),
+          metric(tr('انتهت في ٢٤ ساعة','Completed in 24 h'),j.completedDay)),
+          group('admin-line',el('strong',stateLabel,applied&&!p.paused?'ok':'attention'),
+            el('small',tr('آخر تحديث ','Updated ')+new Date(now).toLocaleTimeString(lang()))),
+          el('p',healthy?tr('عزل الحسابات الجديدة تلقائي.','Automatic isolation is on for new accounts.'):
+            tr('راجع تغطية العزل وإعداد الحسابات الجديدة.','Check enrollment coverage and automatic isolation.'),healthy?'muted':'attention'));
+        const runtime=section(tr('الموارد المشتركة','Shared resources'));
+        if(r){
+          runtime.append(group('admin-metrics',
+            metric(tr('رام متاحة على الخادم','Host RAM available'),(r.availableMiB/1024).toFixed(1)+' GiB'),
+            metric(tr('إيجنت يعمل أو جاهز','Active or warm agents'),r.agents),
+            metric(tr('متصفحات خاصة','Private browsers'),r.privateSessions),
+            metric(tr('بيئات تبدأ الآن','Starting'),r.starting)),
+            el('p',r.draining?tr('جارٍ إيقاف التشغيل بأمان','Draining for maintenance'):r.cpuPressure?tr('ضغط على المعالج','CPU under pressure'):
+              r.shared?tr('يُحسب الاستهلاك الفعلي لمجموعة التشغيل.','Using measured memory for the shared pool.'):
+              tr('تقدير احتياطي للذاكرة لحين التحقق من القياسات.','Conservative memory accounting until measurements are verified.')),
+            el('small',tr('بدء إيجنت جديد','New agent')+' · '+(r.canStartAgent?tr('سعة متاحة','Room available'):tr('انتظار','Wait'))+
+              '  /  '+tr('متصفح جديد','New browser')+' · '+(r.canStartPrivate?tr('سعة متاحة','Room available'):tr('انتظار','Wait'))));
+        }else runtime.append(el('p',tr('بيانات محرك التشغيل غير متاحة حاليًا.','Runtime telemetry unavailable.'),'attention'));
+        summary.append(runtime,section(tr('الانتظار والمراجعة','Queue and review'),
+          group('admin-metrics',metric(tr('حسابات في الانتظار','Accounts waiting'),j.waitingUsers),
+            metric(tr('أقدم انتظار','Longest wait'),j.oldest==null?'—':number(Math.max(0,Math.floor((now-j.oldest)/1000)))+tr(' ث',' s')),
+            metric(tr('بانتظار متصفح','Waiting for browser'),browserWaiting),
+            metric(tr('نتيجة غير مؤكدة','Uncertain outcomes'),j.uncertain)),
+          el('small',number(j.deferred)+tr(' مهمة مؤجلة في الطابور. لا يُعاد تنفيذ المهام غير مؤكدة النتيجة تلقائيًا.',' deferred tasks in queue. Uncertain outcomes are never replayed automatically.'))));
+        if(w?.online)summary.append(el('small',tr('المعالجات المتاحة للعامل ','Worker CPUs ')+w.processors+
+          tr(' · سقف المهام المحدد ',' · Configured task ceiling ')+(p.parallel??tr('تلقائي','Automatic'))));
+        if(version===undefined){
+          version=p.version;
+          const parallel=input(p.parallel,'number');parallel.min='1';parallel.placeholder=tr('تلقائي','Automatic');
+          if(w?.processors)parallel.max=String(w.processors);
+          const save=async(paused,limit)=>{
+            if(!parallel.reportValidity()&&paused===p.paused)return;
+            await request('/api/admin/operations',{version,paused,parallel:limit});
+            notify(tr('حُفظت السياسة. راقب تأكيد عامل المهام.','Policy saved. Check the worker acknowledgement.'));
+            await admin();
+          };
+          const toggle=button(p.paused?tr('استئناف إسناد المهام','Resume dispatch'):tr('إيقاف إسناد المهام مؤقتًا','Pause dispatch'),()=>{
+            if(!p.paused&&!confirm(tr('تستمر المهام الجارية وتنتظر المهام الجديدة حتى الاستئناف. متابعة؟','Running tasks will continue. New tasks will wait until resumed. Continue?')))return;
+            return save(!p.paused,p.parallel);
+          });
+          const apply=button(tr('حفظ الحد','Save ceiling'),()=>save(p.paused,optional(parallel)),'primary');
+          controls.append(section(tr('جدولة مهام الإيجنت','Agent scheduling'),
+            el('p',tr('الوضع التلقائي يراعي الموارد المتاحة. كل حساب ينفذ مهمة واحدة في نفس الوقت، والباقي ينتظر دوره.','Automatic mode adapts to available resources. Each account runs one task at a time and queues additional work.')),
+            group('admin-line',linkField(tr('سقف اختياري للمهام المتزامنة','Optional concurrent task ceiling'),parallel),apply,toggle),
+            el('small',tr('اترك الحقل فارغًا للعودة للتلقائي. لا يغيّر هذا الحد عدد الحسابات أو جلسات المتصفح.','Leave blank for automatic mode. This ceiling applies only to agent tasks.'))));
+        }else if(version!==p.version)summary.prepend(el('p',tr('تغيّرت السياسة في صفحة أخرى. أعد تحميل الإعدادات.','Policy changed in another tab. Reload settings.'),'attention'));
+      }catch(error){
+        if(seq===sequence)summary.replaceChildren(el('p',tr('تعذّر تحديث حالة التشغيل.','Could not refresh runtime status.'),'attention'));
+      }finally{refreshing=false}
+    };
+    const poll=async()=>{
+      if(seq!==sequence)return;
+      if(!document.hidden)await sync();
+      if(seq===sequence)setTimeout(poll,10000);
+    };
+    root.append(group('admin-line',el('h2',tr('حالة التشغيل','Live operations')),button(tr('تحديث','Refresh'),sync),button(tr('إعادة تحميل الإعدادات','Reload settings'),admin)),summary,controls);
+    return poll();
+  }
   async function admin(){
     const seq=++sequence;const root=document.getElementById('center');root.replaceChildren(el('h1',tr('إدارة المنصة','Administration')));
     if(!state().user?.admin)return;
-    const data=await request('/api/admin?handle='+encodeURIComponent(search));if(seq!==sequence)return;
-    const tabs=group('filterbar');
-    for(const [id,label] of [['members',tr('الحسابات','Members')],['plans',tr('الباقات','Plans')],['ads',tr('الإعلانات','Ads')],['reports',tr('البلاغات','Reports')]]){
+    const tabs=group('filterbar admin-tabs');
+    for(const [id,label] of [['members',tr('الحسابات','Members')],['operations',tr('التشغيل','Operations')],['plans',tr('الباقات','Plans')],['audit',tr('سجل التعديلات','Audit log')],['ads',tr('الإعلانات','Ads')],['reports',tr('البلاغات','Reports')]]){
       const n=button(label,()=>{tab=id;return admin();});n.setAttribute('aria-pressed',tab===id);tabs.append(n);
     }
     const earnings=el('a',tr('أرباح المنشئين','Creator earnings'));earnings.href='#admin-rewards';tabs.append(earnings);
     root.append(tabs);
+    if(tab==='operations')return operationsPanel(root,seq);
+    const query=new URLSearchParams({handle:search,after:cursors.at(-1)});
+    const data=await request('/api/admin?'+query);if(seq!==sequence)return;
     async function save(path,body){await request('/api/admin/'+path,body);notify(tr('تم الحفظ','Saved'));await reload();}
-    const chatLabel=tr('محادثات يوميًا','Chats per day'),agentLabel=tr('مهام شهريًا','Tasks per month');
     const saveBtn=fn=>button(tr('حفظ','Save'),fn,'primary');
+    const tokenInput=value=>{const n=input(value,'number');n.min='128';n.max='32768';n.placeholder=tr('تلقائي','Automatic');return n};
+    const valid=(...fields)=>fields.every(field=>field.reportValidity());
+    if(tab==='audit'){
+      const actions={plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
+      const list=section(tr('آخر ١٠ تعديلات إدارية','Last 10 admin changes'));
+      for(const a of data.audit){
+        let target=a.target;
+        if(a.action==='dispatch')try{const p=JSON.parse(a.target);target=(p.paused?tr('متوقف','Paused'):tr('مفعّل','Enabled'))+' · '+(p.parallel??tr('تلقائي','Automatic'))}catch{target='—'}
+        list.append(group('admin-line audit-event',el('strong',actions[a.action]||a.action),el('bdi',target),el('small',when(a.created))));
+      }
+      if(!data.audit.length)list.append(el('p',tr('لا توجد تعديلات مسجلة.','No changes recorded.')));
+      root.append(list);
+    }
     if(tab==='members'){
-      const filter=input(search);const find=()=>{search=filter.value.trim();return admin();};
-      filter.onkeydown=e=>{if(e.key==='Enter')find().catch(report);};
-      root.append(group('filterbar',linkField(tr('ابحث باسم المستخدم','Search username'),filter),button(tr('بحث','Search'),find)));
-      if(data.requests.length)root.append(section(tr('طلبات الاشتراك','Plan requests'),...data.requests.map(r=>button('@'+r.handle+' → '+r.plan,()=>{search=r.handle;return admin();}))));
+      const filter=input(search);
+      const find=handle=>{search=handle.trim().replace(/^@/,'').toLowerCase();cursors=[''];return admin();};
+      filter.maxLength=33;filter.autocomplete='off';
+      filter.onkeydown=e=>{if(e.key==='Enter')find(filter.value).catch(report);};
+      root.append(group('admin-metrics',...data.plans.map(p=>metric(freeTitle(p),data.planCounts[p.code])),metric(tr('طلبات معلقة','Pending requests'),data.requests.length)));
+      if(data.requests.length)root.append(section(tr('طلبات الاشتراك','Plan requests'),...data.requests.map(r=>group('admin-line',button('@'+r.handle+' → '+r.plan,()=>find(r.handle)),
+        button(tr('رفض الطلب','Decline request'),()=>save('decline',{handle:r.handle,plan:r.plan}))))));
+      root.append(group('filterbar admin-search',linkField(tr('ابحث باسم المستخدم','Search username'),filter),button(tr('بحث','Search'),()=>find(filter.value)),button(tr('عرض الكل','Show all'),()=>find(''))));
+      if(!data.accounts.length)root.append(el('p',tr('لا توجد حسابات مطابقة.','No matching accounts.'),'empty'));
       for(const m of data.accounts){
-        const row=el('details',null,'panel');row.open=search===m.handle;row.append(el('summary','@'+m.handle+' · '+m.code));
+        const row=el('details',null,'panel admin-member');row.open=search===m.handle;
+        const title=el('summary');title.append(el('bdi','@'+m.handle),el('span',m.code,'plan-tag'),el('small',m.enrolled?tr('مسجل للعزل','Enrolled'):tr('غير مسجل للعزل','Not enrolled')));row.append(title);
         const choice=select(data.plans.map(p=>p.code),m.requested||m.code);
-        const days=input(30,'number'),chat=input(m.chatOverride,'number'),agent=input(m.agentOverride,'number');
-        row.append(el('p',limitText(m),'muted'),group('fields',linkField(tr('الباقة','Plan'),choice),linkField(tr('مدة التفعيل من اليوم بالأيام','Activation days from today'),days),linkField(chatLabel,chat),linkField(agentLabel,agent)),el('small',tr('اترك الكوتا فارغة لتتبع الباقة.','Leave quota overrides blank to inherit the plan.')),saveBtn(()=>save('member',{handle:m.handle,plan:choice.value,days:Number(days.value),chat:chat.value===''?null:Number(chat.value),agent:agent.value===''?null:Number(agent.value)})));
-        row.append(button(tr('حفظ الكوتا فقط','Save quota only'),()=>save('quota',{handle:m.handle,chat:chat.value===''?null:Number(chat.value),agent:agent.value===''?null:Number(agent.value)})));
+        const days=input(30,'number'),chat=input(m.chatOverride,'number'),agent=input(m.agentOverride,'number'),tokens=tokenInput(m.outputTokensOverride);
+        days.min='1';days.max='3660';days.required=true;
+        const overrides=()=>({handle:m.handle,chat:optional(chat),agent:optional(agent),outputTokens:optional(tokens)});
+        const explain=el('small'),chatField=linkField(chatLabel(m),chat),taskField=linkField(taskLabel(m),agent);
+        function updateHints(){
+          const p=data.plans.find(x=>x.code===choice.value);
+          chatField.firstChild.textContent=chatLabel(p);
+          taskField.firstChild.textContent=taskLabel(p);
+          chat.placeholder=p.chat;agent.placeholder=p.agent;tokens.placeholder=p.outputTokens??tr('تلقائي','Automatic');
+          explain.textContent=tr('القيم الفارغة تتبع الباقة المحددة. ','Blank fields inherit the selected plan. ')+chatLabel(p)+' · '+taskLabel(p);
+        }
+        const quotaButton=button(tr('حفظ الكوتا فقط','Save quota only'),()=>{
+          if(valid(chat,agent,tokens))return save('quota',overrides());
+        });
+        choice.onchange=()=>{updateHints();quotaButton.disabled=choice.value!==m.code};
+        choice.onchange();
+        row.append(usage(m));
+        if(m.until)row.append(el('small',tr('ينتهي التفعيل في ','Active until ')+when(m.until)));
+        row.append(group('fields',linkField(tr('الباقة','Plan'),choice),linkField(tr('أيام التفعيل من اليوم','Activation days from today'),days)),
+          group('fields',chatField,taskField,linkField(tokenLabel(),tokens)),explain);
+        const assign=button(m.requested?tr('موافقة وتفعيل','Approve and activate'):tr('تفعيل الباقة','Activate plan'),()=>{
+          if(valid(days,chat,agent,tokens))return save('member',{...overrides(),plan:choice.value,days:Number(days.value),requested:m.requested||undefined});
+        },'primary');
+        if(m.requested)choice.disabled=true;
+        row.append(group('filterbar',assign,quotaButton,button(tr('رجوع لحدود الباقة','Inherit plan limits'),()=>save('quota',{handle:m.handle,chat:null,agent:null,outputTokens:null}))));
         if(m.assigned)row.append(button(tr('إنهاء التفعيل اليدوي','End manual assignment'),()=>save('release',{handle:m.handle})));
         root.append(row);
       }
+      const nav=group('filterbar');
+      if(cursors.length>1)nav.append(button(tr('السابق','Previous'),()=>{cursors.pop();return admin()}));
+      if(data.next)nav.append(button(tr('التالي','Next'),()=>{cursors.push(data.next);return admin()}));
+      root.append(nav);
     }
     if(tab==='plans')for(const p of data.plans){
-      const chat=input(p.chat,'number'),agent=input(p.agent,'number'),free=input('','checkbox');free.checked=Boolean(p.adfree);
-      const price=input(p.monthly_cents==null?'':p.monthly_cents/100,'number');price.step='0.01';
-      root.append(section(p.code,group('fields',linkField(tr('السعر الشهري بالدولار','Monthly price (USD)'),price),linkField(chatLabel,chat),linkField(agentLabel,agent),linkField(tr('بدون إعلانات','Ad-free'),free)),saveBtn(()=>save('plan',{plan:p.code,chat:Number(chat.value),agent:Number(agent.value),adfree:free.checked,monthly_cents:price.value===''?null:Math.round(Number(price.value)*100)}))));
+      const free=p.code==='Starter',chat=input(p.chat,'number'),agent=input(p.agent,'number'),adfree=input('','checkbox');adfree.checked=Boolean(p.adfree);
+      chat.required=agent.required=true;
+      const price=input(p.monthly_cents==null?'':p.monthly_cents/100,'number');price.step='0.01';price.disabled=free;if(!free)price.min='0.01';
+      const tokens=tokenInput(p.outputTokens),daily=input(p.agentDaily,'number');
+      const cycle=value=>{const n=select(['day','month'],value);n.options[0].textContent=tr('يومي','Daily');n.options[1].textContent=tr('شهري','Monthly');return n};
+      const chats=cycle(p.chatPeriod),tasks=cycle(p.agentPeriod);chats.disabled=free;
+      const extra=linkField(tr('حد مهام يومي إضافي اختياري','Optional daily task limit'),daily);
+      tasks.onchange=()=>{extra.hidden=tasks.value!=='month';daily.disabled=extra.hidden};tasks.onchange();
+      root.append(section(freeTitle(p),
+        group('fields',linkField(tr('السعر الشهري بالدولار','Monthly price (USD)'),price),linkField(tokenLabel(),tokens),linkField(tr('بدون إعلانات','Ad-free'),adfree)),
+        group('fields',linkField(tr('رسائل الشات','Chat messages'),chat),linkField(tr('دورة الرسائل','Chat cycle'),chats)),
+        group('fields',linkField(tr('مهام الإيجنت','Agent tasks'),agent),linkField(tr('دورة المهام','Task cycle'),tasks),extra),
+        el('small',tr('تُطبق التغييرات على الطلبات الجديدة. طول الرد يخضع أيضًا لحد النموذج.','Changes apply to new requests. Model limits can also shorten replies.')),
+        saveBtn(()=>{
+          if(!valid(chat,agent,tokens,price,daily))return;
+          return save('plan',{plan:p.code,chat:Number(chat.value),agent:Number(agent.value),chatPeriod:chats.value,agentPeriod:tasks.value,
+            agentDaily:daily.disabled?null:optional(daily),outputTokens:optional(tokens),adfree:adfree.checked,monthly_cents:free?0:price.value===''?null:Math.round(Number(price.value)*100)});
+        })));
     }
     if(tab==='ads')for(const [id,name] of [['web','Web'],['pwa','PWA'],['android','Android WebView'],['ios','iOS WebView']]){
       const p=data.placements.find(p=>p.surface===id);const title=input(p?.title),url=input(p?.url,'url'),active=input('','checkbox');active.checked=Boolean(p?.enabled);
@@ -330,5 +495,5 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       group('fields',linkField(tr('اسم المستلم','Recipient username'),handle),linkField(tr('عدد الوحدات','Credits'),amount)),submit));
     root.append(section(tr('التحويلات','Transfers'),...data.history.map(r=>group('comment',el('strong',(r.sender?'@'+r.sender:tr('رصيد البداية','Pilot grant'))+' → @'+r.recipient+' · '+r.amount),el('small',new Date(r.created).toLocaleString(lang()),'meta')))));
   }
-  return {social,plans,admin,wallet,selectPost(id){threadPost=id;stream='all';author='';query='';},socialPostExtras,socialRequestId,resetSocialPost,reset(){threadPost='';resetSocialPost();sequence++;author='';stream='all';query='';peer='';inbox.reset();},invalidate(){inbox.stop();sequence++;}};
+  return {social,plans,admin,wallet,selectPost(id){threadPost=id;stream='all';author='';query='';},socialPostExtras,socialRequestId,resetSocialPost,reset(){tab='members';search='';cursors=[''];threadPost='';resetSocialPost();sequence++;author='';stream='all';query='';peer='';inbox.reset();},invalidate(){inbox.stop();sequence++;}};
 }

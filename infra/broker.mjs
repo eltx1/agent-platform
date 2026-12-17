@@ -23,7 +23,7 @@ const server=createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser'))) return send(404, {});
+  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||req.url!=='/capacity'))) return send(404, {});
   if (!authorized(req)) return send(401, {});
   let dispatched=false;
   try {
@@ -36,6 +36,7 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
+    if(live&&req.url==='/capacity')return send(200,runtime.capacity());
     if(!allowed(job?.workspaceId))return send(403,{});
     if(req.url==='/browser'){
       const {workspaceId,action,session}=job||{};
@@ -83,6 +84,14 @@ const server=createServer(async (req, res) => {
       if (typeof result !== 'string' || !result.trim() || result.length > 64000) throw Error('Invalid gateway response');
       return result;
     };
+    if(live){
+      const status=runtime.status(workspaceId);
+      if(status.paused||status.mode==='busy'){
+        res.setHeader('X-Lord-Dispatch','not-started');
+        res.setHeader('X-Lord-Reason',status.paused?'privacy-wait':'capacity');
+        return send(409,{});
+      }
+    }
     const result=runtime?await runtime.run(workspaceId,infer):await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
     send(200, { workspaceId, taskId, result });
   } catch(e) {
@@ -91,6 +100,7 @@ const server=createServer(async (req, res) => {
       if(live&&e.capacity===true&&e.status===409)res.setHeader('X-Lord-Reason','capacity');
       return send(e.status===409?409:503,{});
     }
+    if(live&&req.url==='/browser'&&e.status===409&&e.capacity===true)res.setHeader('X-Lord-Reason','capacity');
     send(e.status===409?409:502, {});
   }
 });

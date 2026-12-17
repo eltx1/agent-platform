@@ -65,10 +65,24 @@ if(op==='preflight'||op==='backup'){
   check((await json('not-a-user','status')).code===403,'Malformed identity');
   check((await json(randomUUID(),'status')).mode==='off','Live mode');
   console.log('Automatic isolation confirmed for '+users+' of '+users+' current accounts and registration trigger active');
-}else if(op==='trial'){
+}else if(op==='trial'||op==='shared'){
+  const shared=op==='shared';
+  async function capacity(){
+    const response=await fetch('http://127.0.0.1:24191/capacity',{method:'POST',redirect:'error',
+      signal:AbortSignal.timeout(3500),headers:{Authorization:'Bearer '+liveKey},body:'{}'});
+    check(response.ok,'Capacity endpoint');
+    const state=await response.json();
+    check(state.shared&&!state.draining,'Verify aggregate cgroup accounting');
+    return state;
+  }
+  if(shared){
+    idle();
+    const state=await capacity();
+    check(!state.agents&&!state.starting&&!state.privateSessions,'Wait for an idle server');
+  }
   check((await json(owner,'status',undefined,app.LORD_TENANT_KEY)).code===401,'Pilot credential must be refused');
   check((await json('invalid','status')).code===403,'Malformed workspace identity');
-  const ids=[randomUUID(),randomUUID()];
+  const ids=Array.from({length:shared?3:2},()=>randomUUID());
   const docker=(...args)=>execFileSync('runuser',['-u','agent-tenant','--','env','HOME='+home,
     'DOCKER_HOST='+broker.DOCKER_HOST,'docker',...args],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:45000}).trim();
   const name=id=>'lord-tenant-'+keyOf(id);
@@ -76,8 +90,17 @@ if(op==='preflight'||op==='backup'){
   const volumes=docker('volume','ls','--format','{{.Name}}').split('\n');
   for(const id of ids)check(!volumes.some(v=>v.startsWith(name(id)))&&!db.prepare('SELECT 1 FROM users WHERE id=?').get(id),'Test identity');
   try{
-    const replies=await Promise.all(ids.map(id=>json(id,'private',session)));
-    check(replies.every(r=>r.mode==='private'&&r.paused&&r.ticket)&&replies[0].ticket!==replies[1].ticket,'Two private desktops');
+    const replies=[];
+    if(shared){
+      for(const id of ids){
+        check((await capacity()).canStartPrivate,'Insufficient capacity for a safe smoke test');
+        replies.push(await json(id,'private',session));
+        const state=await capacity();
+        check(state.privateSessions===replies.length,'Live private session count');
+        console.log('Private sessions '+state.privateSessions+', available host RAM '+state.availableMiB+' MiB');
+      }
+    }else replies.push(...await Promise.all(ids.map(id=>json(id,'private',session))));
+    check(replies.every(r=>r.mode==='private'&&r.paused&&r.ticket)&&new Set(replies.map(r=>r.ticket)).size===ids.length,'Distinct private desktops');
     const networks=new Set();
     for(const id of ids){
       const n=name(id);
@@ -89,8 +112,9 @@ if(op==='preflight'||op==='backup'){
       check(own.length===2&&own.includes(n+'-profile')&&own.includes(n+'-downloads')&&!mounts.some(m=>m.Destination.endsWith('.sock')),'Private mounts');
       check(!docker('top',n,'-eo','pid,comm').match(/openclaw|node /i),'Private processes');
     }
-    check(networks.size===2,'Shared bridge');
-    console.log('Two isolated desktops and separate volumes confirmed');
+    check(networks.size===ids.length,'Shared bridge');
+    console.log(ids.length+' isolated desktops with separate networks and volumes confirmed');
+    if(shared)check((await json(ids[2],'resume',session)).mode==='off','Stop third test desktop');
     const a=name(ids[0]),b=name(ids[1]);
     docker('exec',a,'touch','/home/node/Downloads/verification.txt');
     docker('exec',b,'test','!','-e','/home/node/Downloads/verification.txt');
@@ -117,6 +141,24 @@ if(op==='preflight'||op==='backup'){
       /^PILOT READY[.!]?$/i.test(answer.result?.trim()||''),'Isolated inference response');
     check((await json(ids[1],'status')).mode==='agent'&&(await json(ids[0],'status')).mode==='off','Task ownership');
     console.log('Isolated model and synthetic owner verified');
+    if(shared){
+      const state=await capacity();
+      check(state.agents===1&&state.canStartAgent,'Insufficient remaining capacity for a second agent');
+      const run=async workspaceId=>{
+        const task={...job,taskId:randomUUID(),workspaceId};
+        const result=await fetch('http://127.0.0.1:24191/run',{method:'POST',redirect:'error',
+          signal:AbortSignal.timeout(205000),headers:{'Content-Type':'application/json',
+            Authorization:'Bearer '+liveKey,'Idempotency-Key':task.taskId},body:JSON.stringify(task)});
+        check(result.ok,'Parallel verification status '+result.status);
+        const reply=await result.json();
+        check(reply.workspaceId===workspaceId&&reply.taskId===task.taskId&&/^PILOT READY[.!]?$/i.test(reply.result?.trim()||''),'Parallel response ownership');
+      };
+      const results=await Promise.allSettled(ids.slice(0,2).map(run));
+      for(const result of results)if(result.status==='rejected')throw result.reason;
+      const end=await capacity();
+      check(end.agents===2&&!end.privateSessions,'Two separate OpenClaw runtimes');
+      console.log('Both concurrent OpenClaw requests passed. Host RAM available '+end.availableMiB+' MiB');
+    }
   }finally{
     const failures=[];
     for(const id of ids){

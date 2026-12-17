@@ -174,17 +174,59 @@ export function privateBrowser({request,language,owner}){
   status.after(clock);
   const copy=(ar,en)=>language()==='ar'?ar:en;
   const message=(ar,en)=>{status.textContent=copy(ar,en)};
+  const line=document.createElement('div'),position=document.createElement('p'),cancel=document.createElement('button');
+  position.setAttribute('role','status');
+  line.hidden=true;
+  cancel.type='button';
+  line.append(position,cancel);
+  clock.after(line);
   let view=null,channel=null,connected=false,generation=0,busy=false,currentOwner,binding,timer,opening;
-  let live=false,removeKeys,leaseEnd=0;
+  let live=false,removeKeys,leaseEnd=0,waiting,retryTimer;
+  function clearWait(withdraw){
+    clearTimeout(retryTimer);
+    const entry=waiting;
+    waiting=null;
+    line.hidden=true;
+    if(withdraw&&entry){
+      // Losing the network is safe. Without a live tab polling, the server
+      // forgets this place in line and never starts a viewer by itself.
+      request('/api/browser',{action:'cancel-wait',binding:entry.binding,waitId:entry.waitId}).catch(()=>{});
+    }
+  }
+  cancel.onclick=()=>{
+    if(!waiting)return;
+    disconnect();
+    message('اتلغى الانتظار. راجع حالة الإيجنت قبل المتابعة.','Wait cancelled. Check agent status before continuing.');
+  };
+  function waitForSpace(result,active){
+    if(!live||!Number.isSafeInteger(result.position)||result.position<1||
+       typeof result.waitId!=='string'||!/^[a-f0-9-]{36}$/.test(result.waitId)||
+       (waiting&&waiting.waitId!==result.waitId))throw Error('wait_expired');
+    clearTimeout(retryTimer);
+    const entry=waiting={waitId:result.waitId,binding};
+    const poll=()=>{
+      if(waiting!==entry||!active())return;
+      if(busy){retryTimer=setTimeout(poll,1000);return}
+      change('private',entry);
+    };
+    retryTimer=setTimeout(poll,5000);
+    cancel.textContent=copy('إلغاء الانتظار','Cancel wait');
+    position.textContent=copy('ترتيبك في انتظار المتصفح '+result.position+' · هنحاول تلقائيًا.',
+      'Browser queue position '+result.position+' · Retrying automatically.');
+    line.hidden=false;
+    message('سيب النافذة مفتوحة. ما تدخلش بيانات لحد ما تظهر الشاشة ويتأكد إيقاف الإيجنت.',
+      'Keep this window open. Wait for the screen and confirmation that the agent has stopped before signing in.');
+  }
   function buttons(){
     button.disabled=busy;
     for(const b of controls){
-      b.disabled=busy||!binding||(b.dataset.action==='private'&&Boolean(view));
+      b.disabled=busy||!binding||(b.dataset.action==='private'&&Boolean(view||waiting));
       if(b.dataset.action==='extend')b.hidden=!connected;
     }
   }
   function disconnect(){
     generation++;
+    clearWait(true);
     leaseEnd=0;
     screen.inert=true;
     removeKeys?.();
@@ -224,23 +266,26 @@ export function privateBrowser({request,language,owner}){
       'Have you closed sensitive tabs and password forms? Resuming gives the agent access to signed-in accounts.'));
     return true;
   }
-  async function change(action){
+  async function change(action,retry){
     if(busy||!dialog.open||!binding||!owner()||owner()!==currentOwner||!approve(action))return;
     if(action==='extend'&&!connected)return;
+    if(action==='private'&&(view||(waiting||retry)&&waiting!==retry))return;
     busy=true;
-    if(action!=='status'&&action!=='extend')disconnect();
+    if(!retry&&action!=='status'&&action!=='extend')disconnect();
     const id=generation,sessionBinding=binding;
     const active=()=>id===generation&&currentOwner===owner()&&binding===sessionBinding&&dialog.open;
     buttons();
-    message('لحظة…','Please wait…');
+    if(!retry)message('لحظة…','Please wait…');
     try{
       // Load the authenticated viewer before starting the short, single-use
       // ticket. A slow first module download must not consume its lifetime.
       const RFB=action==='private'?(await import('/viewer/core/rfb.js')).default:null;
       if(!active())return;
-      const result=await request('/api/browser',{action,binding});
+      const result=await request('/api/browser',{action,binding,...(retry?{waitId:retry.waitId}:{})});
       if(!active())return;
       if(action==='private'){
+        if(result.mode==='waiting')return waitForSpace(result,active);
+        clearWait(false);
         if(!result.paused||result.mode!=='private'||!/^[a-f0-9]{64}$/.test(result.proof||''))throw Error();
         showLease(result.remainingMs);
         function attach(fallback){
@@ -300,6 +345,9 @@ export function privateBrowser({request,language,owner}){
           binding=null;
           button.hidden=true;
           message('الجلسة اتغيّرت. حدّث الصفحة وراجع الحساب المفتوح.','Session changed. Refresh the page and check the current account.');
+        }else if(error.message==='wait_expired'){
+          message('انتهى الانتظار. راجع الحالة واضغط «دخول خاص» من جديد.',
+            'Your wait expired. Check the status and select Private sign-in again.');
         }else if(live&&error.message==='runtime_unavailable'){
           message('المتصفح غير متاح حاليًا. لو في مهمة شغالة استنى لحد ما تخلص، وبعدها اضغط «تحديث الحالة». ما تكتبش كلمة المرور في الشات.',
             'Browser unavailable. Let any running task finish, then select Check status. Keep passwords out of chat.');

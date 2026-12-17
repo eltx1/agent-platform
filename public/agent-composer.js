@@ -235,7 +235,9 @@ export function agentComposer({state,lang,changeTool,translate}){
     $('visibility').hidden=agent;
     $('agentFoot').hidden=!agent;
     const m=user?.membership;
-    $('taskMeter').textContent=m?tr('المتبقي هذا الشهر ','Tasks left this month ')+new Intl.NumberFormat(lang()).format(Math.max(0,m.agent-m.agentUsed)):'';
+    $('taskMeter').textContent=m?((m.agentPeriod==='day'?tr('متاح اليوم ','Tasks left today '):tr('المتبقي هذا الشهر ','Tasks left this month '))+
+      new Intl.NumberFormat(lang()).format(Math.max(0,m.agent-m.agentUsed))+
+      (m.agentDaily==null?'':tr(' · متاح اليوم ',' · Left today ')+Math.max(0,Math.min(m.agent-m.agentUsed,m.agentDaily-m.agentDailyUsed)))):'';
     if(agent){
       $('heading').textContent=cmp?tr('مقارنة قائمتين','Compare lists'):match?tr('مراجعة كشفين','Reconcile files'):previous?tr('نكمل على النتيجة؟','What should change?'):translate('heading');
       $('prompt').placeholder=tool?tr('اسم للمهمة','Name this task'):previous?tr('اكتب التعديلات اللي محتاجها…','Describe your changes…'):tr('اكتب المهمة هنا…','Describe your task…');

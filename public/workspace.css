@@ -199,3 +199,39 @@ html[data-theme=dark] body.guest #social {
 #privateScreen:not(:empty) {height:min(62dvh,680px);background:#111}
 #openBrowser[hidden] {display:none}
 .workspace-toolbar:has(#openBrowser:not([hidden])) {flex-wrap:wrap;gap:.4rem}
+
+/* Management and membership share the same mobile controls and contrast. */
+#center .admin-tabs{gap:5px;padding-block-end:14px;border-block-end:1px solid var(--line)}
+.admin-tabs a{color:var(--ws-key);padding:.5rem;font-weight:650}
+.admin-tabs button,.admin-search button,.admin-line button,.admin-member button{min-height:44px}
+.admin-line,.admin-search{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between}
+.admin-search,.operation-controls .admin-line{align-items:end;justify-content:start}
+.admin-search label,.operation-controls label{flex:1 1 14rem;min-width:0}
+.admin-search input{display:block;width:100%;margin-block-start:5px}
+.admin-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-block:16px}
+.panel .admin-metrics{margin:0}
+.admin-metric{display:grid;align-content:space-between;background:var(--soft);padding:16px;border-radius:14px;gap:5px}
+.admin-metric small,.admin-member summary small{color:var(--muted);font-weight:500}
+.admin-metric bdi,.meters bdi,.plan-price{font-weight:700;font-size:1.35rem;font-variant-numeric:tabular-nums;line-height:1.3}
+.admin-member summary{overflow-wrap:anywhere}
+.admin-member summary small{display:inline-block}
+.plan-tag{display:inline-block;margin-inline:12px;background:var(--ws-selected);color:var(--ws-key);font-size:.8rem;border-radius:6px;padding:3px 9px}
+.audit-event{padding-block:10px;border-block-end:1px solid var(--line);overflow-wrap:anywhere}
+.audit-event small{margin-inline-start:auto}
+#center .meter{display:grid;min-width:0;gap:4px}
+#center .meter progress{width:100%;max-width:100%;accent-color:var(--ws-key)}
+#center .active-plan{border:2px solid var(--ws-key)}
+.plan-features{padding-inline-start:1.25em;margin:0;line-height:1.8}
+.plan-grid>.panel{grid-template-rows:auto auto 1fr auto;align-items:start}
+.operation-summary .ok{color:var(--ink)}
+.operation-summary .attention{color:var(--ws-key);font-weight:650}
+.operation-summary .ok:before{content:'';display:inline-block;width:.7em;height:.7em;border-radius:50%;background:#309069;margin-inline-end:8px}
+@media(max-width:680px){
+ .admin-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .admin-metric{padding:12px}
+ .admin-search label{flex-basis:100%}
+ #center .admin-member .fields,#center .operation-controls .fields{grid-template-columns:minmax(0,1fr)}
+ #center .panel>*{min-width:0}
+ .admin-metric bdi{font-size:1.1rem}
+ .admin-tabs button{padding-inline:.65rem}
+}

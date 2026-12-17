@@ -1,0 +1,238 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {randomUUID} from 'node:crypto';
+import {setImmediate as turn} from 'node:timers/promises';
+import {agentJobs} from '../lib/agent-jobs.mjs';
+import {tenantRouting} from '../lib/tenant-routing.mjs';
+
+const snapshot={agents:0,privateSessions:0,starting:0,availableMiB:32768,
+  canStartAgent:true,canStartPrivate:true,draining:false};
+const denied=(status=409,reason='capacity',dispatch='not-started')=>new Response('{}',{status,
+  headers:{'X-Lord-Reason':reason,'X-Lord-Dispatch':dispatch}});
+function fixture(t,{parallelism=4,live=true}={}){
+  const db=new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY);
+    CREATE TABLE work(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),mode TEXT,title TEXT,result TEXT,created INTEGER);
+    CREATE TABLE usage_agent(user TEXT,request TEXT,work TEXT,month TEXT)`);
+  const owners=Array.from({length:20},()=>randomUUID());
+  for(const owner of owners)db.prepare('INSERT INTO users VALUES(?)').run(owner);
+  const key='test-fixture-'.repeat(4);
+  const routing=tenantRouting(db,{LORD_PRIVATE_BROWSER:'1',LORD_TENANT_OWNERS:'*',
+    LORD_TENANT_LIVE:live?'1':'0',LORD_TENANT_KEY:key});
+  t.mock.timers.enable({apis:['Date','setInterval'],now:1700000000000});
+  let probe=()=>Response.json(snapshot),calls=0;
+  const tasks=[],workers=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    if(String(url).endsWith('/capacity')){
+      calls++;
+      return probe();
+    }
+    const job=JSON.parse(options.body),reply=Promise.withResolvers();
+    tasks.push({owner:owners.indexOf(job.workspaceId),id:job.taskId,
+      finish:()=>reply.resolve(Response.json({...job,result:'success'})),
+      refuse:(...args)=>reply.resolve(denied(...args))});
+    return reply.promise;
+  });
+  function start(){
+    const jobs=agentJobs(db,{entitlement:()=>({agent:100,agentUsed:0})},{routing,mode:'worker',parallelism});
+    workers.push(jobs);
+    return jobs;
+  }
+  const jobs=start();
+  t.after(async()=>{
+    for(const task of tasks)task.finish();
+    for(const worker of workers)await worker.stop();
+    db.close();
+  });
+  return {jobs,start,tasks,ownerId:owners[0],probes:()=>calls,setProbe:fn=>{probe=fn},
+    policy:(paused,parallel=null)=>db.prepare('UPDATE operation_policy SET paused=?,parallel=?,version=version+1 WHERE id=1').run(+paused,parallel),
+    submit:index=>{
+      const id=jobs.draft(owners[index],'example',null,{run:true,requestId:randomUUID()}).id;
+      t.mock.timers.tick(1); // deterministic order within the first second
+      return id;
+    },
+    state:id=>db.prepare('SELECT state FROM agent_jobs WHERE id=?').get(id).state,
+    receipts:()=>db.prepare('SELECT COUNT(*) n FROM usage_agent').get().n,
+    tick:async(ms=1000)=>{t.mock.timers.tick(ms);await turn()}};
+}
+
+test('parallel dispatch is fair, skips busy owners, and drains every accepted job on shutdown',async t=>{
+  const f=fixture(t,{parallelism:3});
+  await f.tick();
+  assert.equal(f.probes(),0);
+  const first=f.submit(0),second=f.submit(0);
+  await f.tick();
+  await f.tick();
+  assert.equal(f.probes(),1);
+  assert.equal(f.state(second),'queued');
+  const others=[1,2,3].map(f.submit);
+  await f.tick();
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(f.tasks.map(task=>task.owner),[0,1,2]);
+  assert.equal(f.state(first),'running');
+  f.tasks[0].finish();await turn();
+  await f.tick();
+  assert.equal(f.tasks[3].id,second);
+  f.tasks[1].finish();await turn();
+  await f.tick();
+  assert.equal(f.tasks[4].owner,3);
+  let stopped=false;
+  const stopping=f.jobs.stop().then(()=>{stopped=true});
+  await turn();
+  assert.equal(stopped,false);
+  f.tasks[2].finish();f.tasks[3].finish();await turn();
+  assert.equal(stopped,false);
+  f.tasks[4].finish();await stopping;
+  assert.ok([first,second,...others].every(id=>f.state(id)==='complete'));
+  assert.equal(f.receipts(),5);
+});
+
+test('an old backlog cannot monopolize dispatch even after capacity deferral or restart',async t=>{
+  const f=fixture(t);
+  f.policy(false,1);
+  const ids=[0,0,0,1,2].map(f.submit);
+  await f.tick();
+  f.tasks[0].refuse();await turn();
+  await f.jobs.stop();
+  f.start();
+  await f.tick();
+  f.tasks[1].finish();await turn();
+  await f.tick();
+  assert.deepEqual(f.tasks.map(task=>task.owner),[0,1,2]);
+  assert.equal(f.state(ids[0]),'queued');
+  assert.equal(f.receipts(),5);
+});
+
+test('policy changes apply before the next claim even during an in-flight capacity check',async t=>{
+  const f=fixture(t),probe=Promise.withResolvers();
+  [0,1,2].map(f.submit);
+  f.setProbe(()=>probe.promise);
+  await f.tick();
+  await f.tick();
+  assert.equal(f.probes(),1);
+  f.policy(true);
+  probe.resolve(Response.json(snapshot));
+  await turn();await f.tick();
+  assert.equal(f.tasks.length,0);
+  assert.equal(f.probes(),1);
+  f.policy(false);
+  f.setProbe(()=>Response.json({...snapshot,draining:true}));
+  await f.tick();
+  assert.equal(f.tasks.length,0);
+  // A warm container could still be reused or reclaimed by the broker.
+  f.setProbe(()=>Response.json({...snapshot,agents:1,canStartAgent:false}));
+  await f.tick();
+  f.policy(false,1);
+  await f.tick();
+  assert.equal(f.tasks.length,1);
+  f.policy(false,2);
+  await f.tick();
+  await f.tick();
+  assert.equal(f.tasks.length,2);
+  f.policy(true);
+  f.tasks[0].finish();await turn();
+  await f.tick();
+  assert.equal(f.tasks.length,2);
+  f.policy(false);
+  await f.tick();
+  assert.equal(f.tasks.length,3);
+});
+
+test('a legacy broker with no capacity endpoint keeps the worker serial',async t=>{
+  const f=fixture(t);
+  f.setProbe(()=>new Response('{}',{status:404}));
+  [0,1].map(f.submit);
+  await f.tick();await f.tick();
+  assert.equal(f.tasks.length,1);
+  f.tasks[0].finish();await turn();
+  await f.tick();
+  assert.equal(f.tasks.length,2);
+});
+
+test('pilot workers remain serial and never probe live capacity',async t=>{
+  const f=fixture(t,{live:false});
+  [0,1].map(f.submit);
+  await f.tick();await f.tick();
+  assert.equal(f.probes(),0);
+  assert.equal(f.tasks.length,1);
+});
+
+test('explicit live capacity waits survive the pilot time and retry limits with a single receipt',async t=>{
+  const f=fixture(t),id=f.submit(0);
+  await f.tick();
+  for(let i=0;i<45;i++){
+    assert.equal(f.tasks[i].id,id);
+    f.tasks[i].refuse();await turn();
+    assert.equal(f.state(id),'queued');
+    await f.tick(31000);
+  }
+  assert.equal(f.tasks.length,46);
+  f.tasks.at(-1).finish();await turn();
+  assert.equal(f.state(id),'complete');
+  assert.equal(f.receipts(),1);
+});
+
+test('shutdown during a probe cannot claim fresh work',async t=>{
+  const f=fixture(t),probe=Promise.withResolvers();
+  f.setProbe(()=>probe.promise);
+  const id=f.submit(0);
+  await f.tick();
+  const stopping=f.jobs.stop();
+  probe.resolve(Response.json(snapshot));
+  await stopping;
+  assert.equal(f.tasks.length,0);
+  assert.equal(f.state(id),'queued');
+});
+
+test('live maintenance and explicit privacy waits require proof of non-dispatch before retrying',async t=>{
+  const f=fixture(t);
+  const id=f.submit(0);
+  await f.tick();
+  f.tasks[0].refuse(503,'unavailable');await turn();
+  assert.equal(f.state(id),'queued');
+  await f.tick(6000);
+  f.tasks[1].refuse(409,'privacy-wait');await turn();
+  assert.equal(f.jobs.detail(f.ownerId,id).waitingFor,'privacy-wait');
+  assert.equal(f.state(id),'queued');
+  await f.tick(6000);
+  f.tasks[2].refuse(503,'unavailable','started');await turn();
+  await f.tick(60000);
+  assert.equal(f.state(id),'uncertain');
+  assert.equal(f.tasks.length,3);
+  assert.equal(f.receipts(),1);
+  const blocked=f.submit(1);
+  await f.tick();
+  f.tasks[3].refuse(409,'paused');await turn();
+  assert.equal(f.state(blocked),'cancelled');
+  assert.equal(f.receipts(),1);
+});
+
+for(const count of [5,10,20])test(`simulated backlog of ${count} owners completes with one claim and receipt each`,async t=>{
+  const f=fixture(t,{parallelism:5});
+  const ids=Array.from({length:count},(_,i)=>f.submit(i));
+  for(let n=0;n<count;n+=5){
+    for(let k=0;k<5;k++)await f.tick();
+    await f.tick();
+    assert.equal(f.tasks.length,n+5);
+    assert.equal(ids.filter(id=>f.state(id)==='running').length,5);
+    f.tasks.slice(n).forEach(task=>task.finish());
+    await turn();
+  }
+  assert.deepEqual(f.tasks.map(task=>task.id),ids);
+  assert.ok(ids.every(id=>f.state(id)==='complete'));
+  assert.equal(f.receipts(),count);
+});
+
+test('a missing, unhealthy or malformed broker never converts queued work into an uncertain run',async t=>{
+  const f=fixture(t),id=f.submit(0);
+  for(const probe of [()=>{throw Error('unavailable')},()=>new Response('{}',{status:503}),()=>Response.json({})]){
+    f.setProbe(probe);await f.tick();
+    assert.equal(f.tasks.length,0);assert.equal(f.state(id),'queued');
+  }
+  f.setProbe(()=>Response.json(snapshot));await f.tick();
+  assert.equal(f.tasks.length,1);
+  f.tasks[0].finish();await turn();
+  assert.equal(f.state(id),'complete');assert.equal(f.receipts(),1);
+});

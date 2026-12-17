@@ -9,10 +9,15 @@ const labels={
   cancel:['إلغاء قبل التنفيذ','Cancel before execution'],offline:['تقدر تشغّل المسودة لما يتفعّل الوكيل.','You can run this draft when the agent is available.'],
   queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],cancelled:['أُلغيت قبل التنفيذ','Cancelled before execution'],
   draft:['مسودة','Draft'],complete:['اكتملت','Completed'],uncertain:['تحتاج مراجعة','Needs review'],
+  'privacy-wait':['الإيجنت متوقف لحماية خصوصيتك. اقفل البيانات الحساسة واستأنف الإيجنت من المتصفح الخاص عشان تكمل المهمة.','Your agent is paused for privacy. Close sensitive pages, then resume the agent from your private browser to continue.'],
+  capacity:['المهمة محفوظة ومستنية موارد متاحة. هتبدأ تلقائيًا من غير خصم إضافي.','Waiting for capacity. Your task will start automatically without another quota charge.'],
+  maintenance:['المهمة محفوظة. هتكمل تلقائيًا لما التشغيل يرجع.','Your task is saved and will continue when service resumes.'],
+  turn:['المهمة في الطابور. كل حساب بينفذ مهمة واحدة في نفس الوقت.','Queued for a fair turn. Each account runs one task at a time.'],
   pending:['تقدر تقفل النافذة وتتابع التنفيذ من «مهامي».','Close this window any time. You can check progress in My tasks.'],
   review:['تعذّر تأكيد النتيجة. احتفظنا بمعرّف المهمة للمراجعة ولم نكرر التنفيذ تلقائيًا.','We couldn’t confirm the result. The task ID is saved for review. We have not retried it automatically.'],
   reference:['معرّف المهمة','Task ID'],referenceMessage:['الرسالة المحددة مرفقة كمرجع','Selected message included as reference'],
-  files:['ملفّا المقارنة','Source files'],attachment:['الملف المرجعي','Reference attachment'],restored:['أُعيدت حصة هذه المهمة إلى رصيد شهر الحجز.','The reserved task was returned to its original monthly quota.'],
+  files:['ملفّا المقارنة','Source files'],attachment:['الملف المرجعي','Reference attachment'],restored:['أُعيدت حصة هذه المهمة إلى رصيد فترة الحجز.','The reserved task was returned to its original quota period.'],
+  daily_task_cap:['استهلكت حصة المهام اليوم. راجع موعد التجديد في الباقات.','Daily task limit reached. Check Plans for the reset time.'],
   monthly_cap:['استهلكت حصة المهام لهذا الشهر.','Monthly task limit reached.'],
   cannot_cancel:['بدأ التنفيذ بالفعل.','This task has already started.'],actionError:['تعذّر تأكيد الإجراء. حدّث حالة المهمة.','Could not confirm this action. Refresh the task status.'],
   print:['طباعة أو حفظ PDF','Print / Save PDF'],
@@ -186,7 +191,7 @@ export function agentRuns({request,lang,owner,enabled,reload,report,openSource,f
     await refresh();
     if(session!==user||owner()!==user)return;
     if(failure&&selected===id){
-      status.textContent=t(['monthly_cap','offline','cannot_cancel'].includes(failure.message)?failure.message:'actionError');
+      status.textContent=t(['monthly_cap','daily_task_cap','offline','cannot_cancel'].includes(failure.message)?failure.message:'actionError');
     }
     await reload();
   }
@@ -340,6 +345,7 @@ export function agentRuns({request,lang,owner,enabled,reload,report,openSource,f
       if(enabled())content.append(button(t('start'),()=>action('/api/agent/submit',job.id),'primary'));
       else content.append(element('p',t('offline'),'muted'));
     }
+    if(job.waitingFor)content.append(element('p',t(job.waitingFor),'muted'));
     if(active(job.state))content.append(element('p',t('pending'),'muted'));
     if(job.state==='queued')content.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
     if(job.state==='cancelled')content.append(element('p',t('restored'),'muted'));
@@ -356,7 +362,7 @@ export function agentRuns({request,lang,owner,enabled,reload,report,openSource,f
       if(selected){
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
-        const changed=detail?.state!==data.state||detail?.events.length!==data.events.length||
+        const changed=detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         detail=data;
         if(changed){

@@ -1,3 +1,4 @@
+import {livePanel} from './live.js';
 import {taskStudio} from './studio.js';
 import {documentFile} from './documents.js';
 import {privateBrowser} from './private-browser.js';
@@ -351,6 +352,7 @@ function composer(){
  }
  task.render({agent,tool,source:sourceEntry,sourceFile:agentSourceFile});
 }
+const broadcast=livePanel({request,lang:()=>language,report});
 function route(){
  pages.invalidate();walletView.invalidate();stopRewardObservers();
  const guest=!state.user;
@@ -363,7 +365,7 @@ function route(){
  const other=Boolean(social||community||plans||admin||wallet||demo||creator||adminRewards);
  $('desk').hidden=guest||other;
  $('landing').hidden=!guest||other;
- $('social').hidden=!social;
+ $('social').hidden=!social;broadcast.sync(social&&state.user?.handle);
  $('center').hidden=!(community||plans||admin||wallet||demo||creator||adminRewards);
  document.body.classList.toggle('guest',guest);
  document.body.classList.toggle('intro-page',!$('landing').hidden);

@@ -236,3 +236,4 @@ if __name__ == "__main__":
  runpy.run_path(str(Path(__file__).with_name("redesign_browser.py")))
  runpy.run_path(str(Path(__file__).with_name("tenant_profiles.py")))
  runpy.run_path(str(Path(__file__).with_name("private_browser_ui.py")))
+ runpy.run_path(str(Path(__file__).with_name("live_browser.py")))

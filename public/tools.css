@@ -20,3 +20,11 @@
 .suite-dialog textarea{resize:vertical;line-height:1.55}
 .suite-dialog p{margin:0}
 .suite-dialog :where(strong,span){overflow-wrap:anywhere}
+#livePanel{padding:10px 0;overflow-wrap:anywhere}
+#livePanel:has(.room-list){padding:16px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+#livePanel .suite-row{align-items:center}
+#livePanel input{max-width:100%;min-width:0;flex:1 1 200px}
+#livePanel video{display:block;width:100%;aspect-ratio:16/9;background:#101117;border-radius:12px;object-fit:contain;margin-block:12px}
+#livePanel audio{max-width:100%}
+.room-list{display:grid;gap:8px}
+.room-list>button{white-space:normal;text-align:start}

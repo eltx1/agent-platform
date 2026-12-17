@@ -10,17 +10,23 @@ import {generateKeyPairSync,sign} from 'node:crypto';
 
 test('password settings link a verified Google identity to the same workspace, not an existing separate account', async t=>{
   const dir=await mkdtemp(join(tmpdir(),'workspace-google-link-'));
-  const probe=net.createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
-  const port=probe.address().port;await new Promise(ok=>probe.close(ok));
-  const url='http://127.0.0.1:'+port;
   const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
   const key={...publicKey.export({format:'jwk'}),kid:'fixture',alg:'RS256',use:'sig'};
   const preload=join(dir,'google-keys.mjs');
   await writeFile(preload,`const fetchOrig=globalThis.fetch;globalThis.fetch=(url,...args)=>String(url)==='https://www.googleapis.com/oauth2/v3/certs'?Promise.resolve(Response.json({keys:${JSON.stringify([key])}})):fetchOrig(url,...args);`);
+  const probe=net.createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
+  const port=probe.address().port;await new Promise(ok=>probe.close(ok));
+  const url='http://127.0.0.1:'+port;
   const app=spawn(process.execPath,['--import',preload,'server.mjs'],{env:{...process.env,
     HOST:'127.0.0.1', DB_PATH:join(dir,'test.sqlite'), APP_ORIGIN:url, PORT:String(port), GOOGLE_CLIENT_ID:'local-client'}});
   t.after(async()=>{if(app.exitCode===null){const end=once(app,'exit');app.kill();await end}await rm(dir,{recursive:true,force:true})});
-  for(let i=0;i<100;i++){try {if((await fetch(url+'/health')).ok)break}catch{}await new Promise(ok=>setTimeout(ok,30))}
+  let ready=false;
+  for(let i=0;i<200;i++){
+    assert.equal(app.exitCode,null,'Local test application stopped before readiness');
+    try {if((await fetch(url+'/health',{signal:AbortSignal.timeout(1000)})).ok){ready=true;break}}catch{}
+    await new Promise(ok=>setTimeout(ok,50));
+  }
+  assert.ok(ready,'Local test application did not become ready');
   const post=(path,body,cookie='',origin=url)=>fetch(url+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
   const state=async cookie=>(await fetch(url+'/api/state',{headers:{Cookie:cookie}})).json();
   const extract=r=>r.headers.get('set-cookie')?.split(';')[0];

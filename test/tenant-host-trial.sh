@@ -1,6 +1,7 @@
 #!/bin/bash
 # Only on a new GitHub-hosted Ubuntu runner with dummy users and a local model stub.
 set -Eeuo pipefail
+trap 'echo "Runner stage failed at line $LINENO" >&2' ERR
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && $EUID == 0 ]]
 base=/srv/agent-platform
 app=/opt/agent-platform/tenant-pilot
@@ -8,6 +9,10 @@ rev=c185d24160f7c0a08a63e7ff0a45aebe3d98770c
 host=$app/infra/tenant/host
 [[ ! -e $base && ! -e /opt/agent-platform && ! -e /etc/agent-platform ]]
 export DEBIAN_FRONTEND=noninteractive
+# Reclaim the unused preinstalled Android SDK only on this disposable runner.
+if [[ -d /usr/local/lib/android/sdk && ! -L /usr/local/lib/android/sdk && $(realpath /usr/local/lib/android/sdk) == /usr/local/lib/android/sdk ]]; then
+  rm -rf --one-file-system -- /usr/local/lib/android/sdk
+fi
 apt-get update -qq
 apt-get install -qy --no-install-recommends slirp4netns uidmap dbus-user-session nginx
 if ! command -v rootlesskit; then apt-get install -qy --no-install-recommends rootlesskit; fi

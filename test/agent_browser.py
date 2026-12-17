@@ -176,6 +176,34 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.locator("#lang").click()
    page.locator("#theme").click()
    capture("desktop-ar")
+   # Mock only the image turn. Require consent, then attach a reviewed extract.
+   def vision_state(route):
+    res=route.fetch()
+    route.fulfill(response=res,json={**res.json(),"inference":True})
+   turns=[]
+   def vision_chat(route):
+    turns.append(route.request.post_data_json)
+    route.fulfill(status=200,content_type="application/x-ndjson",body='{"type":"delta","delta":"Draft 15"}\n{"type":"done"}\n')
+   page.route("**/api/state",vision_state)
+   page.route("**/api/chat",vision_chat)
+   page.goto(origin+"/#agent")
+   page.reload()
+   expect(page.locator("#attachTask")).to_be_visible()
+   picture=page.screenshot(type="jpeg",quality=50)
+   page.locator("#agentFile").set_input_files({"name":"source.jpg","mimeType":"image/jpeg","buffer":picture})
+   review=page.locator("dialog:has(.visual-review)")
+   expect(review).to_be_visible()
+   assert not turns
+   review.locator("button").first.click()
+   expect(review.locator("textarea")).to_have_value("Draft 15")
+   assert len(turns)==1 and len(turns[0]['file']['images'])==1
+   review.locator("textarea").fill("Corrected 16")
+   review.locator("button").nth(1).click()
+   expect(page.locator("#agentFiles")).to_contain_text("source.jpg.txt")
+   page.locator("#prompt").fill("Make a summary")
+   with page.expect_request("**/api/work") as request:
+    page.locator("#saveTask").click()
+   assert request.value.post_data_json["file"]=={"name":"source.jpg.txt","content":"Corrected 16"}
    assert not errors, errors
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  finally:

@@ -30,3 +30,5 @@
 .room-list>button{white-space:normal;text-align:start}
 .watch-frame{width:100%;height:auto;display:block;pointer-events:none}
 #samplePreview{max-width:100%;height:auto;border-radius:8px}#imageSample{margin-block:6px}
+
+.visual-review{display:flex;gap:8px;overflow:auto;max-width:100%}.visual-review canvas{max-height:24vh;max-width:90%;object-fit:contain;border-radius:8px}

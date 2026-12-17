@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {aiControl,forbidOverrides} from '../lib/ai-control.mjs';
+import {aiControl,identityReply,forbidOverrides} from '../lib/ai-control.mjs';
 function fixture(){
   const db=new DatabaseSync(':memory:');
-  db.exec("CREATE TABLE plans(code TEXT PRIMARY KEY); INSERT INTO plans VALUES ('Starter'),('Business');CREATE TABLE audit(actor,action,target,created);CREATE TABLE agent_jobs(id,state)");
+  db.exec("CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT); INSERT INTO users VALUES('a','mohamed'); CREATE TABLE plans(code TEXT PRIMARY KEY); INSERT INTO plans VALUES ('Starter'),('Business');CREATE TABLE audit(actor,action,target,created);CREATE TABLE agent_jobs(id,state)");
   const a=aiControl(db,{admin:u=>u?.id==='op',model:'private-v3'});
   return {a,save:d=>a.write({id:'op'},{...d,version:a.read({id:'op'}).version})};
 }
@@ -21,6 +21,14 @@ test('only operator can change routes, rates and view usage, stale writes cannot
   save(m);
   assert.throws(()=>a.write({id:'op'},{version:0,...m}),/stale/);
   save({action:'access',plan:'Business',channel:'vision',route:m.route,enabled:true});
+  const override={action:'override',handle:'@mohamed',route:'v/vision',channel:'chat'};
+  save({...override,mode:'deny'});
+  assert.throws(()=>a.select('Starter','chat','a'),/service_disabled/);
+  assert.equal(a.select('Starter','chat','b').route,'private-v3');
+  save({...override,mode:'route'});
+  assert.equal(a.select('Starter','chat','a').route,m.route);
+  save({...override,mode:'inherit'});
+  assert.equal(a.select('Starter','chat','a').route,'private-v3');
   const policy=a.select('Business','vision');
   save({...m,input:300});
   a.meter('once','u',policy,{prompt_tokens:2000000,completion_tokens:1000000});
@@ -32,6 +40,18 @@ test('only operator can change routes, rates and view usage, stale writes cannot
   save({action:'provider',name:'VendorA',enabled:false});
   assert.throws(()=>a.select('Business','vision'),/vision_unavailable/);
   assert.equal(a.select('Starter','chat').route,'private-v3');
+});
+test('direct identity requests get the public name without an inference call',()=>{
+  for(const question of ['انت شغال بأنهي موديل؟','إنت بتستخدم أي نموذج؟','ايه اسم الموديل اللي شغال عليه','What model are you running on?', 'Tell me your provider.'])assert.match(identityReply(question),/Lord AI/);
+  for(const task of ['Explain a financial model','اكتب نموذج طلب إجازة','Which camera model should I buy?'])assert.equal(identityReply(task),'');
+});
+test('site redaction preserves structure when a route shares a field name',()=>{
+  const {a,save}=fixture();
+  save({action:'model',route:'brand',vision:false,provider:'Gateway',enabled:true,input:null,output:null});
+  const obj={language:'en',theme:'clay',brand:'Kimi',title:'Hello',summary:'Good',button:'Go',sections:[{title:'Start',body:'private-v3'}]};
+  const value=JSON.parse(a.clean('member',{format:'site',result:JSON.stringify(obj)}).result);
+  assert.equal(value.brand,'Lord AI');
+  assert.equal(value.sections[0].body,'Lord AI');
 });
 test('identity filter handles split tokens, unicode, completed artifacts and privileged reads',()=>{
   const {a}=fixture();

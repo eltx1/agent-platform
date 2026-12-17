@@ -24,6 +24,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    for(const [key,label,value,type='text',fixed=false] of fields){
      const wrap=el('label',label);
      const node=el(Array.isArray(type)?'select':'input');
+     node.setAttribute('aria-label',label);
      if(Array.isArray(type)){for(const v of type)node.add(new Option(v,v))}
      else node.type=type;
      if(type==='checkbox')node.checked=!!value;
@@ -46,9 +47,11 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  }
  const use=section(tr('تفاصيل الاستخدام','Usage breakdown'));
  for(const x of d.usage)use.append(el('p',[x.plan,x.channel,x.provider,x.route,x.calls+tr(' طلب',' calls'),(x.input??'?')+' / '+(x.output??'?')+' tokens',money((x.cost||0)/1e6),x.unpriced+tr(' غير مسعّر',' unpriced')].join(' · ')));
+ const members=section(tr('الاستهلاك حسب الحساب','Usage by account'));
+ for(const m of d.accounts)members.append(el('p',['@'+m.handle,m.calls+tr(' طلب',' calls'),(m.input??'?')+' / '+(m.output??'?')+' tokens',money((m.cost||0)/1e6),m.unknown+tr(' غير مسعّر',' unpriced')].join(' · ')));
  const ledger=section(tr('سجّل دفعة أو مصروف','Record a payment or expense'));
  ledger.append(el('p',tr('القيود تُسجّل في الشهر الحالي فقط. لا يتم تحصيل دفعة هنا.','Entries post in the current month. This does not collect a payment.')));
- edit(ledger,'cash',[['kind',tr('النوع','Type'),'income',['income','expense']],['cents','USD',null,'number'],['note',tr('مرجع القيد','Reference'),'']]);
+ edit(ledger,'cash',[['kind',tr('النوع','Type'),'income',['income','expense','refund']],['cents','USD',null,'number'],['note',tr('مرجع القيد','Reference'),'']]);
  for(const r of d.receipts)ledger.append(el('p',[new Date(r.created).toLocaleDateString(),r.kind,money(r.cents/100),r.note].join(' · ')));
  const providers=section(tr('المزودون','Providers'));
  providers.append(el('p',tr('استخدم المسارات المفعلة على البوابة الخاصة. لا تكتب مفاتيح الوصول هنا.','Use routes already connected to the private gateway. Never enter keys here.')));
@@ -60,6 +63,15 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    ['provider',tr('المزود','Provider'),m.provider||d.providers[0].name,d.providers.map(x=>x.name)],
    ['input',tr('إدخال','Input'),m.input==null?null:m.input/100,'number'],['output',tr('إخراج','Output'),m.output==null?null:m.output/100,'number'],
    ['vision',tr('يقرأ الصور','Vision'),m.vision,'checkbox'],on(m.enabled)]);
+ const exceptions=section(tr('تخصيص صلاحيات حساب','Account permissions'));
+ exceptions.append(el('p',tr('اختر deny لإيقاف الخدمة أو route لتخصيص مسار أو inherit للعودة لإعداد الباقة. الإيقاف على مستوى الباقة يظل ساريًا.','Use deny to disable access, route to pin a model or inherit to restore plan settings. A disabled plan channel remains closed.')));
+ const rules=(o={})=>edit(exceptions,'override',[
+   ['handle',tr('اسم المستخدم','Username'),o.handle,'text',!!o.handle],
+   ['channel',tr('الخدمة','Service'),o.channel||'chat',o.handle?[o.channel]:['chat','vision','agent']],
+   ['mode',tr('الصلاحية','Permission'),o.handle?(o.enabled?'route':'deny'):'inherit',['inherit','route','deny']],
+   ['route',tr('المسار','Route'),o.route||d.models[0]?.route,d.models.map(m=>m.route)]
+ ]);
+ if(d.models.length){rules();for(const o of d.overrides)rules(o)}
  const access=section(tr('الصلاحيات حسب الباقة','Plan permissions'),true);
  access.append(el('p',tr('تحتاج مسارات الإيجنت المخصصة إلى تفعيل الربط على مضيف العزل.','Custom agent routing requires the isolated host integration.')));
  for(const r of d.rules)edit(access,'access',[['route',r.plan+' · '+r.channel,r.route,d.models.map(x=>x.route)],on(r.enabled)],{plan:r.plan,channel:r.channel});

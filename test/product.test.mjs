@@ -60,7 +60,7 @@ test('plan changes, overrides, expiry, cross-account social controls and ad-free
 });
 
 test('subscription adapter enforces HMAC, owner binding, expiry and monotonic revisions',async()=>{
-  const {bill,product}=fixture();
+  const {db,bill,product}=fixture();
   process.env.BILLING_ADAPTER_SECRET='s'.repeat(32);
   const ts=Math.floor(Date.now()/1000).toString();
   const event={user:'a',subscription:'test',provider:'apple',until:Date.now()+60000,plan:'Plus',revision:1};
@@ -70,7 +70,11 @@ test('subscription adapter enforces HMAC, owner binding, expiry and monotonic re
     return bill(req);
   }
   await assert.rejects(send(event,'bad'),{status:403});
+  event.settlement={kind:'income',currency:'USD',cents:1200,id:'receipt1',occurred:Date.now()};
   await send(event);await send(event);
+  assert.equal(db.prepare('SELECT sum(cents) AS n FROM ai_cash').get().n,1200);
+  await assert.rejects(send({...event,settlement:{...event.settlement,cents:300}}),{status:409});
+  await assert.rejects(send({...event,settlement:{...event.settlement,currency:'EUR'}}),{status:400});
   assert.equal(product.entitlement('a').code,'Plus');
   await assert.rejects(send({...event,user:'b'}),{status:409});
   await send({...event,revision:2,until:0});await send(event);

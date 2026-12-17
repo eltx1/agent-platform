@@ -63,12 +63,14 @@ export function privateBrowser({request,language,owner}){
     buttons();
     message('لحظة…','Please wait…');
     try{
+      // Load the authenticated viewer before starting the short, single-use
+      // ticket. A slow first module download must not consume its lifetime.
+      const RFB=action==='private'?(await import('/viewer/core/rfb.js')).default:null;
+      if(!active())return;
       const result=await request('/api/browser',{action,binding});
       if(!active())return;
       if(action==='private'){
         if(!result.paused||result.mode!=='private'||!/^[a-f0-9]{64}$/.test(result.proof||''))throw Error();
-        const {default:RFB}=await import('/viewer/core/rfb.js');
-        if(!active())return;
         view=new RFB(screen,'wss://'+location.host+'/api/browser/view',{
           wsProtocols:['binary','lord-view-'+result.proof],shared:false
         });

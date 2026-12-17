@@ -532,6 +532,9 @@ const server=http.createServer(async(req,res)=>{
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
       if(path==='/'){
+        // noVNC decodes compressed desktop rectangles as inline images.
+        // The workspace can transition from guest to signed in without a reload.
+        if(browser.enabled)res.setHeader('Content-Security-Policy',[...policy,"img-src 'self' data:"].join('; '));
         const user=principal(req);
         const language=accountLanguage(user) ?? languageCookie(req.headers.cookie) ??
           preferredLanguage((req.headers['accept-language']||'').split(','));

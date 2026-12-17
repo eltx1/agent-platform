@@ -1,9 +1,9 @@
 name: Isolated runtime checks
 on:
   push:
-    paths: ['infra/tenant/**', 'test/tenant-host-trial.sh', '.github/workflows/tenant-check.yml']
+    paths: ['infra/tenant/**', 'test/tenant-host-trial.sh', 'test/tenant_novnc.py', 'public/private-browser.js', 'lib/browser-access.mjs', '.github/workflows/tenant-check.yml']
   pull_request:
-    paths: ['infra/tenant/**', 'test/tenant-host-trial.sh', '.github/workflows/tenant-check.yml']
+    paths: ['infra/tenant/**', 'test/tenant-host-trial.sh', 'test/tenant_novnc.py', 'public/private-browser.js', 'lib/browser-access.mjs', '.github/workflows/tenant-check.yml']
 permissions:
   contents: read
 jobs:

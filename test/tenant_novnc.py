@@ -1,4 +1,5 @@
-"""Exercise real noVNC, the app, both WebSocket relays and an empty local X server."""
+"""Verify real noVNC pixels through the app and both WebSocket relays on a test X server."""
+import ctypes as ct
 import os
 import secrets
 import select
@@ -38,6 +39,56 @@ def finish(proc):
             proc.wait()
 
 
+def test_display(stack, number):
+    x = ct.CDLL("libX11.so.6")
+    ptr, xid, integer = ct.c_void_p, ct.c_ulong, ct.c_int
+    for name, result, args in [
+        ("XOpenDisplay", ptr, [ct.c_char_p]),
+        ("XDefaultRootWindow", xid, [ptr]),
+        ("XDefaultGC", ptr, [ptr, integer]),
+        ("XSetForeground", integer, [ptr, ptr, xid]),
+        ("XFillRectangle", integer, [ptr, xid, ptr, integer, integer, ct.c_uint, ct.c_uint]),
+        ("XSync", integer, [ptr, integer]),
+        ("XCloseDisplay", integer, [ptr]),
+    ]:
+        fn = getattr(x, name)
+        fn.restype, fn.argtypes = result, args
+    display = x.XOpenDisplay(f":{number}".encode())
+    assert display, "Cannot open test display"
+    stack.callback(x.XCloseDisplay, display)
+    root, gc = x.XDefaultRootWindow(display), x.XDefaultGC(display, 0)
+
+    def square(left, top, size, color):
+        x.XSetForeground(display, gc, color)
+        x.XFillRectangle(display, root, gc, left, top, size, size)
+
+    def paint(colors):
+        # A high-color background exercises image decoding, unlike solid RFB fills.
+        for i in range(80 * 60):
+            square(i % 80 * 8, i // 80 * 8, 8, (i * 0x9E3779) & 0xFFFFFF)
+        samples = []
+        for i, color in enumerate(colors):
+            cx, cy = 160 + 320 * (i % 2), 120 + 240 * (i // 2)
+            square(cx - 32, cy - 32, 64, color)
+            samples.append([cx, cy, *color.to_bytes(3, "big")])
+        x.XSync(display, 0)
+        return samples
+
+    return paint
+
+
+def expect_pixels(page, samples):
+    page.wait_for_function("""samples => {
+        const canvas = document.querySelector('#privateScreen canvas');
+        if (!canvas || canvas.width !== 640 || canvas.height !== 480) return false;
+        const ctx = canvas.getContext('2d');
+        return samples.every(([x, y, ...rgb]) => {
+            const pixel = ctx.getImageData(x, y, 1, 1).data;
+            return pixel[3] === 255 && rgb.every((v, i) => Math.abs(pixel[i] - v) < 35);
+        });
+    }""", arg=samples, timeout=12000)
+
+
 with ExitStack() as stack:
     tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     http, https, rfb, ws = ports()
@@ -68,6 +119,9 @@ with ExitStack() as stack:
                      "-nolisten", "tcp", stdout=subprocess.PIPE)
     assert select.select([display.stdout], [], [], 10)[0]
     number = int(display.stdout.readline())
+    paint = test_display(stack, number)
+    colors = [0xED3030, 0x28D965, 0x3250E0, 0xF6CE28]
+    initial = paint(colors)
     vnc = launch("x11vnc", "-display", f":{number}", "-localhost", "-listen", host,
                  "-no6", "-rfbport", str(rfb), "-nopw", "-forever", "-nosel", "-quiet")
     wait_server(vnc, rfb)
@@ -108,11 +162,16 @@ with ExitStack() as stack:
 
     page.on("response", track)
     page.on("pageerror", lambda err: errors.append(err.name))
-    page.goto(origin + "/#agent")
+    document = page.goto(origin + "/#agent")
+    policy = document.headers["content-security-policy"].split("; ")
+    assert [rule for rule in policy if "data:" in rule] == ["img-src 'self' data:"]
+    assert "default-src 'self'" in policy and "object-src 'none'" in policy
     page.locator("#openBrowser").click()
     page.locator("[data-action=private]").click()
     expect(page.locator("#privateStatus")).to_contain_text("Agent stopped", timeout=15000)
     expect(page.locator("#privateScreen canvas").first).to_be_visible()
+    expect_pixels(page, initial)
+    expect_pixels(page, paint(colors[::-1]))
     assert imports.get("/viewer/core/rfb.js") == 200
     assert any(path.startswith("/viewer/vendor/") for path in imports)
     assert all(status == 200 for status in imports.values()), imports
@@ -124,4 +183,4 @@ with ExitStack() as stack:
     expect(page.locator("#privateStatus")).to_contain_text("Viewer closed")
     assert api.get(module).status == 404
     assert not errors, errors
-    print(f"PASS real noVNC ({len(imports)} JS modules), HTTPS/WSS, RFB, renewal and logout on mobile Chromium")
+    print(f"PASS real noVNC ({len(imports)} JS modules), HTTPS/WSS, two rendered frames, renewal and logout on mobile Chromium")

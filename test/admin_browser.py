@@ -24,6 +24,8 @@ with sync_playwright() as p:
     user = p.request.new_context(base_url=origin, extra_http_headers={'Origin': origin})
     assert user.post('/api/register', data={'handle': member, 'password': password}).ok
     assert user.get('/api/admin').status == 403
+    assert user.get('/api/admin/operations').status == 403
+    assert user.post('/api/admin/operations', data={'paused': True, 'parallel': 1, 'version': 0}).status == 403
     page.goto(origin)
     page.locator('#account').click()
     page.locator('#handle').fill(owner)
@@ -41,6 +43,35 @@ with sync_playwright() as p:
     assert saved.value.ok
     assert user.get('/api/state').json()['user']['membership']['chat'] == 13
 
+    page.set_viewport_size({'width': 390, 'height': 844})
+    section.get_by_role('button', name='Operations', exact=True).click()
+    expect(section.get_by_text('Runtime telemetry unavailable.')).to_be_visible()
+    limit = section.get_by_label('Optional concurrent task ceiling')
+    limit.fill('1')
+    with page.expect_response(lambda r: r.url.endswith('/api/admin/operations') and r.request.method == 'POST') as saved:
+        section.get_by_role('button', name='Save ceiling').click()
+    assert saved.value.ok
+    expect(limit).to_have_value('1')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.screenshot(path='artifacts/admin-operations.png', full_page=True)
+    section.get_by_role('button', name='Plans', exact=True).click()
+    starter = section.locator('.panel').filter(has_text='Starter')
+    expect(starter.get_by_label('Monthly price (USD)')).to_be_disabled()
+    expect(starter.get_by_label('Chat cycle')).to_be_disabled()
+    plus = section.locator('.panel').filter(has_text='Plus')
+    plus.get_by_label('Chat cycle').select_option('month')
+    plus.get_by_label('Optional daily task limit').fill('4')
+    plus.get_by_label('Max tokens per chat reply').fill('2048')
+    with page.expect_response(lambda r: r.url.endswith('/api/admin/plan') and r.request.method == 'POST') as plan:
+        plus.get_by_role('button', name='Save', exact=True).click()
+    assert plan.value.ok
+    catalog = user.get('/api/plans').json()
+    assert catalog[0]['monthly_cents'] == 0
+    assert catalog[1]['agentDaily'] == 4 and catalog[1]['chatPeriod'] == 'month'
+    assert catalog[1]['outputTokens'] == 2048
+    section.get_by_role('button', name='Audit log', exact=True).click()
+    expect(section.get_by_text('Scheduling', exact=True)).to_be_visible()
+    page.set_viewport_size({'width': 1280, 'height': 824})
     section.get_by_role('button', name='Ads', exact=True).click()
     web = section.locator('.panel').filter(has=page.get_by_role('heading', name='Web', exact=True))
     web.get_by_label('Sponsor headline').fill('Release test sponsor')

@@ -112,13 +112,25 @@ for i in {1..30}; do if [[ $(curl -sS --max-time 2 -o /dev/null -w "%{http_code}
 systemctl is-active --quiet lord-live-broker
 node "$live/infra/tenant/live/rollout.mjs" verify "$(id -u agent-tenant)"
 echo 'PASS live multi-user installation, restart and two independent networks'
+stage=$(mktemp -d /opt/agent-platform/review.XXXXXXXX)
+cp -R infra lib public server.mjs "$stage/"
+bash "$stage/infra/tenant/live/upgrade-shared.sh" "$rev"
 # This machine has only a local model fixture. Exercise the actual web and
 # external worker services together after the switch and broker restart.
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
+import {parseEnv} from 'node:util';
+import {readFileSync} from 'node:fs';
 const base='http://127.0.0.1:24417/api/';
+async function capacity(){
+  const key=parseEnv(readFileSync('/etc/agent-platform/tenant-live/app.env','utf8')).LORD_TENANT_KEY;
+  const reply=await fetch('http://127.0.0.1:24191/capacity',{method:'POST',redirect:'error',
+    headers:{Authorization:'Bearer '+key},body:'{}'});
+  assert.equal(reply.status,200);
+  return reply.json();
+}
 async function account(handle){
   let cookie='';
   const call=async(path,data,expected=200)=>{
@@ -137,6 +149,13 @@ async function account(handle){
 const a=await account('first.live'),b=await account('second.live');
 assert.equal((await a.browser('private')).mode,'private');
 assert.equal((await b.browser('status')).mode,'off');
+assert.equal((await capacity()).shared,true,'Running sessions use measured group memory');
+const c=await account('third.live');
+for(const client of [b,c])assert.equal((await client.browser('private')).mode,'private');
+assert.equal((await capacity()).privateSessions,3);
+assert.equal((await capacity()).shared,true);
+console.log('PASS three simultaneous private Chromium sessions with real shared memory accounting');
+for(const client of [c,b])assert.equal((await client.browser('resume')).mode,'off');
 const erased=await a.browser('erase');
 assert.ok(erased.mode==='off'&&erased.paused);
 assert.equal((await b.browser('status')).paused,false);

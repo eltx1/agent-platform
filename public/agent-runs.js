@@ -12,7 +12,8 @@ const labels={
   pending:['تقدر تقفل النافذة وتتابع التنفيذ من «مهامي».','Close this window any time. You can check progress in My tasks.'],
   review:['تعذّر تأكيد النتيجة. احتفظنا بمعرّف المهمة للمراجعة ولم نكرر التنفيذ تلقائيًا.','We couldn’t confirm the result. The task ID is saved for review. We have not retried it automatically.'],
   reference:['معرّف المهمة','Task ID'],referenceMessage:['الرسالة المحددة مرفقة كمرجع','Selected message included as reference'],
-  files:['ملفّا المقارنة','Source files'],attachment:['الملف المرجعي','Reference attachment'],restored:['أُعيدت حصة هذه المهمة إلى رصيد شهر الحجز.','The reserved task was returned to its original monthly quota.'],
+  files:['ملفّا المقارنة','Source files'],attachment:['الملف المرجعي','Reference attachment'],restored:['أُعيدت حصة هذه المهمة إلى رصيد فترة الحجز.','The reserved task was returned to its original quota period.'],
+  daily_task_cap:['استهلكت حصة المهام اليوم. راجع موعد التجديد في الباقات.','Daily task limit reached. Check Plans for the reset time.'],
   monthly_cap:['استهلكت حصة المهام لهذا الشهر.','Monthly task limit reached.'],
   cannot_cancel:['بدأ التنفيذ بالفعل.','This task has already started.'],actionError:['تعذّر تأكيد الإجراء. حدّث حالة المهمة.','Could not confirm this action. Refresh the task status.'],
   print:['طباعة أو حفظ PDF','Print / Save PDF'],
@@ -186,7 +187,7 @@ export function agentRuns({request,lang,owner,enabled,reload,report,openSource,f
     await refresh();
     if(session!==user||owner()!==user)return;
     if(failure&&selected===id){
-      status.textContent=t(['monthly_cap','offline','cannot_cancel'].includes(failure.message)?failure.message:'actionError');
+      status.textContent=t(['monthly_cap','daily_task_cap','offline','cannot_cancel'].includes(failure.message)?failure.message:'actionError');
     }
     await reload();
   }

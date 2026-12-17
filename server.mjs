@@ -1,3 +1,4 @@
+import {operations} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
 import {browserAccess} from './lib/browser-access.mjs';
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
@@ -173,6 +174,7 @@ const accounts=memberWallet(db);
 const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const jobs=agentJobs(db,product,{routing});
+const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
 function chatStatus(user,id){
   const row=db.prepare(`SELECT i.state,i.work_id AS id,i.prompt AS title,t.thread,c.archived,
@@ -190,8 +192,7 @@ async function chat(req,res,user,data) {
   const prompt=field(data.title,2000);
   const file=files.parse(data.file);
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
-  const day=new Date().toISOString().slice(0,10);
-  let current;
+  let current,outputBudget;
   db.exec('BEGIN IMMEDIATE');
   try{
     const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
@@ -209,8 +210,10 @@ async function chat(req,res,user,data) {
     if(current||thread){
       if(db.prepare("SELECT 1 FROM conversation_turns t JOIN inference_uses i ON i.user=t.user AND i.request=t.request WHERE t.thread=? AND i.state='reserved'").get(current||thread))throw fail(409,'inference_pending');
     }
-    const used=db.prepare("SELECT count(*) n FROM inference_uses WHERE user=? AND period=? AND state<>'rejected'").get(user.id,day).n;
-    if(used>=product.entitlement(user.id).chat)throw fail(429,'daily_cap');
+    const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
+    const access=product.entitlement(user.id,now);
+    if(access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
+    outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
     if(previous){
       db.prepare("UPDATE inference_uses SET state='reserved',period=? WHERE user=? AND request=?").run(day,user.id,id);
     }else{
@@ -243,7 +246,7 @@ async function chat(req,res,user,data) {
     }
     const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:chatOutputBudget(process.env,product.entitlement(user.id).code,Boolean(file)),stream:streamed&&chatStream})});
+      body:JSON.stringify({model:chatModel,messages:[...context,{role:'user',content:userMessage}],max_tokens:outputBudget,stream:streamed&&chatStream})});
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)){
@@ -376,6 +379,7 @@ async function api(req,res,path) {
     const thread=threads.get(user.id,new URL(req.url,origin).searchParams.get('id'));
     return json(res,200,{...thread,...threads.page(user.id,thread.id,new URL(req.url,origin).searchParams.get('before'),new URL(req.url,origin).searchParams.get('focus'))});
   }
+  if(req.method==='GET'&&path==='/api/admin/operations')return json(res,200,await controlRoom.status(user));
   if(req.method==='GET'&&path==='/api/member-wallet'){
     if(!user)throw fail(401,'login');
     return json(res,200,accounts.get(user));
@@ -450,6 +454,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,product.adEvent(user,data));}
   if(!user)throw fail(401,'login');
+  if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){
     limit('browser:'+user.id,24,60000);
     return json(res,200,await browser.control(req,res,user,data));

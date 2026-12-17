@@ -11,7 +11,7 @@ import {pilotMounts,checkPeers} from './pilot/guard.mjs';
 import {waitForGateway} from './gateway.mjs';
 import {networkManager} from './live/network.mjs';
 import {claimStore,checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimits,
-  runtimeMemoryMiB,withMemoryReservations,ownerLabel as label} from './guards.mjs';
+  runtimeMemoryMiB,withMemoryReservations,dockerMemoryReader,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
 const image='lord-tenant:2026.12.6';
@@ -114,6 +114,14 @@ export async function dockerPool(){
   if(links)await links.cleanup();
   await preflight();
   const driver={
+    async memoryReader(k,mode){
+      // Request only identity and PID. The full inspect object contains
+      // credentials and must never enter the capacity reporting path.
+      const format='{{.Id}} {{.State.Pid}} {{.State.Running}} {{.Name}} '+
+        '{{or (index .Config.Labels "net.lordai.owner") (index .Config.Labels "net.lordai.link")}}';
+      const records=await docker(['inspect','--type','container','--format',format,name(k),'lord-netpeer-'+k]);
+      return dockerMemoryReader(k,mode,records);
+    },
     paused:k=>Boolean(db.prepare('SELECT 1 FROM paused WHERE owner=?').get(k)),
     pause(k,value){
       db.prepare(value?'INSERT OR IGNORE INTO paused VALUES(?)':'DELETE FROM paused WHERE owner=?').run(k);
@@ -150,7 +158,7 @@ export async function dockerPool(){
       return waitForGateway(k);
     }
   };
-  const runtime=pool(live?withMemoryReservations(driver):driver,{max:live?2:1});
+  const runtime=live?pool(withMemoryReservations(driver),{max:null}):pool(driver);
   setInterval(()=>runtime.sweep().catch(()=>console.error('Runtime cleanup pending')),10000).unref();
   return runtime;
 }

@@ -1,0 +1,197 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {availableParallelism} from 'node:os';
+import {DatabaseSync} from 'node:sqlite';
+import {operations,readPolicy,workerHeartbeat,brokerCapacity} from '../lib/operations.mjs';
+import {tenantRouting} from '../lib/tenant-routing.mjs';
+import {browserAccess} from '../lib/browser-access.mjs';
+
+const operator={id:'private-operator-id'};
+const original={version:0,paused:false,parallel:null};
+const secret='private-test-only-credential'.repeat(2);
+const metrics={agents:3,privateSessions:2,starting:1,availableMiB:3620,
+  canStartAgent:false,canStartPrivate:true,draining:false,shared:true,cpuPressure:false};
+
+function fixture(t,{live=false}={}){
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  t.mock.timers.enable({apis:['Date'],now:1700000000000});
+  db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT);
+    INSERT INTO users VALUES('private-operator-id','private-admin'),('private-member-id','private-member');
+    CREATE TABLE agent_jobs(owner TEXT,state TEXT,created INTEGER,updated INTEGER);
+    CREATE TABLE audit(actor TEXT,action TEXT,target TEXT,created INTEGER);`);
+  const routing=tenantRouting(db,live?{LORD_PRIVATE_BROWSER:'1',LORD_TENANT_LIVE:'1',
+    LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:secret}:{});
+  const browser={waiting:()=>0};
+  const options={admin:user=>user?.id===operator.id,routing,browser};
+  const api=operations(db,options);
+  const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json({...metrics,
+    owner:'private-owner',session:'private-cookie',ticket:'private-ticket',prompt:'private-task',key:secret}));
+  const audit=()=>db.prepare('SELECT * FROM audit ORDER BY rowid').all();
+  return {db,api,options,browser,fetch,routing,audit};
+}
+
+test('only the authenticated operator can inspect or change dispatch, even with forged role fields',async t=>{
+  const {api,db,fetch,audit}=fixture(t,{live:true});
+  for(const user of [null,{id:'private-member-id',admin:true,handle:'private-admin'}]){
+    await assert.rejects(api.status(user),{status:403,code:'forbidden'});
+    assert.throws(()=>api.save(user,{...original,paused:true}),{status:403,code:'forbidden'});
+  }
+  assert.equal(fetch.mock.callCount(),0);
+  assert.deepEqual(readPolicy(db),original);
+  assert.deepEqual(audit(),[]);
+});
+
+test('pause and optional concurrency ceiling persist, reject stale editors and audit each committed revision',t=>{
+  const {db,api,options,audit}=fixture(t);
+  assert.deepEqual(readPolicy(db),original);
+  const paused={paused:true,parallel:availableParallelism(),version:1};
+  assert.deepEqual(api.save(operator,{...paused,version:0}),{ok:true,policy:paused});
+  const reopened=operations(db,options);
+  assert.throws(()=>reopened.save(operator,original),{status:409,code:'stale_policy'});
+  assert.deepEqual(readPolicy(db),paused);
+  const automatic={...original,version:2};
+  assert.deepEqual(reopened.save(operator,{...original,version:1}),{ok:true,policy:automatic});
+  assert.deepEqual(readPolicy(db),automatic);
+  assert.deepEqual(audit().map(row=>({...row,target:JSON.parse(row.target)})),
+    [paused,automatic].map(target=>({actor:operator.id,action:'dispatch',target,created:Date.now()})));
+});
+
+test('invalid limits, extra settings and malformed policy fields are rejected without changing state',t=>{
+  const {db,api,audit}=fixture(t);
+  const invalid=[null,{},[],{version:0,paused:true},{...original,paused:'false'},
+    {...original,disableIsolation:true},{...original,version:-1},{...original,version:0.5},
+    ...[0,-1,0.5,'1',false,NaN,Infinity,availableParallelism()+1].map(parallel=>({...original,parallel}))];
+  for(const body of invalid)assert.throws(()=>api.save(operator,body),{status:400,code:'invalid'});
+  assert.deepEqual(readPolicy(db),original);
+  assert.deepEqual(audit(),[]);
+});
+
+test('a failed audit insert rolls back the policy update and releases the write lock',t=>{
+  const {db,api}=fixture(t);
+  db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'audit unavailable'); END");
+  assert.throws(()=>api.save(operator,{...original,paused:true}),/audit unavailable/);
+  assert.deepEqual(readPolicy(db),original);
+  db.exec('DROP TRIGGER fail_audit');
+  assert.equal(api.save(operator,{...original,parallel:1}).policy.version,1);
+});
+
+test('heartbeat tracks applied revision, throttles redundant writes and marks stale or future timestamps offline',async t=>{
+  const {api,db}=fixture(t);
+  const worker=async()=>(await api.status(operator)).worker;
+  assert.equal(await worker(),null);
+  const first=Date.now();
+  workerHeartbeat(db,original,1);
+  assert.deepEqual(await worker(),{version:0,seen:first,online:true,effective:1,processors:availableParallelism()});
+  t.mock.timers.tick(4999);
+  workerHeartbeat(db,original,1);
+  assert.equal((await worker()).seen,first);
+  t.mock.timers.tick(1);
+  workerHeartbeat(db,original,1);
+  assert.equal((await worker()).seen,Date.now());
+  const {policy}=api.save(operator,{...original,paused:true});
+  assert.equal((await worker()).version,0);
+  workerHeartbeat(db,policy,null);
+  assert.equal((await worker()).version,1);
+  assert.equal((await worker()).effective,null);
+  t.mock.timers.tick(15001);
+  assert.equal((await worker()).online,false);
+  db.prepare('UPDATE operation_heartbeat SET seen=?').run(Date.now()+1);
+  assert.equal((await worker()).online,false);
+  workerHeartbeat(db,policy,null);
+  assert.equal((await worker()).online,true);
+});
+
+test('no enrollment table, inactive runtime and empty queue are valid before isolation is enabled',async t=>{
+  const {api,fetch}=fixture(t);
+  const status=await api.status(operator);
+  assert.equal(status.accounts,2);
+  assert.equal(status.enrolled,0);
+  assert.equal(status.automatic,false);
+  assert.equal(status.runtime,null);
+  assert.equal(status.browserWaiting,0);
+  assert.equal(fetch.mock.callCount(),0);
+  assert.deepEqual({...status.jobs},{queued:0,waitingUsers:0,deferred:0,oldest:null,running:0,uncertain:0,completedDay:0});
+});
+
+test('live health reports coverage, distinct waiting owners, browser waits and rolling totals without private data',async t=>{
+  const {db,api,browser,fetch}=fixture(t,{live:true});
+  db.exec("INSERT INTO users VALUES('private-new-id','private-new')");
+  const insert=db.prepare('INSERT INTO agent_jobs VALUES(?,?,?,?)');
+  const now=Date.now();
+  for(const [owner,state,age,updated=age] of [
+    ['a','queued',7000,1200],['a','queued',6500],['b','queued',6000],['c','running',9000],
+    ['b','uncertain',13000],['b','complete',90000000,5000],['c','complete',96000000,86400001],['a','cancelled',9500]
+  ])insert.run('private-'+owner,state,now-age,now-updated);
+  browser.waiting=()=>4;
+  const status=await api.status(operator);
+  assert.equal(status.accounts,3);
+  assert.equal(status.enrolled,3);
+  assert.equal(status.automatic,true);
+  assert.deepEqual(status.runtime,metrics);
+  assert.deepEqual({...status.jobs},{queued:3,waitingUsers:2,deferred:1,oldest:now-7000,running:1,uncertain:1,completedDay:1});
+  assert.equal(status.browserWaiting,4);
+  assert.doesNotMatch(JSON.stringify(status),/private-/);
+  const [url,options]=fetch.mock.calls[0].arguments;
+  assert.equal(url,'http://127.0.0.1:24191/capacity');
+  assert.equal(options.method,'POST');
+  assert.equal(options.redirect,'error');
+  assert.equal(options.headers.Authorization,'Bearer '+secret);
+  assert.deepEqual(JSON.parse(options.body),{});
+  browser.waiting=()=>0;
+  db.exec("DELETE FROM isolated_owners WHERE owner='private-member-id'");
+  const partial=await api.status(operator);
+  assert.equal(partial.enrolled,2);
+  assert.equal(partial.browserWaiting,0);
+  db.exec('DROP TABLE isolated_owners');
+  assert.equal((await api.status(operator)).automatic,false);
+});
+
+test('enrolled accounts alone do not imply automatic registration when the trigger is missing',async t=>{
+  const {db,api}=fixture(t,{live:true});
+  db.exec('DROP TRIGGER isolate_new_accounts');
+  const status=await api.status(operator);
+  assert.equal(status.enrolled,2);
+  assert.equal(status.automatic,false);
+});
+
+test('a real browser wait contributes only an anonymous count and disappears on withdrawal',async t=>{
+  const {db,fetch,options}=fixture(t,{live:true});
+  const member={id:'private-member-id'};
+  const browser=browserAccess({principal:()=>member,token:()=>'private-session',enabled:true,
+    secret,origin:'https://unit.test',assets:'.'});
+  const api=operations(db,{...options,browser});
+  fetch.mock.mockImplementation(async url=>url.endsWith('/capacity')?Response.json(metrics):
+    new Response(null,{status:409,headers:{'x-lord-reason':'capacity'}}));
+  const req={},binding=browser.binding(req);
+  t.after(()=>browser.drop(req));
+  const {waitId,mode}=await browser.control(req,{},member,{binding,action:'private'});
+  assert.equal(mode,'waiting');
+  const waiting=await api.status(operator);
+  assert.equal(waiting.browserWaiting,1);
+  assert.equal(waiting.jobs.queued,0);
+  assert.equal(JSON.stringify(waiting).includes(waitId),false);
+  assert.doesNotMatch(JSON.stringify(waiting),/private-/);
+  await browser.control(req,{},member,{binding,action:'cancel-wait',waitId});
+  assert.equal((await api.status(operator)).browserWaiting,0);
+});
+
+test('capacity rejects bad counters, malformed flags and unavailable brokers without exposing the failure body',async t=>{
+  const {routing,fetch,api}=fixture(t,{live:true});
+  for(const route of [{live:true,all:true},{live:false,all:true,capacityKey:secret},{live:true,all:false,capacityKey:secret}]){
+    assert.equal(await brokerCapacity(route),null);
+  }
+  assert.equal(fetch.mock.callCount(),0);
+  for(const invalid of [{agents:'1'},{privateSessions:-1},{starting:0.5},{availableMiB:Number.MAX_SAFE_INTEGER+1},
+    {canStartAgent:1},{canStartPrivate:null},{draining:'false'},{shared:1},{cpuPressure:'false'}]){
+    fetch.mock.mockImplementation(async()=>Response.json({...metrics,...invalid}));
+    assert.equal(await brokerCapacity(routing),null);
+  }
+  for(const reply of [()=>new Response('private-failure',{status:503}),()=>new Response('invalid json'),()=>{throw Error(secret)}]){
+    fetch.mock.mockImplementation(async()=>reply());
+    const status=await api.status(operator);
+    assert.equal(status.runtime,null);
+    assert.equal(status.enrolled,2);
+    assert.doesNotMatch(JSON.stringify(status),/private-/);
+  }
+});

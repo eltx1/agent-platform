@@ -12,7 +12,11 @@ const monotonic=()=>Math.trunc(performance.now());
 // One broker owns the runtime store. An admission is never queued across a
 // privacy boundary. A slot remains occupied through startup and shutdown.
 export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
-  if(!Number.isSafeInteger(max)||max<1||!Number.isSafeInteger(idle)||idle<1000)throw Error('Bad limits');
+  // Only the guarded live driver may use resource-based admission without a
+  // count ceiling. The legacy pilot still runs in its single isolated slot.
+  const validMax=max===null?typeof driver.canFit==='function'&&typeof driver.memoryStatus==='function':
+    Number.isSafeInteger(max)&&max>=1;
+  if(!validMax||!Number.isSafeInteger(idle)||idle<1000)throw Error('Bad limits');
   const entries=new Map(),locks=new Map();
   let draining=false,drainWork;
   async function lock(key,fn){
@@ -32,6 +36,7 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
   }
   function revoke(e){
     clearTimeout(e.timer);
+    e.starting=false;
     e.live=false;
     e.ticket=null;
     const viewer=e.viewer;
@@ -66,23 +71,24 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       current.touched=now();return current;
     }
     await stop(key);
-    // A warm idle agent may hold the RAM needed by the next owner, even if
-    // a second slot is free. Never reclaim a running job or a live viewer.
-    if(entries.size>=max||(entries.size&&driver.canFit&&!driver.canFit(mode))){
+    // Recheck after every asynchronous eviction. Other owners may have
+    // arrived in the meantime. Never reclaim running jobs or live viewers.
+    while(!draining){
+      if(driver.cpuPressure?.())full();
+      if((max===null||entries.size<max)&&(!driver.canFit||driver.canFit(mode)))break;
       const available=[...entries].filter(([other,e])=>!locks.has(other)&&(e.mode==='agent'||expired(e)))
         .sort((a,b)=>a[1].touched-b[1].touched);
       if(!available.length)full();
       const other=available[0][0];
       await lock(other,()=>stop(other));
     }
-    // Recheck after every asynchronous eviction before reserving this slot.
     if(draining)busy();
-    if(entries.size>=max)full();
-    const entry={mode,touched:now(),live:false};
+    const entry={mode,touched:now(),live:false,starting:true};
     entries.set(key,entry);
     try{
       entry.target=await driver.start(key,mode);
       if(draining)busy();
+      entry.starting=false;
       entry.live=true;
       entry.started=entry.touched=now();
       return entry;
@@ -97,6 +103,21 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
     return {paused:true,mode:'private',remainingMs:remaining(e)};
   }
   return {
+    capacity(){
+      let agents=0,privateSessions=0,starting=0;
+      for(const e of entries.values()){
+        if(e.starting)starting++;
+        else if(e.live&&e.mode==='agent')agents++;
+        else if(e.live&&e.mode==='private')privateSessions++;
+      }
+      // Resource hints only. Never enumerate owners, targets or tickets.
+      const memory=driver.memoryStatus?.();
+      const cpuPressure=driver.cpuPressure?.()===true;
+      return {agents,privateSessions,starting,availableMiB:memory?.availableMiB??0,
+        shared:memory?.shared===true,cpuPressure,
+        canStartAgent:!draining&&!cpuPressure&&memory?.canStartAgent===true,
+        canStartPrivate:!draining&&!cpuPressure&&memory?.canStartPrivate===true,draining};
+    },
     async run(id,fn){
       if(draining)busy();
       const k=keyOf(id);

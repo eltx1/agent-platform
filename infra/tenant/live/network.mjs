@@ -84,6 +84,7 @@ export function networkManager(docker,root,image){
       '--pids-limit=64','--cpus=0.4','--memory=128m','--memory-swap=128m',
       ...mount(join(src,'peer.mjs'),'/run/live.mjs'),...socket('egress'),
       ...(agent?[...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),...socket('model')]:[]),
+      ...(agent?['--env','LORD_PEER_OWNER='+k]:[]),
       '--entrypoint','node',image,'/run/live.mjs',role]);
     const n=await inspect(k);
     verifyBridge(n,k);

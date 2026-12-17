@@ -49,6 +49,8 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
     // Even a broken viewer must not prevent stopping the actual container.
     // A failed stop keeps its slot and the durable pause until cleanup works.
     try{revoke(e)}finally{
+      e.running=false;
+      await e.capturing?.catch(()=>{});
       await driver.stop(key);
       entries.delete(key);
     }
@@ -126,10 +128,31 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
         const entry=await launch(k,'agent');
         try{
           if(draining||driver.paused(k))busy();
+          entry.running=true;
           return await fn(entry.target);
         }catch(e){await stop(k);throw e}
-        finally{entry.touched=now()}
+        finally{entry.running=false;entry.touched=now()}
       });
+    },
+    async observe(id){
+      const key=keyOf(id),entry=entries.get(key);
+      if(draining||!entry?.running||entry.mode!=='agent'||driver.paused(key)||!driver.observe||entry.capturing)busy();
+      const capture=driver.observe(key);
+      entry.capturing=capture;
+      try{
+        const frame=await capture;
+        if(draining||entry!==entries.get(key)||!entry.running||entry.mode!=='agent'||driver.paused(key))busy();
+        return frame;
+      }finally{entry.capturing=null}
+    },
+    handoff(id){
+      const key=keyOf(id),entry=entries.get(key);
+      if(draining||entry?.mode==='private'||(locks.has(key)&&!entry?.running))busy();
+      // Do not cancel/retry a possibly committed action. Close new admissions
+      // immediately, finish this dispatch, then issue a fresh private ticket.
+      driver.pause(key,true);
+      if(!driver.paused(key))busy();
+      return {paused:true,mode:entry?.running?'busy':'off'};
     },
     status(id){
       const k=keyOf(id),e=entries.get(k);

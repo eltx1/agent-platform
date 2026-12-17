@@ -166,7 +166,7 @@ export async function startPeer({role,root='/run',ip='0.0.0.0',proxyPort=3128,dn
       const provider=join(root,'model.sock');
       if(!fs.statSync(provider).isSocket())throw Error('Missing model service');
       const {modelPeer}=await import(pathToFileURL(join(root,'peer.mjs')).href);
-      model=await modelPeer({ip,port:modelPort,token:fs.readFileSync(join(root,'model.token'),'utf8'),socketPath:provider});
+      model=await modelPeer({ip,ownerKey:process.env.LORD_PEER_OWNER,port:modelPort,token:fs.readFileSync(join(root,'model.token'),'utf8'),socketPath:provider});
     }
     dns.bind(dnsPort,ip);
     await once(dns,'listening');
@@ -178,6 +178,7 @@ export async function startPeer({role,root='/run',ip='0.0.0.0',proxyPort=3128,dn
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
+    if(process.argv[2]==='agent'&&!/^[a-f0-9]{64}$/.test(process.env.LORD_PEER_OWNER||''))throw Error('Owner required');
     const peer=await startPeer({role:process.argv[2]});
     const fail=()=>{peer.close();process.exit(1)};
     for(const server of [peer.proxy,peer.dns,peer.model])server?.on('error',fail);

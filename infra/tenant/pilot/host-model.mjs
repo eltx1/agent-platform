@@ -1,5 +1,7 @@
 // Only the fixed operator-owned local model service can be called here.
 // No caller credentials, endpoint, account, provider selection or cookies pass through.
+import {createHmac,randomUUID} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {availableParallelism} from 'node:os';
@@ -60,7 +62,75 @@ function validated(raw,model){
   // Keep only the sanitized serialized request while waiting for a turn.
   return {payload:JSON.stringify(body),stream:body.stream};
 }
-export function modelBridge(settings,transport=fetch,{parallelism=availableParallelism(),now=()=>performance.now()}={}){
+async function consult(data,key,signal){
+  const body=JSON.stringify({...data,nonce:randomUUID(),at:Date.now()});
+  const signature=createHmac('sha256',key).update('lord-ai-relay/1\n'+body).digest('hex');
+  const res=await fetch('http://127.0.0.1:24417/_local/agent-policy',{method:'POST',redirect:'error',
+    headers:{'x-lord-signature':signature},body,signal});
+  if(!res.ok)throw Error('No matching policy');
+  return res.json();
+}
+// Validate a single structured response before forwarding any executable fragment.
+// Reconstruct the stream from approved fields to prevent parser disagreement.
+async function protectedTurn({owner,key,body,signal,transport,url,res,policy}){
+  if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
+  const query=data=>policy({...data,owner},key,signal);
+  const selected=await query({action:'select'}),request=JSON.parse(body.payload);
+  if(!selected.probe){
+    if(!selected.route||!selected.call)throw Error('Policy unavailable');
+    request.model=selected.route;
+    request.max_tokens=selected.limit;
+  }
+  request.stream=false;
+  if(request.tools){
+    request.tools=request.tools.filter(x=>x.type==='function'&&x.function?.name==='browser');
+    if(!request.tools.length){delete request.tools;delete request.tool_choice}
+  }
+  const upstream=await transport(url,{method:'POST',redirect:'error',signal,
+    headers:{Authorization:'Bearer '+key,'Content-Type':json},body:JSON.stringify(request)});
+  if(!upstream.ok||upstream.headers.get('content-type')?.split(';')[0]!==json){
+    await upstream.body?.cancel();throw Error('Upstream unavailable');
+  }
+  let size=0;const chunks=[];
+  for await(const bytes of upstream.body){if((size+=bytes.length)>2097152)throw Error('Too large');chunks.push(bytes)}
+  const raw=JSON.parse(Buffer.concat(chunks).toString()),choice=raw.choices?.[0],reply=choice?.message;
+  if(!reply||reply.function_call||raw.error)throw Error('Unexpected response');
+  const message={role:'assistant',content:typeof reply.content==='string'?reply.content:null};
+  let detail='';
+  if(reply.tool_calls?.length){
+    if(selected.probe||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error('Invalid tool request');
+    const changes=[];
+    message.tool_calls=reply.tool_calls.map(tool=>{
+      if(tool.type!=='function'||tool.function?.name!=='browser'||typeof tool.id!=='string'||!/^[a-zA-Z0-9._:-]{1,160}$/.test(tool.id))throw Error('Unknown tool');
+      const args=JSON.parse(tool.function.arguments),value=JSON.stringify(args);
+      if(typeof args?.action!=='string'||/password|passwd|authorization|secret|access[_-]?token|one.time.code|كلمة (?:السر|المرور)/iu.test(value))throw Error('Private handoff required');
+      if(!['status','tabs','snapshot','screenshot'].includes(args.action))changes.push(args);
+      return {id:tool.id,type:'function',function:{name:'browser',arguments:value}};
+    });
+    if(changes.length)detail=JSON.stringify(changes,null,2);
+  }
+  if(!selected.probe){
+    const receipt={action:'result',call:selected.call,detail,
+      usage:{prompt_tokens:raw.usage?.prompt_tokens,completion_tokens:raw.usage?.completion_tokens}};
+    let result=await query(receipt);
+    if(result.ticket){
+      const until=Date.now()+45000,ticket=result.ticket;
+      do{
+        await wait(1100,undefined,{signal});
+        result=await query({action:'decision',ticket,call:selected.call});
+      }while(result.waiting&&Date.now()<until);
+    }
+    if(!result.allow)throw Error('Action not approved');
+  }
+  const base={model:'lord-pilot',id:'chatcmpl-'+randomUUID(),created:Math.floor(Date.now()/1000)};
+  const finish_reason=message.tool_calls?'tool_calls':choice.finish_reason==='length'?'length':'stop';
+  res.writeHead(200,{'Cache-Control':'no-store','Content-Type':body.stream?sse:json});
+  if(!body.stream)return res.end(JSON.stringify({...base,object:'chat.completion',choices:[{index:0,message,finish_reason}]}));
+  if(message.tool_calls)message.tool_calls.forEach((tool,index)=>tool.index=index);
+  const frame=(delta,reason)=>'data: '+JSON.stringify({...base,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason:reason}]})+'\n\n';
+  res.end(frame(message,null)+frame({},finish_reason)+'data: [DONE]\n\n');
+}
+export function modelBridge(settings,transport=fetch,{policy=consult,parallelism=availableParallelism(),now=()=>performance.now()}={}){
   const {url,key,model}=modelSettings(settings);
   if(!Number.isSafeInteger(parallelism)||parallelism<1)throw Error('Invalid processor count');
   const admit=admissions(Math.min(parallelism,sockets),now);
@@ -87,6 +157,8 @@ export function modelBridge(settings,transport=fetch,{parallelism=availableParal
       release=await admit(ac.signal,expires);
       if(!release||now()>=expires)return fail(504);
       ac.signal.throwIfAborted();
+      const owner=req.headers['x-lord-owner'];
+      if(owner!==undefined)return await protectedTurn({owner,key,body,signal:ac.signal,transport,url,res,policy});
       const upstream=await transport(url,{method:'POST',redirect:'error',signal:ac.signal,
         headers:{Authorization:'Bearer '+key,'Content-Type':json},body:body.payload});
       const type=upstream.headers.get('content-type')?.split(';')[0];

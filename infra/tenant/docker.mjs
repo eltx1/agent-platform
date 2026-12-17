@@ -58,6 +58,52 @@ export function desktop(k){
   return spawn('docker',['exec','-i',name(k),'socat','STDIO','TCP:127.0.0.1:6080'],
               {stdio:['pipe','pipe','ignore'],env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
 }
+// Read only the agent's Xvfb :91 root. A private desktop is never a capture target.
+// Python and zlib are present with websockify. Only fixed-size pixels leave the container.
+const xframe=String.raw`
+import socket,struct,sys,zlib
+s=socket.socket(socket.AF_UNIX)
+s.settimeout(1.5)
+s.connect('/tmp/.X11-unix/X91')
+def read(n):
+    buf=bytearray(n)
+    view=memoryview(buf)
+    while view:
+        got=s.recv_into(view)
+        if not got: raise EOFError()
+        view=view[got:]
+    return buf
+s.sendall(struct.pack('<BBHHHHH',108,0,11,0,0,0,0))
+head=read(8)
+if head[0]!=1: raise ValueError()
+setup=read(4*struct.unpack_from('<H',head,6)[0])
+vendor=struct.unpack_from('<H',setup,16)[0]
+root=struct.unpack_from('<I',setup,32+((vendor+3)//4)*4+8*setup[21])[0]
+s.sendall(struct.pack('<BBHIhhHHI',73,2,5,root,0,0,1280,800,0xffffffff))
+reply=read(32)
+if reply[0]!=1 or reply[1]!=24 or struct.unpack_from('<I',reply,4)[0]!=1280*800: raise ValueError()
+pixels=read(4*1280*800)
+s.close()
+def chunk(kind,data):
+    return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
+rows=bytearray()
+for y in range(0,800,2):
+    bgr=pixels[y*5120:(y+1)*5120]
+    rgb=bytearray(640*3)
+    rgb[0::3]=bgr[2::8]
+    rgb[1::3]=bgr[1::8]
+    rgb[2::3]=bgr[0::8]
+    rows.append(0)
+    rows.extend(rgb)
+sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',640,400,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows,3))+chunk(b'IEND',b''))
+`;
+export async function agentFrame(k){
+  if(!/^[a-f0-9]{64}$/.test(k))throw Error('Invalid workspace');
+  const {stdout}=await execute('docker',['exec',name(k),'python3','-I','-c',xframe],{timeout:3500,maxBuffer:800000,encoding:'buffer',
+    env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
+  if(stdout.toString('hex',0,8)!=='89504e470d0a1a0a')throw Error('Frame unavailable');
+  return stdout.toString('base64');
+}
 export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
   const live=process.env.LORD_TENANT_LIVE==='1';
@@ -114,6 +160,7 @@ export async function dockerPool(){
   if(links)await links.cleanup();
   await preflight();
   const driver={
+    observe:live?agentFrame:null,
     async memoryReader(k,mode){
       // Request only identity and PID. The full inspect object contains
       // credentials and must never enter the capacity reporting path.

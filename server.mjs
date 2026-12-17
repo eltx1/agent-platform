@@ -1,3 +1,4 @@
+import {agentPolicy} from './lib/agent-policy.mjs';
 import {liveRooms} from './lib/live.mjs';
 import {studio,sensitive} from './lib/studio.mjs';
 import {connections} from './lib/connections.mjs';
@@ -189,6 +190,7 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
+const agentAccess=agentPolicy(db,{key:gatewayKey,live:routing.live,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs});
@@ -308,6 +310,7 @@ async function chat(req,res,user,data) {
   }
 }
 async function api(req,res,path) {
+  if(req.method==='POST'&&path==='/_local/agent-policy')return json(res,200,await agentAccess.serve(req));
   if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
   if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
   const user=principal(req);
@@ -320,7 +323,9 @@ async function api(req,res,path) {
   }
   if(req.method==='GET'&&path==='/api/studio'){
     if(!user)throw fail(401,'login');
-    return json(res,200,{...desk.list(user.id),github:links.status(user.id)});
+    const tools=desk.list(user.id);
+    for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
+    return json(res,200,{...tools,github:links.status(user.id)});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -417,7 +422,12 @@ async function api(req,res,path) {
         'Content-Disposition':'attachment; filename="lord-ai-result.'+out.format+'"','Cache-Control':'private, no-store','Content-Length':body.length});
       return res.end(body);
     }
-    if(path==='/api/agent/run')return json(res,200,ai.clean(user,jobs.detail(user.id,field(q.get('id'),64))));
+    if(path==='/api/agent/run'){
+      const job=ai.clean(user,jobs.detail(user.id,field(q.get('id'),64)));
+      const pending=agentAccess.pending(user.id,job.id);
+      if(pending)job.review={...pending,detail:ai.filter(user).push(pending.detail,true)};
+      return json(res,200,job);
+    }
     if(path==='/api/agent/runs')return json(res,200,jobs.list(user.id,q.get('before')));
     if(path==='/api/conversations/search')return json(res,200,threads.search(user.id,q.get('q')||''));
     const file=db.prepare('SELECT f.name,f.content FROM chat_files f JOIN work w ON w.id=f.work WHERE f.work=? AND w.user=?').get(q.get('id'),user.id);
@@ -527,7 +537,10 @@ async function api(req,res,path) {
   }
   if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){
-    limit('browser:'+user.id,24,60000);
+    if(data.action==='watch'){
+      if(!routing.live||!db.prepare("SELECT 1 FROM agent_jobs WHERE owner=? AND state='running'").get(user.id))throw fail(409,'runtime_unavailable');
+      limit('watch:'+user.id,48,60000);
+    }else limit('browser:'+user.id,36,60000);
     return json(res,200,await browser.control(req,res,user,data));
   }
   if(path==='/api/logout') {

@@ -77,10 +77,10 @@ function synthetic(res,stream){
     res.end(JSON.stringify({...common,object:'chat.completion',choices:[{index:0,message,finish_reason:'stop'}]}));
   }
 }
-function forward(socketPath,body,res){
+function forward(socketPath,body,res,ownerKey){
   // Only the fixed peer UDS is mounted. Caller headers and model access tokens stay here.
   const request=http.request({socketPath,path:'/v1/chat/completions',method:'POST',
-    headers:{'content-type':'application/json','content-length':body.length},agent:false,
+    headers:{'content-type':'application/json','content-length':body.length,...(ownerKey?{'x-lord-owner':ownerKey}:{})},agent:false,
     signal:AbortSignal.timeout(95000)},up=>{
     const type=up.headers['content-type']?.split(';')[0];
     if(up.statusCode!==200||!['application/json','text/event-stream'].includes(type)){
@@ -95,7 +95,7 @@ function forward(socketPath,body,res){
   res.once('close',()=>request.destroy());
   request.end(body);
 }
-export async function modelPeer({ip,port,token,socketPath}){
+export async function modelPeer({ip,port,token,socketPath,ownerKey}){
   if(!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid pilot credential');
   return listen(http.createServer({maxHeaderSize:8192},async(req,res)=>{
     if(!valid(req,token))return deny(res);
@@ -106,7 +106,7 @@ export async function modelPeer({ip,port,token,socketPath}){
       const value=JSON.parse(body);
       if(value?.model!=='lord-pilot'||!Array.isArray(value.messages)||!value.messages.length||
         ![true,false,undefined].includes(value.stream))return deny(res,400);
-      if(socketPath)return forward(socketPath,body,res);
+      if(socketPath)return forward(socketPath,body,res,ownerKey);
       synthetic(res,value.stream);
     }catch{if(!res.headersSent)deny(res,400)}
   }),port,ip);

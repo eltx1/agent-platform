@@ -249,6 +249,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     data['projects']=[{'id':'demo','name':'Sandbox'}]
     route.fulfill(response=reply,json=data)
    page.route('**/api/studio',studio_caps)
+   page.route('**/api/agent-insights',lambda route:route.fulfill(json={
+    'days':route.request.post_data_json['days'],'tools':{'calls':4,'browser':3,'sessionStatus':1},
+    'usage':{'tokens':700,'input':550,'output':150,'cacheRead':0,'cacheWrite':0,'daily':[{'date':'2026-12-15','tokens':700}]},
+    'voice':None,'nodes':None,'channels':None,'search':'unavailable'}))
    page.route('**/api/agent-memory',lambda route:route.fulfill(json={
     'role':'platform','revision':'f'*64,'note':route.request.post_data_json.get('note','')}))
    page.route('**/api/agent-preferences',lambda route:route.fulfill(json={
@@ -276,13 +280,19 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.get_by_text('Note saved.',exact=True)).to_be_visible()
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    capture('owner-settings')
+   tools.get_by_text('Usage and connections',exact=True).click()
+   tools.get_by_label('Usage period').select_option('30')
+   pick('View my usage')
+   tools.get_by_text('Tokens by day and category',exact=True).click()
+   expect(tools.locator('meter')).to_have_attribute('value','700')
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    tools.get_by_text('Explore skills',exact=True).click()
    tools.get_by_label('Skills for agent').select_option('research')
    pick('Check skills')
    tools.get_by_text('Task idea',exact=True).click()
    pick('Review task draft')
    expect(tools.get_by_label('Task instructions')).to_have_value(re.compile('.*summarize.*',re.S))
-   tools.get_by_label('Project',exact=True).select_option('demo')
+   tools.get_by_role('combobox',name='Project',exact=True).select_option('demo')
    pick('Manage session')
    expect(tools.get_by_label('Thinking level')).to_be_visible()
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')

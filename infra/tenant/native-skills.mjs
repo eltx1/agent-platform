@@ -1,6 +1,6 @@
 // The v2026.12.6 skills.update handler changes skills.entries for the whole
 // gateway. This per-agent inventory deliberately uses only skills.status.
-const catalog='blogwatcher creative-project diagram-maker gifgrep github goplaces meme-maker nano-pdf songsee summarize visualize weather'.split(' ');
+const catalog='1password apple-notes apple-reminders bear-notes blogwatcher blucli camsnap clawhub coding-agent control-ui create-blobster create-template creative-project diagram-maker eightctl text-assistance gh-issues gifgrep github gog goplaces healthcheck himalaya mcporter meme-maker model-usage nano-pdf node-connect node-inspect-debugger notion obsidian audio-transcription local-transcription openhue oracle ordercli peekaboo python-debugpy sag sherpa-onnx-tts skill-creator songsee sonoscli spike spotify-player summarize things-mac tmux trello visualize weather xurl'.split(' ');
 const role=id=>['platform','coding','marketing','research','data'].includes(id);
 const exact=(value,keys)=>!!value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
@@ -41,7 +41,10 @@ export async function skills(job,rpc){
   let report;
   try{report=await rpc('skills.status',{agentId:role})}catch{fail()}
   if(report?.agentId!==role||report.workspaceDir!==workspace||!Array.isArray(report.skills))fail();
-  const catalog='blogwatcher creative-project diagram-maker gifgrep github goplaces meme-maker nano-pdf songsee summarize visualize weather'.split(' ');
+  const catalog='1password apple-notes apple-reminders bear-notes blogwatcher blucli camsnap clawhub coding-agent control-ui create-blobster create-template creative-project diagram-maker eightctl gemini gh-issues gifgrep github gog goplaces healthcheck himalaya mcporter meme-maker model-usage nano-pdf node-connect node-inspect-debugger notion obsidian openai-whisper-api openai-whisper openhue oracle ordercli peekaboo python-debugpy sag sherpa-onnx-tts skill-creator songsee sonoscli spike spotify-player summarize things-mac tmux trello visualize weather xurl'.split(' ');
+  // Pinned SKILL.md names. Validate provenance and native key before mapping
+  // provider-specific names to the neutral identifiers used by the web app.
+  const aliases={gemini:'text-assistance','openai-whisper-api':'audio-transcription','openai-whisper':'local-transcription'};
   const items=[],seen=new Set();
   for(const skill of report.skills){
     if(!skill||typeof skill!=='object'||typeof skill.name!=='string')fail();
@@ -65,5 +68,5 @@ export async function skills(job,rpc){
     items.push({id,state,missing});
   }
   items.sort((a,b)=>catalog.indexOf(a.id)-catalog.indexOf(b.id));
-  return {role,items};
+  return {role,items:items.map(({id,state,missing})=>({id:aliases[id]??id,state,missing}))};
 }

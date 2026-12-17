@@ -9,7 +9,9 @@ import {engine} from '../lib/engine.mjs';
 import {ensureOperations} from '../lib/operations.mjs';
 
 const roles=['platform','coding','marketing','research','data'];
-const catalog='blogwatcher creative-project diagram-maker gifgrep github goplaces meme-maker nano-pdf songsee summarize visualize weather'.split(' ');
+const catalog='1password apple-notes apple-reminders bear-notes blogwatcher blucli camsnap clawhub coding-agent control-ui create-blobster create-template creative-project diagram-maker eightctl gemini gh-issues gifgrep github gog goplaces healthcheck himalaya mcporter meme-maker model-usage nano-pdf node-connect node-inspect-debugger notion obsidian openai-whisper-api openai-whisper openhue oracle ordercli peekaboo python-debugpy sag sherpa-onnx-tts skill-creator songsee sonoscli spike spotify-player summarize things-mac tmux trello visualize weather xurl'.split(' ');
+const aliases={gemini:'text-assistance','openai-whisper-api':'audio-transcription','openai-whisper':'local-transcription'};
+const publicIds=catalog.map(id=>aliases[id]??id);
 const job=(role='platform')=>({role,action:'skills.status',workspaceId:randomUUID()});
 const run=Function('return ('+skills.toString()+')')();
 const secret='DO_NOT_LEAK';
@@ -30,7 +32,7 @@ test('native skill check only reads the current allowed workspace and specialist
     assert.equal(validSkills(request),true);
     const result=await run(request,async(method,args)=>{calls.push([method,args]);return inventory});
     assert.deepEqual(calls,[['skills.status',{agentId:role}]]);
-    assert.deepEqual(cleanSkills(result),{role,items:catalog.map(id=>item(id))});
+    assert.deepEqual(cleanSkills(result),{role,items:publicIds.map(id=>item(id))});
     assert.equal(JSON.stringify(result).includes(secret),false);
     assert.equal(JSON.stringify(result).includes('.openclaw'),false);
   }
@@ -52,7 +54,7 @@ test('inventory omits shadow copies, remote and unapproved skills and classifies
     row('goplaces',{missing:{bins:[secret],anyBins:[secret],config:[secret],env:[secret],os:[secret]},missingFiles:true}),
     row('meme-maker',{eligible:false}),row('songsee',{missingFiles:true}),row('summarize',{source:'workspace'}),
     row('nano-pdf',{source:'openclaw-custodian'}),row('gifgrep',{skillKey:secret}),
-    row('blogwatcher',{bundled:false}),row('creative-project'),row('control-ui'),row('clawhub'),row(secret)
+    row('blogwatcher',{bundled:false}),row('creative-project'),row('control-ui',{source:'openclaw-workspace'}),row('clawhub',{source:'openclaw-managed'}),row(secret)
   ];
   const value=await run(job('research'),()=>report('research',rows));
   assert.deepEqual(cleanSkills(value),{role:'research',items:[
@@ -192,15 +194,59 @@ test('member skill access honors the workspace enrollment, plan, role and curren
   await assert.rejects(request(),e=>e.status===409);
   db.exec('DELETE FROM agent_jobs');
   assert.equal(calls.length,0);
-  assert.deepEqual(await request(),{role:member.role,items:catalog.map(id=>item(id))});
+  assert.deepEqual(await request(),{role:member.role,items:publicIds.map(id=>item(id))});
   assert.deepEqual(calls,[{...member,workspaceId:user.id}]);
   tamper=r=>({...r,workspaceDir:secret,items:r.items.map(x=>({...x,description:secret}))});
-  assert.deepEqual(await request(),{role:member.role,items:catalog.map(id=>item(id))});
+  assert.deepEqual(await request(),{role:member.role,items:publicIds.map(id=>item(id))});
   let authorized=true;
   tamper=r=>{authorized=false;return r};
   await assert.rejects(request(member,()=>authorized),e=>e.status===403);
   for(const mutate of [r=>({...r,role:'research'}),r=>({...r,items:[item(secret)]})]){
     tamper=mutate;
     await assert.rejects(request(),e=>e.status===502);
+  }
+});
+
+test('only native bundled identities can be translated into member-safe skill names',async()=>{
+  const rows=[...Object.values(aliases).map(name=>row(name)),
+    row('1password',{source:'openclaw-workspace'}),row('control-ui',{source:'openclaw-managed'}),
+    row('coding-agent',{skillKey:'custom'}),row('apple-notes',{bundled:false}),
+    row('healthcheck',{source:'openclaw-custodian'}),row('github\n'),row('__proto__'),row('constructor')];
+  assert.deepEqual(await run(job(),()=>report('platform',rows)),{role:'platform',items:[]});
+  const valid=await run(job(),()=>report('platform',Object.keys(aliases).map(name=>row(name))));
+  assert.deepEqual(valid.items.map(x=>x.id),Object.values(aliases));
+  assert.doesNotMatch(JSON.stringify(valid),/openai|whisper|gemini/i);
+  for(const id of Object.keys(aliases))assert.throws(()=>cleanSkills({role:'platform',items:[item(id)]}));
+  await assert.rejects(run(job(),()=>report('platform',[row('coding-agent'),row('coding-agent',{source:'user'})])));
+});
+
+for(const lang of ['ar','en'])test('complete bundled skill menu supports review-only drafts in '+lang,async t=>{
+  const {root,all}=browser(t),drafts=[];
+  const tr=(ar,en)=>lang==='ar'?ar:en;
+  assert.equal(catalog.length,52);
+  assert.equal(new Set(publicIds).size,catalog.length);
+  let calls=0;
+  panel({root,active:()=>true,access:{skills:true,coding:true},tr,compose:(role,text)=>drafts.push({role,text}),
+    request:async(_,data)=>{
+      calls++;
+      return run(job(data.role),()=>report(data.role,catalog.map(id=>row(id))));
+    }});
+  const agent=all('select')[0];
+  agent.value='coding';agent.onchange();
+  await all('button')[0].onclick();
+  assert.equal(calls,1);
+  assert.equal(all('details').length,catalog.length);
+  assert.equal(drafts.length,0);
+  const labels=all('strong').slice(1).map(x=>x.textContent);
+  assert.equal(labels.length,catalog.length);
+  assert.ok(labels.every(s=>s&&typeof s==='string'&&(lang==='ar'?/[ء-ي]/:/[a-z]/i).test(s)));
+  assert.doesNotMatch(all().map(n=>n.textContent).join(' '),/openai|whisper|gemini|DO_NOT_LEAK/i);
+  for(const control of all('button').slice(1))await control.onclick();
+  assert.equal(calls,1);
+  assert.equal(drafts.length,catalog.length);
+  for(const id of ['1password','coding-agent','control-ui','text-assistance','clawhub','node-connect','xurl','tmux']){
+    const draft=drafts[publicIds.indexOf(id)];
+    assert.equal(draft.role,'coding');
+    assert.match(draft.text,lang==='ar'?/دون استخدام أدوات/:/Do not use tools/);
   }
 });

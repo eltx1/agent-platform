@@ -34,7 +34,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
  }
  function field(parent,label,value='',type='text',max=1500){
    const wrap=add('label',label),input=add(type==='area'?'textarea':Array.isArray(type)?'select':'input');
-   if(Array.isArray(type)){for(const [v,n] of type)input.add(new Option(n,v))}
+   if(Array.isArray(type)){input.setAttribute('aria-label',label);for(const [v,n] of type)input.add(new Option(n,v))}
    else if(type==='area')input.rows=5;
    else input.type=type;
    input.value=value;input.maxLength=max;wrap.append(input);parent.append(wrap);return input;

@@ -253,7 +253,8 @@ export function callGateway(k,body,reading=false){
   });
 }
 
-export async function waitForGateway(k){
+export async function waitForGateway(k,checkStart){
+  let attempts=0;
   const deadline=performance.now()+60000;
   while(performance.now()<deadline){
     try{if(await callGateway(k))return {complete:async(body,reader)=>{
@@ -263,6 +264,7 @@ export async function waitForGateway(k){
       }
       return callGateway(k,body);
     }}}catch{}
+    if(checkStart&&++attempts%3===0)await checkStart(deadline-performance.now());
     await new Promise(resolve=>setTimeout(resolve,750));
   }
   throw Error('Gateway unavailable');

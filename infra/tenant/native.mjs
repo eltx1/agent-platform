@@ -4,6 +4,9 @@ import {spawn} from 'node:child_process';
 import {validSkills,cleanSkills,skills} from './native-skills.mjs';
 import {validSession,cleanSession,projectSession} from './native-sessions.mjs';
 import {validMemory,cleanMemory,memory} from './native-memory.mjs';
+import {validIdentity,cleanIdentity,identity} from './native-identity.mjs';
+import {validDiagnostics,cleanDiagnostics,diagnostics} from './native-diagnostics.mjs';
+import {validInsights,cleanInsights,insights} from './native-insights.mjs';
 import {validCatalog,cleanCatalog,catalog} from './native-catalog.mjs';
 import {keyOf} from './pool.mjs';
 import {validPreferences,preferences,cleanPreferences} from './native-preferences.mjs';
@@ -13,6 +16,9 @@ export function validRequest(job){
      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.workspaceId))return false;
   if(job.action==='inspect')return Object.keys(job).length===2&&Object.hasOwn(job,'workspaceId')&&Object.hasOwn(job,'action');
   if(job.action==='skills.status')return validSkills(job);
+  if(job.action==='diagnostics')return validDiagnostics(job);
+  if(['identity.get','identity.set'].includes(job.action))return validIdentity(job);
+  if(job.action==='insights')return validInsights(job);
   if(job.action==='catalog')return validCatalog(job);
   if(['memory.get','memory.set'].includes(job.action))return validMemory(job);
   if(['session.status','session.change'].includes(job.action))return validSession(job);
@@ -27,7 +33,7 @@ export function cleanInspection(data){
   const channels='telegram whatsapp slack discord signal imessage matrix irc mattermost googlechat msteams line bluebubbles feishu zalo zalo-personal twitch wechat webchat nextcloud-talk nostr synology-chat';
   const agents=num(data.agents), profiles=agents===null?null:list(data.profiles,'platform coding marketing research data');
   const skills=data.skills, cron=data.cron, nodes=data.nodes;
-  const names=list(skills?.names,'creative-project diagram-maker meme-maker visualize 1password apple-notes apple-reminders bear-notes blogwatcher blucli bluebubbles camsnap canvas clawhub coding-agent discord eightctl gh-issues gifgrep github gog goplaces healthcheck himalaya imsg mcporter memo nano-pdf notion obsidian ordercli peekaboo sag session-logs sherpa-onnx-tts skill-creator slack songsee sonoscli spotify-player summarize things-mac tmux trello video-frames voice-call wacli weather xurl');
+  const names=list(skills?.names,'1password apple-notes apple-reminders bear-notes blogwatcher blucli bluebubbles camsnap canvas clawhub coding-agent control-ui create-blobster create-template creative-project diagram-maker discord eightctl gemini gh-issues gifgrep github gog goplaces healthcheck himalaya imsg mcporter meme-maker memo model-usage nano-pdf node-connect node-inspect-debugger notion obsidian openai-whisper openai-whisper-api openhue oracle ordercli peekaboo python-debugpy sag session-logs sherpa-onnx-tts skill-creator slack songsee sonoscli spike spotify-player summarize things-mac tmux trello video-frames visualize voice-call wacli weather xurl');
   const fields={
     health:typeof data.healthy==='boolean'?data.healthy:null,
     agents, skills:names&&num(skills.total)!==null&&num(skills.eligible)!==null&&num(skills.bundled)!==null&&
@@ -152,7 +158,13 @@ export async function withGateway(socket,token,write,run){
     if(closed||hello?.type!=='hello-ok'||hello.protocol!==4||hello.auth?.role!=='operator'||
        !Array.isArray(hello.auth.scopes)||!hello.auth.scopes.includes(scope))throw Error('Not authorized');
     // Never pass the raw hello snapshot, device credential, or connection id.
-    return await run({server:{version:hello.server?.version},features:{methods:hello.features?.methods}},rpc);
+    const view={server:{version:hello.server?.version},features:{methods:hello.features?.methods}};
+    const uptime=hello.snapshot?.uptimeMs;
+    if(Number.isSafeInteger(uptime)&&uptime>=0){
+      view.uptimeMs=uptime;
+      view.updateReported=typeof hello.snapshot.updateAvailable?.latestVersion==='string'&&!!hello.snapshot.updateAvailable.latestVersion.trim()?true:null;
+    }
+    return await run(view,rpc);
   }finally{
     clearTimeout(handshake);clearTimeout(deadline);fail();
     for(const [event,listener] of Object.entries(listeners))socket.removeEventListener?.(event,listener);
@@ -160,19 +172,21 @@ export async function withGateway(socket,token,write,run){
   }
 }
 
-async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index){
+async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
-  const write=['preferences.set','session.change','memory.set'].includes(job.action);
-  const isMemory=job.action.startsWith('memory.');
+  const write=['preferences.set','session.change','memory.set','identity.set'].includes(job.action);
+  const isMemory=job.action.startsWith('memory.'),isIdentity=job.action.startsWith('identity.');
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
     (hello,rpc)=>job.action==='inspect'?inspect(hello,rpc,clean):
+      job.action==='diagnostics'?diagnose(job,rpc,hello):
+      job.action==='insights'?metrics(job,rpc):
       job.action==='catalog'?index(job,hello):
       job.action==='skills.status'?skillList(job,rpc):
       job.action.startsWith('session.')?session(job,rpc):
-      (isMemory?notes:profile)(job,(method,params)=>{
-      if(params?.name!==(isMemory?'MEMORY.md':'USER.md')||params.agentId!==job.role||
+      (isMemory?notes:isIdentity?persona:profile)(job,(method,params)=>{
+      if(params?.name!==(isMemory?'MEMORY.md':isIdentity?'IDENTITY.md':'USER.md')||params.agentId!==job.role||
          !(method==='agents.files.get'||(write&&method==='agents.files.set')))throw Error('Blocked');
       return rpc(method,params);
     }));
@@ -181,7 +195,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
 
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
-const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog].join(',')+').catch(()=>process.exit(1))';
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics].join(',')+').catch(()=>process.exit(1))';
 async function execute(k,job){
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
@@ -216,8 +230,15 @@ export async function queryNative(runtime,job,invoke=execute){
   if(!result)throw Error('Gateway unavailable');
   if(job.action==='inspect')return cleanInspection(result);
   if(job.action.startsWith('session.'))return cleanSession(result,job);
+  if(job.action==='diagnostics')return cleanDiagnostics(result);
+  if(job.action==='insights'){
+    const verified=cleanInsights(result);
+    if(verified.days!==job.days)throw Error('Gateway unavailable');
+    return verified;
+  }
   if(job.action==='catalog')return cleanCatalog(result);
-  const verified=job.action==='skills.status'?cleanSkills(result):job.action.startsWith('memory.')?cleanMemory(result):cleanPreferences(result);
+  const verified=job.action==='skills.status'?cleanSkills(result):job.action.startsWith('memory.')?cleanMemory(result):
+    job.action.startsWith('identity.')?cleanIdentity(result):cleanPreferences(result);
   if(!verified.error&&verified.role!==job.role)throw Error('Gateway unavailable');
   return verified;
 }

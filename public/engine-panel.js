@@ -1,3 +1,6 @@
+import {identity} from './agent-identity.js';
+import {diagnostics} from './agent-diagnostics.js';
+import {insights} from './agent-insights.js';
 import {preferences} from './agent-preferences.js';
 import {memory} from './agent-memory.js';
 import {skills} from './agent-skills.js';
@@ -9,7 +12,7 @@ const button=(label,click,cls='')=>{
 };
 function labels(t){return {
   platform:t('العام','General'),coding:t('البرمجة','Programming'),marketing:t('التسويق','Marketing'),
-  research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تعديل تفضيلات الرد','Edit agent preferences'),
+  research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تعديل التفضيلات والهوية','Edit agent preferences and identity'),
   continuity:t('متابعة جلسة المشروع','Project conversations'),browser:t('استخدام الإيجنت للمتصفح','Agent browser access'),
   inspect:t('فحص مساحة العمل','Workspace check'),skills:t('دليل المهارات','Skill catalog'),memory:t('تعديل ذاكرة الإيجنت','Edit agent memory')
 }}
@@ -76,7 +79,9 @@ export function workspacePanel(opts){
     render({...opts,root:body,access});
   }
   section('preferences',t('لغة الرد وأسلوبه','Language and response style'),preferences);
+  section('preferences',t('اسم الإيجنت ووصفه','Agent name and description'),identity);
   section('memory',t('الذاكرة الدائمة','Persistent memory'),memory);
+  section('inspect',t('الاستخدام والاتصالات','Usage and connections'),insights);
   section('skills',t('استكشاف المهارات','Explore skills'),skills);
 }
 export async function engineAdmin({root,request,tr:t,active}){
@@ -130,6 +135,16 @@ export async function engineAdmin({root,request,tr:t,active}){
       'Disabling the editors blocks reading and editing from the interface. Existing notes and preferences may still be used until cleared by their owner.')));
     if(d.enabled){
       inspector({root:panel,request,tr:t,active:current,admin:true});
+      if(d.access?.inspect){
+        const report=node('details','','workspace-section');
+        report.append(node('summary',t('استخدامي واتصالاتي','My usage and connections')));
+        panel.append(report);
+        insights({root:report,request,tr:t,active:current});
+      }
+      const health=node('details','','workspace-section');
+      health.append(node('summary',t('تشخيص بوابة OpenClaw','OpenClaw gateway diagnostics')));
+      panel.append(health);
+      diagnostics({root:health,request,tr:t,active:current});
       const {catalog}=await import('./engine-catalog.js');
       if(current())catalog({root:panel,request,tr:t,active:current});
     }

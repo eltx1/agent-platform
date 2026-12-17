@@ -104,6 +104,26 @@ export async function agentFrame(k){
   if(stdout.toString('hex',0,8)!=='89504e470d0a1a0a')throw Error('Frame unavailable');
   return stdout.toString('base64');
 }
+// Only during initial health polling, before a job is handed to OpenClaw.
+// Restart a confirmed exited process at most once, by immutable container id.
+// Keep the same reservation, network, volumes, token and startup deadline.
+export function startupCheck(k,container,docker,verify){
+  if(!/^[0-9a-f]{64}$/.test(container)||!/^[0-9a-f]{64}$/.test(k))throw Error('Unknown startup');
+  let attempted=false;
+  return async remaining=>{
+    const state=await docker(['inspect','--type','container','--format',
+      '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{index .Config.Labels "net.lordai.owner"}}',container]);
+    const [status,code,oom,owner,...extra]=state.split(' ');
+    if(extra.length||owner!==k||!/^\d{1,3}$/.test(code)||!['true','false'].includes(oom))throw Error('Unknown runtime state');
+    if(status==='running')return;
+    if(status!=='exited')throw Error('Gateway unavailable');
+    console.warn('Gateway exited during startup, code '+code+', OOM '+oom);
+    if(attempted||remaining<12000)throw Error('Gateway unavailable');
+    attempted=true;
+    if(await docker(['start',container])!==container)throw Error('Startup not confirmed');
+    await verify();
+  };
+}
 export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
   const live=process.env.LORD_TENANT_LIVE==='1';
@@ -190,7 +210,7 @@ export async function dockerPool(){
       const link=await links?.prepare(k,mode,hosts);
       const args=options(k,mode,link?.config||config,pilotDir,link);
       args.splice(1,0,sandbox());
-      await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
+      const container=await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
       if(links)await links.verify(k);
       checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
       if(mode==='private'){
@@ -202,7 +222,10 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
-      return waitForGateway(k);
+      return waitForGateway(k,startupCheck(k,container,docker,async()=>{
+        if(links)await links.verify(k);
+        checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),'agent');
+      }));
     }
   };
   const runtime=live?pool(withMemoryReservations(driver),{max:null}):pool(driver);

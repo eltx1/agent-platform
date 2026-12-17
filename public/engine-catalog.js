@@ -99,7 +99,7 @@ worktrees wbranches wcreate agc wlist arecoverFile arecoverRemoval aremove arest
 const bindings=new Map();
 for(const [surface,list] of Object.entries({
   handshake:'connect',
-  inspection:'health agents.list tools.catalog sessions.list cron.status channels.status node.list plugins.list usage.cost',
+  inspection:'health agents.list tools.catalog sessions.list cron.status channels.status node.list plugins.list usage.cost sessions.usage tts.status webSearch.status status diagnostics.lanes diagnostics.stability doctor.memory.status backup.status hooks.status',
   skills:'skills.status',
   files:'agents.files.get agents.files.set',
   sessions:'sessions.describe sessions.branches.list chat.history sessions.patch sessions.goal.clear sessions.goal.update sessions.branches.switch sessions.rewind sessions.compact'

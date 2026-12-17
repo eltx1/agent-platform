@@ -8,6 +8,12 @@ Use the shared upgrade procedure in [the deployment instructions](../README.md) 
 
 After the host upgrade, run a harmless browser task on a test account. Compare the displayed desktop with the task status, request control, verify the private session and hand the browser back. A second login must never inherit the viewer ticket. Start with a read-only test page. During live preview a pending review appears directly above the screen, and remains accessible from the task or the approvals inbox. For an action request, decline the first prompt and verify that no change occurs. Use a fresh request to test approval. A preflight task review lasts 24 hours. An in-progress action approval lasts 45 seconds and is bound to a single pending call and owner. Use private control to type sensitive data.
 
+### Native workspace acceptance
+
+Open [Agent workspace](https://lordai.net/#agent-workspace) as a member. A host with `native: 1` enables the controls. Check the workspace, inspect eligible skills, load preferences and a memory note for one role, then compare a second role. Read the seven-day usage view. Test a two-turn project conversation, start fresh and confirm isolation. Use disposable tasks for history changes. Raw session keys, file paths and credentials must stay out of browser responses.
+
+In Admin → AI & costs → OpenClaw and agent permissions, verify that the gateway inventory distinguishes reference entries, methods observed at handshake and methods wired to the application. Inspect a test plan and its change history. Confirm that members cannot access admin calls or select another owner. The [Arabic reference](openclaw-features.ar.md) maps the controls to the pinned implementation and records remaining gaps.
+
 ### Guided page reading
 
 In Work tools → Connections → Read a webpage, specify a public HTTPS page and the question to answer. The task consumes one Agent allowance. Avoid sign-in pages, credentials, private addresses, query strings and URL fragments. Use the task details or Watch agent to read the exact browser action before choosing Approve once or Decline. During startup, the preview waits for the same task for up to 90 seconds. Only the reviewed destination may be opened. The reader uses the returned target ID for the snapshot and removes all tools before sending up to 20,000 characters of page data for analysis.

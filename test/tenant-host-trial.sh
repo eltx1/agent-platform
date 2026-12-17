@@ -176,7 +176,20 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
 import {parseEnv} from 'node:util';
 import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 const base='http://127.0.0.1:24417/api/';
+// Exercise private gateway capabilities against the existing disposable
+// fixture without making a test member an administrator.
+async function direct(data){
+  const db=new DatabaseSync('/srv/agent-platform/web-data/workspace.sqlite',{readOnly:true});
+  const {id}=db.prepare('SELECT id FROM users WHERE handle=?').get('second.live');
+  db.close();
+  const key=parseEnv(readFileSync('/etc/agent-platform/tenant-live/app.env','utf8')).LORD_TENANT_KEY;
+  const reply=await fetch('http://127.0.0.1:24191/native',{method:'POST',redirect:'error',
+    headers:{Authorization:'Bearer '+key},body:JSON.stringify({...data,workspaceId:id})});
+  assert.equal(reply.status,200,data.action);
+  return reply.json();
+}
 async function capacity(){
   const key=parseEnv(readFileSync('/etc/agent-platform/tenant-live/app.env','utf8')).LORD_TENANT_KEY;
   const reply=await fetch('http://127.0.0.1:24191/capacity',{method:'POST',redirect:'error',
@@ -233,6 +246,21 @@ for(;;){
   await b.call('engine',{action:'inspect',workspaceId:'other'},400);
   await a.call('engine',{action:'inspect'},409);
   console.log('PASS native owner inspection, profiles, skills, pause and admin denial');
+  const metrics=await b.call('agent-insights',{action:'insights',days:7});
+  assert.equal(metrics.days,7);
+  assert.equal(metrics.nodes?.connected,0);
+  console.log('PASS private usage report',Object.keys(metrics).filter(k=>metrics[k]!==null).join(' '));
+  const methods=await direct({action:'catalog'});
+  assert.match(methods.reported,/^[0-9a-f]{145}[0-7]$/);
+  assert.ok(!/^0+$/.test(methods.reported));
+  const health=await direct({action:'diagnostics'});
+  assert.equal(health.metrics?.healthy,true);
+  console.log('PASS real gateway inventory and diagnostics',Object.values(health.metrics).filter(x=>x!==null).length);
+  const oldName=await direct({action:'identity.get',role:'data'});
+  const newName=await direct({...oldName,action:'identity.set',displayName:'Sample analyst',description:'Research'});
+  assert.equal(newName.displayName,'Sample analyst');
+  assert.equal((await direct({...oldName,action:'identity.set',revision:newName.revision})).displayName,oldName.displayName);
+  console.log('PASS per-agent identity write and restore');
   const getPrefs=role=>b.call('agent-preferences',{action:'preferences.get',role});
   const old=await getPrefs('research');
   const save={...old,action:'preferences.set',choices:{...old.choices,detail:'brief'}};

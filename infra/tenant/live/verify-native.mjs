@@ -15,10 +15,11 @@ import {withMemoryReservations} from '../guards.mjs';
 import {keyOf} from '../pool.mjs';
 import {waitForGateway} from '../gateway.mjs';
 import {queryNative} from '../native.mjs';
+import {closeTaskTabs} from '../native-tabs.mjs';
 
 // Synthetic model only. A successful browser response requires the real
 // browser tool's result in the next turn, linked to a single issued call.
-export function fixtureMessage(body,issued,canOpen){
+export function fixtureMessage(body,issued,canOpen,includeTarget=false){
   const user=body.messages.filter(m=>m.role==='user');
   const text=JSON.stringify(user.at(-1)?.content??'');
   const answer=content=>({role:'assistant',content});
@@ -58,7 +59,8 @@ export function fixtureMessage(body,issued,canOpen){
   if(ids.length===1&&output.match(/"url"\s*:/g)?.length===1){
     try{
       const tab=JSON.parse(output.slice(output.indexOf('{'),output.lastIndexOf('}')+1));
-      if(tab.targetId===ids[0][1]&&tab.url==='about:blank'&&!tab.error)return answer('BLANK VERIFIED');
+      if(tab.targetId===ids[0][1]&&tab.url==='about:blank'&&!tab.error)
+        return answer('BLANK VERIFIED'+(includeTarget?' '+tab.targetId:''));
     }catch{}
   }
   if(/sandbox|failed to start|launch|CDP|display/i.test(output))return answer('BROWSER START FAILED');
@@ -91,7 +93,7 @@ async function bootstrap(reply){
     if(req.url!=='/v1/chat/completions'||req.method!=='POST')return res.writeHead(404).end();
     let raw='';
     for await(const part of req){raw+=part;if(raw.length>1048576)return res.writeHead(413).end()}
-    const body=JSON.parse(raw),message=reply(body,issued,displayReady);
+    const body=JSON.parse(raw),message=reply(body,issued,displayReady,true);
     const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'lord-pilot'};
     const finish_reason=message.tool_calls?'tool_calls':'stop';
     const usage={prompt_tokens:32,completion_tokens:4,total_tokens:36};
@@ -162,7 +164,7 @@ function create(){
   assert.match(digest,/^sha256:[a-f0-9]{64} 0$/);
   stage='verified production Chromium policy';
   policy=browserPolicy();
-  console.log(policy?'MODE core + browser status + sandboxed blank tab':'MODE core + browser status');
+  console.log(policy?'MODE core + browser status + sandboxed blank tab and cleanup':'MODE core + browser status');
   stage='container creation';
   id=docker(['create','--pull=never','--rm','--name',name,'--label',label+'='+nonce,
     '--init','--network=none','--add-host=lord-agent-proxy:127.0.0.1','--no-healthcheck','--log-driver=none',
@@ -276,14 +278,24 @@ async function run(){
   });
   async function browserTurn(content,expected){
     verify();
-    const reply=(await gateway.complete({model:'openclaw/platform',user:random(),stream:false,
+    const user=random();
+    const reply=(await gateway.complete({model:'openclaw/platform',user,stream:false,
       messages:[{role:'user',content}]})).trim();
     if(reply!==expected&&['DISPLAY UNAVAILABLE','SCHEMA UNAVAILABLE','UNLINKED RESULT','INVALID CALL','INVALID RESULT',
       'INVALID STATUS','BLANK UNVERIFIED','BROWSER START FAILED'].includes(reply))console.error('Browser fixture',reply);
+    if(content==='FIXTURE_BLANK'){
+      const match=/^BLANK VERIFIED ([a-fA-F0-9]{32})$/.exec(reply);
+      assert.ok(match);
+      return {agentId:'platform',user,targets:[match[1]]};
+    }
     assert.equal(reply,expected);
   }
   await test('native browser status with linked tool result',()=>browserTurn('FIXTURE_STATUS','STATUS VERIFIED'));
-  if(policy)await test('Xvfb Chromium about:blank with linked target',()=>browserTurn('FIXTURE_BLANK','BLANK VERIFIED'));
+  if(policy)await test('Xvfb Chromium about:blank and verified native tab cleanup',async()=>{
+    const tab=await browserTurn('FIXTURE_BLANK','BLANK VERIFIED');
+    verify();
+    assert.equal(await closeTaskTabs(key,tab),1);
+  });
   else console.log('SKIP blank tab',process.argv[2]==='--core'?'core mode':'production policy unavailable');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

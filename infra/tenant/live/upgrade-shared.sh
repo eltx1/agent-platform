@@ -65,7 +65,7 @@ ready
 gate idle
 snapshot=$(mktemp -d /var/backups/lord-shared.XXXXXXXX)
 echo "Protected recovery directory $snapshot"
-files=(infra/broker.mjs infra/tenant/{pool,guards,docker,gateway,native,native-preferences,native-skills,native-sessions,native-session-metrics,native-memory,native-catalog,native-insights,native-identity,native-diagnostics}.mjs infra/tenant/openclaw.example.json infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network,rollout}.mjs)
+files=(infra/broker.mjs infra/tenant/{pool,guards,docker,gateway,native,native-preferences,native-skills,native-sessions,native-session-metrics,native-memory,native-catalog,native-insights,native-identity,native-diagnostics,native-tabs}.mjs infra/tenant/openclaw.example.json infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network,rollout}.mjs)
 changed=()
 destination(){
   if [[ $1 == infra/tenant/pilot/host-model.mjs ]]; then echo "$pilot/$1"; else echo "$live/$1"; fi

@@ -28,7 +28,7 @@ import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { asDocx, asXlsx } from './lib/agent-office.mjs';
 import { readCsv } from './lib/agent-csv.mjs';
-import {aiControl,identity,identityReply,forbidOverrides,gatewayCatalog} from './lib/ai-control.mjs';
+import {aiControl,identity,identityReply,answerFilter,forbidOverrides,gatewayCatalog} from './lib/ai-control.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
 import { renderSitePage, siteSourceZip } from './lib/agent-site-artifact.mjs';
 import { platform } from './lib/platform.mjs';
@@ -190,7 +190,7 @@ const accounts=memberWallet(db);
 const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
-const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
+const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e,local)=>ai.admit(user,id,e,local)):null});
 const engineLink=engine(db,{product,ai,routing});
 const agentAccess=agentPolicy(db,{canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
@@ -267,15 +267,17 @@ async function chat(req,res,user,data) {
     for(const item of threads.entries(current,24).reverse()){
       if(item.mode!=='reply')continue;
       const attachment=db.prepare('SELECT name,content FROM chat_files WHERE work=?').get(item.id);
+      item.filename=attachment?.name;
+      ai.clean(user,item);
       const userText=files.message(item.title,attachment);
       length+=userText.length+item.result.length;if(length>32000)break;
       context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
     }
     const content=file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
-    const localReply=!file&&!product.admin(user)&&identityReply(prompt);
+    const localReply=!file&&identityReply(prompt);
     const response=localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:policy.route,messages:[...(product.admin(user)?[]:[identity]),...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})});
+      body:JSON.stringify({model:policy.route,messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})});
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)){
@@ -284,7 +286,7 @@ async function chat(req,res,user,data) {
       }
       throw Error('upstream');
     }
-    const filter=ai.filter(user);
+    const filter=answerFilter(db,prompt);
     let answer='';
     const append=delta=>{if(delta){answer+=delta;send({type:'delta',delta})}};
     const {truncated,usage}=await readChatAnswer(response,delta=>append(filter.push(delta)));
@@ -358,8 +360,17 @@ async function api(req,res,path) {
   }
   if(req.method==='GET' && path==='/api/state') {
     if(user)routing.remember(user.id);
-    const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work:work.map(item=>ai.clean(user,desk.present(item))),threads:user?threads.list(user.id):[],googleClientId,
+    const work=user?db.prepare(`SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job,
+        o.format,(f.work IS NOT NULL OR o.context IS NOT NULL) AS hasContext
+      FROM work w LEFT JOIN agent_jobs j ON j.id=w.id
+      LEFT JOIN agent_options o ON o.job=w.id LEFT JOIN chat_files f ON f.work=w.id
+      WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35`).all(user.id):[];
+    for(const row of work){
+      ai.clean(user,desk.present(row),row.hasContext);
+      delete row.format;
+      delete row.hasContext;
+    }
+    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
        brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
@@ -407,7 +418,7 @@ async function api(req,res,path) {
     if(!user)throw fail(401,'login');
     const q=new URL(req.url,origin).searchParams;
     if(path==='/api/agent/artifact'||path==='/api/agent/site-preview'){
-      const out=ai.clean(user,jobs.artifact(user.id,field(q.get('id'),64)));
+      const out=jobs.artifact(user.id,field(q.get('id'),64));
       if(path==='/api/agent/site-preview'){
         if(out.format!=='site')throw fail(404,'not_found');
         const preview=renderSitePage(out.result);
@@ -436,11 +447,11 @@ async function api(req,res,path) {
       return res.end(body);
     }
     if(path==='/api/agent/run'){
-      const job=ai.clean(user,jobs.detail(user.id,field(q.get('id'),64)));
+      const job=ai.clean(user,desk.present(jobs.detail(user.id,field(q.get('id'),64))));
       job.activity=agentAccess.activity(user.id,job.id);
       const pending=agentAccess.pending(user.id,job.id);
       if(pending)job.review={...pending,detail:ai.filter(user).push(pending.detail,true)};
-      return json(res,200,desk.present(job));
+      return json(res,200,job);
     }
     if(path==='/api/agent/runs'){
       const page=jobs.list(user.id,q.get('before'));

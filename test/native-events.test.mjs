@@ -154,12 +154,12 @@ test('open task refreshes the timeline in either language on progress alone and 
   const latest=body.querySelector('.run-live-step');
   assert.equal(latest.textContent,'Agent started processing a request');
   const log=body.querySelector('.run-log');
-  assert.equal(log.open,true);
-  log.open=false;
+  assert.equal(log.open,false);
+  log.open=true;
   job.activity.push({kind:'page-read',created:4},{kind:'unknown-content',created:5});
   await [...dialog.tree()].find(e=>e.title==='Refresh').onclick();
   assert.equal(latest.textContent,'Page text received');
-  assert.equal(body.querySelector('.run-log').open,false);
+  assert.equal(body.querySelector('.run-log').open,true);
   assert.equal(body.querySelector('.run-timeline').children.length,3);
   lang='ar';view.sync();
   assert.equal(body.querySelector('.run-live-step').textContent,'وصل نص الصفحة');

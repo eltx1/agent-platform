@@ -58,6 +58,14 @@ with sync_playwright() as pw:
     page.route('**/api/browser',control)
     page.route('**/viewer/core/rfb.js',lambda route:route.fulfill(content_type='text/javascript',body=viewer_module))
     page.goto('http://127.0.0.1:4173/#agent')
+    expect(page.locator('#openBrowser')).to_be_visible()
+    for width in (320,375,430):
+        page.set_viewport_size({'width':width,'height':812})
+        assert page.locator('#desk .workspace-toolbar').evaluate(
+            'el=>el.scrollWidth<=el.clientWidth && el.offsetHeight<=60'),width
+        expect(page.locator('#openBrowser')).to_have_accessible_name('Browser')
+        expect(page.locator('#runsButton')).to_have_accessible_name('My tasks')
+    page.set_viewport_size({'width':375,'height':812})
     page.locator('#openBrowser').click(timeout=5000)
     status=page.locator('#privateStatus')
     screen=page.locator('#privateScreen')

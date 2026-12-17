@@ -1,6 +1,6 @@
 // Only the fixed operator-owned local model service can be called here.
 // No caller credentials, endpoint, account, provider selection or cookies pass through.
-import {createHmac,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
@@ -129,26 +129,59 @@ function blankTarget(messages,id){
   if(request.id!==id||request.function?.name!=='browser')return;
   let args;
   try{args=JSON.parse(request.function.arguments)}catch{return}
-  if(args.action!=='open'||args.targetUrl!=='about:blank')return;
+  if(args?.action!=='open'||args.targetUrl!=='about:blank'||Object.keys(args).length!==2)return;
   const output=Array.isArray(result.content)?result.content.map(p=>p.text??'').join(''):result.content;
-  if(typeof output!=='string'||output.length>12000||!/"url"\s*:\s*"about:blank"/.test(output))return;
+  if(typeof output!=='string'||output.length>12000||output.match(/"url"\s*:/g)?.length!==1)return;
   const targets=[...output.matchAll(/"targetId"\s*:\s*"([A-Za-z0-9_-]{1,96})"/g)];
-  if(targets.length===1)return targets[0][1];
+  if(targets.length!==1)return;
+  try{
+    // OpenClaw surrounds the JSON with external-content delimiters.
+    const tab=JSON.parse(output.slice(output.indexOf('{'),output.lastIndexOf('}')+1));
+    if(tab.url==='about:blank'&&tab.targetId===targets[0][1]&&!tab.error)return tab.targetId;
+  }catch{}
 }
-async function protectedTurn({owner,key,body,signal,transport,url,res,policy,opens}){
+// Only the private broker can collect these one-shot receipts. Browser labels
+// and friendly IDs can migrate to a different page in OpenClaw. Retain only
+// full, immutable Chromium target IDs linked to our own approved blank opens.
+function tabReceipts(now){
+  const tasks=new Map();
+  const expire=()=>{for(const [key,row] of tasks)if(row.until<=now())tasks.delete(key)};
+  return {
+    add(owner,job,id){
+      if(!/^[a-f0-9]{32}$/i.test(id)||typeof job!=='string'||!/^[-\w]{1,80}$/.test(job))return;
+      expire();
+      const key=createHash('sha256').update('lord-task-tabs/1\n'+owner+'\n'+job).digest('hex');
+      const row=tasks.get(key)??{ids:new Set(),until:now()+300000};
+      if(row.ids.size<64)row.ids.add(id);
+      if(tasks.size<512||tasks.has(key))tasks.set(key,row);
+    },
+    take(key){
+      expire();
+      const row=tasks.get(key);
+      tasks.delete(key);
+      return row?[...row.ids]:[];
+    }
+  };
+}
+async function protectedTurn({owner,key,body,signal,transport,url,res,policy,opens,tabs,now}){
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
-  const query=data=>policy({...data,owner},key,signal);
-  const selected=await query({action:'select',bindBrowser:true}),request=JSON.parse(body.payload);
-  const respond=(en,ar)=>emitTurn(body,res,{role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
-  const stop=(reason=selected)=>reason.revoked?respond('Access to this task has changed. Processing stopped.','اتغيّرت صلاحيات المهمة، فتوقف التنفيذ.'):respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
-  for(const [k,entry] of opens)if(entry.until<performance.now())opens.delete(k);
+  const request=JSON.parse(body.payload);
+  for(const [k,entry] of opens)if(entry.until<=now())opens.delete(k);
   const pending=opens.get(owner);
   opens.delete(owner);
+  // A revocation or failed navigation should still release the blank tab.
+  // Only the original reviewed job can claim it, even if selection changed.
+  const targetId=pending&&blankTarget(request.messages,pending.id);
+  if(targetId)tabs.add(owner,pending.job,targetId);
+  const query=data=>policy({...data,owner},key,signal);
+  const selected=await query({action:'select',bindBrowser:true});
+  const respond=(en,ar)=>emitTurn(body,res,{role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
+  const stop=(reason=selected)=>reason.revoked?respond('Access to this task has changed. Processing stopped.','اتغيّرت صلاحيات المهمة، فتوقف التنفيذ.'):respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
   if(selected.stopped)return stop();
   if(pending&&pending.job===selected.jobId&&selected.browserEnabled!==false&&!selected.page){
-    const targetId=blankTarget(request.messages,pending.id);
+    if(now()>=pending.navigateUntil)return stop();
     const decision=await query({action:'finishOpen',call:selected.call,url:pending.url,ticket:pending.ticket});
-    if(!decision.allow)return stop(decision);
+    if(!decision.allow||now()>=pending.navigateUntil)return stop(decision);
     if(!targetId)return respond('The new tab could not be verified. No navigation was attempted.','تعذر التحقق من التبويب الجديد. لم يُفتح الرابط.');
     const next=browserCall({action:'navigate',targetId,targetUrl:pending.url});
     return emitTurn(body,res,{role:'assistant',content:null,tool_calls:[next]});
@@ -237,7 +270,9 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
       if(!opening.ticket)throw Error('Missing approval');
       const blank=browserCall({action:'open',targetUrl:'about:blank'});
       message.tool_calls=[blank];
-      opens.set(owner,{...opening,id:blank.id,until:performance.now()+45000});
+      // A slow browser or a queued callback can outlive the approval. Retain
+      // its cleanup binding for the task without extending the navigation grant.
+      opens.set(owner,{...opening,id:blank.id,navigateUntil:now()+45000,until:now()+300000});
     }
   }
   return emitTurn(body,res,message,choice.finish_reason);
@@ -245,13 +280,21 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
 export function modelBridge(settings,transport=fetch,{policy=consult,parallelism=availableParallelism(),now=()=>performance.now()}={}){
   const {url,key,model}=modelSettings(settings);
   if(!Number.isSafeInteger(parallelism)||parallelism<1)throw Error('Invalid processor count');
-  const opens=new Map();
+  const opens=new Map(),tabs=tabReceipts(now);
   const admit=admissions(Math.min(parallelism,sockets),now);
   const server=createServer({maxHeaderSize:8192},async(req,res)=>{
     function fail(status){
       if(res.destroyed||res.writableEnded)return;
       if(res.headersSent)res.destroy();
       else res.writeHead(status,{'Cache-Control':'no-store'}).end();
+    }
+    // This path is local to the host's existing private Unix socket. The
+    // workspace peer forwards only /v1/chat/completions with fixed headers.
+    if(req.method==='POST'&&req.url==='/_broker/task-tabs'){
+      const key=req.headers['x-lord-claim'];
+      if(req.socket.remoteAddress!==undefined||req.headers.origin||req.headers.authorization||req.headers['x-lord-owner']||
+        req.headers['content-length']!=='0'||req.headers['transfer-encoding']||!/^[0-9a-f]{64}$/.test(key))return fail(403);
+      return res.writeHead(200,{'Cache-Control':'no-store','Content-Type':json}).end(JSON.stringify(tabs.take(key)));
     }
     if(req.method!=='POST'||req.url!=='/v1/chat/completions'||req.headers.origin||req.headers.authorization||
        req.headers['content-type']?.split(';')[0]!==json)return fail(403);
@@ -272,7 +315,7 @@ export function modelBridge(settings,transport=fetch,{policy=consult,parallelism
       if(!release||now()>=expires)return fail(504);
       ac.signal.throwIfAborted();
       const owner=req.headers['x-lord-owner'];
-      if(owner!==undefined)return await protectedTurn({owner,key,body,signal:ac.signal,transport,url,res,policy,opens});
+      if(owner!==undefined)return await protectedTurn({owner,key,body,signal:ac.signal,transport,url,res,policy,opens,tabs,now});
       const upstream=await transport(url,{method:'POST',redirect:'error',signal:ac.signal,
         headers:{Authorization:'Bearer '+key,'Content-Type':json},body:body.payload});
       const type=upstream.headers.get('content-type')?.split(';')[0];

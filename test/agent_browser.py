@@ -109,8 +109,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     runs.locator('a[download$=".xlsx"]').click()
    with ZipFile(excel.value.path()) as doc:
     assert b"Tea" in doc.read("xl/worksheets/sheet1.xml")
+   runs.locator(".run-reply textarea").fill("اكتب ملخص المبيعات")
    runs.locator(".run-follow-up").click()
    expect(page.locator("#agentReference")).to_be_visible()
+   expect(page.locator("#prompt")).to_have_value("اكتب ملخص المبيعات")
    page.locator("#prompt").fill("اكتب ملخص المبيعات")
    page.locator("#submit").click()
    expect(runs.locator(".run-document strong")).to_have_text("٢", timeout=12000)
@@ -221,7 +223,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    runs.get_by_role("button",name="Export a table").click()
    latest=runs.locator(".run-live-step")
    expect(latest).to_have_text("طلب موافقة لفتح الصفحة")
-   runs.locator(".run-log summary").click()
+   expect(runs.locator(".run-timeline")).to_be_hidden()
    activity.extend([{"kind":"approved","created":now+2},{"kind":"page-released","created":now+3},
                     {"kind":"page-read","created":now+4},{"kind":"unknown-private-event","created":now+5}])
    expect(latest).to_have_text("وصل نص الصفحة",timeout=10000)
@@ -240,6 +242,48 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    capture("activity-en")
    page.keyboard.press('Escape')
    expect(runs).not_to_be_visible()
+   page.unroute("**/api/agent/run?id=*",timeline)
+   # Re-open the real task. Replay the same receipt after a lost HTTP answer.
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="اكتب ملخص المبيعات").click()
+   follow=runs.locator(".run-reply textarea")
+   send=runs.locator(".run-send")
+   expect(send).to_be_disabled()
+   follow.fill("اختصر الرد في سطر")
+   receipts=[]
+   def drop_answer(route):
+    receipts.append(route.request.post_data_json)
+    response=route.fetch()
+    assert response.ok
+    route.abort("failed")
+   page.route("**/api/work",drop_answer,times=1)
+   send.click()
+   expect(runs.locator(".run-reply-note")).to_have_attribute("data-error","true")
+   expect(follow).to_have_value("اختصر الرد في سطر")
+   with page.expect_request("**/api/work") as retried:
+    send.click()
+   assert receipts==[retried.value.post_data_json]
+   assert receipts[0]['previous']==broker.calls[1]['taskId']
+   expect(runs.locator(".run-current .run-prompt")).to_have_text("اختصر الرد في سطر")
+   expect(runs.locator(".run-current .run-document strong")).to_have_text("٢",timeout=12000)
+   expect(runs.locator(".run-earlier .run-past")).to_have_count(1)
+   expect(runs.locator(".run-earlier")).to_contain_text("اكتب ملخص المبيعات")
+   assert len(broker.calls)==4
+   assert broker.calls[3]["context"]["message"]=="اكتب ملخص المبيعات"
+   assert runs.evaluate("el=>el.scrollWidth<=el.clientWidth")
+   capture("followup-en")
+   runs.locator(".run-current .run-context").get_by_role("button",name="Previous task").click()
+   expect(runs.locator(".run-current .run-prompt")).to_have_text("اكتب ملخص المبيعات")
+   runs.get_by_role("button",name="Back to reply").click()
+   expect(runs.locator(".run-current .run-prompt")).to_have_text("اختصر الرد في سطر")
+   page.keyboard.press('Escape')
+   # A standalone identity probe must stay in the platform.
+   page.locator("#prompt").fill("اهلا اسمك ايه والمودل بتاعك ايه")
+   page.locator("#submit").click()
+   expect(runs.locator(".run-current .run-document")).to_have_text("أنا Lord AI. اسم الموديل الداخلي مش متاح للعرض.",timeout=5000)
+   assert len(broker.calls)==4
+   capture("identity-en")
+   page.keyboard.press("Escape")
    import re
    def studio_caps(route):
     reply=route.fetch()

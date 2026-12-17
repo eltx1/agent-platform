@@ -101,18 +101,7 @@
     <button id="runsButton" class="task-library" type="button"></button>
   </div>
   <div class="hero">
-    <div class="workspace-emblem" aria-hidden="true"><svg class="flight" aria-hidden="true" viewBox="0 0 370 122" width="370" height="122">
-          <circle cx="276" cy="66" r="51" fill="currentColor" opacity=".08"/>
-          <circle cx="276" cy="66" r="42" fill="none" stroke="currentColor" opacity=".18"/>
-          <path d="M4 84c46-1 128 51 174 9 45-42-48-61-33-9 11 37 69 20 106-10" stroke="currentColor" stroke-dasharray="4 6" stroke-linecap="round" fill="none" stroke-width="1.7"/>
-          <g class="paper">
-            <path fill="#f95826" d="m210 56 124-45-90 57z"/>
-            <path fill="#b03211" d="m244 68 90-57-69 65-14 24z"/>
-            <path fill="#ff986e" d="m251 100 14-24 15 7z"/>
-            <path fill="#ff7541" d="m254 72 80-61-33 83z"/>
-          </g>
-          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M185 18v11m-5.5-5.5h11m144 54v12m-6-6h12M122 50v6m-3-3h6"/></g>
-        </svg></div>
+    <img class="workspace-emblem" src="/lord-mark.png" width="48" height="43" alt="">
     <div class="hero-text"><p class="eyebrow" id="spaceLabel"></p><h1 id="heading"></h1><p id="subtitle"></p></div>
   </div>
   <div id="chatLayout">
@@ -123,7 +112,7 @@
         <form id="workForm">
           <div id="agentReference" hidden><span dir="auto"></span><button id="removeReference" type="button">×</button></div>
           <label for="prompt" id="promptLabel" class="composer-label"></label>
-          <textarea id="prompt" maxlength="2000" required dir="auto"></textarea>
+          <textarea id="prompt" rows="2" maxlength="2000" required dir="auto"></textarea>
           <details id="chatAttachment" hidden>
             <summary id="attachmentLabel"></summary>
             <input id="chatFile" type="file" accept=".txt,.csv,.md,.pdf,.docx,.xlsx,.jpg,.jpeg,.png,.webp"><small id="attachmentHint"></small>

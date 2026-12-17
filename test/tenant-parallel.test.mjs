@@ -224,3 +224,15 @@ for(const count of [5,10,20])test(`simulated backlog of ${count} owners complete
   assert.ok(ids.every(id=>f.state(id)==='complete'));
   assert.equal(f.receipts(),count);
 });
+
+test('a missing, unhealthy or malformed broker never converts queued work into an uncertain run',async t=>{
+  const f=fixture(t),id=f.submit(0);
+  for(const probe of [()=>{throw Error('unavailable')},()=>new Response('{}',{status:503}),()=>Response.json({})]){
+    f.setProbe(probe);await f.tick();
+    assert.equal(f.tasks.length,0);assert.equal(f.state(id),'queued');
+  }
+  f.setProbe(()=>Response.json(snapshot));await f.tick();
+  assert.equal(f.tasks.length,1);
+  f.tasks[0].finish();await turn();
+  assert.equal(f.state(id),'complete');assert.equal(f.receipts(),1);
+});

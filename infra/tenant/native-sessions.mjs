@@ -1,5 +1,6 @@
 // OpenClaw 2026.12.6. Rebuild the OpenAI-compatible session route from the
 // owner's stored project thread; raw session keys are never accepted from HTTP.
+import {cleanMetrics} from './native-session-metrics.mjs';
 const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const levels=['off','minimal','low','medium','high','xhigh','max','adaptive','ultra'];
@@ -30,6 +31,11 @@ export function cleanSession(r,job){
   const keys=['role','found','revision','state','updated','context','tokens','thinking','levels','goal','branches','turns','editable','applied'];
   if(!validSession(job)||r?.role!==job.role)return invalid();
   if(r.found===false&&job.action==='session.status'&&exact(r,['role','found']))return {role:r.role,found:false};
+  if(Object.hasOwn(r,'metrics')){
+    if(job.action!=='session.status')return invalid();
+    keys.push('metrics');
+    try{r={...r,metrics:cleanMetrics(r.metrics)}}catch{return invalid()}
+  }
   if(!exact(r,keys)||r.found!==true||!hex(r.revision)||!['idle','busy','archived','done','failed','interrupted','timeout','killed'].includes(r.state)||
     !date(r.updated)||!nullable(r.context)||!nullable(r.tokens)||!['default',...levels,null].includes(r.thinking)||
     !Array.isArray(r.levels)||r.levels.length>levels.length||!r.levels.every(x=>levels.includes(x))||
@@ -44,7 +50,7 @@ export function cleanSession(r,job){
 
 // Serialized into the selected owner's isolated process by native.mjs.
 // Never include this function's raw RPC responses in errors or logs.
-export async function projectSession(job,rpc){
+export async function projectSession(job,rpc,sessionReport){
   const {createHash,randomUUID}=await import('node:crypto');
   const hash=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
   const {workspaceId,role,sessionGroup,action,setting,value}=job;
@@ -70,11 +76,12 @@ export async function projectSession(job,rpc){
     const ref=(type,token)=>hash(['lord-session-v1',key,sessionId,type,token]);
     // Metadata only. Do not request derived titles. Never copy an entry id,
     // the branch headline, a model's rationale or the user message outside.
-    const [tips,history]=await Promise.all([
+    const [tips,history,metrics]=await Promise.all([
       rpc('sessions.branches.list',thread).catch(()=>null),
       // In v4 a sessionId selector requires a messageId. Request the current
       // page by the owner-derived key and verify BOTH response IDs below.
-      rpc('chat.history',{...thread,limit:40,maxBytes:96000,maxChars:80,toolResultMaxChars:1}).catch(()=>null)
+      rpc('chat.history',{...thread,limit:40,maxBytes:96000,maxChars:80,toolResultMaxChars:1}).catch(()=>null),
+      action==='session.status'&&sessionReport?sessionReport(rpc,key,role,sessionId).catch(()=>null):null
     ]);
     const branchIds=new Map(),turnIds=new Map();
     let branches=null,turns=null;
@@ -111,6 +118,8 @@ export async function projectSession(job,rpc){
       entry.lastRunId,state,thinking,available,entry.goal?.id,entry.goal?.updatedAt,goal,branches,turns]);
     const view={role,found:true,revision,state,updated:date(entry.updatedAt),context:count(entry.contextTokens),
       tokens:entry.totalTokensFresh===false?null:count(entry.totalTokens),thinking,levels:available,goal,branches,turns,editable,applied:null};
+    // A changing report never invalidates the independent mutation revision.
+    if(metrics&&trustedHistory)view.metrics=metrics;
     return {entry,view,branchIds,turnIds};
   };
   try{

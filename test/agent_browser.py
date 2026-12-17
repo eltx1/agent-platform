@@ -265,6 +265,9 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     'items':[{'id':'summarize','state':'eligible','missing':[]}]}))
    page.route('**/api/project-session',lambda route:route.fulfill(json={
     'found':True,'role':'research','state':'idle','editable':True,'thinking':'default','levels':['low','high'],
+    'metrics':{'tools':{'browser':False,'sessionStatus':True},
+     'usage':{'tokens':123,'input':90,'output':23,'cacheRead':10,'cacheWrite':0,
+      'recent':[{'at':1755010000000,'tokens':50},{'at':1755010000500,'tokens':73}]}},
     'tokens':530,'context':4096,'turns':[],'branches':[{'active':True,'count':2}]}))
    page.locator('#openStudio').click()
    tools=page.locator('dialog.suite-dialog')
@@ -304,6 +307,12 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    tools.get_by_role('combobox',name='Project',exact=True).select_option('demo')
    pick('Manage session')
    expect(tools.get_by_label('Thinking level')).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   tools.get_by_text('Session usage and tools',exact=True).click()
+   metrics=tools.locator('.session-metrics')
+   expect(metrics.get_by_text('Unavailable',exact=True)).to_be_visible()
+   expect(metrics.get_by_text('123',exact=True)).to_be_visible()
+   expect(metrics.locator('meter').first).to_have_attribute('value','73')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    tools.get_by_label('Thinking level').scroll_into_view_if_needed()
    capture('native-session')

@@ -1,10 +1,13 @@
 // Optional offline acceptance check. Run as agent-tenant with Node 24.
 // Uses the already installed image and a synthetic workspace only. No broker,
 // attached network, published ports, host credentials, mounts or owner labels.
+// --core suppresses Chromium. Without an installed verified production policy
+// the core checks and browser.status still run, with an explicit tab skip.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
-import {statSync,mkdtempSync,rmdirSync} from 'node:fs';
+import {statSync,mkdtempSync,rmdirSync,readFileSync,realpathSync,writeFileSync,unlinkSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
 import {userInfo} from 'node:os';
 import {setTimeout as wait} from 'node:timers/promises';
 import {configFor} from './network.mjs';
@@ -13,29 +16,91 @@ import {keyOf} from '../pool.mjs';
 import {waitForGateway} from '../gateway.mjs';
 import {queryNative} from '../native.mjs';
 
-// This function is evaluated only inside the disposable container. The model
-// is a deterministic OpenAI-compatible fixture. No external provider is used.
-function bootstrap(){
+// Synthetic model only. A successful browser response requires the real
+// browser tool's result in the next turn, linked to a single issued call.
+export function fixtureMessage(body,issued,canOpen){
+  const user=body.messages.filter(m=>m.role==='user');
+  const text=JSON.stringify(user.at(-1)?.content??'');
+  const answer=content=>({role:'assistant',content});
+  const action=text.includes('FIXTURE_STATUS')?'status':text.includes('FIXTURE_BLANK')?'open':null;
+  if(!action){
+    const prior=user.some(m=>JSON.stringify(m.content).includes('FIXTURE_FIRST'));
+    return answer(text.includes('FIXTURE_SECOND')?(prior?'CONTEXT FOUND':'CONTEXT CLEAR'):'PILOT READY');
+  }
+  if(action==='open'&&!canOpen)return answer('DISPLAY UNAVAILABLE');
+  const expected=action==='open'?{action,targetUrl:'about:blank'}:{action};
+  const last=body.messages.at(-1),previous=body.messages.at(-2);
+  if(!issued.has(action)){
+    if(last?.role==='tool'||!body.tools?.some(t=>t.type==='function'&&t.function?.name==='browser'&&
+       t.function.parameters?.properties?.action))return answer('SCHEMA UNAVAILABLE');
+    const id='call_'+crypto.randomUUID().replaceAll('-','').slice(0,23);
+    issued.set(action,id);
+    return {role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name:'browser',arguments:JSON.stringify(expected)}}]};
+  }
+  const id=issued.get(action),call=previous?.tool_calls?.[0];
+  issued.set(action,null);
+  if(!id||last?.role!=='tool'||last.tool_call_id!==id||previous?.role!=='assistant'||previous.tool_calls?.length!==1||
+     call.id!==id||call.function?.name!=='browser')return answer('UNLINKED RESULT');
+  let args;
+  try{args=JSON.parse(call.function.arguments)}catch{return answer('INVALID CALL')}
+  if(args?.action!==action||args.targetUrl!==expected.targetUrl||Object.keys(args).length!==Object.keys(expected).length)
+    return answer('INVALID CALL');
+  const output=Array.isArray(last.content)?last.content.map(p=>p.text??'').join(''):last.content;
+  if(typeof output!=='string'||output.length>12000)return answer('INVALID RESULT');
+  if(action==='status'){
+    let status;
+    try{status=JSON.parse(output)}catch{return answer('INVALID STATUS')}
+    return answer(status?.enabled===true&&typeof status.running==='boolean'?'STATUS VERIFIED':'INVALID STATUS');
+  }
+  // Match the production broker's blankTarget contract, including the
+  // external-content delimiters in OpenClaw's tabs tool response.
+  const ids=[...output.matchAll(/"targetId"\s*:\s*"([A-Za-z0-9_-]{1,96})"/g)];
+  if(ids.length===1&&output.match(/"url"\s*:/g)?.length===1){
+    try{
+      const tab=JSON.parse(output.slice(output.indexOf('{'),output.lastIndexOf('}')+1));
+      if(tab.targetId===ids[0][1]&&tab.url==='about:blank'&&!tab.error)return answer('BLANK VERIFIED');
+    }catch{}
+  }
+  if(/sandbox|failed to start|launch|CDP|display/i.test(output))return answer('BROWSER START FAILED');
+  return answer('BLANK UNVERIFIED');
+}
+
+// Evaluated only inside the disposable container, never against a real model.
+async function bootstrap(reply){
   const {createServer}=require('node:http'),{spawn}=require('node:child_process');
+  const fs=require('node:fs'),issued=new Map();
   const config=JSON.parse(process.env.FIXTURE_CONFIG);
-  require('node:fs').writeFileSync(process.env.OPENCLAW_CONFIG_PATH,JSON.stringify(config),{mode:0o600});
+  fs.writeFileSync(process.env.OPENCLAW_CONFIG_PATH,JSON.stringify(config),{mode:0o600});
   delete process.env.FIXTURE_CONFIG;
-  setTimeout(()=>process.exit(2),160000);
+  setTimeout(()=>process.exit(2),190000);
+  let displayReady=false;
+  if(process.env.DISPLAY===':91'){
+    const dir='/tmp/.X11-unix';
+    fs.mkdirSync(dir,{recursive:true});fs.chmodSync(dir,0o1777);
+    const x=spawn('/usr/bin/Xvfb',[':91','-screen','0','1280x800x24','-nolisten','tcp'],{
+      stdio:'ignore',env:{PATH:'/usr/bin:/bin',HOME:'/home/node'}});
+    let dead=false;
+    const stopped=()=>{dead=true;displayReady=false};
+    x.on('exit',stopped).on('error',stopped);
+    for(let i=0;!dead&&i<50;i++){
+      if(fs.statSync(dir+'/X91',{throwIfNoEntry:false})?.isSocket()){displayReady=true;break}
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+  }
   createServer(async(req,res)=>{
     if(req.url!=='/v1/chat/completions'||req.method!=='POST')return res.writeHead(404).end();
     let raw='';
     for await(const part of req){raw+=part;if(raw.length>1048576)return res.writeHead(413).end()}
-    const body=JSON.parse(raw),messages=body.messages.filter(m=>m.role==='user');
-    const prior=messages.some(m=>JSON.stringify(m.content).includes('FIXTURE_FIRST'));
-    const second=JSON.stringify(messages.at(-1)?.content??'').includes('FIXTURE_SECOND');
-    const content=second?(prior?'CONTEXT FOUND':'CONTEXT CLEAR'):'PILOT READY';
+    const body=JSON.parse(raw),message=reply(body,issued,displayReady);
     const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'lord-pilot'};
-    const message={role:'assistant',content},usage={prompt_tokens:32,completion_tokens:4,total_tokens:36};
+    const finish_reason=message.tool_calls?'tool_calls':'stop';
+    const usage={prompt_tokens:32,completion_tokens:4,total_tokens:36};
     if(!body.stream)return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,
-      object:'chat.completion',choices:[{index:0,message,finish_reason:'stop'}],usage}));
+      object:'chat.completion',choices:[{index:0,message,finish_reason}],usage}));
+    if(message.tool_calls)message.tool_calls[0].index=0;
     const frame=(delta,finish_reason)=>'data: '+JSON.stringify({...common,object:'chat.completion.chunk',
       choices:[{index:0,delta,finish_reason}],...(finish_reason?{usage}:{})})+'\n\n';
-    res.writeHead(200,{'Content-Type':'text/event-stream'}).end(frame(message,null)+frame({},'stop')+'data: [DONE]\n\n');
+    res.writeHead(200,{'Content-Type':'text/event-stream'}).end(frame(message,null)+frame({},finish_reason)+'data: [DONE]\n\n');
   }).listen(8080,'127.0.0.1',()=>{
     const gateway=spawn(process.execPath,['dist/index.js','gateway','--bind','loopback','--port','18789'],{stdio:'ignore'});
     gateway.on('error',()=>process.exit(3)).on('exit',()=>process.exit(4));
@@ -45,7 +110,28 @@ function bootstrap(){
 const workspaceId=randomUUID(),key=keyOf(workspaceId),name='lord-tenant-'+key;
 const label='net.lordai.native-check',nonce=randomUUID(),image='lord-tenant:2026.12.6';
 const random=()=>randomBytes(32).toString('hex');
-let id,home,stopped=false,stage='preflight',failures=0;
+let id,home,policy,stopped=false,stage='preflight',failures=0;
+function browserPolicy(){
+  // Same artifact and exact additional syscalls as docker.mjs sandbox().
+  // The installed root-owned file is the only accepted input.
+  const path='/opt/agent-platform/tenant-pilot/browser.json';
+  if(process.argv[2]==='--core')return;
+  let raw;
+  try{
+    const st=statSync(path);
+    assert.ok(st.uid===0&&st.isFile()&&!(st.mode&0o022)&&st.size<1048576&&realpathSync(path)===path);
+    raw=readFileSync(path);
+  }catch(e){
+    if(e.code==='ENOENT'||e.code==='EACCES')return;
+    throw e;
+  }
+  assert.equal(createHash('sha256').update(raw).digest('hex'),'cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849');
+  const parsed=JSON.parse(raw);
+  parsed.syscalls.push({names:['chroot'],action:'SCMP_ACT_ALLOW'},{names:['clone3'],action:'SCMP_ACT_ERRNO',errnoRet:38});
+  const target=home+'/browser.json';
+  writeFileSync(target,JSON.stringify(parsed),{mode:0o600,flag:'wx'});
+  return target;
+}
 function docker(args,extra={}){
   return execFileSync('docker',args,{encoding:'utf8',timeout:10000,maxBuffer:65536,stdio:['ignore','pipe','pipe'],
     env:{HOME:home,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST,...extra}}).trim();
@@ -56,6 +142,7 @@ function verify(){
   assert.equal(docker(['inspect','--type','container','--format',format,id]),[id,'/'+name,nonce,'none','true'].join(' '));
 }
 function create(){
+  assert.ok(process.argv.length===2||process.argv.length===3&&process.argv[2]==='--core');
   const {uid,username}=userInfo();
   assert.ok(uid>0&&username==='agent-tenant'&&parseInt(process.versions.node)>=24);
   const socket='/run/user/'+uid+'/docker.sock',st=statSync(socket);
@@ -73,14 +160,18 @@ function create(){
   stage='pinned image';
   const digest=docker(['image','inspect','--format','{{.Id}} {{if .Config.Volumes}}{{len .Config.Volumes}}{{else}}0{{end}}',image]);
   assert.match(digest,/^sha256:[a-f0-9]{64} 0$/);
+  stage='verified production Chromium policy';
+  policy=browserPolicy();
+  console.log(policy?'MODE core + browser status + sandboxed blank tab':'MODE core + browser status');
   stage='container creation';
   id=docker(['create','--pull=never','--rm','--name',name,'--label',label+'='+nonce,
     '--init','--network=none','--add-host=lord-agent-proxy:127.0.0.1','--no-healthcheck','--log-driver=none',
     '--cap-drop=ALL','--security-opt=no-new-privileges','--user=node','--pids-limit=256',
+    ...(policy?['--security-opt=seccomp='+policy,'--shm-size=384m','-e','DISPLAY=:91']:[]),
     '--memory=2560m','--memory-swap=2560m','--cpus=2','--tmpfs','/tmp:rw,nosuid,nodev,size=256m,mode=1777',
     '-e','OPENCLAW_STATE_DIR=/home/node/.openclaw','-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json',
     '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','OPENCLAW_GATEWAY_TOKEN','-e','FIXTURE_CONFIG',
-    '--entrypoint=node',digest.split(' ')[0],'-e','('+bootstrap.toString()+')()'],
+    '--entrypoint=node',digest.split(' ')[0],'-e','('+bootstrap.toString()+')('+fixtureMessage.toString()+').catch(()=>process.exit(5))'],
     {OPENCLAW_GATEWAY_TOKEN:random(),FIXTURE_CONFIG:JSON.stringify(configFor(random()))});
   assert.match(id,/^[a-f0-9]{64}$/);
   stage='startup';
@@ -99,6 +190,7 @@ function cleanup(){
     }
     console.log('PASS isolated container removed');
   }
+  if(policy)unlinkSync(policy);
   if(home)rmdirSync(home);
 }
 async function run(){
@@ -167,7 +259,8 @@ async function run(){
   await test('project inspection',async()=>{
     const session=await ask('session.status',{role,sessionGroup});
     assert.equal(session.found,true);
-    const view={editable:session.editable,branches:session.branches?.length,turns:session.turns?.length};
+    const view={editable:session.editable,branches:session.branches?.length,turns:session.turns?.length,
+      usageAvailable:!!session.metrics?.usage,toolsAvailable:!!session.metrics?.tools};
     assert.equal(session.editable,true,'Synthetic thread must support controls after the task settles');
     assert.ok(session.turns?.length>=1,'Verified user turns are required');
     if(session.branches?.length===1&&session.branches[0].active&&!session.goal){
@@ -181,14 +274,27 @@ async function run(){
     assert.equal(result.days,7);assert.equal(result.nodes?.connected,0);
     return {usageAvailable:!!result.usage,toolCountsAvailable:!!result.tools};
   });
+  async function browserTurn(content,expected){
+    verify();
+    const reply=(await gateway.complete({model:'openclaw/platform',user:random(),stream:false,
+      messages:[{role:'user',content}]})).trim();
+    if(reply!==expected&&['DISPLAY UNAVAILABLE','SCHEMA UNAVAILABLE','UNLINKED RESULT','INVALID CALL','INVALID RESULT',
+      'INVALID STATUS','BLANK UNVERIFIED','BROWSER START FAILED'].includes(reply))console.error('Browser fixture',reply);
+    assert.equal(reply,expected);
+  }
+  await test('native browser status with linked tool result',()=>browserTurn('FIXTURE_STATUS','STATUS VERIFIED'));
+  if(policy)await test('Xvfb Chromium about:blank with linked target',()=>browserTurn('FIXTURE_BLANK','BLANK VERIFIED'));
+  else console.log('SKIP blank tab',process.argv[2]==='--core'?'core mode':'production policy unavailable');
 }
-const stop=Promise.withResolvers(),cancel=()=>stop.reject(Error('Interrupted'));
-const deadline=setTimeout(cancel,150000);
-process.on('SIGINT',cancel);process.on('SIGTERM',cancel);
-try{await Promise.race([run(),stop.promise])}
-catch{failures++;console.error('FAIL',stage)}
-finally{
-  clearTimeout(deadline);
-  try{cleanup()}catch{failures++;console.error('FAIL cleanup, verify disposable container',id||'not created')}
-  process.exitCode=failures?1:0;
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const stop=Promise.withResolvers(),cancel=()=>stop.reject(Error('Interrupted'));
+  const deadline=setTimeout(cancel,180000);
+  process.on('SIGINT',cancel);process.on('SIGTERM',cancel);
+  try{await Promise.race([run(),stop.promise])}
+  catch{failures++;console.error('FAIL',stage)}
+  finally{
+    clearTimeout(deadline);
+    try{cleanup()}catch{failures++;console.error('FAIL cleanup, verify disposable container',id||'not created')}
+    process.exitCode=failures?1:0;
+  }
 }

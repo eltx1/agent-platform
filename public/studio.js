@@ -106,6 +106,41 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      if(r.goal)stat(tr('الهدف الحالي','Current goal'),names[r.goal]);
      panel.append(stats);
      if(r.updated)panel.append(add('small',tr('آخر تعديل · ','Updated · ')+dt(r.updated)));
+     if(r.metrics?.usage||r.metrics?.tools){
+       const info=add('details','','session-metrics'),{usage,tools}=r.metrics;
+       info.append(add('summary',tr('استهلاك الجلسة وأدواتها','Session usage and tools')));
+       function item(label,value){
+         const line=add('div','','suite-row');line.append(add('span',label),add('strong',value));info.append(line);
+       }
+       if(tools){
+         const show=v=>v?tr('متاحة','Available'):tr('غير متاحة','Unavailable');
+         item(tr('أداة المتصفح','Browser tool'),show(tools.browser));
+         item(tr('أداة حالة الجلسة','Session status tool'),show(tools.sessionStatus));
+         info.append(add('small',tr('الإتاحة حسب فحص المحرك والباقة. قد تحتاج الخطوة لموافقتك.',
+           'Availability reflects the engine and plan. An action may still require approval.')));
+       }
+       if(usage){
+         item(tr('إجمالي التوكنات المسجلة','Recorded tokens'),numbers.format(usage.tokens));
+         item(tr('الإدخال','Input'),numbers.format(usage.input));
+         item(tr('الإخراج','Output'),numbers.format(usage.output));
+         item(tr('قراءة التخزين المؤقت','Cache reads'),numbers.format(usage.cacheRead));
+         item(tr('كتابة التخزين المؤقت','Cache writes'),numbers.format(usage.cacheWrite));
+         if(usage.recent.length){
+           info.append(add('strong',tr('أحدث قراءات التوكنات','Recent token samples')));
+           const peak=Math.max(1,...usage.recent.map(x=>x.tokens));
+           const time=new Intl.DateTimeFormat(tr('ar-EG','en'),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+           for(const {at,tokens} of [...usage.recent].reverse()){
+             const stamp=add('time',time.format(at)),meter=add('meter'),line=add('div','','suite-row');
+             stamp.dateTime=new Date(at).toISOString();
+             meter.min=0;meter.max=peak;meter.value=tokens;meter.setAttribute('aria-hidden','true');
+             line.append(stamp,meter,add('strong',numbers.format(tokens)));info.append(line);
+           }
+         }
+         info.append(add('small',tr('قد تجمع القراءة عدة رسائل. يحسب المحرك الاستهلاك من السجل المتاح وقد يختلف عن حساب الباقة.',
+           'A sample can cover several messages. Usage reflects retained history and can differ from plan accounting.')));
+       }
+       panel.append(info);
+     }
      if(!r.editable){panel.append(add('small',tr('الجلسة متاحة للعرض فقط في حالتها الحالية.','This session is currently read-only.')));return}
      const apply=(setting,value,question)=>{
        if(!active()||busy)return;

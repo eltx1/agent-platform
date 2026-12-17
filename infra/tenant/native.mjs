@@ -2,6 +2,7 @@
 // runtime. Keep the WebSocket on loopback. Only a bounded projection may exit.
 import {spawn} from 'node:child_process';
 import {validSkills,cleanSkills,skills} from './native-skills.mjs';
+import {sessionMetrics} from './native-session-metrics.mjs';
 import {validSession,cleanSession,projectSession} from './native-sessions.mjs';
 import {validMemory,cleanMemory,memory} from './native-memory.mjs';
 import {validIdentity,cleanIdentity,identity} from './native-identity.mjs';
@@ -172,11 +173,14 @@ export async function withGateway(socket,token,write,run){
   }
 }
 
-async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose){
+async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose,sessionReport){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
-  const write=['preferences.set','session.change','memory.set','identity.set'].includes(job.action);
+  // Only the selected operation gets a write scope. Branch switching,
+  // rewind, manual trimming and agent-file writes require operator.admin.
+  const write=job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
+    ['preferences.set','session.change','memory.set','identity.set'].includes(job.action);
   const isMemory=job.action.startsWith('memory.'),isIdentity=job.action.startsWith('identity.');
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
     (hello,rpc)=>job.action==='inspect'?inspect(hello,rpc,clean):
@@ -184,7 +188,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
       job.action==='insights'?metrics(job,rpc):
       job.action==='catalog'?index(job,hello):
       job.action==='skills.status'?skillList(job,rpc):
-      job.action.startsWith('session.')?session(job,rpc):
+      job.action.startsWith('session.')?session(job,rpc,sessionReport):
       (isMemory?notes:isIdentity?persona:profile)(job,(method,params)=>{
       if(params?.name!==(isMemory?'MEMORY.md':isIdentity?'IDENTITY.md':'USER.md')||params.agentId!==job.role||
          !(method==='agents.files.get'||(write&&method==='agents.files.set')))throw Error('Blocked');
@@ -195,7 +199,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
 
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
-const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics].join(',')+').catch(()=>process.exit(1))';
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics].join(',')+').catch(()=>process.exit(1))';
 async function execute(k,job){
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{

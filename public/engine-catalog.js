@@ -102,7 +102,7 @@ for(const [surface,list] of Object.entries({
   inspection:'health agents.list tools.catalog sessions.list cron.status channels.status node.list plugins.list usage.cost sessions.usage tts.status webSearch.status status diagnostics.lanes diagnostics.stability doctor.memory.status backup.status hooks.status',
   skills:'skills.status',
   files:'agents.files.get agents.files.set',
-  sessions:'sessions.describe sessions.branches.list chat.history sessions.patch sessions.goal.clear sessions.goal.update sessions.branches.switch sessions.rewind sessions.compact'
+  sessions:'sessions.describe tools.effective sessions.usage.timeseries sessions.branches.list chat.history sessions.patch sessions.goal.clear sessions.goal.update sessions.branches.switch sessions.rewind sessions.compact'
 })){
   for(const name of list.split(' '))bindings.set(name,surface);
 }

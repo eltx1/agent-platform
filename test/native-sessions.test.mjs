@@ -189,3 +189,41 @@ test('concurrent reset, pending work, disabled plan or specialist and a lost log
   }
   assert.equal(w.sent.length,2);
 });
+
+test('project report scope requires verified transcript binding, strips unknown fields and never alters write revisions',async()=>{
+  const f=fixture(),base=await f.read(),seen=[];
+  const metrics={usage:{tokens:9,input:7,output:2,cacheRead:0,cacheWrite:0,recent:[{at:1710000000000,tokens:9}]},
+    tools:{browser:true,sessionStatus:false}};
+  const report=async(rpc,...params)=>{assert.equal(rpc,f.rpc);seen.push(params);return metrics};
+  const current=await serialized(request,f.rpc,report);
+  assert.deepEqual(cleanSession(current,request).metrics,metrics);
+  assert.deepEqual(seen,[[key,role,sessionId]]);
+  assert.equal(current.revision,base.revision);
+  const change=save(current.revision,'thinking','low');
+  const changed=await serialized(change,f.rpc,report);
+  assert.equal(changed.thinking,'low');
+  assert.equal(seen.length,1);
+  assert.throws(()=>cleanSession({...changed,metrics},change),/Unverified/);
+  assert.throws(()=>cleanSession({...current,metrics:{...metrics,cost:secret}},request),/Unverified/);
+  f.history.sessionId='unverified';
+  assert.equal((await serialized(request,f.rpc,report)).metrics,undefined);
+});
+test('web reports track the current browser and workspace permissions without revealing additional provider fields',async t=>{
+  const w=web(t),original=w.engineLink.request;
+  const usage={tokens:9,input:7,output:2,cacheRead:0,cacheWrite:0,recent:[{at:1710000000000,tokens:9}]};
+  const metrics={tools:{browser:true,sessionStatus:true,raw:secret},usage:{...usage,cost:987,
+    recent:[{...usage.recent[0],id:secret}]}};
+  w.engineLink.request=async(...args)=>({...await original(...args),metrics});
+  const r=await w.call();
+  assert.deepEqual(r.metrics,{usage,tools:{browser:true,sessionStatus:true}});
+  const deny=async feature=>{
+    const plan=(await w.engineLink.status(user,true)).plans[0];
+    w.engineLink.change(user,{...plan,access:{...plan.access,[feature]:false}});
+  };
+  await deny('browser');
+  assert.deepEqual((await w.call()).metrics.tools,{browser:false,sessionStatus:true});
+  metrics.usage.recent[0].tokens=10;
+  assert.equal((await w.call()).metrics.usage,null);
+  await deny('inspect');
+  assert.equal((await w.call()).metrics,null);
+});

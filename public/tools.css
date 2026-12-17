@@ -75,3 +75,9 @@
   .engine-thread .ai-stats div{padding:10px;overflow-wrap:anywhere}
   .engine-thread .ai-stats strong{font-size:1rem}
 }
+
+.engine-thread .session-metrics{margin-block:8px;font-size:.92rem}
+.engine-thread .session-metrics .suite-row{justify-content:space-between;align-items:center;gap:6px;margin-block:7px}
+.engine-thread .session-metrics .suite-row>*{flex:initial;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.engine-thread .session-metrics .suite-row meter{flex:1;min-width:36px;max-width:100%}
+.engine-thread .session-metrics>strong,.engine-thread .session-metrics>small{display:block;margin-block:9px}

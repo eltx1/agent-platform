@@ -48,3 +48,39 @@ jobs:
         run: |
           jq -se 'length == 1 and .[0].status == "ok"' response >/dev/null
           echo 'Public HTTPS and application health both verified.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify public seller files without cookies
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          failures=0
+          for file in ads.txt app-ads.txt; do
+            for method in GET HEAD; do
+              flags=()
+              if [[ $method == HEAD ]]; then flags+=(--head); fi
+              if ! status=$(curl -q --proto '=https' --max-time 15 --max-filesize 1048576 -sS \
+                "${flags[@]}" -D seller.headers -o seller.body -w '%{http_code}' "https://lordai.net/$file"); then
+                echo "::error::$method /$file could not complete."
+                failures=1
+                continue
+              fi
+              if grep -Eiq '^cf-mitigated:[[:space:]]*challenge[[:space:]]*$' seller.headers; then
+                echo "::error::$method /$file returned a Cloudflare challenge (HTTP $status)."
+                failures=1
+              elif [[ $status != 200 ]] || ! grep -Eiq '^content-type:[[:space:]]*text/plain([;[:space:]]|$)' seller.headers; then
+                echo "::error::$method /$file expected HTTP 200 and plain text (HTTP $status)."
+                failures=1
+              elif [[ $method == GET ]] && { grep -q '[<>]' seller.body || ! grep -Eiq '^[[:space:]]*[a-z0-9.-]+[[:space:]]*,[^,]+,[[:space:]]*(DIRECT|RESELLER)([,;#[:space:]]|$)' seller.body; }; then
+                echo "::error::/$file lacks usable plain-text seller records."
+                failures=1
+              else
+                echo "$method /$file HTTP $status text/plain"
+                if [[ $method == GET ]]; then
+                  echo "Bytes $(wc -c <seller.body), SHA-256 $(sha256sum seller.body | cut -d' ' -f1)"
+                fi
+              fi
+            done
+          done
+          if [[ $failures != 0 ]]; then exit 1; fi
+          echo 'Both seller files returned plain text to cookie-free GET and HEAD requests.' >> "$GITHUB_STEP_SUMMARY"

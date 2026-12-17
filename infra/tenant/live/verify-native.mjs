@@ -74,7 +74,15 @@ async function bootstrap(reply){
   const config=JSON.parse(process.env.FIXTURE_CONFIG);
   fs.writeFileSync(process.env.OPENCLAW_CONFIG_PATH,JSON.stringify(config),{mode:0o600});
   delete process.env.FIXTURE_CONFIG;
-  setTimeout(()=>process.exit(2),190000);
+  setTimeout(()=>process.exit(2),380000);
+  // Keep bounded, fixed categories only. Never forward gateway log lines,
+  // request bodies, tokens or contents of tool responses to the host.
+  const flags=new Set();
+  function note(name){
+    if(flags.has(name))return;
+    flags.add(name);
+    fs.writeFileSync('/tmp/fixture-events',[...flags].join(' '),{mode:0o600});
+  }
   let displayReady=false;
   if(process.env.DISPLAY===':91'){
     const dir='/tmp/.X11-unix';
@@ -93,7 +101,14 @@ async function bootstrap(reply){
     if(req.url!=='/v1/chat/completions'||req.method!=='POST')return res.writeHead(404).end();
     let raw='';
     for await(const part of req){raw+=part;if(raw.length>1048576)return res.writeHead(413).end()}
+    note('received');
     const body=JSON.parse(raw),message=reply(body,issued,displayReady,true);
+    if(message.tool_calls)note('issued');
+    if(body.messages.some(m=>m.role==='tool'))note('tool');
+    if(message.content==='CONTEXT FOUND')note('continuity');
+    if(message.content==='CONTEXT CLEAR')note('clear');
+    if(message.content==='STATUS VERIFIED')note('status');
+    if(message.content?.startsWith('BLANK VERIFIED '))note('blank');
     const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'lord-pilot'};
     const finish_reason=message.tool_calls?'tool_calls':'stop';
     const usage={prompt_tokens:32,completion_tokens:4,total_tokens:36};
@@ -104,7 +119,15 @@ async function bootstrap(reply){
       choices:[{index:0,delta,finish_reason}],...(finish_reason?{usage}:{})})+'\n\n';
     res.writeHead(200,{'Content-Type':'text/event-stream'}).end(frame(message,null)+frame({},finish_reason)+'data: [DONE]\n\n');
   }).listen(8080,'127.0.0.1',()=>{
-    const gateway=spawn(process.execPath,['dist/index.js','gateway','--bind','loopback','--port','18789'],{stdio:'ignore'});
+    const gateway=spawn(process.execPath,['dist/index.js','gateway','--bind','loopback','--port','18789'],{stdio:['ignore','ignore','pipe']});
+    gateway.stderr.on('data',chunk=>{
+      for(const [name,pattern] of Object.entries({timeout:/timed? ?out/i,lookup:/ENOTFOUND|EAI_AGAIN/i,
+        refused:/ECONNREFUSED/i,network:/network error|fetch failed|unreachable/i,
+        policy:/private (ip|address)|ssrf|blocked hostname/i,permission:/EACCES|EPERM/i,
+        provider:/provider error|unknown model|no api key|failed before reply/i})){
+        if(pattern.test(chunk))note(name);
+      }
+    });
     gateway.on('error',()=>process.exit(3)).on('exit',()=>process.exit(4));
   });
 }
@@ -143,6 +166,15 @@ function verify(){
   const format='{{.Id}} {{.Name}} {{index .Config.Labels "'+label+'"}} {{.HostConfig.NetworkMode}} {{.State.Running}}';
   assert.equal(docker(['inspect','--type','container','--format',format,id]),[id,'/'+name,nonce,'none','true'].join(' '));
 }
+function reportFixture(){
+  try{
+    verify();
+    const flags=docker(['exec',id,'cat','/tmp/fixture-events']).split(' ');
+    const allowed=new Set(['received','issued','tool','continuity','clear','status','blank','timeout',
+      'lookup','refused','network','policy','permission','provider']);
+    console.error('Fixture events',flags.filter(flag=>allowed.has(flag)).join(' '));
+  }catch{console.error('No fixture events available')}
+}
 function create(){
   assert.ok(process.argv.length===2||process.argv.length===3&&process.argv[2]==='--core');
   const {uid,username}=userInfo();
@@ -160,7 +192,9 @@ function create(){
   assert.equal(docker(['ps','-q','--filter','label=net.lordai.owner']),'');
   assert.equal(docker(['ps','-q','--filter','label='+label]),'');
   stage='pinned image';
-  const digest=docker(['image','inspect','--format','{{.Id}} {{if .Config.Volumes}}{{len .Config.Volumes}}{{else}}0{{end}}',image]);
+  // Docker omits Volumes from some image configurations. Field access
+  // fails on absent keys with strict templates. Keep rejecting any mounts.
+  const digest=docker(['image','inspect','--format','{{.Id}} {{with index .Config "Volumes"}}{{len .}}{{else}}0{{end}}',image]);
   assert.match(digest,/^sha256:[a-f0-9]{64} 0$/);
   stage='verified production Chromium policy';
   policy=browserPolicy();
@@ -203,7 +237,11 @@ async function run(){
     if(stopped)return;
     stage=title;
     try{const summary=await fn();console.log('PASS',title,summary??'')}
-    catch{failures++;console.error('FAIL',title)}
+    catch{
+      if(stopped)return;
+      failures++;console.error('FAIL',title);
+      reportFixture();
+    }
   }
   stage='gateway readiness';
   const gateway=await waitForGateway(key,verify);
@@ -252,7 +290,9 @@ async function run(){
     async function turn(specialist,content){
       verify();
       const user=createHash('sha256').update(JSON.stringify(['project',workspaceId,specialist,sessionGroup])).digest('hex');
-      return (await gateway.complete({model:'openclaw/'+specialist,user,stream:false,messages:[{role:'user',content}]})).trim();
+      const reply=(await gateway.complete({model:'openclaw/'+specialist,user,stream:false,messages:[{role:'user',content}]})).trim();
+      console.log('Turn',specialist,content,['PILOT READY','CONTEXT FOUND','CONTEXT CLEAR'].includes(reply)?reply:'unexpected');
+      return reply;
     }
     assert.equal(await turn(role,'FIXTURE_FIRST'),'PILOT READY');
     assert.equal(await turn(role,'FIXTURE_SECOND'),'CONTEXT FOUND');
@@ -300,10 +340,11 @@ async function run(){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const stop=Promise.withResolvers(),cancel=()=>stop.reject(Error('Interrupted'));
-  const deadline=setTimeout(cancel,180000);
+  // A cold gateway and five real tool turns share this offline-only budget.
+  const deadline=setTimeout(cancel,360000);
   process.on('SIGINT',cancel);process.on('SIGTERM',cancel);
   try{await Promise.race([run(),stop.promise])}
-  catch{failures++;console.error('FAIL',stage)}
+  catch{failures++;console.error('FAIL',stage);if(id)reportFixture()}
   finally{
     clearTimeout(deadline);
     try{cleanup()}catch{failures++;console.error('FAIL cleanup, verify disposable container',id||'not created')}

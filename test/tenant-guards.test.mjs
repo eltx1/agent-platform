@@ -60,9 +60,26 @@ test('two overlapping starts cannot spend the same free RAM and the first owner 
   await assert.rejects(runtime.run('b',assert.fail),capacity);
   ready.resolve();
   await running;
-  await assert.rejects(runtime.run('b',assert.fail),capacity);
-  assert.deepEqual(starts,[keyOf('a')]);
+  // The first task is finished, so it is safe to stop its idle container
+  // and admit the next owner immediately, without a five-minute wait.
+  await runtime.run('b',()=>{});
+  assert.deepEqual(starts,[keyOf('a'),keyOf('b')]);
+  assert.equal(runtime.status('a').mode,'off');
   free=threshold;
+  await runtime.run('a',()=>{});
+  assert.equal(runtime.status('b').mode,'agent');
+  await runtime.drain();
+});
+test('memory pressure never evicts another owner’s live private desktop',async()=>{
+  const paused=new Set();
+  const runtime=pool(withMemoryReservations({
+    paused:k=>paused.has(k),pause:(k,on)=>on?paused.add(k):paused.delete(k),
+    start:()=>({}),stop(){}
+  },memory(()=>4096*1024)),{max:2});
+  await runtime.control('a','private','s');
+  await assert.rejects(runtime.run('b',assert.fail),capacity);
+  assert.equal(runtime.status('a').mode,'private');
+  await runtime.control('a','resume','s');
   await runtime.run('b',()=>{});
   await runtime.drain();
 });

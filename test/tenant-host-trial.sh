@@ -112,3 +112,45 @@ for i in {1..30}; do if [[ $(curl -sS --max-time 2 -o /dev/null -w "%{http_code}
 systemctl is-active --quiet lord-live-broker
 node "$live/infra/tenant/live/rollout.mjs" verify "$(id -u agent-tenant)"
 echo 'PASS live multi-user installation, restart and two independent networks'
+# This machine has only a local model fixture. Exercise the actual web and
+# external worker services together after the switch and broker restart.
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {setTimeout as wait} from 'node:timers/promises';
+import {randomUUID} from 'node:crypto';
+const base='http://127.0.0.1:24417/api/';
+async function account(handle){
+  let cookie='';
+  const call=async(path,data,expected=200)=>{
+    const res=await fetch(base+path,{method:data?'POST':'GET',redirect:'error',
+      headers:{Origin:'https://lordai.net','Content-Type':'application/json',Cookie:cookie},
+      body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(60000)});
+    assert.equal(res.status,expected,path);
+    if(path==='register')cookie=res.headers.get('set-cookie').split(';')[0];
+    return res.json();
+  };
+  await call('register',{handle,password:randomUUID()});
+  const state=await call('state');
+  assert.ok(state.agentReady&&state.privateBrowserLive&&state.browserBinding);
+  return {call,browser:action=>call('browser',{action,binding:state.browserBinding})};
+}
+const a=await account('first.live'),b=await account('second.live');
+assert.equal((await a.browser('private')).mode,'private');
+assert.equal((await b.browser('status')).mode,'off');
+const erased=await a.browser('erase');
+assert.ok(erased.mode==='off'&&erased.paused);
+assert.equal((await b.browser('status')).paused,false);
+const {id}=await b.call('work',{mode:'agent',title:'Return only PILOT READY',requestId:randomUUID(),run:true},201);
+await a.call('agent/run?id='+id,null,404);
+const deadline=Date.now()+200000;
+for(;;){
+  const job=await b.call('agent/run?id='+id);
+  if(job.state==='complete'){assert.equal(job.result.trim(),'PILOT READY');break}
+  assert.ok(['queued','running'].includes(job.state)&&Date.now()<deadline,'Unexpected job state '+job.state);
+  await wait(2000);
+}
+assert.equal((await a.browser('status')).paused,true);
+assert.equal((await b.browser('stop')).mode,'off');
+assert.equal((await a.browser('resume')).paused,false);
+console.log('PASS two new registrations, private handoff, selective reset and an owner-bound external worker result');
+JS

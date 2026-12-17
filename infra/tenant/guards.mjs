@@ -27,18 +27,21 @@ export function runtimeMemoryMiB(mode){
 // Count the full reservation until both the workspace and its peer are gone.
 export function withMemoryReservations(driver,io=fs){
   const held=new Map(),peerMiB=128,hostMiB=1024;
+  const needFor=mode=>runtimeMemoryMiB(mode)+peerMiB;
+  function canFit(mode){
+    let required=hostMiB+needFor(mode);
+    for(const amount of held.values())required+=amount;
+    const raw=io.readFileSync('/proc/meminfo','utf8');
+    const availableKiB=Number(raw.match(/^MemAvailable:[ \t]+(\d+)[ \t]+kB[ \t]*$/m)?.[1]);
+    return Number.isSafeInteger(availableKiB)&&availableKiB>=required*1024;
+  }
   return {
-    ...driver,
+    ...driver,canFit,
     async start(key,mode){
       if(held.has(key))throw Error('Workspace memory already reserved');
-      const need=runtimeMemoryMiB(mode)+peerMiB;
-      let required=hostMiB+need;
-      for(const amount of held.values())required+=amount;
-      const raw=io.readFileSync('/proc/meminfo','utf8');
-      const availableKiB=Number(raw.match(/^MemAvailable:[ \t]+(\d+)[ \t]+kB[ \t]*$/m)?.[1]);
-      if(!Number.isSafeInteger(availableKiB)||availableKiB<required*1024)
+      if(!canFit(mode))
         throw Object.assign(Error('Memory reserve'),{status:409,capacity:true});
-      held.set(key,need);
+      held.set(key,needFor(mode));
       return driver.start(key,mode);
     },
     async stop(key){
@@ -51,7 +54,7 @@ export function withMemoryReservations(driver,io=fs){
 const host='/srv/agent-platform',home=host+'/agent-tenant',pilotRuntime=home+'/runtime';
 const GiB=1024**3;
 // Run before creating the broker database and again on each admission. The
-// smaller inner reserve is valid only on the single-owner, capped filesystem.
+// smaller inner reserve is valid only on the dedicated, capped filesystem.
 export function checkStorage(runtime,dockerRoot,pilotDir,io=fs){
   const root=io.realpathSync(runtime);
   const dev=io.statSync(root).dev;

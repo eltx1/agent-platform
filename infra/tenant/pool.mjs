@@ -66,7 +66,9 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       current.touched=now();return current;
     }
     await stop(key);
-    if(entries.size>=max){
+    // A warm idle agent may hold the RAM needed by the next owner, even if
+    // a second slot is free. Never reclaim a running job or a live viewer.
+    if(entries.size>=max||(entries.size&&driver.canFit&&!driver.canFit(mode))){
       const available=[...entries].filter(([other,e])=>!locks.has(other)&&(e.mode==='agent'||expired(e)))
         .sort((a,b)=>a[1].touched-b[1].touched);
       if(!available.length)full();

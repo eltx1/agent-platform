@@ -6,7 +6,12 @@ if (uri.scheme != 'https' || !uri.host || uri.userInfo || uri.query || uri.fragm
 }
 // The app identifier is fixed at build time. The unit path is leased by the
 // authenticated Social page. Never use the developer sample ID in Release.
-def liveApp = providers.gradleProperty('gamAppId').orElse('').get().trim()
+def configFile = rootProject.file('../gam-app-ids.json')
+def ids = configFile.exists() ? new groovy.json.JsonSlurper().parseText(configFile.getText('UTF-8')) : [:]
+if (configFile.exists() && (!(ids instanceof Map) || !(ids.android instanceof String))) {
+    throw new GradleException('Expected a string at android in mobile/gam-app-ids.json')
+}
+def liveApp = providers.gradleProperty('gamAppId').orElse(ids.android ?: '').get()
 def testAds = providers.gradleProperty('gamTestAds').orElse('false').get().toBoolean()
 def exampleApp = 'ca-app-pub-3940256099942544~3347511713'
 if (liveApp && (!(liveApp ==~ /ca-app-pub-[0-9]{16}~[0-9]{10}/) || liveApp.startsWith('ca-app-pub-3940256099942544~'))) {

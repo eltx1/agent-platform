@@ -134,3 +134,25 @@ html[data-theme=dark] .gam-console {--gam-signal:#70e0bb;--gam-warning:#ffb185}
 .gam-console .gam-slot[data-on] {background:var(--mist);color:var(--gam-signal);border-color:currentColor}
 .gam-console .gam-phone {grid-template-columns:1fr;width:min(100%,96px)}
 .gam-console .gam-phone .gam-slot {order:1}
+.gam-console .gam-inventory {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border:1px solid var(--line);
+  border-radius:12px;padding:12px 14px;font-size:.9rem;
+}
+.gam-console .gam-inventory .gam-link {margin-inline-start:auto;margin-inline-end:0;font-size:.84rem}
+.gam-console .gam-inventory .gam-note {flex:1 1 270px}
+.gam-console .gam-inventory .gam-tools:last-child {border-block-start:1px solid var(--line);padding-top:10px}
+.gam-console .gam-reference {
+  display:grid;grid-template-columns:minmax(0,26%) minmax(0,1fr) auto;
+  gap:10px;align-items:center;
+}
+.gam-console .gam-reference code {
+  font: .81rem/1.55 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;
+  text-align:left;user-select:all;background:var(--gam-fill);padding:6px 9px;border-radius:6px;
+}
+.gam-console .gam-reference button {font-size:.8rem;min-height:34px;padding:.38rem .65rem}
+@media(max-width:740px){
+  .gam-console .gam-reference {grid-template-columns:minmax(0,1fr) auto;gap:3px 8px}
+  .gam-console .gam-reference small {grid-column:1/-1}
+  .gam-console .gam-inventory .gam-link {margin-inline-start:0}
+  .gam-console .gam-reference button {min-height:40px}
+}

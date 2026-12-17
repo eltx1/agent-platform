@@ -208,3 +208,96 @@ test('an invalid archived snapshot cannot change inventory or publish a malforme
   assert.throws(()=>write({version:1,restore:0}),{status:400});
   assert.deepEqual(read(),saved);
 });
+
+test('a pristine blank rollout imports publisher inventory exactly once and remains reversible',t=>{
+  const {db,open,read,write,audit}=fixture(t);
+  const before=read();
+  const seed={surfaces,files:{'ads.txt':seller,'app-ads.txt':app}};
+  const api=open(seed);
+  const snapshot=read();
+  assert.equal(snapshot.version,1);
+  assert.deepEqual(snapshot.surfaces,surfaces);
+  assert.deepEqual(snapshot.files,seed.files);
+  assert.deepEqual(snapshot.history.map(x=>[x.version,x.action]),[[0,'initial']]);
+  assert.equal(api.delivery(null,'web').feed,surfaces.web.feed);
+  assert.equal(api.file('app-ads.txt'),app);
+  assert.equal(db.prepare('SELECT action FROM ad_revisions WHERE version=1').get().action,'imported');
+  assert.equal(db.prepare('SELECT count(*) n FROM ad_inventory_import').get().n,1);
+  assert.deepEqual(open(seed).read(operator),snapshot);
+  assert.deepEqual(open({files:{'ads.txt':app}}).read(operator),snapshot);
+  assert.deepEqual(audit().map(e=>[e.actor,e.action,e.target]),[['system','ads','imported → v1']]);
+  assert.throws(()=>write({version:0,enabled:false,surfaces}),{status:409,code:'stale_ads'});
+  const restored=write({version:1,restore:0});
+  assert.equal(restored.version,2);
+  assert.deepEqual({...restored,version:0,history:[]},before);
+  assert.deepEqual(open(seed).read(operator),restored);
+});
+
+test('empty inventory never consumes a rollout import and settings alone cannot reset the console',t=>{
+  const {open,read,db}=fixture(t);
+  const empty=read();
+  for(const seed of [{},{enabled:true},{enabled:false},{surfaces:empty.surfaces},{files:empty.files}]){
+    assert.deepEqual(open(seed).read(operator),empty);
+  }
+  assert.equal(db.prepare('SELECT count(*) n FROM ad_inventory_import').get().n,0);
+  const result=open({surfaces:{ios:{feed:'/1/mobile'}}}).read(operator);
+  assert.equal(result.version,1);
+  assert.equal(result.surfaces.ios.feed,'/1/mobile');
+});
+
+test('nonblank initial data and all admin revisions take precedence over later publisher seeds',t=>{
+  for(const first of [{enabled:false},{files:{'app-ads.txt':app}},{files:{'ads.txt':app}},
+    {surfaces:{web:{feed:'/1/existing'}}},{surfaces:{ios:{enabled:false}}},{surfaces:{pwa:{interval:4}}}]){
+    const {read,open}=fixture(t,first);
+    const before=read();
+    assert.equal(before.version,0);
+    assert.deepEqual(open({surfaces,files:{'ads.txt':seller}}).read(operator),before);
+  }
+  const {write,open,read}=fixture(t);
+  const saved=write({version:0,enabled:true,surfaces:read().surfaces});
+  assert.deepEqual(open({surfaces}).read(operator),saved);
+});
+
+test('an import marker or retained admin audit blocks reseeding even when only blank revision zero remains',t=>{
+  const {db,read,open}=fixture(t);
+  const before=read();
+  db.exec("INSERT INTO audit(actor,action,target,created) VALUES('operator','ads','settings',1)");
+  assert.deepEqual(open({surfaces}).read(operator),before);
+  db.exec('DELETE FROM audit; INSERT INTO ad_inventory_import VALUES(1,1)');
+  assert.deepEqual(open({surfaces}).read(operator),before);
+});
+
+test('invalid rollout or failed audit does not claim the import marker or change the active configuration',t=>{
+  const {db,read,open}=fixture(t);
+  const before=read();
+  assert.throws(()=>open({surfaces,files:{'ads.txt':'<html>'}}),{code:'invalid_ads_txt'});
+  assert.throws(()=>open({surfaces:{ios:{feed:'bad'}}}),{code:'invalid_ad_unit'});
+  db.exec("CREATE TRIGGER prevent_import BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'audit failed'); END");
+  assert.throws(()=>open({surfaces}),/audit failed/);
+  assert.deepEqual(read(),before);
+  assert.equal(db.prepare('SELECT count(*) n FROM ad_inventory_import').get().n,0);
+  db.exec('DROP TRIGGER prevent_import');
+  assert.equal(open({files:{'ads.txt':seller}}).read(operator).version,1);
+});
+
+test('Lord AI production inventory matches the device builds, respects exemptions and preserves web sellers',async t=>{
+  const {publisherInventory,inventorySeed}=await import('../lib/publisher-inventory.mjs');
+  const {readFileSync}=await import('node:fs');
+  assert.deepEqual(publisherInventory.apps,JSON.parse(readFileSync(new URL('../mobile/gam-app-ids.json',import.meta.url))));
+  const {open,read,write}=fixture(t);
+  const api=open(inventorySeed);
+  assert.equal(api.file('ads.txt'),null);
+  assert.equal(api.file('app-ads.txt'),'google.com, pub-9084804396784050, DIRECT, f08c47fec0942fa0\n');
+  const paths=new Set();
+  for(const [channel,expected] of Object.entries(publisherInventory.defaults)){
+    assert.deepEqual(api.delivery(subscriber,channel),{enabled:false});
+    for(const [slot,path] of Object.entries(expected)){
+      assert.match(path,/^\/23374456398\/LordAI\/[a-z_]+$/);
+      assert.equal(api.delivery(null,channel)[slot],path);
+      paths.add(path);
+    }
+  }
+  assert.equal(paths.size,6);
+  write({enabled:false,surfaces:read().surfaces,version:1});
+  assert.deepEqual(open(inventorySeed).delivery(null,'android'),{enabled:false});
+});

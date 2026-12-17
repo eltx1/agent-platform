@@ -1,5 +1,6 @@
 """Exercise the Ads console in the disposable test database used by admin_browser.py."""
 from urllib.parse import urlsplit
+import re
 from playwright.sync_api import expect
 
 
@@ -30,6 +31,12 @@ def exercise_ads(page, section):
     panel.get_by_label('Feed unit path').fill('/1/test_feed')
     panel.get_by_label('Posts between ads').fill('7')
     panel.locator('[data-choice="android"]').click()
+    page.set_viewport_size({'width': 360, 'height': 800})
+    button('Use default paths in draft').click()
+    expect(panel.get_by_label('Native banner path')).to_have_value(re.compile(r'^/23374456398/LordAI/android_banner$'))
+    expect(panel.get_by_role('switch', name='Allow ads across the service')).not_to_be_checked()
+    assert panel.evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
+    page.screenshot(path='artifacts/admin-android-inventory.png', full_page=True)
     panel.get_by_label('Native banner path').fill('/1/test_android')
     panel.locator('[data-choice="ios"]').click()
     panel.get_by_label('Native banner path').fill('/1/test_ios')

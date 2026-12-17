@@ -1,0 +1,72 @@
+"""Check actual packaged Google Ad Manager metadata without contacting Google."""
+import argparse
+import json
+from pathlib import Path
+import plistlib
+import re
+import xml.etree.ElementTree as ET
+
+SAMPLE = {
+    "android": "ca-app-pub-3940256099942544~3347511713",
+    "ios": "ca-app-pub-3940256099942544~1458002511",
+}
+PACKAGE = "app.superintelligent.workspace"
+
+
+def require(condition, reason):
+    if not condition:
+        raise SystemExit("GAM verification failed: " + reason)
+
+
+def config():
+    path = Path(__file__).with_name("gam-app-ids.json")
+    if not path.is_file():
+        return dict.fromkeys(SAMPLE, "")
+    values = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(values, dict) and set(values) == set(SAMPLE), "expected android and ios IDs")
+    for os_name, value in values.items():
+        require(isinstance(value, str), os_name + " identifier must be a string")
+        if value:
+            require(re.fullmatch(r"ca-app-pub-[0-9]{16}~[0-9]{10}", value)
+                    and not value.startswith("ca-app-pub-3940256099942544~"),
+                    "invalid or sample " + os_name + " application ID")
+    require(not values["android"] or values["android"] != values["ios"], "each OS needs its own ID")
+    return values
+
+
+def android(path):
+    root = ET.parse(path).getroot()
+    require(root.get("package") == PACKAGE, "wrong Android package")
+    prefix = "{http://schemas.android.com/apk/res/android}"
+    metadata = {}
+    for element in root.findall("./application/meta-data"):
+        name = element.get(prefix + "name", "")
+        if name.startswith("com.google.android.gms.ads."):
+            require(name not in metadata, "duplicate ad metadata")
+            metadata[name] = element.get(prefix + "value")
+    return (metadata.get("com.google.android.gms.ads.APPLICATION_ID"),
+            metadata.get("com.google.android.gms.ads.INTEGRATION_MANAGER"))
+
+
+def ios(path, mode):
+    with path.open("rb") as stream:
+        info = plistlib.load(stream)
+    # Sample-only mode tests the generated source plist before Xcode expands it.
+    expected_bundle = "$(PRODUCT_BUNDLE_IDENTIFIER)" if mode == "sample" else PACKAGE
+    require(info.get("CFBundleIdentifier") == expected_bundle, "wrong iOS bundle")
+    return info.get("GADApplicationIdentifier"), info.get("GADIntegrationManager")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("os", choices=SAMPLE)
+    p.add_argument("mode", choices=["debug", "sample", "release"])
+    p.add_argument("manifest", type=Path)
+    args = p.parse_args()
+    expected = {"debug": "", "sample": SAMPLE[args.os], "release": config()[args.os]}[args.mode]
+    actual = android(args.manifest) if args.os == "android" else ios(args.manifest, args.mode)
+    required = (expected, None) if expected else (None, "webview")
+    require(actual == required, f"{args.os} {args.mode} does not match its intended ad mode")
+    if args.mode == "release" and not expected:
+        print(f"::warning::{args.os} has no GAM application ID. Native ads remain disabled.")
+    print(f"PASS {args.os} {args.mode} GAM metadata ({'native' if expected else 'WebView only'})")

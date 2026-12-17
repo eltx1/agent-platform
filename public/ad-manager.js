@@ -20,7 +20,8 @@ export function renderAdManager({root,request,tr,notify}){
   const names={web:tr('الويب','Web'),pwa:'PWA',android:'Android',ios:'iOS'};
   const titles={
     settings:tr('أماكن الإعلانات','Placements'),files:tr('ملفات البائعين','Seller files'),
-    history:tr('الإصدارات','History'),restore:tr('استعادة','Restore'),initial:tr('الإعدادات الأولية','Initial settings')
+    history:tr('الإصدارات','History'),restore:tr('استعادة','Restore'),initial:tr('الإعدادات الأولية','Initial settings'),
+    imported:tr('استيراد وحدات الإعلانات','Imported inventory')
   };
   const units=/^\/[1-9]\d{0,19}(?:,[1-9]\d{0,19})?(?:\/[\w.-]{1,100}){1,10}$/;
   const maxBytes=128*1024;
@@ -140,6 +141,59 @@ export function renderAdManager({root,request,tr,notify}){
     function validPath(value){
       return value.length<=255&&units.test(value)&&!value.split('/').some(s=>s==='.'||s==='..');
     }
+    // Read-only inventory comes from the deployment, never from a saved draft.
+    // Only the selected platform's paths may be copied into editable settings.
+    function inventory(){
+      const data=saved.inventory;
+      if(!data||typeof data.network!=='string'||!/^\d{1,20}$/.test(data.network))return null;
+      const panel=node('section','gam-inventory');
+      const title=node('strong','',tr('مرجع الوحدات','Inventory reference'));
+      const link=node('a','gam-link',tr('فتح الوحدات في Google Ad Manager ↗','Open units in Google Ad Manager ↗'));
+      link.href='https://admanager.google.com/'+data.network+'#inventory/ad_unit/list';
+      link.target='_blank';link.rel='noopener noreferrer';
+      panel.append(box('gam-tools',title,link));
+      const reference=(label,value)=>{
+        const code=node('code','',value);code.dir='ltr';
+        const copy=button(tr('نسخ','Copy'),async()=>{
+          try{
+            await navigator.clipboard.writeText(value);
+            notify(tr('تم النسخ','Copied'));
+          }catch{
+            const selection=window.getSelection();
+            if(selection)selection.selectAllChildren(code);
+            notify(tr('انسخ القيمة المحددة يدويًا.','Copy the selected value manually.'));
+          }
+        });
+        copy.setAttribute('aria-label',tr('نسخ ','Copy ')+label);
+        panel.append(box('gam-reference',node('small','',label),code,copy));
+      };
+      const networkName=typeof data.name==='string'?data.name.trim():'';
+      reference(networkName||tr('رقم الشبكة','Network code'),data.network);
+      const appId=data.apps?.[surface];
+      if(!web&&typeof appId==='string'&&/^ca-app-pub-\d{16}~\d{10}$/.test(appId))
+        reference(names[surface]+tr(' · معرّف التطبيق',' app ID'),appId);
+      const paths={};
+      for(const key of web?['feed','rail']:['feed']){
+        const path=data.defaults?.[surface]?.[key];
+        if(typeof path!=='string'||!validPath(path)||testPath(path)||
+           path.split('/')[1].split(',')[0]!==data.network)continue;
+        paths[key]=path;
+        reference(key==='rail'?tr('العمود الجانبي','Side rail'):web?tr('المنشورات','Feed'):tr('بانر التطبيق','Native banner'),path);
+      }
+      const action=box('gam-tools',hint(tr(
+        'تُطبّق تغييرات التشغيل والمسارات بعد الحفظ مع الطلب التالي. تغيير معرّف التطبيق يتطلب إصدارًا جديدًا.',
+        'Switches and paths apply on the next request after saving. Changing an app ID requires a new build.')));
+      if(Object.keys(paths).length){
+        action.append(button(tr('إدراج المسارات في المسودة','Use default paths in draft'),()=>{
+          Object.assign(cfg,paths);
+          render();
+          content.querySelector('[name="feed"]')?.focus({preventScroll:true});
+          notify(tr('أُدرجت المسارات في المسودة فقط. راجعها قبل الحفظ.','Paths added to this draft. Review before saving.'));
+        }));
+      }
+      panel.append(action);
+      return panel;
+    }
     function save(){
       for(const [key,p] of Object.entries(draft.surfaces)){
         for(const field of ['feed','rail','interval']){
@@ -207,7 +261,10 @@ export function renderAdManager({root,request,tr,notify}){
     const summary=hint(saved.enabled?
       tr('المنصات المسموح لها بطلب إعلانات من وحدات محفوظة · ','Platforms with enabled, saved units · ')+applied+' / 4':
       tr('الإصدار المنشور يوقف كل الإعلانات والرعايات.','All ads and sponsorships are paused in the published version.'));
-    content.append(summary,global,picker,box('gam-edit',local,fields,guidance,preview),bar);update();
+    content.append(summary,global,picker);
+    const reference=inventory();
+    if(reference)content.append(reference);
+    content.append(box('gam-edit',local,fields,guidance,preview),bar);update();
   }
   async function publicCopy(key,label,importButton){
     const original=saved.files[key];

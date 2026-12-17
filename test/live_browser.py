@@ -22,7 +22,7 @@ with sync_playwright() as pw:
     viewer.get_by_text('Live video & voice spaces').click()
     viewer.get_by_role('button',name='Video · Test broadcast',exact=False).click()
     expect(viewer.locator('video')).to_be_visible(timeout=18000)
-    viewer.page.wait_for_function("document.querySelector('#livePanel video')?.videoWidth > 0",timeout=16000)
+    expect(viewer.locator('video')).not_to_have_js_property('videoWidth',0,timeout=16000)
     host.get_by_text('End room').click()
     expect(viewer.get_by_text('Session ended.')).to_be_visible(timeout=8000)
     browser.close()

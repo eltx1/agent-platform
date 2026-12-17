@@ -1,5 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {join} from 'node:path';
+import * as fs from 'node:fs';
 
 // Hold a separate SQLite write lock for this process's lifetime. An OS exit
 // releases the lock without leaving behind a stale PID file.
@@ -13,6 +14,30 @@ export function checkDaemon(info){
   if(!info.SecurityOptions?.includes('name=rootless')||
      String(info.CgroupVersion)!=='2'||info.CgroupDriver!=='systemd'||
      !info.DockerRootDir?.startsWith('/'))throw Error('Dedicated rootless Docker with systemd and cgroup v2 required');
+}
+
+const host='/srv/agent-platform',home=host+'/agent-tenant',pilotRuntime=home+'/runtime';
+const GiB=1024**3;
+// Run before creating the broker database and again on each admission. The
+// smaller inner reserve is valid only on the single-owner, capped filesystem.
+export function checkStorage(runtime,dockerRoot,pilotDir,io=fs){
+  const root=io.realpathSync(runtime);
+  const dev=io.statSync(root).dev;
+  if(io.statSync(dockerRoot).dev!==dev)throw Error('Runtime and Docker storage must share a filesystem');
+  const disk=io.statfsSync(root);
+  if(!pilotDir||(runtime!==pilotRuntime&&root!==pilotRuntime)){
+    if(!(disk.bavail*disk.bsize>=8*GiB))throw Error('Disk reserve');
+    return;
+  }
+  const mount=io.statSync(home);
+  if(root!==pilotRuntime||io.realpathSync(home)!==home||!mount.isDirectory()||
+     mount.uid!==process.getuid()||mount.mode&0o077||mount.dev!==dev||io.statSync(host).dev===dev||
+     !io.realpathSync(dockerRoot).startsWith(home+'/'))
+    throw Error('Private pilot mount required');
+  const outer=io.statfsSync(host);
+  if(!(outer.bavail*outer.bsize>=8*GiB))throw Error('Host disk reserve');
+  if(!(disk.blocks*disk.bsize<=12*GiB&&disk.blocks>=disk.bavail&&disk.bavail*disk.bsize>=2*GiB))
+    throw Error('Pilot disk cap or reserve');
 }
 
 // The broker is single-slot. Before each launch the only permitted peer

@@ -2,6 +2,7 @@
 Description=Lord pilot isolated browser and OpenClaw broker
 After=network.target lord-pilot-model.socket
 Requires=lord-pilot-model.socket
+RequiresMountsFor=/srv/agent-platform/agent-tenant
 StartLimitBurst=3
 StartLimitIntervalSec=120s
 [Service]

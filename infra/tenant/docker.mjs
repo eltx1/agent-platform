@@ -3,13 +3,13 @@ import {promisify} from 'node:util';
 import {randomBytes,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {statfsSync,statSync,realpathSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
+import {statSync,realpathSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pool} from './pool.mjs';
 import {pilotMounts,checkPeers} from './pilot/guard.mjs';
 import {waitForGateway} from './gateway.mjs';
-import {claimStore,checkDaemon,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
+import {claimStore,checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
 const image='lord-tenant:2026.12.6';
@@ -64,9 +64,6 @@ export async function dockerPool(){
     throw Error('A local rootless socket is required');
   const stat=statSync(root);
   if(!stat.isDirectory()||stat.mode&0o077||stat.uid!==process.getuid())throw Error('Private runtime directory required');
-  const lease=claimStore(root);
-  const db=new DatabaseSync(root+'/runtime.sqlite');
-  db.exec('CREATE TABLE IF NOT EXISTS paused(owner TEXT PRIMARY KEY)');
   async function docker(args,extra={}){
     const env={PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST,...extra};
     const {stdout}=await execute('docker',args,{timeout:25000,env});
@@ -74,11 +71,13 @@ export async function dockerPool(){
   }
   const info=JSON.parse(await docker(['info','--format','{{json .}}']));
   checkDaemon(info);
-  if(statSync(info.DockerRootDir).dev!==stat.dev)throw Error('Runtime and Docker storage must share a filesystem');
+  checkStorage(process.env.LORD_RUNTIME_DIR,info.DockerRootDir,pilotDir);
+  const lease=claimStore(root);
+  const db=new DatabaseSync(root+'/runtime.sqlite');
+  db.exec('CREATE TABLE IF NOT EXISTS paused(owner TEXT PRIMARY KEY)');
   async function preflight(){
     if(!lease.isTransaction)throw Error('Runtime ownership lost');
-    const disk=statfsSync(root);
-    if(disk.bavail*disk.bsize<8*1024**3)throw Error('Disk reserve');
+    checkStorage(root,info.DockerRootDir,pilotDir);
     const networks=JSON.parse(await docker(['network','inspect','lord-agent-egress','lord-private-egress']));
     checkNetworks(networks);
     if(pilotDir)checkPeers(pilotDir,config,networks,JSON.parse(await docker(['inspect','--type','container','lord-agent-proxy','lord-private-proxy'])));

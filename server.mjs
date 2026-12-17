@@ -273,7 +273,7 @@ async function chat(req,res,user,data) {
     const localReply=!file&&!product.admin(user)&&identityReply(prompt);
     const response=localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:policy.route,messages:[...(product.admin(user)?[]:[identity]),...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream})});
+      body:JSON.stringify({model:policy.route,messages:[...(product.admin(user)?[]:[identity]),...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})});
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)){

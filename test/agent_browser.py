@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    turns=[]
    def vision_chat(route):
     turns.append(route.request.post_data_json)
-    route.fulfill(status=200,content_type="application/x-ndjson",body='{"type":"delta","delta":"Draft 15"}\\n{"type":"done"}\\n')
+    route.fulfill(status=200,content_type="application/x-ndjson",body='{"type":"delta","delta":"Draft 15"}\n{"type":"done"}\n')
    page.route("**/api/state",vision_state)
    page.route("**/api/chat",vision_chat)
    page.goto(origin+"/#agent")

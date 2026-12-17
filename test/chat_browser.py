@@ -7,7 +7,7 @@ release_reloaded_response=threading.Event()
 class Upstream(BaseHTTPRequestHandler):
  def do_POST(self):
   p=json.loads(self.rfile.read(int(self.headers["content-length"])))
-  assert p["stream"] and p["max_tokens"]==4096
+  assert p["stream"] and p["max_tokens"]==4096 and p['stream_options']['include_usage']
   content=p["messages"][-1]["content"]
   calls[content]=calls.get(content,0)+1
   if content=="Recover from quota" and calls[content]==1:

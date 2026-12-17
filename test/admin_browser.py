@@ -82,6 +82,27 @@ with sync_playwright() as p:
     section.get_by_role('button', name='AI & costs', exact=True).click()
     expect(section.get_by_text('Partial margin', exact=False).first).to_be_visible()
     assert user.get('/api/admin/ai').status == 403
+    assert user.post('/api/admin/ai',data={'action':'provider','name':'nope','enabled':True,'version':0}).status==403
+    assert user.post('/api/chat',data={'model':'forbidden','title':'test'}).status==403
+    # The disposable server starts with no routes. Exercise authenticated writes only here.
+    def save_ai(form):
+        page.once('dialog',lambda d:d.accept())
+        with page.expect_response(lambda r: '/api/admin/ai?' in r.url and r.request.method=='GET') as updated:
+            form.get_by_role('button',name='Save',exact=True).click()
+        return updated.value.json()
+    section.get_by_text('Models and USD per million tokens',exact=True).click()
+    new_model=section.locator('form').filter(has=page.get_by_label('New route',exact=True))
+    new_model.get_by_label('New route',exact=True).fill('ui-test-model')
+    new_model.get_by_label('Enabled',exact=True).check()
+    new_model.get_by_label('Input',exact=True).fill('0.55')
+    assert any(m['route']=='ui-test-model' and m['input']==55 for m in save_ai(new_model)['models'])
+    section.get_by_text('Account permissions',exact=True).click()
+    permissions=section.locator('.ai-box form').filter(has=page.get_by_label('Username',exact=True))
+    permissions.get_by_label('Username',exact=True).fill(member)
+    permissions.get_by_label('Permission',exact=True).select_option('deny')
+    assert any(o['handle']==member and not o['enabled'] for o in save_ai(permissions)['overrides'])
+    assert 'ui-test-model' not in user.get('/api/state').text()
+    expect(section.get_by_text('Account permissions',exact=True)).to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     section.get_by_role('button', name='Plans', exact=True).click()
     starter = section.locator('.panel').filter(has_text='Starter')

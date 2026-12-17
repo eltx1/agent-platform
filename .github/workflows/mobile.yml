@@ -20,7 +20,9 @@ jobs:
       - name: Build debug and unsigned release and verify packaged metadata
         run: |
           set -eu
-          gradle -p mobile/android assembleDebug assembleRelease -PworkspaceOrigin=https://lordai.net
+          gradle -p mobile/android assembleDebug assembleRelease bundleRelease -PworkspaceOrigin=https://lordai.net
+          bundle=mobile/android/app/build/outputs/bundle/release/app-release.aab
+          python3 mobile/verify-ads.py android bundle "$bundle"
           dir=mobile/android/app/build/outputs/apk
           analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           "$analyzer" manifest print "$dir/debug/app-debug.apk" > "$RUNNER_TEMP/debug.xml"
@@ -32,16 +34,27 @@ jobs:
           name: Lord-AI-Android-debug
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lord-AI-Android-bundle-unsigned
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
       - name: Verify debug opt-in uses only Google's example ID
         run: |
           set -eu
           gradle -p mobile/android assembleDebug -PgamTestAds=true -PworkspaceOrigin=https://lordai.net
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print mobile/android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/sample.xml"
           python3 mobile/verify-ads.py android sample "$RUNNER_TEMP/sample.xml"
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Lord-AI-test-ads.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: Lord-AI-Android-release-unsigned
           path: mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lord-AI-Android-test-ads
+          path: ${{ runner.temp }}/Lord-AI-test-ads.apk
           if-no-files-found: error
   ios:
     runs-on: macos-15
@@ -58,12 +71,15 @@ jobs:
           xcodegen generate
           build="$RUNNER_TEMP/lord-ai-ios"
           compile_app() {
-            xcodebuild -project AgentWorkspace.xcodeproj -scheme AgentWorkspace -configuration "$1" -destination "$2" -derivedDataPath "$build" CODE_SIGNING_ALLOWED=NO WORKSPACE_ORIGIN=https://lordai.net build
+            xcodebuild -project AgentWorkspace.xcodeproj -scheme AgentWorkspace -configuration "$1" -destination "$2" -derivedDataPath "$build" CODE_SIGNING_ALLOWED=NO WORKSPACE_ORIGIN=https://lordai.net GAM_TEST_ADS="${3:-NO}" build
           }
           compile_app Debug 'generic/platform=iOS Simulator'
           debug="$build/Build/Products/Debug-iphonesimulator/AgentWorkspace.app"
           python3 ../verify-ads.py ios debug "$debug/Info.plist"
           ditto -c -k --keepParent "$debug" "$RUNNER_TEMP/Lord-AI-simulator.zip"
+          compile_app Debug 'generic/platform=iOS Simulator' YES
+          python3 ../verify-ads.py ios sample-build "$debug/Info.plist"
+          ditto -c -k --keepParent "$debug" "$RUNNER_TEMP/Lord-AI-simulator-test-ads.zip"
           compile_app Release 'generic/platform=iOS'
           release="$build/Build/Products/Release-iphoneos/AgentWorkspace.app"
           python3 ../verify-ads.py ios release "$release/Info.plist"
@@ -79,6 +95,11 @@ jobs:
         with:
           name: Lord-AI-iOS-simulator
           path: ${{ runner.temp }}/Lord-AI-simulator.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lord-AI-iOS-simulator-test-ads
+          path: ${{ runner.temp }}/Lord-AI-simulator-test-ads.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

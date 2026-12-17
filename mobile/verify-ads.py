@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import plistlib
+import zipfile
 import re
 import xml.etree.ElementTree as ET
 
@@ -48,6 +49,24 @@ def android(path):
             metadata.get("com.google.android.gms.ads.INTEGRATION_MANAGER"))
 
 
+def verify_bundle(path):
+    # AAB manifests are protobuf XML. Ensure the base manifest carries the
+    # expected identifiers and has no sample or release signing material.
+    with zipfile.ZipFile(path) as bundle:
+        require(bundle.testzip() is None, "corrupt Android bundle")
+        require("BundleConfig.pb" in bundle.namelist(), "missing bundle config")
+        manifest = bundle.read("base/manifest/AndroidManifest.xml")
+        require(PACKAGE.encode() in manifest, "wrong Android package")
+        require(not any(re.match(r"^META-INF/[^/]+\.(RSA|DSA|EC|SF)$", name, re.I)
+                        for name in bundle.namelist()), "unexpected signature in unsigned artifact")
+        expected = config()["android"]
+        ids = re.findall(rb"ca-app-pub-[0-9]{16}~[0-9]{10}", manifest)
+        require(ids == ([expected.encode()] if expected else []), "unexpected Google app ID in bundle")
+        key = b"APPLICATION_ID" if expected else b"INTEGRATION_MANAGER"
+        require(b"com.google.android.gms.ads." + key in manifest, "missing Android ad metadata")
+    print("PASS unsigned Android bundle, package and GAM metadata")
+
+
 def ios(path, mode):
     with path.open("rb") as stream:
         info = plistlib.load(stream)
@@ -60,10 +79,17 @@ def ios(path, mode):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("os", choices=SAMPLE)
-    p.add_argument("mode", choices=["debug", "sample", "release"])
+    p.add_argument("mode", choices=["debug", "sample", "release", "sample-build", "bundle"])
     p.add_argument("manifest", type=Path)
     args = p.parse_args()
-    expected = {"debug": "", "sample": SAMPLE[args.os], "release": config()[args.os]}[args.mode]
+    if args.mode == "bundle":
+        require(args.os == "android", "bundle is an Android build")
+        verify_bundle(args.manifest)
+        raise SystemExit(0)
+    if args.mode == "sample-build":
+        require(args.os == "ios", "sample-build is a simulator build")
+    expected = {"debug": "", "sample": SAMPLE[args.os], "sample-build": SAMPLE[args.os],
+                "release": config()[args.os]}[args.mode]
     actual = android(args.manifest) if args.os == "android" else ios(args.manifest, args.mode)
     required = (expected, None) if expected else (None, "webview")
     require(actual == required, f"{args.os} {args.mode} does not match its intended ad mode")

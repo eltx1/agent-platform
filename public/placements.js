@@ -16,6 +16,9 @@ export function showPlacements({container,surface,tr}){
   const posts=[...container.querySelectorAll(':scope > article.post')];
   if(!social||!posts.length)return;
   const mobile=surface==='android'||surface==='ios';
+  const publisher=location.origin==='https://lordai.net'?'https://www.lordai.net':
+    location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.port?'http://localhost:'+location.port:null;
+  if(!mobile&&(!publisher||publisher===location.origin))return;
   const controller=new AbortController(),{signal}=controller;
   const desktop=matchMedia('(min-width: 1280px)');
   const visible=()=>!signal.aborted&&posts[0].isConnected&&!social.hidden&&
@@ -35,19 +38,19 @@ export function showPlacements({container,surface,tr}){
     for(const frame of frames.keys())remove(frame);
     if(mobile)native(surface);
   }
-  function mount(slot,after){
+  function mount(slot,unit,after){
     const box=document.createElement('aside'),label=document.createElement('small');
     const frame=document.createElement('iframe');
     label.textContent=tr('إعلان','Advertisement');
     box.className='lord-placement lord-placement-'+slot;
     frame.title=label.textContent;frame.width='320';frame.height='250';
     frame.referrerPolicy='no-referrer';
-    frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
+    frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
     box.append(label,frame);
     if(slot==='rail'){social.classList.add('with-inventory');social.append(box)}
     else after.after(box);
     if(box.clientWidth<300){box.remove();if(slot==='rail')social.classList.remove('with-inventory');return}
-    const record={box};
+    const record={box,slot,unit};
     frames.set(frame,record);
     observer.observe(box);
   }
@@ -57,17 +60,37 @@ export function showPlacements({container,surface,tr}){
       const frame=e.target.querySelector('iframe'),record=frames.get(frame);
       if(!record||frame.hasAttribute('src'))continue;
       observer.unobserve(e.target);
-      const slot=e.target.classList.contains('lord-placement-rail')?'rail':'feed';
-      frame.src='/api/ads/slot?'+new URLSearchParams({surface,slot});
-      record.timeout=setTimeout(()=>remove(frame),12000);
+      frame.src=publisher+'/publisher-slot.html?'+new URLSearchParams({surface,slot:record.slot});
+      record.timeout=setTimeout(()=>{
+        if(visible())console.info('Lord AI ad frame timed out',record.started?'after start':'before start');
+        remove(frame);
+      },12000);
     }
   },{rootMargin:'240px 0px'});
-  window.addEventListener('message',event=>{
-    if(event.origin!=='null'||event.data?.type!=='lord-gam'||![0,50,250].includes(event.data.height))return;
+  async function policy(signal){
+    const response=await fetch('/api/ads/delivery?surface='+surface,{
+      signal,cache:'no-store',redirect:'error',mode:'same-origin',referrerPolicy:'no-referrer'});
+    if(!response.ok)throw Error();
+    return response.json();
+  }
+  window.addEventListener('message',async event=>{
+    if(mobile||event.origin!==publisher||!event.data)return;
     for(const [frame,record] of frames){
       if(!event.source||event.source!==frame.contentWindow)continue;
+      if(event.data.type==='lord-ready'&&!record.checked){
+        record.checked=true;
+        try{
+          const cfg=await policy(signal);
+          if(frames.get(frame)!==record)return;
+          if(!visible()||!cfg.enabled||cfg[record.slot]!==record.unit){remove(frame);return}
+          record.started=true;
+          frame.contentWindow.postMessage({type:'lord-start',unit:record.unit},publisher);
+        }catch{remove(frame)}
+        return;
+      }
+      if(!record.started||event.data.type!=='lord-gam'||![0,50,250].includes(event.data.height))return;
       clearTimeout(record.timeout);
-      if(event.data.height===0){remove(frame);return}
+      if(event.data.height===0){console.info('Lord AI ad slot closed without a creative');remove(frame);return}
       frame.height=String(event.data.height);record.box.classList.add('filled');return;
     }
   },{signal});
@@ -87,10 +110,7 @@ export function showPlacements({container,surface,tr}){
     const current=pending=new AbortController();
     const timeout=setTimeout(()=>current.abort(),7000);
     try{
-      const response=await fetch('/api/ads/delivery?surface='+surface,{
-        signal:pending.signal,cache:'no-store',redirect:'error',mode:'same-origin',referrerPolicy:'no-referrer'});
-      if(!response.ok)throw Error();
-      const cfg=await response.json();
+      const cfg=await policy(current.signal);
       if(signal.aborted||ticket!==version)return;
       if(!visible()||!cfg.enabled){
         unmount();
@@ -105,14 +125,14 @@ export function showPlacements({container,surface,tr}){
         return;
       }
       unmount();observer.disconnect();signature=key;
-      if(rail)mount('rail');
+      if(rail)mount('rail',rail);
       if(cfg.feed&&Number.isInteger(cfg.interval)&&cfg.interval>=3){
         // Cap density and avoid displaying two adjacent ads around a direct sponsorship.
         const start=container.querySelector('.sponsor')?3+cfg.interval:Math.min(cfg.interval,posts.length);
         let count=0;
         for(let i=start;i<=posts.length&&count<3;i+=cfg.interval){
           if(i<2)continue;
-          mount('feed',posts[i-1]);count++;
+          mount('feed',cfg.feed,posts[i-1]);count++;
         }
       }
     }catch{if(!signal.aborted&&ticket===version)unmount()}

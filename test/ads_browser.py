@@ -76,6 +76,7 @@ def exercise_ads(page, section):
 def exercise_delivery(admin):
     """Use real server policy and CSP with an intercepted, offline tag in Chrome."""
     origin = 'http://127.0.0.1:4173'
+    publisher = 'http://localhost:4173/publisher-slot.html'
     assert urlsplit(admin.url).netloc == '127.0.0.1:4173'
     api = admin.context.request
     endpoint = origin + '/api/admin/ads'
@@ -100,7 +101,18 @@ def exercise_delivery(admin):
           addEventListener(type,cb){if(type==='slotRenderEnded')rendered=cb}
         }),
         display() {
-          if(!limited || !safe || self.origin!=='null' || document.referrer || !['/12345/web','/12345/rail'].includes(unit))throw Error('invalid fixture');
+          const query=new URLSearchParams(location.search);
+          const expected={rail:'/12345/rail',feed:'/12345/web'}[query.get('slot')];
+          let isolated=false;
+          try { void parent.document; } catch (error) { isolated=error.name==='SecurityError'; }
+          // The tag must be able to read its own cookie jar, even if the
+          // browser supplies an empty string for third-party storage.
+          const cookies=document.cookie;
+          if(!isolated || self.origin!=='http://localhost:4173' || document.referrer ||
+             document.documentElement.dataset.rejectedForgeries!=='yes' ||
+             typeof cookies!=='string' || cookies.includes('parent_marker=') ||
+             !limited || !safe || !expected || unit!==expected || query.get('surface')!=='web')
+            throw Error('invalid publisher boundary or ad policy');
           rendered({slot,isEmpty:false,size:[300,250]});
         }
       });
@@ -113,7 +125,10 @@ def exercise_delivery(admin):
             ua = {'web': '', 'android': 'AgentPlatformAndroid/2', 'ios': 'AgentPlatformIOS/2'}[surface]
             ctx = browser.new_context(viewport={'width': 1440, 'height': 920}, locale='en-US',
                                       **({'user_agent': 'Mozilla/5.0 ' + ua} if ua else {}))
+            ctx.add_cookies([dict(name='parent_marker', value='parent-only', url=origin)])
             page = ctx.new_page()
+            frame_requests = []
+            page.on('request', lambda req: frame_requests.append(req) if req.url.startswith(publisher) else None)
             page.set_default_timeout(6500)
             page.on('pageerror', lambda error: print('fixture page error', error))
             page.route('**/api/posts?*', lambda r: r.fulfill(json=posts))
@@ -127,15 +142,36 @@ def exercise_delivery(admin):
                   }};
                   window.LordNativeAds=bridge;window.webkit={messageHandlers:{LordNativeAds:bridge}};
                 })();""")
+            else:
+                # Offer three invalid starts just before the real message. No
+                # network timing assumptions or real Google requests are needed.
+                page.add_init_script("""addEventListener('message',event=>{
+                  if(location.origin!=='http://localhost:4173' ||
+                     !event.isTrusted || event.data?.type!=='lord-start')return;
+                  const {origin,source,data}=event;
+                  for(const patch of [{origin:'https://example.invalid'}, {source:window},
+                                      {data:{...data,unit:'/12345/other'}}]){
+                    dispatchEvent(new MessageEvent('message',{origin,source,data,...patch}));
+                  }
+                  if(!window.googletag && !document.querySelector('script[src]'))
+                    document.documentElement.dataset.rejectedForgeries='yes';
+                },true);""")
             page.goto(origin + '/#social')
             expect(page.locator('#feed article.post')).to_have_count(5)
             if ua:
                 expect(page.locator('html')).to_have_attribute('data-native-unit', '/12345/' + surface)
                 expect(page.locator('.lord-placement')).to_have_count(0)
+                assert not frame_requests
             else:
+                assert page.evaluate("document.cookie.includes('parent_marker=parent-only')")
                 expect(page.locator('.lord-placement-rail.filled')).to_have_count(1)
                 page.locator('.lord-placement-feed').first.scroll_into_view_if_needed()
                 expect(page.locator('.lord-placement-feed.filled')).to_have_count(1)
+                assert sorted(req.url for req in frame_requests) == [
+                    publisher + '?surface=web&slot=' + slot for slot in ('feed', 'rail')]
+                for req in frame_requests:
+                    headers = req.all_headers()
+                    assert not headers.get('referer') and 'parent_marker=' not in headers.get('cookie', '')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.locator('#agentNav').click()
             if ua:

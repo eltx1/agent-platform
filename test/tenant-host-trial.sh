@@ -78,8 +78,10 @@ createServer(async(q,r)=>{
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
   const page=guided?JSON.parse(payload.messages.at(-1).content):null;
-  const seen=guided&&!payload.tools&&page.url==='https://example.com/'&&/\bExample\s+Domain\b/i.test(page.snapshot);
-  if(guided&&!seen)console.log('Disposable public page check',JSON.stringify({hasTools:!!payload.tools,exactURL:page.url==='https://example.com/',text:page.snapshot?.slice(0,250)}));
+  const seen=guided&&!payload.tools&&page.url==='https://www.iana.org/help/example-domains'&&
+    /^heading: Example Domains\s*$/im.test(page.snapshot)&&/^link: Domains\s*$/im.test(page.snapshot)&&
+    page.snapshot.includes('documentation purposes');
+  if(guided&&!seen)console.log('Disposable public page check',JSON.stringify({hasTools:!!payload.tools,exactURL:page.url==='https://www.iana.org/help/example-domains',text:page.snapshot?.slice(0,250)}));
   const message={role:'assistant',content:guided?(seen?'VERIFIED HEADING':'UNVERIFIED PAGE'):'PILOT READY'};
   if(stream){
     const part=(delta,finish_reason)=>'data: '+JSON.stringify({...common,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n';
@@ -174,7 +176,7 @@ for(;;){
   await wait(2000);
 }
 async function readPage(decision){
-  const {id}=await b.call('studio',{action:'page',url:'https://example.com/',question:'Read the heading.',request:randomUUID()});
+  const {id}=await b.call('studio',{action:'page',url:'https://www.iana.org/help/example-domains',question:'Read the heading and first navigation link.',request:randomUUID()});
   const until=Date.now()+155000;
   let decided=false;
   for(;;){
@@ -188,7 +190,7 @@ async function readPage(decision){
     }
     assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Browser check '+job.state);
     if(job.review&&!decided){
-      assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',url:'https://example.com/'}]);
+      assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',url:'https://www.iana.org/help/example-domains'}]);
       const frame=await b.browser('watch');
       assert.ok(frame.frame.startsWith('iVBORw0KGgo')&&frame.task===id&&frame.review.id===job.review.id);
       await b.call('browser',{action:'handoff'},409);
@@ -202,7 +204,7 @@ async function readPage(decision){
 }
 await readPage('decline');
 await readPage('approve');
-console.log('PASS owner-bound decline, single approval, real Chromium page heading and snapshot');
+console.log('PASS owner-bound decline, single approval, real Chromium page heading, navigation link and text');
 assert.equal((await a.browser('status')).paused,true);
 assert.equal((await b.browser('stop')).mode,'off');
 assert.equal((await a.browser('resume')).paused,false);

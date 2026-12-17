@@ -99,8 +99,10 @@ async function readVisible(){
       }).join(' ').replace(/\s+/g,' ').trim();
       const names=nodes.filter(n=>!n.ignored&&['heading','link','StaticText'].includes(n.role?.value)&&n.name?.value)
         .map(n=>n.role.value+': '+n.name.value.replace(/\s+/g,' '));
-      const text=[...names.filter(v=>!v.startsWith('StaticText: ')),visible,...(visible?[]:names)].join('\n').slice(0,20000);
-      if(!text.trim())throw Error();
+      const title=strings[doc.title]?.trim();
+      const body=[...names.filter(v=>!v.startsWith('StaticText: ')),visible||names.filter(v=>v.startsWith('StaticText: ')).join('\n')].join('\n').trim();
+      if(!body)throw Error();
+      const text=((title?'Page title: '+title.slice(0,400)+'\n':'')+body).slice(0,20000);
       await wait(2400);
       await checkPage();
       process.stdout.write(JSON.stringify(text));phase='clean';

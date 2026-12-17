@@ -93,3 +93,36 @@ test('connectivity tests never load tags or inspect accounts, and identify the s
       {},new URLSearchParams({surface:'web',slot:'rail',probe:"</script>"}),origin);
   assert.equal(res.code,404);
 });
+
+test('first-party receipt distinguishes a blocked frame, failed request, and expired test',async()=>{
+  const res={writeHead(){},end(text){this.text=text}};
+  checkPage(res,{method:'GET',headers:{host:'lordai.net'}},origin,publisherOrigin(origin));
+  const script=res.text.match(/<script[^>]*>([\s\S]+?)<\/script>/)[1];
+  async function simulate(response,expected,language='en',directive=null){
+    let tick,onPolicy,calls=0;
+    const output={dataset:{}},frame={isConnected:true,remove(){this.isConnected=false}};
+    const document={documentElement:{},querySelector:s=>s==='iframe'?frame:s==='output'?output:{},
+      addEventListener:(name,fn)=>{if(name==='securitypolicyviolation')onPolicy=fn}};
+    runInNewContext(script,{document,navigator:{language},AbortSignal,
+      setTimeout:fn=>{tick=fn},clearTimeout(){},addEventListener(){},
+      fetch:async(path,options)=>{
+        calls++;
+        assert.equal(new URL(path,origin).href,origin+'/api/ads/placement-check?id='+new URL(frame.src).searchParams.get('probe'));
+        assert.equal(options.mode,'same-origin');
+        assert.equal(options.credentials,'same-origin');
+        assert.equal(options.redirect,'error');
+        return response;
+      }});
+    if(directive)onPolicy({effectiveDirective:directive,disposition:'enforce'});
+    if(frame.isConnected)await tick();
+    assert.equal(calls,directive==='frame-src'?0:1);
+    assert.equal(output.dataset.ok,'false');
+    assert.match(output.textContent,expected);
+  }
+  await simulate(new Response('',{status:403}),/HTTP 403/);
+  await simulate(new Response('',{status:403,headers:{'cf-mitigated':'challenge'}}),/requires verification/);
+  await simulate(Response.json({stage:'expired'}),/receipt expired/);
+  await simulate(Response.json({stage:'waiting'}),/لم يصل للتطبيق/,'ar','script-src');
+  await simulate(new Response('<html>'),/Could not read/);
+  await simulate(null,/security policy blocked/,'en','frame-src');
+});

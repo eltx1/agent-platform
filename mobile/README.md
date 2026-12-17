@@ -23,7 +23,11 @@ the values with `-PgamAppId=…` and `GAM_APP_ID=…`. Release ignores debug tes
 flags and rejects Google's sample app IDs. Do not store credentials here.
 CI reads each compiled APK manifest and application plist, checks the selected
 app ID, checks the sample and disabled modes, and saves unsigned Release
-artifacts separately from development builds. The Release archives still need
+artifacts separately from development builds. The Android release includes an
+APK and an AAB. CI verifies the unsigned bundle and its embedded identifiers.
+The separate Android test APK and iOS simulator test archive use Google sample
+ads. Open Social in a session eligible for banners to exercise the integration.
+The ordinary debug builds have native ads disabled. The Release archives still need
 signing before installation or distribution.
 A device without origin-scoped web messaging uses the WebView integration.
 

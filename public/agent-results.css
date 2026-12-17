@@ -59,6 +59,11 @@ html[data-theme=dark] .agent-runs .is-uncertain{background:#41232c;color:#ffbdc8
 }
 @keyframes run-spin{to{transform:rotate(360deg)}}
 .agent-runs .run-info{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.agent-runs .run-live-step[hidden]{display:none}
+.agent-runs .run-live-step:not([hidden]){
+  margin-block:12px 0;padding:8px 12px;border-inline-start:3px solid var(--ws-key);
+  border-radius:4px;background:var(--ws-selected);color:var(--ws-key);font-size:.9rem;font-weight:600;
+}
 .agent-runs .run-prompt{font-size:clamp(1.05rem,2vw,1.25rem);margin:10px 0;font-weight:650;line-height:1.52}
 .agent-runs .run-context{color:var(--muted);font-size:.86rem}
 .agent-runs .run-context:not(:empty){margin-block:4px 12px}
@@ -81,6 +86,8 @@ html[data-theme=dark] .agent-runs .is-uncertain{background:#41232c;color:#ffbdc8
   content:"";position:absolute;inset-inline-start:0;top:13px;width:7px;height:7px;border-radius:50%;
   background:var(--card);border:1px solid var(--muted);
 }
+.agent-runs .run-timeline li.run-milestone{font-size:.84rem;padding-inline-start:30px;color:var(--muted)}
+.agent-runs .run-timeline li.run-milestone::before{width:5px;height:5px;inset-inline-start:1px;top:14px;border-color:var(--ws-key)}
 .agent-runs .run-timeline li:last-child::before{background:var(--ws-key);border-color:var(--ws-key)}
 .agent-runs .run-timeline li:not(:last-child)::after{content:"";position:absolute;inset-inline-start:4px;top:22px;bottom:-13px;width:1px;background:var(--line)}
 .agent-runs .run-output{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}

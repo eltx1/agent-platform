@@ -35,6 +35,25 @@ const labels={
   duplicates:['معرّفات متكررة جمعنا قيمها','Repeated keys summed before comparison']
 };
 
+// Only event codes are sent to the member. Never display raw gateway data,
+// browser arguments, page contents or reasoning as progress messages.
+const milestones={
+  'task-review':['طلب موافقة على المهمة','Task approval requested'],
+  'page-review':['طلب موافقة لفتح الصفحة','Permission requested to open the page'],
+  'page-released':['أُرسل طلب فتح الصفحة','Page open request sent'],
+  'page-read':['وصل نص الصفحة','Page text received'],
+  'page-analysis':['بدأ تحليل الصفحة','Page analysis started'],
+  'agent-request':['بدأ الإيجنت معالجة الطلب','Agent started processing a request'],
+  'agent-response':['وصل رد للإيجنت','Agent received a response'],
+  'browser-read':['طلب الإيجنت قراءة من المتصفح','Agent requested a browser read'],
+  'browser-review':['طلب موافقة على خطوة بالمتصفح','Browser step submitted for approval'],
+  'browser-released':['أُرسلت الخطوة المعتمدة للإيجنت','Approved step sent back to the agent'],
+  'browser-blocked':['توقفت الخطوة بسبب صلاحيات المتصفح','Browser permissions blocked the step'],
+  approved:['وافقت على الطلب','You approved the request'],
+  declined:['رفضت الطلب','You declined the request'],
+  expired:['انتهت مهلة الموافقة','Approval window closed']
+};
+
 function element(tag,text,cls){
   const node=document.createElement(tag);
   if(text!==undefined)node.textContent=text;
@@ -302,6 +321,27 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     }
     return block;
   }
+  function paintActivity(job){
+    const updates=(job.activity??[]).filter(e=>Object.hasOwn(milestones,e.kind));
+    const message=e=>milestones[e.kind][lang()==='ar'?0:1];
+    const latest=content.querySelector('.run-live-step');
+    latest.hidden=job.state!=='running'||!updates.length;
+    latest.textContent=latest.hidden?'':message(updates.at(-1));
+    const timeline=content.querySelector('.run-timeline');
+    // Preflight decisions can share a millisecond with queue admission.
+    // Keep execution events between running and completion on timestamp ties.
+    const entries=[...job.events,...updates.map((e,i)=>({...e,
+      preflight:e.kind==='task-review'||updates[i-1]?.kind==='task-review'&&['approved','declined','expired'].includes(e.kind)
+    }))];
+    const rank=e=>e.state==='draft'?0:e.preflight?1:e.state==='queued'?2:e.state==='running'?3:e.kind?4:5;
+    entries.sort((a,b)=>a.created-b.created||rank(a)-rank(b));
+    timeline.replaceChildren(...entries.map(e=>{
+      const line=element('li',undefined,e.kind?'run-milestone':'');
+      line.append(element('span',e.kind?message(e):t(e.state)),time(e.created,true));
+      return line;
+    }));
+    announcement.textContent=latest.hidden?t(job.state):latest.textContent;
+  }
   function drawDetail(){
     const job=detail;
     const info=element('div',undefined,'run-info');
@@ -334,13 +374,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     const log=element('details',undefined,'run-log');
     log.open=content.querySelector('.run-log')?.open??active(job.state);
     const timeline=element('ol',undefined,'run-timeline');
-    for(const event of job.events){
-      const line=element('li');line.append(element('span',t(event.state)),time(event.created,true));timeline.append(line);
-    }
     log.append(element('summary',t('timeline')),timeline);
     const previousScroll=content.scrollTop;
     const focusLog=document.activeElement?.matches('.run-log summary');
-    content.replaceChildren(info,prompt,context);
+    content.replaceChildren(info,element('p',undefined,'run-live-step'),prompt,context);
     if(job.state==='draft'){
       if(enabled())content.append(button(t('start'),()=>action('/api/agent/submit',job.id),'primary'));
       else content.append(element('p',t('offline'),'muted'));
@@ -370,6 +407,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     if(job.state==='uncertain')content.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
     if(job.state==='complete')content.append(resultView(job));
     content.append(log);
+    paintActivity(job);
     content.scrollTop=previousScroll;
     if(focusLog)log.firstElementChild.focus({preventScroll:true});
   }
@@ -382,11 +420,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         if(!current(ticket))return;
         const changed=detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
+        const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
         detail=data;
-        if(changed){
-          drawDetail();
-          announcement.textContent=t(data.state);
-        }
+        if(changed)drawDetail();
+        else if(progress)paintActivity(data);
       }else{
         const cursor=append?next:null;
         const data=await request('/api/agent/runs'+(cursor?'?before='+encodeURIComponent(cursor):''));

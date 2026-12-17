@@ -36,3 +36,18 @@
 .ai-plan-line{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-block:14px}.ai-plan-line span{font-size:.88rem;font-variant-numeric:tabular-nums}.ai-plan-line strong{flex-basis:100%}
 
 .watch-review{background:var(--soft);border-radius:12px;padding:14px;margin-block:8px}.watch-review pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-height:25vh;font-size:.86rem}.watch-review .browser-controls{margin:0}
+
+.engine-panel,.engine-result{display:grid;min-width:0;gap:12px;overflow-wrap:anywhere}
+.engine-panel{padding-block:12px}
+.engine-panel>button,.engine-rules>button{justify-self:start}
+.engine-panel p,.engine-result:empty{margin:0}
+.engine-chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.engine-chips span{padding:6px 12px;border-radius:40px;background:var(--bg);font-weight:600}
+.engine-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.engine-rules button{grid-column:1/-1}
+.engine-rules label,.suite-panel label.engine-choice{display:flex;align-items:center;gap:10px;flex:none;min-width:0;padding:10px;border-radius:12px;border:1px solid var(--line)}
+.engine-rules input,.suite-panel label.engine-choice input{flex:none}
+.suite-panel .engine-thread[hidden],.engine-panel details[hidden]{display:none}
+.engine-thread{display:grid;gap:8px}
+.engine-panel small,.suite-panel .engine-thread small{line-height:1.55}
+.engine-panel .ai-stats strong{overflow-wrap:anywhere}

@@ -1,0 +1,191 @@
+// Runs only in the production broker and in the selected owner's isolated
+// runtime. Keep the WebSocket on loopback. Only a bounded projection may exit.
+import {spawn} from 'node:child_process';
+import {keyOf} from './pool.mjs';
+import {validPreferences,preferences,cleanPreferences} from './native-preferences.mjs';
+
+export function validRequest(job){
+  if(!job||typeof job!=='object'||Array.isArray(job)||typeof job.workspaceId!=='string'||
+     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.workspaceId))return false;
+  if(job.action==='inspect')return Object.keys(job).length===2&&Object.hasOwn(job,'workspaceId')&&Object.hasOwn(job,'action');
+  return ['preferences.get','preferences.set'].includes(job.action)&&validPreferences(job);
+}
+
+// Rebuild on BOTH sides of docker exec. Never relay a skill description,
+// account id, transcript, file path, model identifier, error, or unknown slug.
+export function cleanInspection(data){
+  const num=x=>Number.isSafeInteger(x)&&x>=0?x:null;
+  const list=(rows,ids)=>Array.isArray(rows)?[...new Set(ids.split(' ').filter(id=>rows.includes(id)))].sort():null;
+  const channels='telegram whatsapp slack discord signal imessage matrix irc mattermost googlechat msteams line bluebubbles feishu zalo zalo-personal twitch wechat webchat nextcloud-talk nostr synology-chat';
+  const agents=num(data.agents), profiles=agents===null?null:list(data.profiles,'platform coding marketing research data');
+  const skills=data.skills, cron=data.cron, nodes=data.nodes;
+  const names=list(skills?.names,'1password apple-notes apple-reminders bear-notes blogwatcher blucli bluebubbles camsnap canvas clawhub coding-agent discord eightctl gh-issues gifgrep github gog goplaces healthcheck himalaya imsg mcporter memo nano-pdf notion obsidian ordercli peekaboo sag session-logs sherpa-onnx-tts skill-creator slack songsee sonoscli spotify-player summarize things-mac tmux trello video-frames voice-call wacli weather xurl');
+  const fields={
+    health:typeof data.healthy==='boolean'?data.healthy:null,
+    agents, skills:names&&num(skills.total)!==null&&num(skills.eligible)!==null&&num(skills.bundled)!==null&&
+      skills.eligible<=skills.total&&skills.bundled<=skills.total&&names.length<=Math.min(skills.eligible,skills.bundled)?
+      {total:skills.total,eligible:skills.eligible,bundled:skills.bundled,names}:null,
+    tools:list(data.tools,'read write edit apply_patch exec process browser canvas nodes cron gateway message sessions_list sessions_history sessions_send sessions_spawn sessions_yield session_status agents_list subagents memory_get memory_search web_search web_fetch tts image pdf image_generate video_generate music_generate'),
+    sessions:num(data.sessions),
+    cron:typeof cron?.enabled==='boolean'&&num(cron.jobs)!==null?{enabled:cron.enabled,jobs:cron.jobs}:null,
+    channels:list(data.channels,channels),
+    nodes:num(nodes?.paired)!==null&&num(nodes?.connected)!==null?{paired:nodes.paired,connected:nodes.connected}:null,
+    plugins:list(data.plugins,channels+' browser memory-core memory-lancedb canvas device-pair diagnostics-otel diffs lobster llm-task phone-control talk-voice voice-call web-search web-fetch acpx thread-ownership workflow-core task-flow'),
+    usage:data.usage?.days===30&&num(data.usage.tokens)!==null?{tokens:data.usage.tokens,days:30}:null
+  };
+  const {health,...rest}=fields;
+  const available=Object.keys(fields).filter(key=>fields[key]!==null);
+  if(!available.length)throw Error('No native results');
+  const engineVersion=typeof data.engineVersion==='string'&&/^\d{4}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/.test(data.engineVersion)?data.engineVersion:null;
+  const families=list(data.families,'agents chat sessions skills tools plugins devices nodes cron channels models usage memory approvals tts talk logs config updates health browser files heartbeat presence tasks audio hooks')||[];
+  return {version:1,checkedAt:Date.now(),healthy:health,engineVersion,available,families,profiles,...rest};
+}
+
+// Match pinned OpenClaw v2026.12.6 schemas. An advertised family means that
+// the gateway recognizes an RPC, not that a user may invoke it or that it is
+// configured. An absent/failed read remains unknown rather than becoming zero.
+export async function inspectGateway(hello,rpc,clean){
+  const requests={
+    health:['health',{probe:false}],agents:['agents.list'],skills:['skills.status',{agentId:'platform'}],
+    tools:['tools.catalog',{agentId:'platform',includePlugins:false}],
+    sessions:['sessions.list',{limit:1,rowMode:'compact',includeLastMessage:false,includeDerivedTitles:false}],
+    cron:['cron.status'],channels:['channels.status',{probe:false}],nodes:['node.list'],
+    plugins:['plugins.list'],usage:['usage.cost',{agentScope:'all',days:30}]
+  };
+  const results={};
+  await Promise.all(Object.entries(requests).map(async([key,[method,params]])=>{
+    try{results[key]=await rpc(method,params||{})}catch{}
+  }));
+  const {health,agents,skills,tools,sessions,cron,channels,nodes,plugins,usage}=results;
+  const methods=new Set(Array.isArray(hello.features?.methods)?hello.features.methods:[]);
+  const indicators={
+    agents:'agents.list',chat:'chat.send',sessions:'sessions.list',skills:'skills.status',tools:'tools.catalog',
+    plugins:'plugins.list',devices:'device.pair.list',nodes:'node.list',cron:'cron.status',channels:'channels.status',
+    models:'models.list',usage:'usage.cost',memory:'memory.search',approvals:'approval.history',tts:'tts.status',
+    talk:'talk.catalog',logs:'logs.tail',config:'config.get',updates:'update.run',health:'health',
+    browser:'browser.request',files:'agents.files.get',heartbeat:'last-heartbeat',presence:'system-presence',
+    tasks:'tasks.list',audio:'audio.transcribe',hooks:'hooks.status'
+  };
+  const hasRows=x=>Array.isArray(x)&&x.every(row=>row&&typeof row==='object'&&!Array.isArray(row));
+  const entries=hasRows(skills?.skills)?skills.skills:null;
+  const eligible=entries?.filter(x=>x.eligible===true&&!x.disabled&&!x.blockedByAllowlist&&!x.blockedByAgentFilter);
+  return clean({
+    engineVersion:hello.server?.version,families:Object.keys(indicators).filter(key=>methods.has(indicators[key])),
+    healthy:typeof health?.ok==='boolean'?health.ok&&health.coreReady!==false:null,
+    agents:hasRows(agents?.agents)?agents.agents.length:null,profiles:hasRows(agents?.agents)?agents.agents.map(x=>x.id):null,
+    skills:entries?{total:entries.length,eligible:eligible.length,bundled:entries.filter(x=>x.bundled===true).length,
+      names:eligible.filter(x=>x.bundled===true).map(x=>x.name)}:null,
+    tools:hasRows(tools?.groups)&&tools.groups.every(g=>hasRows(g.tools))?tools.groups.flatMap(g=>g.tools.map(t=>t.id)):null,
+    sessions:sessions?.totalCount??(sessions?.hasMore===false?sessions.count:null),
+    cron,channels:Array.isArray(channels?.channelOrder)?channels.channelOrder:null,
+    nodes:hasRows(nodes?.nodes)?{paired:nodes.nodes.filter(x=>x.paired===true).length,connected:nodes.nodes.filter(x=>x.connected===true).length}:null,
+    plugins:hasRows(plugins?.plugins)?plugins.plugins.map(x=>x.id):null,
+    usage:usage?.cacheStatus&&usage.cacheStatus.status!=='fresh'?null:{days:usage?.days,tokens:usage?.totals?.totalTokens}
+  });
+}
+
+// Private v4 RPC transport. The bearer secret is read only inside the tenant
+// process. No generic call, client-supplied endpoint or secret can be relayed.
+export async function withGateway(socket,token,write,run){
+  if(!token)throw Error('Gateway unavailable');
+  const pending=new Map();
+  let seq=0,challenged=false,closed=false;
+  const fail=()=>{
+    closed=true;
+    for(const request of pending.values())request.reject(Error('Gateway unavailable'));
+    pending.clear();
+  };
+  function rpc(method,params){
+    const id=String(++seq),call=Promise.withResolvers();
+    if(closed||seq>16)throw Error('Request unavailable');
+    const timeout=setTimeout(()=>call.reject(Error('Gateway timeout')),10000);
+    pending.set(id,call);
+    try{socket.send(JSON.stringify({type:'req',id,method,params}))}catch{call.reject(Error('Gateway unavailable'))}
+    return call.promise.finally(()=>{clearTimeout(timeout);pending.delete(id)});
+  }
+  const ready=Promise.withResolvers();
+  const timer=setTimeout(()=>ready.reject(Error('Gateway timeout')),9000);
+  const close=()=>{fail();ready.reject(Error('Gateway unavailable'))};
+  socket.addEventListener('close',close);
+  socket.addEventListener('error',close);
+  socket.addEventListener('message',({data})=>{
+    try{
+      if(closed||typeof data!=='string'||data.length>4194304)throw Error();
+      const frame=JSON.parse(data);
+      if(frame.type==='event'&&frame.event==='connect.challenge'&&!challenged){
+        if(!Number.isSafeInteger(frame.payload?.ts)||frame.payload.ts<0||typeof frame.payload.nonce!=='string'||!frame.payload.nonce)throw Error();
+        challenged=true;
+        rpc('connect',{minProtocol:4,maxProtocol:4,role:'operator',scopes:[write?'operator.admin':'operator.read'],
+          client:{id:'gateway-client',mode:'backend',platform:'linux',version:'1.0.0'},auth:{token}}).then(ready.resolve,ready.reject);
+      }else if(frame.type==='res'){
+        const call=pending.get(frame.id);
+        if(!call)return;
+        if(frame.ok===true)return call.resolve(frame.payload);
+        const error=Error('RPC failed');
+        if(frame.error?.details?.type==='agent_file_conflict')error.code='agent_file_conflict';
+        call.reject(error);
+      }
+    }catch{close()}
+  });
+  try{
+    const hello=await ready.promise;
+    if(hello?.type!=='hello-ok'||hello.protocol!==4||hello.auth?.role!=='operator'||
+       !Array.isArray(hello.auth.scopes)||!hello.auth.scopes.includes(write?'operator.admin':'operator.read'))throw Error('Not authorized');
+    return await run(hello,rpc);
+  }finally{clearTimeout(timer);fail();socket.close()}
+}
+
+async function inTenant(connect,inspect,clean,profile){
+  const chunks=[];
+  for await(const part of process.stdin)chunks.push(part);
+  const job=JSON.parse(Buffer.concat(chunks).toString());
+  const write=job.action==='preferences.set';
+  const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
+    (hello,rpc)=>job.action==='inspect'?inspect(hello,rpc,clean):profile(job,(method,params)=>{
+      if(params?.name!=='USER.md'||params.agentId!==job.role||
+         !(method==='agents.files.get'||(write&&method==='agents.files.set')))throw Error('Blocked');
+      return rpc(method,params);
+    }));
+  process.stdout.write(JSON.stringify(data),()=>process.exit(0));
+}
+
+// A fixed program on argv; the authenticated envelope is sent only on stdin.
+// Enforce a second deadline inside the container if the Docker client exits.
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences].join(',')+').catch(()=>process.exit(1))';
+async function execute(k,job){
+  return new Promise((resolve,reject)=>{
+    const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
+      stdio:['pipe','pipe','ignore'],timeout:28000,env:{PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST}
+    });
+    const chunks=[];
+    let size=0;
+    const fail=()=>{command.kill();reject(Error('Gateway unavailable'))};
+    command.on('error',fail);
+    command.stdin.on('error',fail);
+    command.stdout.on('error',fail);
+    command.stdout.on('data',chunk=>{
+      size+=chunk.length;
+      if(size>32768)return fail();
+      chunks.push(chunk);
+    });
+    command.on('close',code=>{
+      if(code!==0)return fail();
+      try{resolve(JSON.parse(Buffer.concat(chunks).toString()))}catch{fail()}
+    });
+    command.stdin.end(JSON.stringify(job));
+  });
+}
+
+export async function queryNative(runtime,job,invoke=execute){
+  if(!validRequest(job))throw Error('Invalid native query');
+  // Serialize against work, sign-in, handoff and shutdown. A rejected
+  // diagnostic must not tear down a healthy warm browser.
+  const result=await runtime.run(job.workspaceId,async()=>{
+    try{return await invoke(keyOf(job.workspaceId),job)}catch{return null}
+  });
+  if(!result)throw Error('Gateway unavailable');
+  if(job.action==='inspect')return cleanInspection(result);
+  const verified=cleanPreferences(result);
+  if(!verified.error&&verified.role!==job.role)throw Error('Gateway unavailable');
+  return verified;
+}

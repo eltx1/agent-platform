@@ -204,6 +204,40 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    with page.expect_request("**/api/work") as request:
     page.locator("#saveTask").click()
    assert request.value.post_data_json["file"]=={"name":"source.jpg.txt","content":"Corrected 16"}
+   expect(page.locator("#prompt")).to_have_value("")
+   # Only the progress of an existing fixture is replayed here. Signed callbacks
+   # and approval ownership are checked independently in native-events.test.mjs.
+   now=int(time.time()*1000)
+   activity=[{"kind":"page-review","created":now+1}]
+   def timeline(route):
+    response=route.fetch()
+    task=response.json()
+    assert task["activity"]==[]
+    route.fulfill(response=response,json={**task,"state":"running","result":None,
+      "events":[{"state":"running","created":now}],"activity":activity})
+   page.route("**/api/agent/run?id=*",timeline)
+   page.set_viewport_size({"width":350,"height":760})
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="Export a table").click()
+   latest=runs.locator(".run-live-step")
+   expect(latest).to_have_text("طلب موافقة لفتح الصفحة")
+   runs.locator(".run-log summary").click()
+   activity.extend([{"kind":"approved","created":now+2},{"kind":"page-released","created":now+3},
+                    {"kind":"page-read","created":now+4},{"kind":"unknown-private-event","created":now+5}])
+   expect(latest).to_have_text("وصل نص الصفحة",timeout=10000)
+   expect(runs.locator(".run-timeline")).to_be_hidden()
+   runs.locator(".run-log summary").click()
+   expect(runs.locator(".run-timeline li")).to_have_count(5)
+   expect(runs).not_to_contain_text("unknown-private-event")
+   assert runs.evaluate("el=>el.scrollWidth<=el.clientWidth")
+   capture("activity-ar")
+   page.keyboard.press("Escape")
+   page.locator("#lang").click()
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="Export a table").click()
+   expect(latest).to_have_text("Page text received")
+   expect(runs.locator(".run-timeline li")).to_have_count(5)
+   capture("activity-en")
    assert not errors, errors
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  finally:

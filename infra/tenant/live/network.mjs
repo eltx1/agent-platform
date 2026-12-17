@@ -23,7 +23,11 @@ export function configFor(token){
   const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
   config.models={mode:'replace',providers:{pilot:{baseUrl:'http://lord-agent-proxy:8080/v1',
     apiKey:token,api:'openai-completions',models:[{id:'lord-pilot',name:'Lord AI',input:['text'],contextWindow:64000,maxTokens:4096}]}}};
-  config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},list:[{id:'platform',default:true}]};
+  // These paths live on the owner's state volume. Keep the original default
+  // agent and its existing data, and let OpenClaw allocate each agentDir.
+  const entries={platform:{default:true,workspace:'/home/node/.openclaw/workspace'}};
+  for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
+  config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},entries};
   return config;
 }
 export const policies={

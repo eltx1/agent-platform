@@ -58,19 +58,46 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    const head=add('h2',tr('أدوات العمل','Work tools'));head.id='tools-heading';
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
    status.textContent='';status.setAttribute('role','status');
    modal.replaceChildren(row(head,close),tabs,content,status);content.replaceChildren();
    const launch=async id=>{modal.close();await refresh();if(owner===user()?.handle)await show(id)};
    const agents=[['coding',tr('البرمجة','Programming')],['marketing',tr('التسويق','Marketing')],['research',tr('البحث','Research')],['data',tr('تحليل البيانات','Data analysis')]];
-   if(tab==='start'){
+   const access=d.engine?.access??{};
+   const allowedAgents=agents.filter(([key])=>access[key]!==false);
+   const current=()=>serial===token&&owner===user()?.handle;
+   if(tab==='workspace'){
+     const {workspacePanel}=await import('./engine-panel.js');
+     if(!current())return;
+     workspacePanel({root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')}});
+     if(d.engine?.enabled&&access.preferences){
+       const {preferences}=await import('./agent-preferences.js');
+       if(!current())return;
+       const root=add('div','','engine-panel');content.append(root);
+       preferences({root,request,tr,active:current,access});
+     }
+   }
+   if(tab==='start'&&!allowedAgents.length)content.append(add('p',tr('الباقة الحالية لا تشمل متخصصين.','This plan has no active specialists.')));
+   if(tab==='start'&&allowedAgents.length){
+     if(!allowedAgents.some(([k])=>k===role))role=allowedAgents[0][0];
      const group=row();content.append(group);
-     const agent=field(group,tr('التخصص','Specialist'),role,agents);
+     const agent=field(group,tr('التخصص','Specialist'),role,allowedAgents);
      agent.onchange=()=>role=agent.value;
      const project=field(group,tr('المشروع','Project'),selected,[['',tr('بدون ذاكرة','No memory')],...d.projects.map(p=>[p.id,p.name])]);
-     project.onchange=()=>selected=project.value;
+     const track=add('div','','engine-thread'),follow=add('input'),line=add('label','','engine-choice');
+     follow.type='checkbox';line.append(follow,add('span',tr('تابع جلسة هذا المتخصص في المشروع','Continue this specialist’s project session')));
+     const reset=button(tr('ابدأ سياقًا جديدًا','Start a new thread'),async()=>{
+       const projectId=project.value,roleId=agent.value;
+       if(!projectId||!confirm(tr('فصل المحادثة السابقة لهذا المتخصص عن مهام المشروع المقبلة؟ لن تُحذف المهام السابقة.','Disconnect earlier conversation context for this specialist and project? Previous tasks will stay in history.')))return;
+       await send('resetSession',{project:projectId,role:roleId});
+       if(current()&&project.value===projectId&&agent.value===roleId){follow.checked=true;status.textContent=tr('ستبدأ الجلسة من جديد.','The next run starts a new thread.')}
+     });
+     track.append(line,add('small',tr('الاختيار يشمل المهام اليدوية اللي اتشغل فيها الخيار ده فقط. تعديل المشروع يبدأ سياقًا جديدًا. المواعيد تعمل في جلسات منفصلة.','Only opted-in manual runs share this thread. Editing the project starts a fresh thread. Scheduled runs always use separate sessions.')),row(reset));
+     const adjust=()=>{follow.checked=false;track.hidden=!selected||!d.engine?.enabled||!access.continuity};
+     agent.onchange=()=>{role=agent.value;adjust()};
+     project.onchange=()=>{selected=project.value;adjust()};adjust();content.append(track);
      const title=field(content,tr('وصف المهمة','Task instructions'),draft,'area');
      title.oninput=()=>draft=title.value;
      content.append(add('small',tr('تُرفق ذاكرة المشروع المختار بكل تشغيل. تخصم المهام من حصتك المعتادة.','The selected project shares its notes with each run. Normal task quotas apply.')));
@@ -78,7 +105,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      let key='',requestId='';
      content.append(button(tr('ابدأ الآن','Run now'),async()=>{
        if(!title.value.trim())return title.focus();
-       const values=payload(),stamp=JSON.stringify(values);
+       const values={...payload(),...(!track.hidden&&follow.checked?{continuity:true}:{})},stamp=JSON.stringify(values);
        if(key!==stamp){key=stamp;requestId=crypto.randomUUID()}
        const result=await send('start',{...values,request:requestId});
        draft='';if(result.review)await open('reviews');else await launch(result.id);
@@ -109,7 +136,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
          if(!confirm(tr('حذف المشروع وجدوله؟ هتفضل المهام السابقة ونسخ الملاحظات المرفقة بيها.','Delete this project and its schedules? Task history and attached snapshots will remain.')))return;
          await send('forget',{id:p.id,updated:p.updated});selected='';await open(tab);
        }));
-       for(const t of d.recent.filter(x=>x.project===p.id))content.append(button(t.title.slice(0,100)+' · '+t.state,()=>launch(t.id)));
+       for(const t of d.recent.filter(x=>x.project===p.id))content.append(button(t.title.slice(0,100)+' · '+t.state+(t.continuity?tr(' · جلسة متصلة',' · Shared context'):''),()=>launch(t.id)));
      }
    }
    if(tab==='routines'){

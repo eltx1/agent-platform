@@ -84,6 +84,34 @@ function emitTurn(body,res,message,finish='stop'){
 }
 const callId=()=> 'call_'+randomUUID().replaceAll('-','').slice(0,23);
 const browserCall=(args,id=callId())=>({type:'function',id,function:{name:'browser',arguments:JSON.stringify(args)}});
+// The pinned OpenClaw tool is presented directly (toolSearch/codeMode off).
+// Never expose a dispatcher, profile import, node, dashboard or host files.
+const passive=new Set(['status','tabs','snapshot','screenshot']);
+const permitted=new Set([...passive,'start','stop','open','navigate','focus','close','text','act','dialog']);
+const disallowedArgs=new Set(['browser','systemProfile','into','domains','profileId','dashboard','node','fn','path','paths','inputRef','actions','__proto__','constructor','prototype']);
+function browserRequest(args){
+  if(!args||Array.isArray(args)||!permitted.has(args.action))throw Error();
+  if(args.profile!==undefined&&args.profile!=='openclaw')throw Error();
+  if(args.target!==undefined&&args.target!=='host')throw Error();
+  const encoded=JSON.stringify(args);
+  if(encoded.length>3500||/password|passwd|authorization|secret|access[_-]?token|one.time.code|كلمة (?:السر|المرور)/iu.test(encoded))throw Error();
+  for(const obj of [args,args.request]){
+    if(obj===undefined)continue;
+    if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>disallowedArgs.has(k)))throw Error();
+    if(obj!==args&&['action','target','profile','request'].some(k=>Object.hasOwn(obj,k)))throw Error();
+    if(obj.kind!==undefined&&(args.action!=='act'||!['click','clickCoords','type','press','hover','scrollIntoView','drag','select','fill','resize','wait','close'].includes(obj.kind)))throw Error();
+  }
+  if(args.request!==undefined&&args.action!=='act')throw Error();
+  if(['open','navigate'].includes(args.action)){
+    if(args.url!==undefined&&args.targetUrl!==undefined)throw Error();
+    const address=args.targetUrl??args.url;
+    if(typeof address!=='string'||!/^https:\/\//i.test(address)||/[\s\\@]/u.test(address))throw Error();
+    const u=new URL(address);
+    // Chromium egress still independently resolves and checks every connection.
+    if(u.username||u.password||u.port||!u.hostname.includes('.')||/(\.\d+|\.localhost|\.internal|\.local)\.?$/i.test(u.hostname))throw Error();
+  }
+  return args;
+}
 function pageTurn(page){
   if(typeof page.snapshot!=='string'||!page.snapshot.trim())throw Error('No signed browser snapshot');
   return {messages:[
@@ -104,8 +132,19 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy}){
     request.max_tokens=selected.limit;
   }
   request.stream=false;
-  if(request.tools){
+  if(selected.browserEnabled===false){
+    // A permission change may happen between an approved action and the
+    // following completion. Keep previous tool results out of that request.
+    if(selected.page)return stop();
+    request.messages=request.messages.filter(m=>m&&['system','developer','user','assistant'].includes(m.role)&&
+      !m.tool_calls&&!m.function_call&&!m.tool_call_id&&(!Array.isArray(m.content)||m.content.every(p=>p?.type==='text')));
+    delete request.tools;delete request.tool_choice;delete request.parallel_tool_calls;
+  }else if(request.tools){
     request.tools=request.tools.filter(x=>x.type==='function'&&x.function?.name==='browser');
+    for(const tool of request.tools){
+      const field=tool.function.parameters?.properties?.action;
+      if(Array.isArray(field?.enum))field.enum=field.enum.filter(action=>permitted.has(action));
+    }
     if(!request.tools.length){delete request.tools;delete request.tool_choice}
   }
   const decide=async data=>{
@@ -139,14 +178,13 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy}){
   if(reply.tool_calls?.length){
     if(selected.probe)throw Error('Invalid probe tool request');
     try{
-      if(selected.page||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
+      if(selected.page||selected.browserEnabled===false||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
       const changes=[];
       message.tool_calls=reply.tool_calls.map(tool=>{
         if(tool.type!=='function'||tool.function?.name!=='browser')throw Error();
         const value=tool.function.arguments;
-        const args=typeof value==='string'?JSON.parse(value):value;
-        if(typeof args?.action!=='string'||Array.isArray(args)||/password|passwd|authorization|secret|access[_-]?token|one.time.code|كلمة (?:السر|المرور)/iu.test(JSON.stringify(args)))throw Error();
-        if(!['status','tabs','snapshot','screenshot'].includes(args.action))changes.push(args);
+        const args=browserRequest(typeof value==='string'?JSON.parse(value):value);
+        if(!passive.has(args.action))changes.push(args);
         // IDs from some upstreams contain separators or encoded routing
         // metadata. Replace them on both the call and subsequent tool result.
         return browserCall(args);
@@ -160,7 +198,7 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy}){
     }
   }
   if(!selected.probe){
-    const decision=await decide({detail,usage});
+    const decision=await decide({detail,usage,...(message.tool_calls?.length?{browser:true}:{})});
     if(!decision.allow){if(decision.stopped)return stop();throw Error('Action not approved')}
   }
   return emitTurn(body,res,message,choice.finish_reason);

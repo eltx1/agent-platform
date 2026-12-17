@@ -30,7 +30,7 @@ function listen(server,port,ip){
   server.maxConnections=32;
   server.headersTimeout=10000;
   server.requestTimeout=20000;
-  server.setTimeout(90000,s=>s.destroy());
+  server.setTimeout(148000,s=>s.destroy());
   return new Promise((ok,bad)=>server.once('error',bad).listen(port,ip,()=>ok(server)));
 }
 export async function browserPeer({ip,port,key,cert}){
@@ -81,7 +81,7 @@ function forward(socketPath,body,res,ownerKey){
   // Only the fixed peer UDS is mounted. Caller headers and model access tokens stay here.
   const request=http.request({socketPath,path:'/v1/chat/completions',method:'POST',
     headers:{'content-type':'application/json','content-length':body.length,...(ownerKey?{'x-lord-owner':ownerKey}:{})},agent:false,
-    signal:AbortSignal.timeout(95000)},up=>{
+    signal:AbortSignal.timeout(ownerKey?144000:95000)},up=>{
     const type=up.headers['content-type']?.split(';')[0];
     if(up.statusCode!==200||!['application/json','text/event-stream'].includes(type)){
       up.destroy();deny(res,502);return;

@@ -122,10 +122,10 @@ if(op==='preflight'||op==='backup'){
     const code='const net=require("node:net");const s=net.connect(3128,"lord-browser-proxy",()=>s.write("CONNECT localhost:443 HTTP/1.1\\r\\nHost: localhost:443\\r\\n\\r\\n"));s.setTimeout(6000,()=>process.exit(1));s.on("data",x=>process.exit(x.toString().includes("403")?0:1))';
     docker('exec',a,'node','-e',code);
     console.log('Confirmed internal host refusal');
-    const testUrl='https://example.com/';
+    const testUrl='https://www.iana.org/help/example-domains';
     const response=docker('exec',a,'bash','-c',
       'timeout 28 chromium --headless --no-first-run --disable-gpu --user-data-dir=/tmp/verify --dump-dom '+testUrl+' 2>/dev/null');
-    check(response.includes('Example Domain')&&!response.includes('chrome-error://'),'Real HTTPS through restricted browser');
+    check(response.includes('Example Domains')&&response.includes('documentation purposes')&&!response.includes('chrome-error://'),'Real HTTPS through restricted browser');
     console.log('Public TLS verified through Chromium');
     // Reuse only the synthetic owner's private profile. Never start, resume
     // or dispatch a test job in the pilot user's saved browser.

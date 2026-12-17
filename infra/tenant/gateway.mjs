@@ -1,4 +1,149 @@
 import {spawn} from 'node:child_process';
+import {createHmac,randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+
+// Executed in this owner's agent container. Use an ephemeral browser profile
+// without account cookies, a private pipe (no listening port) and the same
+// managed Chromium egress policy. Never evaluate page-provided JavaScript.
+async function readVisible(){
+  let phase='policy';
+  try{
+    const {spawn}=require('node:child_process'),fs=require('node:fs');
+    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    const chunks=[];for await(const buf of process.stdin)chunks.push(buf);
+    const {url}=JSON.parse(Buffer.concat(chunks)),target=new URL(url);
+    if(target.protocol!=='https:'||target.username||target.password||target.search||target.hash||target.port)throw Error();
+    const policy=JSON.parse(fs.readFileSync('/etc/chromium/policies/managed/lord.json','utf8'));
+    if(policy.ProxySettings?.ProxyServer!=='http://lord-browser-proxy:3128'||policy.ProxySettings.ProxyMode!=='fixed_servers')throw Error();
+    const home=fs.mkdtempSync('/tmp/lord-public-');
+    phase='launch';
+    const chrome=spawn('/usr/bin/chromium',['--remote-debugging-pipe','--user-data-dir='+home+'/profile',
+      '--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync',
+      '--disable-extensions','--disable-component-update','--disable-default-apps','--window-size=1280,800','about:blank'],{
+      env:{PATH:'/usr/bin:/bin',DISPLAY:':91',HOME:home,LANG:'C.UTF-8'},stdio:['ignore','ignore','ignore','pipe','pipe']});
+    const stopped=new Promise(resolve=>chrome.on('exit',resolve).on('error',resolve));
+    const inflight=new Map();
+    let id=0,raw=Buffer.alloc(0),sessionId,started=false,loaded=false,status=0,received=0;
+    const abort=()=>{for(const p of inflight.values())p.reject(Error());inflight.clear();chrome.kill('SIGKILL')};
+    const timer=setTimeout(abort,26000);
+    const send=(method,params={},session=sessionId)=>new Promise((resolve,reject)=>{
+      const n=++id;
+      if(n>240||chrome.exitCode!==null||chrome.signalCode!==null)return reject(Error());
+      inflight.set(n,{resolve,reject});
+      chrome.stdio[3].write(JSON.stringify({id:n,method,params,sessionId:session||undefined})+'\0');
+    });
+    chrome.stdio[3].on('error',abort);
+    chrome.stdio[4].on('error',abort).on('end',abort).on('data',chunk=>{
+      try{
+        if((received+=chunk.length)>12582912)throw Error();
+        raw=Buffer.concat([raw,chunk]);
+        for(let at;(at=raw.indexOf(0))!==-1;){
+          const packet=JSON.parse(raw.subarray(0,at));raw=raw.subarray(at+1);
+          if(packet.id){
+            const p=inflight.get(packet.id);inflight.delete(packet.id);
+            if(p)packet.error?p.reject(Error()):p.resolve(packet.result);
+          }else if(packet.sessionId===sessionId&&sessionId){
+            if(packet.method==='Fetch.requestPaused'){
+              const {requestId,request,resourceType,redirectedRequestId}=packet.params;
+              const document=resourceType==='Document';
+              const allowed=request.method==='GET'&&!redirectedRequestId&&
+                (document?(!started&&request.url===url):(['Image','Stylesheet','Font'].includes(resourceType)&&new URL(request.url).origin===target.origin));
+              if(document&&allowed)started=true;
+              (allowed?send('Fetch.continueRequest',{requestId}):send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'})).catch(abort);
+            }
+            if(packet.method==='Network.responseReceived'&&packet.params.type==='Document'&&packet.params.response.url===url)status=packet.params.response.status;
+            if(packet.method==='Page.loadEventFired'&&started)loaded=true;
+          }
+        }
+      }catch{abort()}
+    });
+    try{
+      const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+      phase='tab';
+      ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
+      await send('Target.activateTarget',{targetId},null);
+      await send('Page.enable');
+      await send('Network.enable',{maxTotalBufferSize:0,maxResourceBufferSize:0});
+      await send('Emulation.setScriptExecutionDisabled',{value:true});
+      await send('Browser.setDownloadBehavior',{behavior:'deny'},null);
+      await send('Fetch.enable',{patterns:[{urlPattern:'*'}]});
+      phase='navigate';
+      const nav=await send('Page.navigate',{url});
+      if(nav.errorText||nav.isDownload||!started)throw Error();
+      phase='load';
+      for(let i=0;!loaded&&i<90;i++)await wait(125);
+      if(!loaded)throw Error();
+      phase='status';
+      if(status<200||status>=300)throw Error();
+      phase='origin';
+      const checkPage=async()=>{
+        const {frameTree:{frame}}=await send('Page.getFrameTree');
+        if(frame.unreachableUrl||frame.id!==nav.frameId||frame.url!==url||!['text/html','application/xhtml+xml','text/plain'].includes(frame.mimeType))throw Error();
+      };
+      await checkPage();
+      phase='text';
+      await wait(500);
+      const {nodes}=await send('Accessibility.getFullAXTree',{frameId:nav.frameId});
+      // Rendered layout includes text whose accessible name is missing or
+      // split over nodes. Never walk a child document or include form values.
+      const {strings,documents}=await send('DOMSnapshot.captureSnapshot',{computedStyles:[]});
+      const doc=documents.find(d=>strings[d.frameId]===nav.frameId&&strings[d.documentURL]===url);
+      if(!doc)throw Error();
+      const visible=doc.layout.text.flatMap((t,i)=>{
+        const node=doc.layout.nodeIndex[i];
+        if(t<0||doc.nodes.nodeType[node]!==3)return [];
+        for(let p=doc.nodes.parentIndex[node];p>=0;p=doc.nodes.parentIndex[p]){
+          if(['INPUT','TEXTAREA','SELECT','NOSCRIPT','SCRIPT','STYLE'].includes(strings[doc.nodes.nodeName[p]]))return [];
+        }
+        return [strings[t]];
+      }).join(' ').replace(/\s+/g,' ').trim();
+      const names=nodes.filter(n=>!n.ignored&&['heading','link','StaticText'].includes(n.role?.value)&&n.name?.value)
+        .map(n=>n.role.value+': '+n.name.value.replace(/\s+/g,' '));
+      const title=strings[doc.title]?.trim();
+      const body=[...names.filter(v=>!v.startsWith('StaticText: ')),visible||names.filter(v=>v.startsWith('StaticText: ')).join('\n')].join('\n').trim();
+      if(!body)throw Error();
+      const text=((title?'Page title: '+title.slice(0,400)+'\n':'')+body).slice(0,20000);
+      await wait(2400);
+      await checkPage();
+      process.stdout.write(JSON.stringify(text));phase='clean';
+    }finally{
+      clearTimeout(timer);
+      chrome.kill('SIGTERM');await Promise.race([stopped,wait(1100)]);
+      if(chrome.exitCode===null&&chrome.signalCode===null)chrome.kill('SIGKILL');
+      fs.rmSync(home,{recursive:true,force:true,maxRetries:2});
+    }
+  }catch{if(phase!=='clean')process.stdout.write(JSON.stringify({failed:phase}))}
+}
+async function readPage(k,{job,ar}){
+  const ask=async values=>{
+    const body=JSON.stringify({owner:k,job,at:Date.now(),nonce:randomUUID(),...values});
+    const signature=createHmac('sha256',process.env.LORD_TENANT_KEY).update('lord-reader/1\n'+body).digest('hex');
+    const reply=await fetch('http://127.0.0.1:24417/_local/agent-policy',{method:'POST',body,redirect:'error',
+      headers:{'x-lord-reader':'1','x-lord-signature':signature},signal:AbortSignal.timeout(5000)});
+    if(!reply.ok)throw Error();
+    return reply.json();
+  };
+  let phase='review';
+  try{
+    const {ticket}=await ask({action:'begin'});
+    let step;
+    const until=Date.now()+45000;
+    do{
+      await delay(850);
+      step=await ask({action:'permit',ticket});
+    }while(step.waiting&&Date.now()<until);
+    if(!step.url)return ar?'اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.':'The browser step was declined or expired. No page was opened.';
+    phase='read';
+    const text=await callGateway(k,{url:step.url},true);
+    phase='snapshot';
+    if(!(await ask({action:'snapshot',ticket,text})).ok)throw Error();
+    return null;
+  }catch{
+    console.warn('lord-page '+phase);
+    return ar?'تعذر التحقق من الصفحة. لم تتم قراءة تبويب آخر.':'I could not verify that page. No other tab was read.';
+  }
+}
+
 
 // No published gateway port. Use an internal loopback request with data on
 // stdin so task text and the gateway credential cannot enter process arguments.
@@ -19,19 +164,21 @@ const client=`
     const options={method:'POST',body,headers:{
       'Content-Type':'application/json',Authorization:'Bearer '+process.env.OPENCLAW_GATEWAY_TOKEN
     }};
-    const response=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(108000)});
+    // Include browser startup, the human decision and subsequent tool turns.
+    const response=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(198000)});
     if(!response.ok)throw Error();
     const answer=(await response.json()).choices?.[0]?.message?.content;
     if(typeof answer!=='string'||!answer.trim()||answer.length>64000)throw Error();
     process.stdout.write(JSON.stringify(answer));
   })().catch(()=>process.exit(1));
 `;
-export function callGateway(k,body){
+export function callGateway(k,body,reading=false){
   if(!/^[a-f0-9]{64}$/.test(k))throw Error('Invalid workspace');
   const payload=body===undefined?'':JSON.stringify(body);
   return new Promise((resolve,reject)=>{
-    const command=spawn('docker',['exec',...(payload?['-i']:[]),'lord-tenant-'+k,'node','-e',client,payload?'task':'health'],{
-      stdio:[payload?'pipe':'ignore','pipe','ignore'],timeout:payload?112000:3500,
+    const script=reading?'('+readVisible.toString()+')().then(()=>{},()=>process.exit(1))':client;
+    const command=spawn('docker',['exec',...(payload?['-i']:[]),'lord-tenant-'+k,'node','-e',script,payload?'task':'health'],{
+      stdio:[payload?'pipe':'ignore','pipe','ignore'],timeout:reading?32000:payload?202000:3500,
       env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
     const chunks=[];
     let size=0;
@@ -48,6 +195,7 @@ export function callGateway(k,body){
       if(code!==0)return fail();
       try{
         const result=JSON.parse(Buffer.concat(chunks).toString());
+        if(reading&&/^(policy|launch|tab|navigate|load|status|origin|text)$/.test(result?.failed))console.warn('lord-page '+result.failed);
         if(!payload?result!==true:typeof result!=='string'||!result.trim()||result.length>64000)return fail();
         resolve(result);
       }catch{fail()}
@@ -59,7 +207,13 @@ export function callGateway(k,body){
 export async function waitForGateway(k){
   const deadline=performance.now()+60000;
   while(performance.now()<deadline){
-    try{if(await callGateway(k))return {complete:body=>callGateway(k,body)}}catch{}
+    try{if(await callGateway(k))return {complete:async(body,reader)=>{
+      if(reader){
+        const stop=await readPage(k,reader);
+        if(stop)return stop;
+      }
+      return callGateway(k,body);
+    }}}catch{}
     await new Promise(resolve=>setTimeout(resolve,750));
   }
   throw Error('Gateway unavailable');

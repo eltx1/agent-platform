@@ -358,7 +358,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         button(lang()==='ar'?'رفض':'Decline',()=>decide('decline')));
     }
     if(job.state==='running'&&!document.getElementById('openBrowser').hidden){
-      content.append(button(lang()==='ar'?'شاهد المتصفح':'View browser',()=>document.getElementById('openBrowser').click()));
+      content.append(button(lang()==='ar'?'شاهد المتصفح':'View browser',()=>{
+        if(!dialog.open||selected!==job.id||owner()!==session)return;
+        document.getElementById('openBrowser').dispatchEvent(new CustomEvent('preview-task',{detail:job.id}));
+      }));
     }
     if(job.waitingFor)content.append(element('p',t(job.waitingFor),'muted'));
     if(active(job.state))content.append(element('p',t('pending'),'muted'));

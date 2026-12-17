@@ -147,7 +147,11 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
     },
     handoff(id){
       const key=keyOf(id),entry=entries.get(key);
-      if(draining||entry?.mode==='private'||(locks.has(key)&&!entry?.running))busy();
+      if(draining||entry?.mode==='private')busy();
+      if(locks.has(key)&&!entry?.running){
+        if(entry?.starting&&entry.mode==='agent')throw Object.assign(Error('Agent starting'),{status:409,starting:true});
+        busy();
+      }
       // Do not cancel/retry a possibly committed action. Close new admissions
       // immediately, finish this dispatch, then issue a fresh private ticket.
       driver.pause(key,true);

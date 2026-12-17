@@ -190,7 +190,7 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
-const agentAccess=agentPolicy(db,{key:gatewayKey,live:routing.enabled,product,ai});
+const agentAccess=agentPolicy(db,{key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs});
@@ -326,7 +326,7 @@ async function api(req,res,path) {
     if(!user)throw fail(401,'login');
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
-    return json(res,200,{...tools,github:links.status(user.id)});
+    return json(res,200,{...tools,github:links.status(user.id),reader:routing.live&&routing.allowed(user)});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -549,14 +549,31 @@ async function api(req,res,path) {
   if(path==='/api/browser'){
     if(data.action==='watch'){
       const active=routing.live&&db.prepare("SELECT id FROM agent_jobs WHERE owner=? AND state='running'").get(user.id);
-      if(!active)throw fail(409,'runtime_unavailable');
+      if(!active)throw fail(409,'no_active_task');
       limit('watch:'+user.id,48,60000);
-      const shot=await browser.control(req,res,user,data);
-      if(!db.prepare("SELECT 1 FROM agent_jobs WHERE id=? AND owner=? AND state='running'").get(active.id,user.id))throw fail(409,'runtime_unavailable');
+      const {task,...control}=data;
+      if(task!==undefined&&task!==active.id)throw fail(409,'no_active_task');
+      let shot;
+      try{
+        shot=await browser.control(req,res,user,control);
+      }catch(error){
+        // A worker can own a job while its desktop is still booting.
+        // Return no pixels while waiting. Keep the same authenticated job.
+        if(error.status!==409||error.code!=='runtime_unavailable')throw error;
+        const state=await browser.control(req,res,user,{action:'status',binding:data.binding});
+        if(state.paused||state.mode==='private')throw fail(409,'preview_paused');
+        shot={preparing:true};
+      }
+      if(!db.prepare("SELECT 1 FROM agent_jobs WHERE id=? AND owner=? AND state='running'").get(active.id,user.id))throw fail(409,'no_active_task');
+      shot.task=active.id;
       const review=agentAccess.pending(user.id,active.id);
       if(review)shot.review={...review,detail:ai.filter(user).push(review.detail,true)};
       return json(res,200,shot);
     }else limit('browser:'+user.id,36,60000);
+    if(data.action==='handoff'&&routing.live){
+      const active=db.prepare("SELECT id FROM agent_jobs WHERE owner=? AND state='running'").get(user.id);
+      if(active&&agentAccess.pending(user.id,active.id))throw fail(409,'decision_required');
+    }
     return json(res,200,await browser.control(req,res,user,data));
   }
   if(path==='/api/logout') {
@@ -568,7 +585,15 @@ async function api(req,res,path) {
     return json(res,200,rewards.write(path,user,data));
   }
   limit('write:'+user.id,90,60000);
-  if(path==='/api/studio')return json(res,200,desk.write(user.id,data));
+  if(path==='/api/studio'){
+    if(data.action==='page'&&!(routing.live&&routing.allowed(user)))throw fail(403,'forbidden');
+    // Never authorize a step whose destination or arguments were masked.
+    if(data.action==='approve'&&typeof data.id==='string'){
+      const item=db.prepare("SELECT detail FROM task_reviews WHERE owner=? AND id=? AND state='pending' AND kind='tool'").get(user.id,data.id);
+      if(item&&ai.filter(user).push(item.detail,true)!==item.detail)throw fail(409,'review_redacted');
+    }
+    return json(res,200,desk.write(user.id,data));
+  }
   if(path==='/api/links'){
     limit('links:'+user.id,10,60000);
     return json(res,200,await links.action(user.id,token(req),data));

@@ -30,14 +30,19 @@ with sync_playwright() as pw:
         route.fulfill(response=response,json=result)
     def control(route):
         body=route.request.post_data_json
-        assert body=={'action':body['action'],'binding':'fixture'}
+        assert body=={'action':body['action'],'binding':'fixture',**({'task':'job-a'} if body.get('task') else {})}
         action=body['action']
         calls.append(action)
         if session['stale']:
             route.fulfill(status=401,json={'error':'login'})
             return
         if action=='watch':
-            route.fulfill(json={'frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            if calls.count('watch')==1:
+                assert 'task' not in body
+                route.fulfill(json={'task':'job-a','preparing':True})
+                return
+            assert body['task']=='job-a'
+            route.fulfill(json={'task':'job-a','frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
                                 'review':{'id':'test-decision','detail':'Click the confirmation button','expires':4102444800000}})
             return
         if action not in ('status','extend'):
@@ -104,14 +109,24 @@ with sync_playwright() as pw:
     page.reload()
     page.locator('#openBrowser').click()
     page.get_by_role('button',name='Watch agent').click()
+    expect(status).to_contain_text('automatically')
     review=page.locator('.watch-review')
     expect(review).to_contain_text('Click the confirmation button')
+    handoff=page.get_by_role('button',name='Take over after task')
+    expect(handoff).to_be_disabled()
     expect(screen.locator('img')).to_be_visible()
     review.get_by_role('button',name='Decline').click()
     expect(status).to_have_text('Decision saved.')
+    expect(handoff).to_be_enabled()
     assert decisions==[{'action':'decline','id':'test-decision'}]
     expect(review).to_be_hidden()
     page.get_by_role('button',name='Close preview').click()
     expect(screen).to_be_empty()
+    page.locator('#closeBrowser').click()
+    expect(page.locator('#privateBrowser')).to_be_hidden()
+    count=calls.count('watch')
+    page.locator('#openBrowser').evaluate("el=>el.dispatchEvent(new CustomEvent('preview-task',{detail:'job-a'}))")
+    expect(screen.locator('img')).to_be_visible()
+    assert calls.count('watch')==count+1
     assert not errors,errors
     browser.close()

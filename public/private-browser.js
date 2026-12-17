@@ -186,7 +186,7 @@ export function privateBrowser({request,language,owner}){
   const observation=document.createElement('div');observation.className='browser-controls';observation.append(watch,handoff);line.after(observation);
   const step=document.createElement('section');step.hidden=true;step.className='watch-review';
   step.setAttribute('aria-live','polite');observation.after(step);
-  let watching=false,watchTimer;
+  let watching=false,watchTimer,taking=false,deciding=false;
   let live=false,removeKeys,leaseEnd=0,waiting,retryTimer;
   function clearWait(withdraw){
     clearTimeout(retryTimer);
@@ -226,17 +226,18 @@ export function privateBrowser({request,language,owner}){
   function buttons(){
     button.disabled=busy;
     watch.hidden=handoff.hidden=!live||Boolean(view||waiting);
-    watch.disabled=handoff.disabled=busy||!binding;
+    watch.disabled=busy||taking||!binding;
+    handoff.disabled=watch.disabled||!step.hidden||deciding;
     watch.textContent=watching?copy('إغلاق المشاهدة','Close preview'):copy('شاهد الإيجنت','Watch agent');
     handoff.textContent=copy('استلم بعد المهمة','Take over after task');
     for(const b of controls){
-      b.disabled=busy||!binding||(b.dataset.action==='private'&&Boolean(view||waiting));
+      b.disabled=busy||!binding||(taking&&!['stop','status'].includes(b.dataset.action))||(b.dataset.action==='private'&&Boolean(view||waiting));
       if(b.dataset.action==='extend')b.hidden=!connected;
     }
   }
   function disconnect(){
     generation++;
-    clearTimeout(watchTimer);watching=false;step.hidden=true;step.replaceChildren();
+    clearTimeout(watchTimer);watching=false;taking=false;deciding=false;step.hidden=true;step.replaceChildren();
     clearWait(true);
     leaseEnd=0;
     screen.inert=true;
@@ -370,7 +371,8 @@ export function privateBrowser({request,language,owner}){
       buttons();
     }
   }
-  watch.onclick=async()=>{
+  watch.onclick=()=>observe(null);
+  async function observe(initialTask){
     if(watching){disconnect();message('اتقفلت المشاهدة.','Preview closed.');return}
     if(view||waiting||busy||!dialog.open||currentOwner!==owner())return;
     disconnect();watching=true;buttons();
@@ -379,10 +381,10 @@ export function privateBrowser({request,language,owner}){
     image.alt=copy('معاينة للقراءة فقط','Read-only desktop');
     image.className='watch-frame';
     message('معاينة فقط. استخدم الاستلام للدخول الخاص.','Read only. Use Take over to sign in privately.');
-    let shown=null,decided=null;
+    let shown=null,decided=null,job=initialTask,waitingSince=0,hadFrame=false;
     function showReview(review){
       if(!review||review.expires<=Date.now()||review.id===decided){
-        shown=null;step.hidden=true;step.replaceChildren();return;
+        shown=null;step.hidden=true;step.replaceChildren();buttons();return;
       }
       if(shown===review.id)return;
       shown=review.id;
@@ -394,46 +396,80 @@ export function privateBrowser({request,language,owner}){
         const b=document.createElement('button');b.type='button';b.textContent=caption;row.append(b);
         b.onclick=async()=>{
           if(!still()||shown!==review.id||decided===review.id||review.expires<=Date.now())return;
-          decided=review.id;showReview(null);
+          decided=review.id;deciding=true;showReview(null);
           try{
             await request('/api/studio',{action,id:review.id});
             if(still())message('تم تسجيل قرارك.','Decision saved.');
           }catch{
             if(still()){decided=null;message('تعذر تأكيد القرار. راجع حالة المهمة.','Decision unconfirmed. Check the task status.')}
-          }
+          }finally{if(still()){deciding=false;buttons()}}
         };
       }
-      step.replaceChildren(title,detail,row);step.hidden=false;
+      step.replaceChildren(title,detail,row);step.hidden=false;buttons();
     }
     const next=async()=>{
       if(!still())return;
       try{
-        const {frame,review}=await request('/api/browser',{action:'watch',binding});
+        const {frame,review,task,preparing}=await request('/api/browser',{action:'watch',binding,...(job?{task:job}:{})});
         if(!still())return;
+        if(job&&task!==job)throw Error('no_active_task');
+        job=task;
         showReview(review);
+        if(preparing){
+          if(!waitingSince)waitingSince=Date.now();
+          if(Date.now()-waitingSince>90000)throw Error('preview_timeout');
+          screen.replaceChildren();
+          message('المتصفح بيتجهّز. المشاهدة هتبدأ تلقائيًا.','Preparing your browser. Preview will start automatically.');
+          watchTimer=setTimeout(next,2000);
+          return;
+        }
+        if(!frame)throw Error('runtime_unavailable');
+        if(waitingSince)message('معاينة فقط. استخدم الاستلام للدخول الخاص.','Read only. Use Take over to sign in privately.');
+        waitingSince=0;hadFrame=true;
         image.src='data:image/png;base64,'+frame;screen.replaceChildren(image);
         watchTimer=setTimeout(next,1800);
-      }catch{
-        if(still()){disconnect();message('المعاينة متاحة أثناء تشغيل مهمة على مضيف يدعمها.','Preview requires a running task on a supported host.')}
+      }catch(error){
+        if(!still())return;
+        disconnect();
+        if(error.message==='no_active_task'){
+          if(hadFrame||job)message('انتهت المشاهدة. راجع النتيجة في تفاصيل المهمة.','Preview ended. Check the result in Task details.');
+          else message('شغّل مهمة الأول، وبعدها اختار المشاهدة.','Start a task before opening the preview.');
+        }else if(error.message==='preview_paused')message('المشاهدة مقفولة أثناء التحكم الخاص.','Preview is off during private control.');
+        else message('المشاهدة اتقطعت. راجع حالة المهمة قبل المحاولة تاني.','Preview interrupted. Check task status before opening it again.');
       }
     };
     await next();
   };
   handoff.onclick=async()=>{
-    if(view||waiting||busy||!dialog.open||currentOwner!==owner())return;
-    disconnect();const current=generation;
+    if(view||waiting||busy||taking||!step.hidden||deciding||!dialog.open||currentOwner!==owner())return;
+    disconnect();taking=true;buttons();const current=generation;
     const active=()=>generation===current&&dialog.open&&owner()===currentOwner&&binding;
     let action='handoff';
+    const end=()=>{taking=false;buttons()};
+    const started=Date.now();
     const next=async()=>{
       if(!active())return;
+      if(busy){watchTimer=setTimeout(next,900);return}
       try{
         const result=await request('/api/browser',{action,binding});
         if(!active())return;
         if(!result.paused||result.mode==='private')throw Error();
-        if(result.mode!=='busy')return change('private');
+        if(result.mode!=='busy'){end();return change('private')}
         message('استنى المهمة الحالية تخلص. المهام التالية موقوفة لحد الاستئناف.','Finishing this task. Further tasks stay paused until you resume.');
         action='status';watchTimer=setTimeout(next,3000);
-      }catch{if(active())message('راجع الحالة قبل الدخول الخاص.','Check status before private sign-in.')}
+      }catch(error){
+        if(!active())return;
+        // Only the specific pre-admission conflict is safe to retry.
+        if(action==='handoff'&&error.message==='handoff_starting'&&Date.now()-started<90000){
+          message('جاري تجهيز الاستلام، سيب النافذة مفتوحة.','Preparing the handoff. Keep this window open.');
+          watchTimer=setTimeout(next,3000);return;
+        }
+        end();
+        if(error.message==='decision_required'){
+          message('راجع الخطوة المعلّقة في المشاهدة أو تفاصيل المهمة الأول.','Review the pending action in the preview or Task details first.');return;
+        }
+        message('راجع الحالة قبل الدخول الخاص.','Check status before private sign-in.');
+      }
     };
     await next();
   };
@@ -445,6 +481,11 @@ export function privateBrowser({request,language,owner}){
   window.addEventListener('pagehide',()=>{if(dialog.open)close()});
   el('closeBrowser').onclick=close;
   button.onclick=()=>{currentOwner=owner();dialog.showModal();change('status')};
+  button.addEventListener('preview-task',event=>{
+    if(button.hidden||busy||dialog.open||!binding||!owner()||typeof event.detail!=='string'||!/^[\w-]{1,64}$/.test(event.detail))return;
+    if(!live)return button.click();
+    currentOwner=owner();dialog.showModal();observe(event.detail);
+  });
   for(const b of controls)b.onclick=()=>change(b.dataset.action);
   return state=>{
     const next=state.privateBrowser&&state.user&&state.browserBinding;

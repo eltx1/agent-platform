@@ -10,7 +10,8 @@ import {pool} from './pool.mjs';
 import {pilotMounts,checkPeers} from './pilot/guard.mjs';
 import {waitForGateway} from './gateway.mjs';
 import {networkManager} from './live/network.mjs';
-import {claimStore,checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
+import {claimStore,checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimits,
+  runtimeMemoryMiB,withMemoryReservations,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
 const image='lord-tenant:2026.12.6';
@@ -37,7 +38,7 @@ export function sandbox(){
 export function options(k,mode,config,pilotDir,link){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
-  const memory=link&&!agent?'1280m':'2560m';
+  const memory=runtimeMemoryMiB(link?mode:'agent')+'m';
   const mount=(v,p)=>['--mount','type=volume,src='+volume(k,v)+',dst='+p];
   const flags=['run','-d','--pull=never','--name',name(k),'--label',label+'='+k,'--init',
     '--hostname','lord-workspace','--user','node','--cap-drop=ALL','--security-opt=no-new-privileges',
@@ -128,11 +129,6 @@ export async function dockerPool(){
     },
     async start(k,mode){
       await preflight();
-      if(live){
-        const available=Number(readFileSync('/proc/meminfo','utf8').match(/MemAvailable:\s+(\d+)/)?.[1]);
-        if(!(available>1024*(mode==='private'?2304:3584)))
-          throw Object.assign(Error('Memory reserve'),{status:409,capacity:true});
-      }
       for(const kind of mode==='agent'?['state','profile','downloads']:['profile','downloads'])
         await storage(k,kind,true);
       const token=randomBytes(32).toString('hex');
@@ -141,7 +137,7 @@ export async function dockerPool(){
       args.splice(1,0,sandbox());
       await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
       if(links)await links.verify(k);
-      checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]));
+      checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
       if(mode==='private'){
         for(let i=0;i<40;i++){
           try{
@@ -154,7 +150,7 @@ export async function dockerPool(){
       return waitForGateway(k);
     }
   };
-  const runtime=pool(driver,{max:live?2:1});
+  const runtime=pool(live?withMemoryReservations(driver):driver,{max:live?2:1});
   setInterval(()=>runtime.sweep().catch(()=>console.error('Runtime cleanup pending')),10000).unref();
   return runtime;
 }

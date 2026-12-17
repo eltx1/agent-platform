@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync,statSync,statfsSync,realpathSync} from 'node:
 import {parseEnv} from 'node:util';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {keyOf} from '../pool.mjs';
+import {checkVolume} from '../guards.mjs';
 import {execFileSync} from 'node:child_process';
 
 const [op,uid,snapshot]=process.argv.slice(2);
@@ -18,9 +19,12 @@ check(broker.DOCKER_HOST==='unix:///run/user/'+uid+'/docker.sock'&&broker.LORD_R
 check(app.LORD_TENANT_KEY===broker.LORD_TENANT_KEY&&/^[a-f0-9]{80}$/.test(app.LORD_TENANT_KEY)&&
   app.LORD_TENANT_KEY!==web.AGENT_BROKER_KEY&&app.LORD_TENANT_OWNERS===broker.LORD_TENANT_OWNERS,'Pilot key');
 const owner=app.LORD_TENANT_OWNERS;
-const json=async (workspaceId,action,session='0'.repeat(64))=>{
+const liveKey=op==='preflight'?randomBytes(40).toString('hex'):read('tenant-live/app').LORD_TENANT_KEY;
+check(/^[a-f0-9]{80}$/.test(liveKey)&&liveKey!==app.LORD_TENANT_KEY&&liveKey!==web.AGENT_BROKER_KEY,'Dedicated live key');
+const key=op==='preflight'?app.LORD_TENANT_KEY:liveKey;
+const json=async (workspaceId,action,session='0'.repeat(64),credential=key)=>{
   const r=await fetch('http://127.0.0.1:24191/browser',{method:'POST',redirect:'error',signal:AbortSignal.timeout(50000),
-    headers:{'Content-Type':'application/json',Authorization:'Bearer '+app.LORD_TENANT_KEY},
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
     body:JSON.stringify({workspaceId,action,session})});
   if(!r.ok)return {code:r.status};
   return {code:r.status,...await r.json()};
@@ -44,7 +48,7 @@ if(op==='preflight'||op==='backup'){
   await ensureOff();
   if(op==='preflight'){
     check((await json(randomUUID(),'status')).code===403,'Prior broker mode');
-    const common={LORD_TENANT_LIVE:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:app.LORD_TENANT_KEY};
+    const common={LORD_TENANT_LIVE:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:liveKey};
     write('app',{...common,LORD_NOVNC_ROOT:app.LORD_NOVNC_ROOT,LORD_PRIVATE_BROWSER:'1'});
     write('broker',{...common,LORD_RUNTIME_MODE:'tenant',LORD_RUNTIME_NETWORKS:'per-owner',
       DOCKER_HOST:broker.DOCKER_HOST,LORD_CHROMIUM_POLICY:broker.LORD_CHROMIUM_POLICY,LORD_RUNTIME_DIR:broker.LORD_RUNTIME_DIR});
@@ -62,6 +66,8 @@ if(op==='preflight'||op==='backup'){
   check((await json(randomUUID(),'status')).mode==='off','Live mode');
   console.log('Automatic isolation confirmed for '+users+' of '+users+' current accounts and registration trigger active');
 }else if(op==='trial'){
+  check((await json(owner,'status',undefined,app.LORD_TENANT_KEY)).code===401,'Pilot credential must be refused');
+  check((await json('invalid','status')).code===403,'Malformed workspace identity');
   const ids=[randomUUID(),randomUUID()];
   const docker=(...args)=>execFileSync('runuser',['-u','agent-tenant','--','env','HOME='+home,
     'DOCKER_HOST='+broker.DOCKER_HOST,'docker',...args],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:45000}).trim();
@@ -97,17 +103,34 @@ if(op==='preflight'||op==='backup'){
       'timeout 28 chromium --headless --no-first-run --disable-gpu --user-data-dir=/tmp/verify --dump-dom '+testUrl+' 2>/dev/null');
     check(response.includes('Example Domain')&&!response.includes('chrome-error://'),'Real HTTPS through restricted browser');
     console.log('Public TLS verified through Chromium');
+    // Reuse only the synthetic owner's private profile. Never start, resume
+    // or dispatch a test job in the pilot user's saved browser.
+    check((await json(ids[0],'resume',session)).mode==='off','Stop first desktop');
+    const job={version:1,workspaceId:ids[1],taskId:randomUUID(),
+      prompt:'Return only the two words PILOT READY. No tools.'};
+    const result=await fetch('http://127.0.0.1:24191/run',{method:'POST',redirect:'error',
+      signal:AbortSignal.timeout(205000),headers:{'Content-Type':'application/json',
+        Authorization:'Bearer '+liveKey,'Idempotency-Key':job.taskId},body:JSON.stringify(job)});
+    check(result.status===200,'Isolated inference status '+result.status);
+    const answer=await result.json();
+    check(answer.workspaceId===job.workspaceId&&answer.taskId===job.taskId&&
+      /^PILOT READY[.!]?$/i.test(answer.result?.trim()||''),'Isolated inference response');
+    check((await json(ids[1],'status')).mode==='agent'&&(await json(ids[0],'status')).mode==='off','Task ownership');
+    console.log('Isolated model and synthetic owner verified');
   }finally{
+    const failures=[];
     for(const id of ids){
-      check((await json(id,'resume',session)).mode==='off','Test shutdown');
-      for(const kind of ['profile','downloads']){
-        const v=name(id)+'-'+kind;
-        if(!docker('volume','ls','--format','{{.Name}}').split('\n').includes(v))continue;
-        const metadata=JSON.parse(docker('volume','inspect',v))[0];
-        check(metadata.Driver==='local'&&metadata.Labels['net.lordai.owner']===keyOf(id)&&metadata.Labels['net.lordai.kind']===kind,'Temporary volume owner');
-        docker('volume','rm',v);
-      }
+      try{
+        check((await json(id,'resume',session)).mode==='off','Test shutdown');
+        for(const kind of ['profile','downloads','state']){
+          const v=name(id)+'-'+kind;
+          if(!docker('volume','ls','--format','{{.Name}}').split('\n').includes(v))continue;
+          checkVolume(JSON.parse(docker('volume','inspect',v))[0],keyOf(id),kind);
+          check(docker('volume','rm',v)===v,'Temporary volume cleanup');
+        }
+      }catch{failures.push(id)}
     }
+    check(!failures.length,'Check temporary workspace cleanup');
   }
 }else throw Error('Unknown operator step');
 db.close();

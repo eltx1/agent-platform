@@ -21,6 +21,9 @@ exec 8>/run/lord-tenant-live.lock
 flock -n 8
 exec 9<"$base/agent-release/sync.lock"
 flock -w 30 9
+[[ $(readlink "$base/releases/current") == "$1" && ! -e $conf && ! -L $conf ]]
+runuser -u agent-tenant -- test -r "$src/peer.mjs"
+runuser -u nobody -- test -r "$src/egress.mjs"
 for service in "$web" "$worker" nginx "$old" lord-pilot-model.socket; do systemctl is-active --quiet "$service"; done
 for target in "$units/$web.d/95-lord-live.conf" "$units/$worker.d/95-lord-live.conf" "$units"/lord-live-*; do
   [[ ! -e $target && ! -L $target ]]
@@ -84,6 +87,7 @@ recover(){
   exit "$rc"
 }
 trap 'recover $LINENO' EXIT
+trap 'exit 1' HUP INT TERM
 mkdir -m 0700 "$conf"
 gate preflight
 installed=1
@@ -96,7 +100,6 @@ systemctl stop "$old"
 systemctl start "$new"
 ready
 gate trial
-node --no-warnings infra/tenant/host/validate.mjs mohamedwahieed smoke
 # All operator tests precede the short maintenance window.
 paused=1
 systemctl stop "$worker"
@@ -117,6 +120,7 @@ done
 switched=1
 systemctl daemon-reload
 systemctl enable "$new" lord-live-egress.socket lord-pilot-model.socket
+if systemctl is-enabled --quiet "$old"; then systemctl disable "$old"; fi
 systemctl start "$web"
 webready
 gate verify
@@ -124,5 +128,10 @@ systemctl start "$worker"
 sleep 2
 for service in "$web" "$worker" "$new" lord-live-egress.socket lord-pilot-model.socket; do systemctl is-active --quiet "$service"; done
 webready
-trap - EXIT
+trap - EXIT HUP INT TERM
 echo 'Automatic isolation active for all accounts'
+# Only the two labelled pilot proxies are obsolete. Keep the model socket,
+# the viewer, the policy and every persistent owner volume.
+home=$base/agent-tenant
+runuser -u agent-tenant -- env HOME="$home" DOCKER_HOST="unix:///run/user/$uid/docker.sock" \
+  /opt/agent-platform/bin/node infra/tenant/pilot/setup.mjs "$home/pilot" --remove

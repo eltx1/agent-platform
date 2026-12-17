@@ -117,6 +117,7 @@ function touchControls(screen,client,copy,active,onError){
   }
   const keyboard=button(bar,copy('لوحة المفاتيح','Keyboard'),()=>{
     pad.hidden=!pad.hidden;
+    pad.style.display=pad.hidden?'none':'grid';
     keyboard.setAttribute('aria-expanded',String(!pad.hidden));
     if(!pad.hidden){
       draw();
@@ -137,7 +138,7 @@ function touchControls(screen,client,copy,active,onError){
   }
   function draw(){
     pad.replaceChildren();
-    Object.assign(pad.style,{display:'grid',gridTemplateColumns:'repeat(10,minmax(0,1fr))',gap:'2px',marginTop:'6px'});
+    Object.assign(pad.style,{gridTemplateColumns:'repeat(10,minmax(0,1fr))',gap:'2px',marginTop:'6px'});
     const letters=symbols?'!@#$%^&*()-_=+[]{};:\'"\\|<>?/~`,.':
       arabic?'ضصثقفغعهخحشسيبلاتنمكظطئءؤرىةوزأإآجدذ؟./@':
       'qwertyuiopasdfghjkl@zxcvbnm./';

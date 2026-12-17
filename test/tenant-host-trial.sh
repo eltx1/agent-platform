@@ -78,7 +78,10 @@ createServer(async(q,r)=>{
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
   const page=guided?JSON.parse(payload.messages.at(-1).content):null;
-  const seen=guided&&!payload.tools&&page.url==='https://www.iana.org/help/example-domains'&&
+  const top=page?.snapshot.match(/^Top navigation links in order: (.*)$/m)?.[1];
+  const links=top?JSON.parse(top).map(s=>s.toLowerCase()):[];
+  const nav=links.indexOf('domains');
+  const seen=guided&&nav>=0&&links[nav+1]==='protocols'&&!payload.tools&&page.url==='https://www.iana.org/help/example-domains'&&
     /^heading: Example Domains\s*$/im.test(page.snapshot)&&/^link: Domains\s*$/im.test(page.snapshot)&&
     page.snapshot.includes('documentation purposes');
   if(guided&&!seen)console.log('Disposable public page check',JSON.stringify({hasTools:!!payload.tools,exactURL:page.url==='https://www.iana.org/help/example-domains',text:page.snapshot?.slice(0,250)}));
@@ -204,7 +207,7 @@ async function readPage(decision){
 }
 await readPage('decline');
 await readPage('approve');
-console.log('PASS owner-bound decline, single approval, real Chromium page heading, navigation link and text');
+console.log('PASS owner-bound decline, single approval, real Chromium heading, correct top navigation order and page text');
 assert.equal((await a.browser('status')).paused,true);
 assert.equal((await b.browser('stop')).mode,'off');
 assert.equal((await a.browser('resume')).paused,false);

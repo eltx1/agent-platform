@@ -2,10 +2,64 @@ import {spawn} from 'node:child_process';
 import {createHmac,randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 
+// Chromium's accessibility tree may return deep header links after a
+// shallower article. Match by backend node and restore document order.
+export function pageOutline(nodes,doc,strings,visible){
+  const tree=doc.nodes;
+  const order=new Map(tree.backendNodeId.map((id,index)=>[id,index]));
+  const primary=tree.nodeName.findIndex(n=>strings[n]==='H1');
+  const records=[];
+  for(const n of nodes){
+    const role=n.role?.value;
+    if(n.ignored||!['heading','link','StaticText'].includes(role)||typeof n.name?.value!=='string')continue;
+    const label=n.name.value.replace(/\s+/g,' ').trim();
+    if(!label)continue;
+    const pos=order.get(n.backendDOMNodeId);
+    if(pos===undefined)continue;
+    let area='content',nav=false,form=false;
+    for(let p=pos;p>=0;p=tree.parentIndex[p]){
+      const tag=strings[tree.nodeName[p]],attrs=tree.attributes?.[p]||[];
+      if(['INPUT','TEXTAREA','SELECT','NOSCRIPT','SCRIPT','STYLE'].includes(tag)){form=true;break}
+      if(tag==='NAV')nav=true;
+      if(tag==='FOOTER')area='footer';
+      if(tag==='HEADER'&&(primary<0||pos<primary))area='header';
+      for(let a=0;a<attrs.length;a+=2){
+        if(strings[attrs[a]]!=='role')continue;
+        const value=strings[attrs[a+1]];
+        if(value==='navigation')nav=true;
+        if(value==='banner')area='header';
+        if(value==='contentinfo')area='footer';
+      }
+    }
+    if(form)continue;
+    if(role==='link'&&area!=='footer'){
+      if(area==='header'||(primary>0&&pos<primary))area='header';
+      else if(nav)area='navigation';
+    }
+    records.push({role,label,pos,area});
+  }
+  records.sort((a,b)=>a.pos-b.pos);
+  const top=records.filter(v=>v.area==='header'&&v.role==='link').map(v=>v.label.slice(0,180)).slice(0,40);
+  const headings=records.filter(v=>v.role==='heading');
+  const first=headings.find(h=>h.pos===primary)||headings[0];
+  const result=[];
+  const title=strings[doc.title]?.trim();
+  if(title)result.push('Page title: '+title.slice(0,400));
+  if(first)result.push('Main heading: '+first.label.slice(0,400));
+  if(top.length)result.push('Top navigation links in order: '+JSON.stringify(top));
+  for(const [area,group] of [['header','Header'],['content','Main content'],['navigation','Other navigation'],['footer','Footer']]){
+    const items=records.filter(v=>v.area===area&&v.role!=='StaticText').map(v=>v.role+': '+v.label);
+    if(items.length)result.push(group+' (document order)\n'+items.join('\n').slice(0,area==='content'?4200:1750));
+  }
+  const body=visible||records.filter(r=>r.role==='StaticText').map(v=>v.label).join(' ');
+  if(!body&&!first&&!top.length)throw Error('Empty page');
+  return (result.join('\n').slice(0,10000)+'\nRendered page text\n'+body).slice(0,20000);
+}
+
 // Executed in this owner's agent container. Use an ephemeral browser profile
 // without account cookies, a private pipe (no listening port) and the same
 // managed Chromium egress policy. Never evaluate page-provided JavaScript.
-async function readVisible(){
+async function readVisible(format){
   let phase='policy';
   try{
     const {spawn}=require('node:child_process'),fs=require('node:fs');
@@ -97,12 +151,7 @@ async function readVisible(){
         }
         return [strings[t]];
       }).join(' ').replace(/\s+/g,' ').trim();
-      const names=nodes.filter(n=>!n.ignored&&['heading','link','StaticText'].includes(n.role?.value)&&n.name?.value)
-        .map(n=>n.role.value+': '+n.name.value.replace(/\s+/g,' '));
-      const title=strings[doc.title]?.trim();
-      const body=[...names.filter(v=>!v.startsWith('StaticText: ')),visible||names.filter(v=>v.startsWith('StaticText: ')).join('\n')].join('\n').trim();
-      if(!body)throw Error();
-      const text=((title?'Page title: '+title.slice(0,400)+'\n':'')+body).slice(0,20000);
+      const text=format(nodes,doc,strings,visible);
       await wait(2400);
       await checkPage();
       process.stdout.write(JSON.stringify(text));phase='clean';
@@ -176,7 +225,7 @@ export function callGateway(k,body,reading=false){
   if(!/^[a-f0-9]{64}$/.test(k))throw Error('Invalid workspace');
   const payload=body===undefined?'':JSON.stringify(body);
   return new Promise((resolve,reject)=>{
-    const script=reading?'('+readVisible.toString()+')().then(()=>{},()=>process.exit(1))':client;
+    const script=reading?'('+readVisible.toString()+')('+pageOutline.toString()+').then(()=>{},()=>process.exit(1))':client;
     const command=spawn('docker',['exec',...(payload?['-i']:[]),'lord-tenant-'+k,'node','-e',script,payload?'task':'health'],{
       stdio:[payload?'pipe':'ignore','pipe','ignore'],timeout:reading?32000:payload?202000:3500,
       env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});

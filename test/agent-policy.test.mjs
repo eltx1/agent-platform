@@ -127,3 +127,21 @@ test('the guided reader only analyzes signed text and discards tools requested b
   assert.equal(calls,1);assert.ok(!answer.choices[0].message.tool_calls);
   assert.match(answer.choices[0].message.content,/could not be verified/);
 });
+test('page outline separates top navigation from article links despite out-of-order browser nodes',async()=>{
+  const {pageOutline}=await import('../infra/tenant/gateway.mjs');
+  const strings=['#document','HEADER','A','H1','FOOTER','TEXTAREA','Science index','NAV'];
+  const doc={title:6,nodes:{
+    backendNodeId:[1,2,3,4,5,6,7,8,9,10],
+    nodeName:[0,1,7,2,2,3,2,4,2,5],
+    parentIndex:[-1,0,1,2,2,0,0,0,7,0]
+  }};
+  const ax=(backendDOMNodeId,value,role='link')=>({backendDOMNodeId,role:{value:role},name:{value}});
+  const unordered=[ax(7,'Body link'),ax(6,'Science','heading'),ax(9,'Footer link'),ax(5,'Research'),ax(4,'Articles'),ax(10,'Do not show','StaticText')];
+  const text=pageOutline(unordered,doc,strings,'Science article.');
+  assert.match(text,/Main heading: Science\nTop navigation links in order: \["Articles","Research"\]/);
+  assert.ok(text.indexOf('link: Research')<text.indexOf('link: Body link'));
+  assert.doesNotMatch(text,/Do not show/);
+  assert.match(text,/Rendered page text\nScience article\./);
+  const plain=pageOutline([],doc,strings,'Paragraph only.');
+  assert.match(plain,/Page title: Science index/);assert.doesNotMatch(plain,/heading|navigation/);
+});

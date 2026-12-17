@@ -1,20 +1,47 @@
 <!doctype html>
-<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f2ed"><title>Lord AI</title><meta name="description" content="Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace."><link rel="canonical" href="https://lordai.net/"><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/landing.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-composer.css"><link rel="stylesheet" href="/agent-results.css"><script type="module" src="/app.js"></script></head>
-<body class="guest intro-page"><header><a href="#agent" class="brand"><img class="brand-icon" src="/icon-192.png" width="40" height="40" alt=""><b id="brand">Lord AI</b></a><nav data-label="workspace" aria-label="Workspace"><a href="#agent" id="agentNav" data-copy="overview">Overview</a><a href="#social" id="socialNav" data-copy="social">Social</a><a href="#plans" id="plansNav" data-copy="plans" hidden>Plans</a><a href="#admin" id="adminNav" hidden></a></nav><div class="settings"><a href="#wallet" id="walletNav" hidden></a><button id="theme" data-label="theme" aria-label="Theme"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button><button id="lang" data-copy="switchLanguage">عربي</button><button id="securityAccess" data-copy="security" type="button" hidden>Account security</button><button id="account" data-copy="login">Sign in</button><a class="guest-signup" href="#signup" data-copy="signup">Create account</a></div></header>
-<main>
+<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f8fa"><title>Lord AI</title><meta name="description" content="Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace."><link rel="canonical" href="https://lordai.net/"><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/landing.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-composer.css"><link rel="stylesheet" href="/agent-results.css">
+<link rel="stylesheet" href="/experience.css">
+<link rel="stylesheet" href="/admin.css">
+<link rel="stylesheet" href="/monitor.css">
+<link rel="stylesheet" href="/ad-manager.css">
+<link rel="stylesheet" href="/placements.css">
+<script type="module" src="/app.js"></script></head>
+<body class="guest intro-page">
+<button class="skip-link" type="button" data-copy="skip">Skip to content</button>
+<header>
+  <a href="#agent" class="brand"><img class="brand-icon" src="/icon-192.png" width="40" height="40" alt=""><b id="brand">Lord AI</b></a>
+  <nav data-label="workspace" aria-label="Workspace">
+    <span class="destination"><a href="#agent" id="agentNav" data-copy="overview">Overview</a><svg class="line-icon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M3 3h7v9H3z M14 3h7v5h-7z M3 16h7v5H3z M14 12h7v9h-7z"/></svg></span>
+    <span class="destination"><a href="#social" id="socialNav" data-copy="social">Social</a><svg class="line-icon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M14 9a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM3 20c0-7 14-7 14 0m0-15a4 4 0 0 1 0 8m1 3q3 .5 3 4"/></svg></span>
+    <span class="destination"><a href="#plans" id="plansNav" data-copy="plans" hidden>Plans</a><svg class="line-icon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8z M2 12l10 5 10-5M2 16l10 5 10-5"/></svg></span>
+    <span class="destination"><a href="#wallet" id="walletNav" hidden></a><svg class="line-icon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M20 8V5H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h15V8H5a2 2 0 0 1-2-2 M21 12h-4a2 2 0 0 0 0 4h4z"/></svg></span>
+    <span class="destination"><a href="#admin" id="adminNav" hidden></a><svg class="line-icon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9 M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm6 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-5 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg></span>
+  </nav>
+  <div class="settings">
+    <button id="theme" data-label="theme" aria-label="Theme">
+      <svg class="line-icon moon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z"/></svg>
+      <svg class="line-icon sun" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+    </button>
+    <button id="lang" data-copy="switchLanguage">عربي</button>
+    <button id="securityAccess" data-copy="security" type="button" hidden>Account security</button>
+    <button id="account" data-copy="login">Sign in</button>
+    <a class="guest-signup" href="#signup" data-copy="signup">Create account</a>
+  </div>
+</header>
+<main tabindex="-1">
 <section id="landing" aria-labelledby="guestTitle">
   <div class="arrival">
     <div class="pitch">
-      <p class="product-type" data-copy="productType">Super Intelligent Agent</p>
+      <p class="product-type" data-copy="productType">Private AI workspace</p>
       <h1 id="guestTitle"><span data-copy="headline">Put your Agent</span> <em data-copy="headlineEnd">to work.</em></h1>
-      <p class="lead" data-copy="lead">Turn meeting notes into a plan, draft a client email, or spot what changed between two lists. Find each result in your private workspace.</p>
+      <p class="lead" data-copy="lead">Turn meeting notes into a plan, draft a client email or compare files. Save your work and pick it up on any device.</p>
       <div class="pitch-actions">
         <a class="launch" href="#signup"><span data-copy="signup">Create account</span><span class="direction-arrow" aria-hidden="true">→</span></a>
         <button id="previewScroll" type="button" data-copy="previewScroll" aria-controls="workspaceExample">See an example</button>
       </div>
       <div id="quickAccess">
       <div class="welcome-actions"><a href="#signup" data-copy="signup">Create account</a><a class="login-link" href="#login" data-copy="login">Sign in</a></div>
-      <form id="authForm" method="post" aria-labelledby="authTitle"><div class="dialog-head"><h2 id="authTitle"></h2><button type="button" id="close" aria-label="Close">×</button></div><label><span id="handleLabel"></span><input id="handle" autocapitalize="none" spellcheck="false" autocomplete="username" aria-describedby="authError" pattern="(?=.{3,32}$)[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*" minlength="3" maxlength="32" required dir="ltr"></label><label><span id="passLabel"></span><input id="password" type="password" minlength="10" maxlength="160" required></label><p id="authError" role="alert"></p><button id="authGo" disabled class="primary"></button><div id="googleAccess" hidden><span id="googleOr"></span><div id="googleButton"></div></div><button type="button" id="authSwitch"></button></form>
+      <form id="authForm" method="post" aria-labelledby="authTitle"><div class="dialog-head"><h2 id="authTitle"></h2><button type="button" id="close" aria-label="Close">×</button></div><label><span id="handleLabel"></span><input id="handle" autocapitalize="none" spellcheck="false" autocomplete="username" aria-describedby="authError" pattern="(?=.{3,32}$)[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*" minlength="3" maxlength="32" required dir="ltr"></label><div class="pass-field"><label for="password"><span id="passLabel"></span></label><input id="password" type="password" minlength="10" maxlength="160" aria-describedby="authError" autocapitalize="none" spellcheck="false" required><button type="button" id="showPassword" data-label="showPassword" aria-label="Show password" aria-pressed="false" aria-controls="password"><svg class="line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button></div><p id="authError" role="alert"></p><button id="authGo" disabled class="primary"></button><div id="googleAccess" hidden><span id="googleOr"></span><div id="googleButton"></div></div><button type="button" id="authSwitch"></button></form>
       <div id="authTools" hidden>
         <button type="button" id="authCheck" aria-controls="authStatus"></button>
         <p id="authStatus" role="status" aria-live="polite"></p>
@@ -23,6 +50,18 @@
     </div>
     <section class="demo" id="workspaceExample" aria-labelledby="demoTitle">
       <div class="demo-top">
+        <svg class="flight" aria-hidden="true" viewBox="0 0 370 122" width="370" height="122">
+          <circle cx="276" cy="66" r="51" fill="currentColor" opacity=".08"/>
+          <circle cx="276" cy="66" r="42" fill="none" stroke="currentColor" opacity=".18"/>
+          <path d="M4 84c46-1 128 51 174 9 45-42-48-61-33-9 11 37 69 20 106-10" stroke="currentColor" stroke-dasharray="4 6" stroke-linecap="round" fill="none" stroke-width="1.7"/>
+          <g class="paper">
+            <path fill="#f95826" d="m210 56 124-45-90 57z"/>
+            <path fill="#b03211" d="m244 68 90-57-69 65-14 24z"/>
+            <path fill="#ff986e" d="m251 100 14-24 15 7z"/>
+            <path fill="#ff7541" d="m254 72 80-61-33 83z"/>
+          </g>
+          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M185 18v11m-5.5-5.5h11m144 54v12m-6-6h12M122 50v6m-3-3h6"/></g>
+        </svg>
         <h2 id="demoTitle" data-copy="demoTitle">Workspace example</h2>
         <span class="demo-state"><span class="demo-dot" aria-hidden="true"></span><span data-copy="sampleMode">Interactive preview</span></span>
       </div>
@@ -45,9 +84,9 @@
   </div>
   <section class="how" aria-labelledby="howTitle"><h2 id="howTitle" data-copy="howTitle">How do you want to work?</h2>
     <div class="ways">
-      <article><span class="way-badge" aria-hidden="true">01</span><h3 data-copy="agentTitle">Delegate a task</h3><p data-copy="agentBody">Give the Agent a clear brief. Track the run in My tasks and open the result when you need it.</p></article>
-      <article><span class="way-badge" aria-hidden="true">02</span><h3 data-copy="chatTitle">Think it through in Chat</h3><p data-copy="chatBody">Explore an idea, attach your notes as a text file, or turn a useful reply into a task from the conversation.</p></article>
-      <article><span class="way-badge" aria-hidden="true">03</span><h3 data-copy="socialTitle">Work with the community</h3><p data-copy="socialBody">Exchange ideas with members, or use a public post as the starting point for a private task.</p><a href="#social" data-copy="socialLink">Explore Social</a></article>
+      <article><span class="way-badge" aria-hidden="true"><svg class="line-icon" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true"><path d="M5 4h14v17H5zM8 9l2 2 5-5m-6 9h6m-6 3h4"/></svg></span><h3 data-copy="agentTitle">Delegate a task</h3><p data-copy="agentBody">Give the Agent a clear brief. Track the run in My tasks and open the result when you need it.</p></article>
+      <article><span class="way-badge" aria-hidden="true"><svg class="line-icon" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true"><path d="M21 11a9 9 0 0 1-13 8L3 21l2-5a9 9 0 1 1 16-5ZM8 10h8m-8 4h4"/></svg></span><h3 data-copy="chatTitle">Think it through in Chat</h3><p data-copy="chatBody">Explore an idea, attach your notes as a text file, or turn a useful reply into a task from the conversation.</p></article>
+      <article><span class="way-badge" aria-hidden="true"><svg class="line-icon" viewBox="0 0 24 24" width="23" height="23" aria-hidden="true"><path d="M14 9a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM3 20c0-7 14-7 14 0m0-15a4 4 0 0 1 0 8m1 3q3 .5 3 4"/></svg></span><h3 data-copy="socialTitle">Work with the community</h3><p data-copy="socialBody">Exchange ideas with members, or use a public post as the starting point for a private task.</p><a href="#social" data-copy="socialLink">Explore Social</a></article>
     </div>
   </section>
 </section>
@@ -60,7 +99,18 @@
     <button id="runsButton" class="task-library" type="button"></button>
   </div>
   <div class="hero">
-    <div class="workspace-emblem" aria-hidden="true"><img src="/lord-mark.png" alt="" width="440" height="381"></div>
+    <div class="workspace-emblem" aria-hidden="true"><svg class="flight" aria-hidden="true" viewBox="0 0 370 122" width="370" height="122">
+          <circle cx="276" cy="66" r="51" fill="currentColor" opacity=".08"/>
+          <circle cx="276" cy="66" r="42" fill="none" stroke="currentColor" opacity=".18"/>
+          <path d="M4 84c46-1 128 51 174 9 45-42-48-61-33-9 11 37 69 20 106-10" stroke="currentColor" stroke-dasharray="4 6" stroke-linecap="round" fill="none" stroke-width="1.7"/>
+          <g class="paper">
+            <path fill="#f95826" d="m210 56 124-45-90 57z"/>
+            <path fill="#b03211" d="m244 68 90-57-69 65-14 24z"/>
+            <path fill="#ff986e" d="m251 100 14-24 15 7z"/>
+            <path fill="#ff7541" d="m254 72 80-61-33 83z"/>
+          </g>
+          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M185 18v11m-5.5-5.5h11m144 54v12m-6-6h12M122 50v6m-3-3h6"/></g>
+        </svg></div>
     <div class="hero-text"><p class="eyebrow" id="spaceLabel"></p><h1 id="heading"></h1><p id="subtitle"></p></div>
   </div>
   <div id="chatLayout">
@@ -122,7 +172,7 @@
             </button>
             <button class="primary" id="submit" type="submit"></button>
           </div>
-          <div id="agentFoot" hidden><span id="taskPrivacy"></span><span id="taskMeter"></span></div>
+          <div id="agentFoot" hidden><span id="taskPrivacy"></span><kbd class="send-key" dir="ltr">Ctrl / ⌘ + ↵</kbd><span id="taskMeter"></span></div>
         </form>
       </section>
     </div>

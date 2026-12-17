@@ -1,44 +1,114 @@
 package app.superintelligent.workspace;
 
 import android.app.Activity;
-import com.google.android.gms.ads.MobileAds;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Insets;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.WindowInsets;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import com.google.android.gms.ads.MobileAds;
+import java.util.Collections;
 
 public final class WorkspaceActivity extends Activity {
     private WebView web;
+    private NativeAds ads;
+    private Uri origin;
+
+    private boolean sameOrigin(Uri uri) {
+        return uri != null && "https".equals(uri.getScheme()) && uri.getUserInfo() == null
+            && origin.getHost().equalsIgnoreCase(uri.getHost())
+            && (uri.getPort() < 0 ? 443 : uri.getPort()) == (origin.getPort() < 0 ? 443 : origin.getPort());
+    }
+
+    private boolean social() {
+        if (web.getUrl() == null) return false;
+        Uri url = Uri.parse(web.getUrl());
+        return sameOrigin(url) && "/".equals(url.getEncodedPath()) && "social".equals(url.getEncodedFragment());
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        Uri origin = Uri.parse(getString(R.string.workspace_origin));
+        origin = Uri.parse(getString(R.string.workspace_origin));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         web = new WebView(this);
+        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
-        web.getSettings().setUserAgentString(web.getSettings().getUserAgentString() + " AgentPlatformAndroid/1");
-        MobileAds.registerWebView(web);
+        boolean nativeAds = getResources().getBoolean(R.bool.gam_native)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+        web.getSettings().setUserAgentString(web.getSettings().getUserAgentString()
+            + (nativeAds ? " AgentPlatformAndroid/2" : " AgentPlatformAndroid/1"));
+        if (nativeAds) {
+            ads = new NativeAds(this, root, this::social);
+            // No JavascriptInterface, wildcard origins, cookies or application
+            // secrets. Frames cannot grant themselves ad space.
+            WebViewCompat.addWebMessageListener(web, "LordNativeAds",
+                Collections.singleton("https://" + origin.getEncodedAuthority()),
+                (view, message, source, mainFrame, reply) -> {
+                    if (mainFrame && sameOrigin(source) && ads != null) ads.receive(message.getType() == WebMessageCompat.TYPE_STRING ? message.getData() : null);
+                });
+        } else {
+            MobileAds.registerWebView(web);
+        }
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (ads != null) ads.clear();
+            }
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (ads != null && !social()) ads.clear();
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && ads != null) ads.clear();
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
                 if (!"https".equals(url.getScheme())) return true;
-                if (!request.isForMainFrame()) return false;
-                if (origin.getEncodedAuthority().equalsIgnoreCase(url.getEncodedAuthority())) return false;
-                if (request.isForMainFrame() && request.hasGesture()) {
+                if (!request.isForMainFrame() || sameOrigin(url)) return false;
+                if (request.hasGesture()) {
                     Intent open = new Intent(Intent.ACTION_VIEW, url);
                     if (open.resolveActivity(getPackageManager()) != null) startActivity(open);
                 }
                 return true;
             }
         });
-        setContentView(web);
+        // Android 15 enforces edge-to-edge at target API 35.
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, window) -> {
+                Insets insets = window.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                if (ads != null) ads.keyboard(window.isVisible(WindowInsets.Type.ime()));
+                return window;
+            });
+        }
+        setContentView(root);
         if (state == null || web.restoreState(state) == null) web.loadUrl(origin.toString());
     }
 
-    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); web.saveState(state); }
+    @Override public void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); web.saveState(state); }
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+    @Override protected void onResume() { super.onResume(); web.onResume(); if (ads != null) ads.resume(); }
+    @Override protected void onPause() { if (ads != null) ads.pause(); web.onPause(); super.onPause(); }
+    @Override protected void onStop() { if (ads != null) ads.clear(); super.onStop(); }
+    @Override protected void onDestroy() {
+        if (ads != null) {
+            ads.destroy();
+            ads = null;
+        }
+        web.destroy();
+        super.onDestroy();
+    }
 }

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+# Leave the source plist and the WebView-only build unmodified. An invalid
+# production ID must fail the build rather than crash on the user's phone.
+app=''
+if [ "$CONFIGURATION" = Release ]; then
+  app="${GAM_APP_ID:-}"
+  if [ -n "$app" ]; then
+    if [ "${#app}" -ne 38 ] || ! printf '%s\n' "$app" | grep -Eq '^ca-app-pub-[0-9]{16}~[0-9]{10}$' || [ "${app%~*}" = 'ca-app-pub-3940256099942544' ]; then
+      echo "error: GAM_APP_ID must be an iOS production GAM application ID or empty" >&2
+      exit 1
+    fi
+  fi
+elif [ "$CONFIGURATION" = Debug ] && [ "${GAM_TEST_ADS:-NO}" = YES ]; then
+  app='ca-app-pub-3940256099942544~1458002511'
+fi
+cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+if [ -n "$app" ]; then
+  /usr/bin/plutil -remove GADIntegrationManager "$SCRIPT_OUTPUT_FILE_0"
+  /usr/bin/plutil -insert GADApplicationIdentifier -string "$app" "$SCRIPT_OUTPUT_FILE_0"
+  /usr/bin/plutil -insert GADDelayAppMeasurementInit -bool YES "$SCRIPT_OUTPUT_FILE_0"
+fi

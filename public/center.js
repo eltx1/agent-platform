@@ -1,3 +1,5 @@
+import {clearPlacements,showPlacements} from './placements.js';
+import {watchMonitor,renderMonitor} from './monitor.js';
 import {privateInbox} from './inbox.js';
 import {observeRewardCard,stopRewardObservers} from './creator-rewards.js';
 export function center({request,state,lang,reload,auth,report,notify,useInAgent}){
@@ -82,7 +84,15 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     await social();
     document.getElementById('social').scrollIntoView({block:'start'});
   }
+  let sponsorObserver;
+  function clearAds(){
+    clearPlacements();
+    sponsorObserver?.disconnect();
+    sponsorObserver=null;
+    document.querySelectorAll('#feed .sponsor').forEach(ad=>ad.remove());
+  }
   async function social(){
+    clearAds();
     inbox.stop();
     stopRewardObservers();
     const seq=++sequence;
@@ -109,7 +119,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     document.getElementById('socialComposerNote').textContent=tr('هينزل في المجتمع باسم حسابك.','This will appear publicly under your handle.');
     if(privatePanel||threadPost)container.replaceChildren();
     const source=threadPost?'/api/thread?post='+encodeURIComponent(threadPost):'/api/posts?'+new URLSearchParams({feed:stream,author,search:query});
-    const [posts,{ad}]=privatePanel?[[],{ad:null}]:await Promise.all([request(source),threadPost?{ad:null}:request('/api/placement?surface='+surface())]);
+    const publicFeed=!threadPost&&!author&&!query&&['all','following','discover'].includes(stream);
+    const posts=privatePanel?[]:await request(source);
     if(seq!==sequence)return;
     const bar=group('filterbar');
     function filter(label,on,fn){const n=button(label,()=>{threadPost='';query='';return fn();});n.setAttribute('aria-pressed',on&&!threadPost);bar.append(n);}
@@ -171,7 +182,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       container.append(card);
     }
     const change=(path,data)=>signed(async()=>{await request(path,data);await social();});
-    for(const [index,p] of posts.entries()){
+    for(const p of posts){
       const card=el('article',null,'post');
       const name=button('@'+p.handle,()=>{author=p.handle;stream='all';query='';threadPost='';return social();},'author');
       const top=group('posthead',el('i',p.handle[0].toUpperCase(),'avatar'),name);
@@ -224,23 +235,36 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       if(!threadPost&&!p.thread&&!p.shared)actions.append(button(tr('افتح المنشور','Open post'),()=>viewThread(p.id),'post-open'));
       card.append(actions,thread);container.append(card);
       if(p.rewardToken)observeRewardCard(card,p,request);
-      if(ad && index===Math.min(2,posts.length-1)){
+    }
+    // The feed renders independently of both sponsorship and network requests.
+    if(publicFeed&&posts.length&&!state().user?.membership?.adfree){
+      const platform=surface();
+      const after=container.querySelectorAll('article.post')[Math.min(2,posts.length-1)];
+      request('/api/placement?surface='+platform).then(({ad})=>{
+        if(!ad||seq!==sequence||!after?.isConnected)return;
         if(ad.network){
           const frame=document.createElement('iframe');
           frame.title=ad.title;frame.loading='lazy';frame.referrerPolicy='no-referrer';
           frame.sandbox='allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
           frame.src=ad.url;
-          container.append(group('sponsor',el('small',tr('إعلان','Advertisement')),frame));
-          continue;
+          after.after(group('sponsor',el('small',tr('إعلان','Advertisement')),frame));
+          return;
         }
-        const a=el('a',ad.title);a.href=ad.url;if(!['ios','android'].includes(surface()))a.target='_blank';a.rel='sponsored noopener noreferrer';
+        const a=el('a',ad.title);a.href=ad.url;if(!['ios','android'].includes(platform))a.target='_blank';a.rel='sponsored noopener noreferrer';
         const sponsor=group('sponsor',el('small',tr('إعلان مدفوع','Sponsored')),a);
-        container.append(sponsor);
-        const event=kind=>fetch('/api/ad-event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({surface:surface(),kind}),keepalive:true}).catch(()=>{});
-        const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.intersectionRatio>=0.5)){event('view');observer.disconnect();}},{threshold:0.5});
-        observer.observe(sponsor);
+        after.after(sponsor);
+        const event=kind=>fetch('/api/ad-event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({surface:platform,kind}),keepalive:true}).catch(()=>{});
+        sponsorObserver=new IntersectionObserver(entries=>{
+          if(seq===sequence&&entries.some(entry=>entry.intersectionRatio>=0.5)){
+            event('view');sponsorObserver?.disconnect();
+          }
+        },{threshold:0.5});
+        sponsorObserver.observe(sponsor);
         a.addEventListener('click',()=>event('click'));
-      }
+      }).catch(()=>{}).then(()=>{
+        // Let GAM determine feed spacing after the sponsorship has been placed.
+        if(seq===sequence&&after?.isConnected)showPlacements({container,surface:platform,tr});
+      }).catch(()=>{});
     }
     if(!posts.length)container.append(el('p',tr('لا توجد منشورات هنا حتى الآن.','No posts here yet.'),'empty'));
   }
@@ -294,7 +318,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     }
     root.append(grid,el('p',tr('يُفعّل المسؤول طلبات الاشتراك. لا تُحصّل مبالغ هنا. تظهر مواعيد التجديد بتوقيت جهازك.','An administrator activates plan requests. No payment is taken here. Reset times use your device time zone.'),'muted'));
   }
-  let tab='members',search='',cursors=[''];
+  let tab='overview',search='',cursors=[''];
   const optional=n=>n.value===''?null:Number(n.value);
   const metric=(label,value)=>group('admin-metric',el('small',label),el('bdi',value));
   function operationsPanel(root,seq){
@@ -371,48 +395,231 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     root.append(group('admin-line',el('h2',tr('حالة التشغيل','Live operations')),button(tr('تحديث','Refresh'),sync),button(tr('إعادة تحميل الإعدادات','Reload settings'),admin)),summary,controls);
     return poll();
   }
-  async function admin(){
-    const seq=++sequence;const root=document.getElementById('center');root.replaceChildren(el('h1',tr('إدارة المنصة','Administration')));
-    if(!state().user?.admin)return;
-    const tabs=group('filterbar admin-tabs');
-    for(const [id,label] of [['members',tr('الحسابات','Members')],['operations',tr('التشغيل','Operations')],['plans',tr('الباقات','Plans')],['audit',tr('سجل التعديلات','Audit log')],['ads',tr('الإعلانات','Ads')],['reports',tr('البلاغات','Reports')]]){
-      const n=button(label,()=>{tab=id;return admin();});n.setAttribute('aria-pressed',tab===id);tabs.append(n);
+  const icons={
+    overview:'M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z',
+    members:'M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2 M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4a3 3 0 0 1 0 6 M18 14q3 1 3 6',
+    operations:'M2 12h5l3-8 4 16 3-8h5',
+    alerts:'M18 10c0-9-12-9-12 0 0 4-1 4-2 7h16c-1-3-2-3-2-7 M10 20q2 2 4 0 M12 2v1',
+    plans:'M4 5h16q1 0 1 1v12q0 1-1 1H4q-1 0-1-1V6q0-1 1-1 M3 9h18 M7 15h4',
+    audit:'M4 5v5h5 M4 10a8.5 8.5 0 1 1 1 7 M12 7v5l3 2',
+    ads:'M3 10h5l11-5v14L8 14H3z M8 10v4 M5 14l2 6h3l-2-6 M21 10v4',
+    reports:'M5 21V4q3-2 7 0t7 0v10q-3 2-7 0t-7 0',
+    creator:'M4 20h16 M6 16V8 M12 16V4 M18 16v-6',
+    arrow:'M5 12h14 M13 6l6 6-6 6',
+    shield:'M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M9 12l2 2 4-4'
+  };
+  function icon(kind){
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+    svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+    svg.setAttribute('class','admin-icon icon-'+kind);
+    path.setAttribute('d',icons[kind]);svg.append(path);return svg;
+  }
+  const shownCount=(rows,limit)=>number(rows.length)+(rows.length===limit?'+':'');
+  function memberSearch(find){
+    const filter=input(search,'search');filter.dir='ltr';filter.autocomplete='off';filter.maxLength=33;
+    filter.placeholder=tr('اسم الحساب أو بدايته','Username or prefix');
+    filter.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)find(filter.value).catch(report)};
+    const searchBox=group('admin-search',linkField(tr('ابحث باسم المستخدم','Search username'),filter),
+      button(tr('بحث','Search'),()=>find(filter.value),'primary'));
+    if(tab==='members'&&search)searchBox.append(button(tr('عرض الكل','Show all'),()=>find('')));
+    return searchBox;
+  }
+  function dashboard(root,data,go,find,active){
+    const total=Object.values(data.planCounts).reduce((sum,n)=>sum+n,0);
+    const summary=group('admin-live');
+    const refresh=async()=>{
+      if(!active())return;
+      try{
+        if(document.hidden)return;
+        const {now,accounts,enrolled,automatic,worker:w,policy:p,jobs:j,runtime:r}=await request('/api/admin/operations');
+        if(!active())return;
+        const checks=[
+          [!w?.online,tr('لا توجد إشارة حديثة من عامل المهام','No recent worker heartbeat')],
+          [w?.version!==p.version,tr('بانتظار تأكيد العامل','Waiting for worker acknowledgement')],
+          [!automatic||enrolled!==accounts,tr('راجع عزل الحسابات','Review isolation coverage')],
+          [p.paused,tr('إسناد المهام متوقف مؤقتًا','Dispatch paused')],
+          [!r,tr('لا توجد بيانات للموارد','Runtime telemetry unavailable')],
+          [r?.draining,tr('صيانة قيد التنفيذ','Maintenance in progress')],
+          [r?.cpuPressure,tr('ضغط على المعالج','CPU under pressure')],
+          [j.uncertain>0,tr('نتائج تحتاج إلى مراجعة','Outcomes need review')]
+        ];
+        const issue=checks.find(check=>check[0]);
+        summary.replaceChildren(
+          group('admin-line',el('strong',issue?.[1]??tr('عامل المهام متصل','Worker online'),issue?'status warn':'status ready'),
+            el('small',tr('آخر تحديث ','Updated ')+new Date(now).toLocaleTimeString(lang()))),
+          group('admin-metrics',
+            metric(tr('حسابات معزولة','Isolated accounts'),number(enrolled)+' / '+number(accounts)),
+            metric(tr('مهام جارية','Running tasks'),number(j.running)),
+            metric(tr('مهام منتظرة','Queued tasks'),number(j.queued)),
+            metric(tr('رام متاحة','RAM available'),r?(r.availableMiB/1024).toFixed(1)+' GiB':'—')),
+          group('admin-line',el('small',number(j.completedDay)+tr(' مهمة مكتملة خلال ٢٤ ساعة',j.completedDay===1?' task completed in 24 h':' tasks completed in 24 h')),
+            button(tr('تفاصيل التشغيل','View operations'),()=>go('operations'),'admin-action')));
+      }catch{
+        if(active())summary.replaceChildren(el('p',tr('تعذّر تحديث حالة التشغيل.','Could not refresh runtime status.')),
+          button(tr('فتح التشغيل','Open operations'),()=>go('operations')));
+      }finally{if(active())setTimeout(refresh,15000)}
+    };
+    summary.append(el('p',tr('جارٍ تحديث حالة التشغيل…','Checking runtime status…')));
+    root.append(summary);
+    refresh();
+    const action=(kind,label,n,onClick)=>{
+      const a=button('',onClick,'admin-shortcut');
+      a.append(icon(kind),el('span',label),el('bdi',n),icon('arrow'));return a;
+    };
+    const queue=section(tr('المراجعة والإدارة','Review and manage'),
+      action('members',tr('طلبات الاشتراك','Plan requests'),shownCount(data.requests,100),()=>go('members')),
+      action('reports',tr('منشورات مُبلّغ عنها','Reported posts'),shownCount(data.reports,50),()=>go('reports')),
+      action('ads',tr('إعلانات الويب والتطبيقات','Web and app ads'),'',()=>go('ads')));
+    const plans=section(tr('توزيع الحسابات','Account distribution'));
+    plans.querySelector('h2').append(el('bdi',number(total),'admin-count'));
+    for(const p of data.plans){
+      const amount=data.planCounts[p.code];
+      const bar=el('progress');bar.max=total||1;bar.value=amount;bar.setAttribute('aria-label',p.code);
+      plans.append(group('admin-plan-row',el('bdi',p.code),bar,el('bdi',number(amount))));
     }
-    const earnings=el('a',tr('أرباح المنشئين','Creator earnings'));earnings.href='#admin-rewards';tabs.append(earnings);
-    root.append(tabs);
+    plans.append(button(tr('تعديل الباقات','Edit plans'),()=>go('plans'),'admin-action'));
+    root.append(group('admin-pair',queue,plans),memberSearch(find));
+  }
+  async function admin(){
+    const seq=++sequence,container=document.getElementById('center');
+    container.replaceChildren();
+    if(!state().user?.admin)return;
+    const active=()=>seq===sequence&&Boolean(state().user?.admin);
+    const go=id=>{tab=id;return admin()};
+    const find=async handle=>{
+      const next=handle.trim().replace(/^@/,'').toLowerCase();
+      if(next.length>32){notify(tr('اسم المستخدم بحد أقصى ٣٢ حرفًا.','Usernames allow up to 32 characters.'));return}
+      search=next;cursors=[''];await go('members');
+      if(search===next&&tab==='members'){
+        const open=container.querySelector('.admin-member[open] summary');
+        if(open){open.focus({preventScroll:true});open.scrollIntoView({block:'nearest'})}
+      }
+    };
+    const sections=[
+      ['overview',tr('نظرة عامة','Overview')],['members',tr('الحسابات','Members')],
+      ['operations',tr('التشغيل','Operations')],['alerts',tr('التنبيهات','Alerts')],
+      ['plans',tr('الباقات','Plans')],['ads',tr('الإعلانات','Ads')],
+      ['reports',tr('البلاغات','Reports')],['audit',tr('سجل التعديلات','Audit log')]
+    ];
+    const tabs=group('admin-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',tr('أقسام الإدارة','Admin sections'));
+    const badge=el('span',null,'admin-count');badge.hidden=true;badge.setAttribute('aria-hidden','true');
+    const status=el('span',tr('جارٍ فحص التنبيهات…','Checking alerts…'));
+    const alerts=button('',()=>go('alerts'),'admin-alert-status');alerts.append(icon('alerts'),status);
+    status.setAttribute('role','status');
+    const onChange=({open,critical,stale})=>{
+      if(!active())return;
+      badge.hidden=!open;badge.textContent=number(open);
+      const text=stale?tr('تحقق من المراقبة','Check monitoring'):
+        !open?tr('لا تنبيهات مفتوحة','No open alerts'):
+        tr('تنبيهات مفتوحة ','Open alerts ')+number(open)+(critical?tr(' · خطيرة ',' · Critical ')+number(critical):'');
+      if(status.textContent!==text)status.textContent=text;
+      alerts.dataset.level=stale||critical?'critical':open?'warning':'ok';
+    };
+    for(const [id,label] of sections){
+      const n=button('',()=>go(id));
+      n.append(icon(id),el('span',label));if(id==='alerts')n.append(badge);
+      n.setAttribute('aria-pressed',tab===id);n.setAttribute('aria-controls','admin-view');
+      tabs.append(n);
+    }
+    const earnings=el('a');earnings.append(icon('creator'),el('span',tr('أرباح المنشئين','Creator earnings')));earnings.href='#admin-rewards';tabs.append(earnings);
+    const heading=el('h1',sections.find(([id])=>id===tab)[1]);heading.id='admin-heading';heading.tabIndex=-1;
+    const root=group('admin-view admin-'+tab);root.id='admin-view';root.setAttribute('role','region');root.setAttribute('aria-labelledby',heading.id);
+    const operator=group('admin-operator',icon('shield'),group('',el('small',tr('مدير المنصة','Super admin')),el('bdi','@'+state().user.handle)));
+    const rail=group('admin-rail',operator,tabs);
+    const top=group('admin-heading',group('',el('small',tr('إدارة المنصة','Administration')),heading),alerts);
+    container.append(group('admin-ui',rail,group('admin-main',top,root)));
+    const monitor={root,request,tr,notify,active,onChange};
+    watchMonitor(monitor);
+    if(tab==='alerts')return renderMonitor(monitor);
     if(tab==='operations')return operationsPanel(root,seq);
-    const query=new URLSearchParams({handle:search,after:cursors.at(-1)});
-    const data=await request('/api/admin?'+query);if(seq!==sequence)return;
-    async function save(path,body){await request('/api/admin/'+path,body);notify(tr('تم الحفظ','Saved'));await reload();}
+    if(tab==='ads'){
+      try{
+        const {renderAdManager}=await import('./ad-manager.js');
+        if(!active())return;
+        renderAdManager({root,request,tr,notify});
+      }catch{
+        if(!active())return;
+        root.append(el('p',tr('تعذّر تحميل إدارة الإعلانات. راجع مانع الإعلانات وأعد تحميل الصفحة.',
+          'Could not load the ads console. Check your content blocker and reload.'),'attention'));
+      }
+    }
+    const query=new URLSearchParams(tab==='members'?{handle:search,after:cursors.at(-1)}:{});
+    const loading=el('p',tr('جارٍ التحميل…','Loading…'),'muted');loading.setAttribute('role','status');root.append(loading);
+    let data;
+    try{data=await request('/api/admin?'+query)}
+    catch{
+      if(active())loading.replaceWith(group('admin-line',el('p',tr('تعذّر تحميل البيانات.','Could not load this section.'),'attention'),
+        button(tr('إعادة المحاولة','Try again'),admin)));
+      return;
+    }
+    if(!active())return;
+    loading.remove();
+    if(tab==='overview')return dashboard(root,data,go,find,active);
+    let saving=false;
+    async function save(path,body){
+      if(!active()||saving)return;
+      saving=true;root.setAttribute('aria-busy','true');
+      try{
+        await request('/api/admin/'+path,body);
+        if(!active())return;
+        notify(tr('تم الحفظ','Saved'));
+        await reload();
+      }finally{saving=false;root.removeAttribute('aria-busy')}
+    }
     const saveBtn=fn=>button(tr('حفظ','Save'),fn,'primary');
+    const checkedSave=(question,action,body)=>{if(confirm(question))return save(action,body)};
+    const countInput=value=>{const field=input(value,'number');field.max='1000000';return field};
     const tokenInput=value=>{const n=input(value,'number');n.min='128';n.max='32768';n.placeholder=tr('تلقائي','Automatic');return n};
     const valid=(...fields)=>fields.every(field=>field.reportValidity());
     if(tab==='audit'){
-      const actions={plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
+      const actions={ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
       const list=section(tr('آخر ١٠ تعديلات إدارية','Last 10 admin changes'));
       for(const a of data.audit){
         let target=a.target;
         if(a.action==='dispatch')try{const p=JSON.parse(a.target);target=(p.paused?tr('متوقف','Paused'):tr('مفعّل','Enabled'))+' · '+(p.parallel??tr('تلقائي','Automatic'))}catch{target='—'}
-        list.append(group('admin-line audit-event',el('strong',actions[a.action]||a.action),el('bdi',target),el('small',when(a.created))));
+        if(a.action==='alert-settings')try{
+          const policy=JSON.parse(a.target);
+          target=[number(policy.memoryMiB)+' MiB',number(policy.waitSeconds)+tr(' ث',' s'),
+            number(policy.errorLimit)+tr(' أخطاء في الدقيقة',' errors/min')].join(' · ');
+        }catch{target='—'}
+        const memberAction=['member','release','quota','decline'].includes(a.action);
+        const destination={ads:'ads',plan:'plans',dispatch:'operations',placement:'ads','alert-settings':'alerts','alert-ack':'alerts',moderate:'reports'}[a.action];
+        const detail=memberAction?button('@'+target,()=>find(target),'admin-action'):
+          destination?button(target,()=>go(destination),'admin-action'):el('bdi',target);
+        list.append(group('admin-line audit-event',el('strong',actions[a.action]||a.action),detail,el('small',when(a.created))));
       }
       if(!data.audit.length)list.append(el('p',tr('لا توجد تعديلات مسجلة.','No changes recorded.')));
       root.append(list);
     }
     if(tab==='members'){
-      const filter=input(search);
-      const find=handle=>{search=handle.trim().replace(/^@/,'').toLowerCase();cursors=[''];return admin();};
-      filter.maxLength=33;filter.autocomplete='off';
-      filter.onkeydown=e=>{if(e.key==='Enter')find(filter.value).catch(report);};
-      root.append(group('admin-metrics',...data.plans.map(p=>metric(freeTitle(p),data.planCounts[p.code])),metric(tr('طلبات معلقة','Pending requests'),data.requests.length)));
-      if(data.requests.length)root.append(section(tr('طلبات الاشتراك','Plan requests'),...data.requests.map(r=>group('admin-line',button('@'+r.handle+' → '+r.plan,()=>find(r.handle)),
-        button(tr('رفض الطلب','Decline request'),()=>save('decline',{handle:r.handle,plan:r.plan}))))));
-      root.append(group('filterbar admin-search',linkField(tr('ابحث باسم المستخدم','Search username'),filter),button(tr('بحث','Search'),()=>find(filter.value)),button(tr('عرض الكل','Show all'),()=>find(''))));
+      root.append(group('admin-metrics',...data.plans.map(p=>metric(freeTitle(p),data.planCounts[p.code])),metric(tr('طلبات معلقة','Pending requests'),shownCount(data.requests,100))));
+      root.append(memberSearch(find));
+      if(data.requests.length){
+        const pending=el('details',null,'admin-pending');
+        pending.open=!search;
+        pending.append(el('summary',tr('طلبات الاشتراك','Plan requests')+' · '+shownCount(data.requests,100)));
+        for(const r of data.requests){
+          pending.append(group('admin-line',button('@'+r.handle+' → '+r.plan,()=>find(r.handle),'admin-action'),
+            button(tr('رفض الطلب','Decline request'),()=>checkedSave(
+              tr('رفض طلب الاشتراك من ','Decline the plan request from ')+'@'+r.handle+' · '+r.plan+'?',
+              'decline',{handle:r.handle,plan:r.plan}),'admin-danger')));
+        }
+        root.append(pending);
+      }
       if(!data.accounts.length)root.append(el('p',tr('لا توجد حسابات مطابقة.','No matching accounts.'),'empty'));
       for(const m of data.accounts){
         const row=el('details',null,'panel admin-member');row.open=search===m.handle;
-        const title=el('summary');title.append(el('bdi','@'+m.handle),el('span',m.code,'plan-tag'),el('small',m.enrolled?tr('مسجل للعزل','Enrolled'):tr('غير مسجل للعزل','Not enrolled')));row.append(title);
+        const title=el('summary');
+        title.append(el('bdi',m.handle.slice(0,1).toUpperCase(),'admin-avatar'),el('bdi','@'+m.handle),
+          el('span',m.code,'plan-tag'),el('small',m.enrolled?tr('مسجل للعزل','Enrolled'):tr('غير مسجل للعزل','Not enrolled'),m.enrolled?'is-enrolled':'attention'),
+          icon('arrow'));
+        row.append(title);
+        if(m.requested)row.append(el('strong',tr('طلب معلّق · ','Pending request · ')+m.requested,'attention'));
+        row.append(group('admin-line',el('small',m.assigned?tr('تفعيل يدوي','Manual assignment'):m.until?tr('اشتراك مدفوع','Paid subscription'):tr('الباقة الأساسية','Default plan')),
+          el('small',m.chatOverride!=null||m.agentOverride!=null||m.outputTokensOverride!=null?tr('حدود مخصّصة','Custom limits'):tr('حدود الباقة','Plan limits'))));
         const choice=select(data.plans.map(p=>p.code),m.requested||m.code);
-        const days=input(30,'number'),chat=input(m.chatOverride,'number'),agent=input(m.agentOverride,'number'),tokens=tokenInput(m.outputTokensOverride);
+        const days=input(30,'number'),chat=countInput(m.chatOverride),agent=countInput(m.agentOverride),tokens=tokenInput(m.outputTokensOverride);
         days.min='1';days.max='3660';days.required=true;
         const overrides=()=>({handle:m.handle,chat:optional(chat),agent:optional(agent),outputTokens:optional(tokens)});
         const explain=el('small'),chatField=linkField(chatLabel(m),chat),taskField=linkField(taskLabel(m),agent);
@@ -436,25 +643,38 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
           if(valid(days,chat,agent,tokens))return save('member',{...overrides(),plan:choice.value,days:Number(days.value),requested:m.requested||undefined});
         },'primary');
         if(m.requested)choice.disabled=true;
-        row.append(group('filterbar',assign,quotaButton,button(tr('رجوع لحدود الباقة','Inherit plan limits'),()=>save('quota',{handle:m.handle,chat:null,agent:null,outputTokens:null}))));
-        if(m.assigned)row.append(button(tr('إنهاء التفعيل اليدوي','End manual assignment'),()=>save('release',{handle:m.handle})));
+        const inherit=button(tr('رجوع لحدود الباقة','Inherit plan limits'),()=>checkedSave(
+          tr('حذف الحدود المخصّصة لحساب ','Remove all custom limits for ')+'@'+m.handle+'?',
+          'quota',{handle:m.handle,chat:null,agent:null,outputTokens:null}));
+        row.append(group('filterbar',assign,quotaButton,inherit));
+        if(m.assigned)row.append(button(tr('إنهاء التفعيل اليدوي','End manual assignment'),()=>checkedSave(
+          tr('إنهاء التفعيل اليدوي لحساب ','End the manual assignment for ')+'@'+m.handle+'?',
+          'release',{handle:m.handle}),'admin-danger'));
         root.append(row);
       }
-      const nav=group('filterbar');
+      const nav=group('filterbar',el('small',tr('صفحة ','Page ')+number(cursors.length)+' · '+number(data.accounts.length)+tr(' حساب في الصفحة',data.accounts.length===1?' account on this page':' accounts on this page')));
       if(cursors.length>1)nav.append(button(tr('السابق','Previous'),()=>{cursors.pop();return admin()}));
       if(data.next)nav.append(button(tr('التالي','Next'),()=>{cursors.push(data.next);return admin()}));
       root.append(nav);
     }
     if(tab==='plans')for(const p of data.plans){
-      const free=p.code==='Starter',chat=input(p.chat,'number'),agent=input(p.agent,'number'),adfree=input('','checkbox');adfree.checked=Boolean(p.adfree);
+      const free=p.code==='Starter',chat=countInput(p.chat),agent=countInput(p.agent),adfree=input('','checkbox');adfree.checked=Boolean(p.adfree);
       chat.required=agent.required=true;
-      const price=input(p.monthly_cents==null?'':p.monthly_cents/100,'number');price.step='0.01';price.disabled=free;if(!free)price.min='0.01';
-      const tokens=tokenInput(p.outputTokens),daily=input(p.agentDaily,'number');
+      const price=input(p.monthly_cents==null?'':p.monthly_cents/100,'number');price.step='0.01';price.max='10000';price.disabled=free;if(!free)price.min='0.01';
+      const tokens=tokenInput(p.outputTokens),daily=countInput(p.agentDaily);
       const cycle=value=>{const n=select(['day','month'],value);n.options[0].textContent=tr('يومي','Daily');n.options[1].textContent=tr('شهري','Monthly');return n};
       const chats=cycle(p.chatPeriod),tasks=cycle(p.agentPeriod);chats.disabled=free;
       const extra=linkField(tr('حد مهام يومي إضافي اختياري','Optional daily task limit'),daily);
       tasks.onchange=()=>{extra.hidden=tasks.value!=='month';daily.disabled=extra.hidden};tasks.onchange();
-      root.append(section(freeTitle(p),
+      const preview=el('p',null,'admin-plan-preview');
+      const updatePreview=()=>{
+        const displayPrice=price.value===''?null:Math.round(Number(price.value)*100);
+        preview.textContent=[priceLabel({...p,monthly_cents:displayPrice}),
+          number(Number(chat.value))+tr(' رسالة ',' chats ')+period(chats.value),
+          number(Number(agent.value))+tr(' مهمة ',' tasks ')+period(tasks.value),
+          adfree.checked?tr('بدون إعلانات','Ad-free'):tr('مع إعلانات','Ads enabled')].join(' · ');
+      };
+      const editor=section(freeTitle(p),preview,
         group('fields',linkField(tr('السعر الشهري بالدولار','Monthly price (USD)'),price),linkField(tokenLabel(),tokens),linkField(tr('بدون إعلانات','Ad-free'),adfree)),
         group('fields',linkField(tr('رسائل الشات','Chat messages'),chat),linkField(tr('دورة الرسائل','Chat cycle'),chats)),
         group('fields',linkField(tr('مهام الإيجنت','Agent tasks'),agent),linkField(tr('دورة المهام','Task cycle'),tasks),extra),
@@ -463,17 +683,38 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
           if(!valid(chat,agent,tokens,price,daily))return;
           return save('plan',{plan:p.code,chat:Number(chat.value),agent:Number(agent.value),chatPeriod:chats.value,agentPeriod:tasks.value,
             agentDaily:daily.disabled?null:optional(daily),outputTokens:optional(tokens),adfree:adfree.checked,monthly_cents:free?0:price.value===''?null:Math.round(Number(price.value)*100)});
-        })));
+        }));
+      editor.addEventListener('input',updatePreview);
+      editor.addEventListener('change',updatePreview);
+      updatePreview();
+      const members=data.planCounts[p.code];
+      editor.querySelector('h2').append(el('bdi',number(members)+tr(' حساب',members===1?' account':' accounts'),'admin-count'));
+      root.append(editor);
     }
+    if(tab==='ads')root.append(group('admin-direct-heading',el('h2',tr('الرعاية المباشرة وإطارات الإعلانات','Direct sponsorships and ad frames')),
+      el('p',tr('إحصائيات آخر ٣٠ يومًا للرعاية المباشرة فقط. تظهر نتائج الشبكة في Google Ad Manager.','30-day counts cover direct sponsors only. View network delivery in Google Ad Manager.'),'muted')));
     if(tab==='ads')for(const [id,name] of [['web','Web'],['pwa','PWA'],['android','Android WebView'],['ios','iOS WebView']]){
       const p=data.placements.find(p=>p.surface===id);const title=input(p?.title),url=input(p?.url,'url'),active=input('','checkbox');active.checked=Boolean(p?.enabled);
       const network=input('','checkbox');network.checked=Boolean(p?.network);network.disabled=!data.networkReady;
       const metric=kind=>data.adStats.find(r=>r.surface===id&&r.kind===kind)?.total||0;
-      root.append(section(name,el('p',tr('آخر ٣٠ يومًا · ظهور ','Last 30 days · views ')+metric('view')+tr(' · نقرات ',' · clicks ')+metric('click'),'muted'),group('fields',linkField(tr('عنوان الإعلان','Sponsor headline'),title),linkField(tr('رابط HTTPS','HTTPS destination'),url),linkField(tr('صفحة شبكة الإعلانات','Ad network frame'),network),linkField(tr('نشط','Enabled'),active)),saveBtn(()=>save('placement',{surface:id,title:title.value,url:url.value,enabled:active.checked,network:network.checked}))));
+      title.maxLength=120;url.maxLength=1500;url.dir='ltr';url.placeholder='https://';
+      const editor=section(name,
+        el('p',tr('ظهور ','Views ')+number(metric('view'))+tr(' · نقرات ',' · Clicks ')+number(metric('click')),'muted'),
+        group('fields',linkField(tr('عنوان الإعلان','Sponsor headline'),title),linkField(tr('رابط HTTPS','HTTPS destination'),url)),
+        group('admin-switches',linkField(tr('صفحة شبكة الإعلانات','Ad network frame'),network),linkField(tr('نشط','Enabled'),active)),
+        saveBtn(()=>{
+          const enabled=active.checked;
+          title.required=url.required=enabled||Boolean(title.value||url.value||network.checked);
+          if(!valid(title,url))return;
+          if(url.value&&!/^https:\/\//i.test(url.value)){notify(tr('أدخل رابط HTTPS صالحًا.','Enter a valid HTTPS URL.'));return}
+          return save('placement',{surface:id,title:title.value,url:url.value,enabled,network:network.checked});
+        }));
+      editor.classList.add('admin-direct');
+      root.append(editor);
     }
     if(tab==='reports'){
       if(!data.reports.length)root.append(el('p',tr('لا توجد بلاغات مفتوحة.','No open reports.'),'empty'));
-      for(const r of data.reports)root.append(section(tr('بلاغات','Reports')+' · '+r.n,el('p',r.body),group('filterbar',button(tr('إخفاء المنشور','Hide post'),()=>save('moderate',{post:r.id,hide:true})),button(tr('إبقاء المنشور','Keep post'),()=>save('moderate',{post:r.id,hide:false})))));
+      for(const r of data.reports)root.append(section(tr('بلاغات','Reports')+' · '+r.n,el('p',r.body),group('filterbar',button(tr('إخفاء المنشور','Hide post'),()=>checkedSave(tr('إخفاء المنشور وإغلاق بلاغاته؟','Hide this post and close its reports?'),'moderate',{post:r.id,hide:true}),'admin-danger'),button(tr('إبقاء المنشور','Keep post'),()=>save('moderate',{post:r.id,hide:false})))));
     }
   }
   let walletAttempt;
@@ -495,5 +736,5 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       group('fields',linkField(tr('اسم المستلم','Recipient username'),handle),linkField(tr('عدد الوحدات','Credits'),amount)),submit));
     root.append(section(tr('التحويلات','Transfers'),...data.history.map(r=>group('comment',el('strong',(r.sender?'@'+r.sender:tr('رصيد البداية','Pilot grant'))+' → @'+r.recipient+' · '+r.amount),el('small',new Date(r.created).toLocaleString(lang()),'meta')))));
   }
-  return {social,plans,admin,wallet,selectPost(id){threadPost=id;stream='all';author='';query='';},socialPostExtras,socialRequestId,resetSocialPost,reset(){tab='members';search='';cursors=[''];threadPost='';resetSocialPost();sequence++;author='';stream='all';query='';peer='';inbox.reset();},invalidate(){inbox.stop();sequence++;}};
+  return {social,plans,admin,wallet,selectPost(id){threadPost=id;stream='all';author='';query='';},socialPostExtras,socialRequestId,resetSocialPost,reset(){clearAds();tab='overview';search='';cursors=[''];threadPost='';resetSocialPost();sequence++;author='';stream='all';query='';peer='';inbox.reset();},invalidate(){clearAds();inbox.stop();sequence++;}};
 }

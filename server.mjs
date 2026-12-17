@@ -1,3 +1,7 @@
+import {monitor} from './lib/monitor.mjs';
+import {adSettings} from './lib/ad-settings.mjs';
+import {placementFrame} from './lib/placement-frame.mjs';
+import {inventorySeed} from './lib/publisher-inventory.mjs';
 import {operations} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
 import {browserAccess} from './lib/browser-access.mjs';
@@ -54,6 +58,9 @@ db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
+for (const file of ['experience.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+  staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
+}
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
@@ -75,7 +82,7 @@ for (const [path, [, type]] of staticFiles) {
       staticFiles.has(uri) ? `${attr}="${uri}?v=${assetRevision}"` : match);
     assetBodies.set(path, Buffer.from(html));
   } else if (type === 'text/javascript') {
-    const code = source.toString().replace(/(from\s+['"]\.\/[\w.-]+\.js)(['"])/g, `$1?v=${assetRevision}$2`);
+    const code = source.toString().replace(/((?:from\s+|import\(\s*)['"]\.\/[\w.-]+\.js)(['"])/g, `$1?v=${assetRevision}$2`);
     assetBodies.set(path, Buffer.from(code));
   } else if (type === 'application/manifest+json') {
     const manifest = JSON.parse(source);
@@ -175,6 +182,8 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const jobs=agentJobs(db,product,{routing});
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
+const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
+const ads=adSettings(db,{admin:product.admin,entitlement:product.entitlement,seed:origin==='https://lordai.net'?inventorySeed:{}});
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
 function chatStatus(user,id){
   const row=db.prepare(`SELECT i.state,i.work_id AS id,i.prompt AS title,t.thread,c.archived,
@@ -271,6 +280,7 @@ async function chat(req,res,user,data) {
     const code=error.code==='provider_rejected'?'provider_rejected':'provider_failed';
     if(code!=='provider_rejected')setState('uncertain');
     if(!streamed)throw fail(502,code);
+    alerts.failure();
     send({type:'error',code});
   }finally{
     clearInterval(heartbeat);
@@ -281,6 +291,20 @@ async function api(req,res,path) {
   if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
   if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
   const user=principal(req);
+  if((req.method==='GET'||req.method==='HEAD')&&['/ads.txt','/app-ads.txt'].includes(path)){
+    const contents=ads.file(path.slice(1));
+    if(contents===null)throw fail(404,'not_configured');
+    res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'public, max-age=60, must-revalidate',
+      'Content-Length':Buffer.byteLength(contents)});
+    return res.end(req.method==='GET'?contents:undefined);
+  }
+  if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,ads.read(user));
+  if(req.method==='GET'&&path==='/api/admin/alerts')return json(res,200,alerts.read(user));
+  if(req.method==='GET'&&path==='/api/ads/slot')return placementFrame(res,req,ads,user,new URL(req.url,origin).searchParams,origin);
+  if(req.method==='GET'&&path==='/api/ads/delivery'){
+    const surface=new URL(req.url,origin).searchParams.get('surface');
+    return json(res,200,ads.delivery(user,surface));
+  }
   if(req.method==='GET' && path==='/api/state') {
     if(user)routing.remember(user.id);
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
@@ -387,6 +411,7 @@ async function api(req,res,path) {
   if(req.method==='GET'&&path==='/api/wallet')return json(res,200,pilotWallet.get(user));
   if(req.method==='GET'){
     const query=new URL(req.url,origin).searchParams;
+    if(path==='/api/placement'&&!ads.enabled(query.get('surface')))return json(res,200,{ad:null});
     const value=rewards.get(path,user,query)??groups.get(path,user,query)??product.get(path,user,query);
     if(path==='/api/posts' && user && !query.get('author') && !query.get('search') && !query.get('community') && ['all','following','discover'].includes(query.get('feed')||'all')){
       rewards.decorateFeed(value,user);
@@ -394,7 +419,7 @@ async function api(req,res,path) {
     if(value!==undefined)return json(res,200,['/api/posts','/api/thread'].includes(path)?extras.decorate(value,user):value);
   }
   if(req.method!=='POST')throw fail(404,'not_found');
-  const data=await readBody(req,path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
+  const data=await readBody(req,path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
   if(path==='/api/auth/google') {
     if(user)throw fail(409,'google_failed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
@@ -452,8 +477,12 @@ async function api(req,res,path) {
     }
     return json(res,200,{ok:true});
   }
-  if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,product.adEvent(user,data));}
+  if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  if(path==='/api/admin/ads'||path==='/api/admin/alerts'){
+    limit('operator:'+user.id,45,60000);
+    return json(res,200,(path==='/api/admin/ads'?ads:alerts).write(user,data));
+  }
   if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){
     limit('browser:'+user.id,24,60000);
@@ -519,10 +548,11 @@ async function api(req,res,path) {
   throw fail(404,'not_found');
 }
 const server=http.createServer(async(req,res)=>{
+  res.once('finish',()=>{if(res.statusCode>=500)alerts.failure()});
   res.setHeader('X-Content-Type-Options','nosniff');
   const gis=googleClientId?'https://accounts.google.com/gsi/':'';
   res.setHeader('Referrer-Policy',gis?'strict-origin-when-cross-origin':'no-referrer');
-  const frames=[adOrigin,gis].filter(Boolean).join(' ')||"'none'";
+  const frames=[origin+'/api/ads/slot',adOrigin,gis].filter(Boolean).join(' ');
   // Some mobile browsers do not map an HTTPS 'self' directive to WSS.
   const viewer=browser.enabled?' wss://'+new URL(origin).host+'/api/browser/view':'';
   const policy=[

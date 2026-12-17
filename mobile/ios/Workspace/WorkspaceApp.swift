@@ -7,7 +7,8 @@ import GoogleMobileAds
         WindowGroup {
             if let value = Bundle.main.object(forInfoDictionaryKey: "WorkspaceOrigin") as? String,
                let url = URL(string: value), url.scheme == "https", url.host != nil,
-               url.user == nil, url.password == nil {
+               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+               url.path.isEmpty || url.path == "/" {
                 WorkspaceView(origin: url)
             } else {
                 Text("Workspace origin is not configured.")
@@ -16,39 +17,107 @@ import GoogleMobileAds
     }
 }
 
-struct WorkspaceView: UIViewRepresentable {
+struct WorkspaceView: UIViewControllerRepresentable {
     let origin: URL
-    func makeCoordinator() -> Coordinator { Coordinator(origin: origin) }
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.applicationNameForUserAgent = "AgentPlatformIOS/1"
-        let view = WKWebView(frame: .zero, configuration: config)
-        MobileAds.shared.register(view)
-        view.navigationDelegate = context.coordinator
-        view.allowsBackForwardNavigationGestures = true
-        view.load(URLRequest(url: origin))
-        return view
+    func makeUIViewController(context: Context) -> WorkspaceController { WorkspaceController(origin) }
+    func updateUIViewController(_ controller: WorkspaceController, context: Context) {}
+    static func dismantleUIViewController(_ controller: WorkspaceController, coordinator: ()) {
+        controller.stop()
     }
-    func updateUIView(_ view: WKWebView, context: Context) {}
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        let origin: URL
-        init(origin: URL) { self.origin = origin }
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let url = action.request.url, url.scheme == "https" else {
-                decisionHandler(.cancel)
-                return
+}
+
+final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
+    private let origin: URL
+    private var web: WKWebView!
+    private var ads: NativeAds?
+    private var urlObserver: NSKeyValueObservation?
+
+    init(_ origin: URL) {
+        self.origin = origin
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("WorkspaceController requires a configured origin") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let native = Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier") as? String != nil
+        let config = WKWebViewConfiguration()
+        config.applicationNameForUserAgent = native ? "AgentPlatformIOS/2" : "AgentPlatformIOS/1"
+        config.allowsInlineMediaPlayback = true
+        if native { config.userContentController.add(self, name: "LordNativeAds") }
+        web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        let rows = UIStackView(arrangedSubviews: [web])
+        rows.axis = .vertical
+        rows.alignment = .center
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(rows)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            rows.topAnchor.constraint(equalTo: safe.topAnchor),
+            rows.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            rows.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            web.widthAnchor.constraint(equalTo: rows.widthAnchor)
+        ])
+        if native {
+            ads = NativeAds(host: self, rows: rows) { [weak self] in
+                guard let self, let url = self.web.url else { return false }
+                return self.accepts(url) && (url.path.isEmpty || url.path == "/") && url.fragment == "social"
             }
-            if action.targetFrame?.isMainFrame == false {
-                decisionHandler(.allow)
-                return
+            urlObserver = web.observe(\.url, options: [.new]) { [weak self] _, _ in
+                DispatchQueue.main.async { self?.ads?.clearIfIneligible() }
             }
-            if url.host?.lowercased() == origin.host?.lowercased() && (url.port ?? 443) == (origin.port ?? 443) {
-                decisionHandler(.allow)
-            } else {
-                decisionHandler(.cancel)
-                if action.navigationType == .linkActivated { UIApplication.shared.open(url) }
-            }
+        } else {
+            MobileAds.shared.register(web)
+        }
+        web.load(URLRequest(url: origin))
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        ads?.layoutChanged()
+    }
+
+    func stop() {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "LordNativeAds")
+        web.navigationDelegate = nil
+        web.stopLoading()
+        urlObserver = nil
+        ads?.stop()
+        ads = nil
+    }
+
+    private func accepts(_ url: URL) -> Bool {
+        url.scheme == "https" && url.user == nil && url.password == nil &&
+            url.host?.lowercased() == origin.host?.lowercased() && (url.port ?? 443) == (origin.port ?? 443)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        let source = message.frameInfo.securityOrigin
+        guard message.webView === web, message.name == "LordNativeAds", message.frameInfo.isMainFrame,
+              source.protocol == "https", source.host.lowercased() == origin.host?.lowercased(),
+              (source.port == 0 ? 443 : source.port) == (origin.port ?? 443),
+              let url = web.url, accepts(url) else { return }
+        ads?.receive(message.body as? String)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { ads?.clear() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { ads?.clear() }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url, url.scheme == "https" else {
+            decisionHandler(.cancel)
+            return
+        }
+        if action.targetFrame?.isMainFrame == false || accepts(url) {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+            if action.navigationType == .linkActivated { UIApplication.shared.open(url) }
         }
     }
 }

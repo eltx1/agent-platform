@@ -1,0 +1,17 @@
+/* Reserve only an eligible ad's slot. Collapse unfilled inventory, never
+   overlap navigation or attach an ad to a post's action row. */
+#social .lord-placement {
+  display:grid; place-items:center; gap:6px; max-width:100%;
+  margin-block:22px; padding-block:10px 15px;
+  border-block:1px solid var(--line); text-align:center;
+  isolation:isolate; overflow:hidden;
+}
+#social .lord-placement small{font:500 11px/1.5 system-ui;color:var(--muted);letter-spacing:.02em}
+#social .lord-placement iframe{display:block;max-width:100%;border:0;background:transparent}
+#social .lord-placement-rail{display:none}
+@media(min-width:1280px){
+  body #social.with-inventory{max-width:1180px;display:grid;grid-template-columns:minmax(0,1fr) 310px;column-gap:26px;align-items:start}
+  body #social.with-inventory[hidden]{display:none}
+  #social.with-inventory>*{grid-column:1;min-width:0}
+  #social.with-inventory .lord-placement-rail{grid-column:2;grid-row:1 / span 4;display:grid;align-self:start;margin:0}
+}

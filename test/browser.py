@@ -111,7 +111,7 @@ with sync_playwright() as p:
  page.screenshot(path='artifacts/mobile-ar.png')
  page.locator('#plansNav').click()
  page.locator('#center .plan-grid').wait_for()
- assert page.locator('#center .plan-grid .panel').count()==3
+ assert page.locator('#center .plan-grid .panel').count()==4
  page.locator('#center .plan-grid .panel').nth(1).get_by_role('button').click()
  page.get_by_role('button',name='إلغاء طلب الباقة').wait_for()
  page.screenshot(path='artifacts/membership-mobile-ar.png')

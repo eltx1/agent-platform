@@ -13,7 +13,7 @@ class Upstream(BaseHTTPRequestHandler):
   if content=="Recover from quota" and calls[content]==1:
    self.send_response(429);self.end_headers();return
   self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
-  first="First browser chunk" if content=="Recover from quota" else "Recovered after reload"
+  first="First browser chunk ready" if content=="Recover from quota" else "Recovered after reload successfully"
   def send(choice):
    self.wfile.write(('data: '+json.dumps({"choices":[choice]})+'\n\n').encode());self.wfile.flush()
   send({"delta":{"content":first}})
@@ -53,14 +53,14 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator('#notice')).to_contain_text('It was not counted')
    expect(page.locator('#prompt')).to_have_value('Recover from quota')
    page.locator('#submit').click()
-   expect(page.get_by_text('First browser chunk',exact=True)).to_be_visible()
-   expect(page.locator('#messages .chat-turns').get_by_text('First browser chunk plus final text',exact=True)).to_be_visible()
+   expect(page.get_by_text('First browser chunk ready',exact=True)).to_be_visible()
+   expect(page.locator('#messages .chat-turns').get_by_text('First browser chunk ready plus final text',exact=True)).to_be_visible()
    expect(page.get_by_text('This reply reached the output limit',exact=False)).to_be_visible()
    page.get_by_role('button',name='Continue reply').click()
    expect(page.locator('#prompt')).to_have_value('Continue the last reply where it stopped, without repeating the earlier text.')
    page.locator('#prompt').fill('Reload while answering')
    page.locator('#submit').click()
-   expect(page.get_by_text('Recovered after reload',exact=True)).to_be_visible()
+   expect(page.get_by_text('Recovered after reload successfully',exact=True)).to_be_visible()
    page.reload()
    page.locator('#chatMode').click()
    check=page.get_by_role('button',name='Check last send')
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert time.monotonic()<deadline, 'Disconnected generation was not persisted'
     time.sleep(.05)
    check.click()
-   expect(page.locator('#messages .chat-turns').get_by_text('Recovered after reload plus final text',exact=True)).to_be_visible()
+   expect(page.locator('#messages .chat-turns').get_by_text('Recovered after reload successfully plus final text',exact=True)).to_be_visible()
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
    assert state['user']['membership']['chatUsed']==2,state

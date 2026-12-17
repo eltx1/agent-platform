@@ -1,0 +1,66 @@
+export async function aiAdmin({root,request,tr,notify,active},month=''){
+ const q='/api/admin/ai',d=await request(q+'?month='+encodeURIComponent(month));
+ if(!active())return;
+ function el(tag,text,cls){
+   const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;
+ }
+ const box=el('div',null,'ai-box'),stats=el('div',null,'ai-stats');
+ root.replaceChildren(box);
+ const reload=(m=d.month)=>aiAdmin({root,request,tr,notify,active},m);
+ const date=el('input');date.type='month';date.value=d.month;date.setAttribute('aria-label',tr('الشهر','Month'));
+ date.onchange=()=>reload(date.value).catch(()=>notify(tr('تعذر تحميل التقرير','Report unavailable')));
+ box.append(date,stats);
+ const money=n=>new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:6}).format(n);
+ const t=d.totals;
+ for(const [label,n] of [[tr('الإيراد المسجل','Recorded revenue'),t.income/100],[tr('مصروفات إضافية','Other expenses'),t.expense/100],[tr('تكلفة الاستخدام المحسوبة','Metered cost'),t.costs/1e6],[tr('الهامش الجزئي','Partial margin'),t.margin/1e6]]){
+   const tile=el('div',label);tile.append(el('strong',money(n)));stats.append(tile);
+ }
+ box.append(el('p',tr('التوقيت UTC. الهامش يستبعد أي تكلفة غير معروفة. عدد الطلبات غير المسعّرة ','UTC month. Margin excludes unknown costs. Unpriced calls ')+t.unpriced+tr(' · مهام بدون قياس ',' · Unmetered tasks ')+t.tasks,'muted'));
+ function section(title,open=false){
+   const detail=el('details');detail.open=open;detail.append(el('summary',title));box.append(detail);return detail;
+ }
+ function edit(parent,action,fields,extra={}){
+   const form=el('form'),values={};
+   for(const [key,label,value,type='text',fixed=false] of fields){
+     const wrap=el('label',label);
+     const node=el(Array.isArray(type)?'select':'input');
+     if(Array.isArray(type)){for(const v of type)node.add(new Option(v,v))}
+     else node.type=type;
+     if(type==='checkbox')node.checked=!!value;
+     else {node.value=value??'';node.required=type!=='number';node.readOnly=fixed}
+     if(type==='number'){node.min=0;node.step='0.01'}
+     values[key]=()=>type==='checkbox'?node.checked:type==='number'?node.value===''?null:Math.round(Number(node.value)*100):node.value.trim();
+     wrap.append(node);form.append(wrap);
+   }
+   const save=el('button',tr('حفظ','Save'));save.type='submit';form.append(save);parent.append(form);
+   form.onsubmit=async event=>{
+     event.preventDefault();if(save.disabled||!active())return;
+     const payload={action,version:d.version,...extra};
+     for(const [k,read] of Object.entries(values))payload[k]=read();
+     if(!confirm(tr('تأكيد حفظ التغيير؟','Save this change?')))return;
+     save.disabled=true;
+     try{await request(q,payload);await reload();notify(tr('تم الحفظ','Saved'))}
+     catch{notify(tr('راجع القيم وحدّث الصفحة قبل إعادة المحاولة','Check the values and refresh before retrying'))}
+     finally{save.disabled=false}
+   };
+ }
+ const use=section(tr('تفاصيل الاستخدام','Usage breakdown'));
+ for(const x of d.usage)use.append(el('p',[x.plan,x.channel,x.provider,x.route,x.calls+tr(' طلب',' calls'),(x.input??'?')+' / '+(x.output??'?')+' tokens',money((x.cost||0)/1e6),x.unpriced+tr(' غير مسعّر',' unpriced')].join(' · ')));
+ const ledger=section(tr('سجّل دفعة أو مصروف','Record a payment or expense'));
+ ledger.append(el('p',tr('القيود تُسجّل في الشهر الحالي فقط. لا يتم تحصيل دفعة هنا.','Entries post in the current month. This does not collect a payment.')));
+ edit(ledger,'cash',[['kind',tr('النوع','Type'),'income',['income','expense']],['cents','USD',null,'number'],['note',tr('مرجع القيد','Reference'),'']]);
+ for(const r of d.receipts)ledger.append(el('p',[new Date(r.created).toLocaleDateString(),r.kind,money(r.cents/100),r.note].join(' · ')));
+ const providers=section(tr('المزودون','Providers'));
+ providers.append(el('p',tr('استخدم المسارات المفعلة على البوابة الخاصة. لا تكتب مفاتيح الوصول هنا.','Use routes already connected to the private gateway. Never enter keys here.')));
+ const on=x=>['enabled',tr('مفعّل','Enabled'),x,'checkbox'];
+ for(const p of [...d.providers,{}])edit(providers,'provider',[['name',p.name?tr('الاسم','Name'):tr('مزود جديد','New provider'),p.name,'text',!!p.name],on(p.enabled)]);
+ const models=section(tr('الموديلات وأسعار المليون توكن بالدولار','Models and USD per million tokens'));
+ for(const m of [...d.models,{}])edit(models,'model',[
+   ['route',m.route?tr('المسار','Route'):tr('مسار جديد','New route'),m.route,'text',!!m.route],
+   ['provider',tr('المزود','Provider'),m.provider||d.providers[0].name,d.providers.map(x=>x.name)],
+   ['input',tr('إدخال','Input'),m.input==null?null:m.input/100,'number'],['output',tr('إخراج','Output'),m.output==null?null:m.output/100,'number'],
+   ['vision',tr('يقرأ الصور','Vision'),m.vision,'checkbox'],on(m.enabled)]);
+ const access=section(tr('الصلاحيات حسب الباقة','Plan permissions'),true);
+ access.append(el('p',tr('تحتاج مسارات الإيجنت المخصصة إلى تفعيل الربط على مضيف العزل.','Custom agent routing requires the isolated host integration.')));
+ for(const r of d.rules)edit(access,'access',[['route',r.plan+' · '+r.channel,r.route,d.models.map(x=>x.route)],on(r.enabled)],{plan:r.plan,channel:r.channel});
+}

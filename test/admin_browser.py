@@ -79,6 +79,10 @@ with sync_playwright() as p:
     assert alert.value.ok and alert.value.json()['policy']['waitSeconds'] == 120
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path='artifacts/admin-alerts.png', full_page=True)
+    section.get_by_role('button', name='AI & costs', exact=True).click()
+    expect(section.get_by_text('Partial margin', exact=False).first).to_be_visible()
+    assert user.get('/api/admin/ai').status == 403
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     section.get_by_role('button', name='Plans', exact=True).click()
     starter = section.locator('.panel').filter(has_text='Starter')
     expect(starter.get_by_label('Monthly price (USD)')).to_be_disabled()

@@ -61,7 +61,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','ai-admin.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['experience.css','ai-admin.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/language.js',['language.js','text/javascript']);
@@ -203,7 +203,7 @@ async function chat(req,res,user,data) {
   const id=field(data.requestId,36).toLowerCase();
   if (!requestPattern.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
-  const file=files.parse(data.file);
+  const file=files.parse(data.file,true);
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
   let current,outputBudget,policy;
   db.exec('BEGIN IMMEDIATE');
@@ -225,7 +225,7 @@ async function chat(req,res,user,data) {
     }
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
-    policy=ai.select(access.code,'chat');
+    policy=ai.select(access.code,file?.images?'vision':'chat');
     if(access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
     outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
     if(previous){
@@ -258,9 +258,10 @@ async function chat(req,res,user,data) {
       length+=userText.length+item.result.length;if(length>32000)break;
       context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
     }
+    const content=file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
     const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:policy.route,messages:[...(product.admin(user)?[]:[identity]),...context,{role:'user',content:userMessage}],max_tokens:outputBudget,stream:streamed&&chatStream})});
+      body:JSON.stringify({model:policy.route,messages:[...(product.admin(user)?[]:[identity]),...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream})});
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)){
@@ -430,7 +431,7 @@ async function api(req,res,path) {
     if(value!==undefined)return json(res,200,['/api/posts','/api/thread'].includes(path)?extras.decorate(value,user):value);
   }
   if(req.method!=='POST')throw fail(404,'not_found');
-  const data=await readBody(req,path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
+  const data=await readBody(req,user&&path==='/api/chat'?2150000:path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
   if(path==='/api/auth/google') {
     if(user)throw fail(409,'google_failed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
@@ -587,6 +588,11 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET'&&path.startsWith('/viewer/'))return browser.serve(req,res,path);
+    if(req.method==='GET'&&(path==='/pdf-core.js'||path==='/pdf-worker.js')){
+      const bytes=readFileSync(resolve(root,'public/vendor',path==='/pdf-core.js'?'pdf.min.mjs.gz':'pdf.worker.min.mjs.gz'));
+      res.writeHead(200,{'Content-Type':'text/javascript','Content-Encoding':'gzip','Cache-Control':'public, max-age=86400','Content-Length':bytes.length});
+      return res.end(bytes);
+    }
     if(path==='/publisher-check.html')return checkPage(res,req,origin,publisher);
     if(path==='/api/ads/placement-check'&&req.method==='GET'){
       const id=new URL(req.url,origin).searchParams.get('id');

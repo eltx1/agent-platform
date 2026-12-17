@@ -100,3 +100,15 @@ test('full isolation includes new registrations and persists after the switch is
   const rollback=tenantRouting(db,shared);
   for(const id of [a,b,c])assert.equal(rollback.route(id),null);
 });
+test('disabled releases do not migrate the database and existing workers notice later enrollment',t=>{
+  const {db}=fixture(t);
+  const hasTable=()=>Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='isolated_owners'").get());
+  assert.equal(hasTable(),false);
+  const earlier=tenantRouting(db,shared);
+  assert.equal(earlier.route(a).isolated,false);
+  assert.equal(hasTable(),false);
+  const current=tenantRouting(db,pilot);
+  assert.equal(current.route(a).isolated,true);
+  assert.equal(earlier.route(a),null);
+  assert.equal(earlier.route(b).isolated,false);
+});

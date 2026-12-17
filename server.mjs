@@ -1,3 +1,4 @@
+import {liveRooms} from './lib/live.mjs';
 import {studio,sensitive} from './lib/studio.mjs';
 import {connections} from './lib/connections.mjs';
 import {codeCell} from './lib/code-cell.mjs';
@@ -64,7 +65,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','ai-admin.js','studio.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['experience.css','ai-admin.js','studio.js','live.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/language.js',['language.js','text/javascript']);
@@ -188,6 +189,8 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
+const rooms=liveRooms(db);
+setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs});
 const links=connections(db,{origin});
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
@@ -510,6 +513,11 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  if(path==='/api/live'){
+    limit('live:'+user.id,130,60000);
+    if(['create','join'].includes(data.action))limit('join:'+user.id,12,60000);
+    return json(res,200,rooms.action(user,hash(token(req)),data));
+  }
   if(path==='/api/admin/ai'){limit('operator:'+user.id,45,60000);return json(res,200,ai.write(user,data))}
   if(path==='/api/chat'||path==='/api/work'||path.startsWith('/api/agent/'))forbidOverrides(data);
   if(path==='/api/admin/ads'||path==='/api/admin/alerts'){

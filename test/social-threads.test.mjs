@@ -69,6 +69,15 @@ test('discover balances recency, follows and bounded engagement without duplicat
   assert.deepEqual(timeline('discover',a).map(p=>p.id),[fresh]);
 });
 
+test('discovery diversifies repeated authors and hides my reports',t=>{
+  const {a,b,c,extras,social,timeline}=fixture(t);
+  for(let i=0;i<8;i++)extras.publish(b,{body:'Notes '+i});
+  const other=extras.publish(c,{body:'Another voice'}).id;
+  assert.equal(timeline('discover',a).slice(0,2).some(x=>x.id===other),true);
+  social.write('/api/report',a,{post:other});
+  assert.equal(timeline('discover',a).some(x=>x.id===other),false);
+});
+
 test('community threads and the discovery feed enforce the group filter within public visibility',t=>{
   const {a,b,c,db,social}=fixture(t);
   db.exec('CREATE TABLE community_posts(post TEXT PRIMARY KEY REFERENCES posts(id),community TEXT NOT NULL)');

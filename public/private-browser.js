@@ -184,6 +184,8 @@ export function privateBrowser({request,language,owner}){
   const watch=document.createElement('button'),handoff=document.createElement('button');
   watch.type=handoff.type='button';
   const observation=document.createElement('div');observation.className='browser-controls';observation.append(watch,handoff);line.after(observation);
+  const step=document.createElement('section');step.hidden=true;step.className='watch-review';
+  step.setAttribute('aria-live','polite');observation.after(step);
   let watching=false,watchTimer;
   let live=false,removeKeys,leaseEnd=0,waiting,retryTimer;
   function clearWait(withdraw){
@@ -234,7 +236,7 @@ export function privateBrowser({request,language,owner}){
   }
   function disconnect(){
     generation++;
-    clearTimeout(watchTimer);watching=false;
+    clearTimeout(watchTimer);watching=false;step.hidden=true;step.replaceChildren();
     clearWait(true);
     leaseEnd=0;
     screen.inert=true;
@@ -377,11 +379,38 @@ export function privateBrowser({request,language,owner}){
     image.alt=copy('معاينة للقراءة فقط','Read-only desktop');
     image.className='watch-frame';
     message('معاينة فقط. استخدم الاستلام للدخول الخاص.','Read only. Use Take over to sign in privately.');
+    let shown=null,decided=null;
+    function showReview(review){
+      if(!review||review.expires<=Date.now()||review.id===decided){
+        shown=null;step.hidden=true;step.replaceChildren();return;
+      }
+      if(shown===review.id)return;
+      shown=review.id;
+      const title=document.createElement('strong'),detail=document.createElement('pre'),row=document.createElement('div');
+      row.className='browser-controls';
+      title.textContent=copy('راجع خطوة المتصفح قبل ','Review this browser action by ')+new Date(review.expires).toLocaleTimeString();
+      detail.textContent=review.detail;detail.dir='auto';
+      for(const [action,caption] of [['decline',copy('رفض','Decline')],['approve',copy('موافقة مرة واحدة','Approve once')]]){
+        const b=document.createElement('button');b.type='button';b.textContent=caption;row.append(b);
+        b.onclick=async()=>{
+          if(!still()||shown!==review.id||decided===review.id||review.expires<=Date.now())return;
+          decided=review.id;showReview(null);
+          try{
+            await request('/api/studio',{action,id:review.id});
+            if(still())message('تم تسجيل قرارك.','Decision saved.');
+          }catch{
+            if(still()){decided=null;message('تعذر تأكيد القرار. راجع حالة المهمة.','Decision unconfirmed. Check the task status.')}
+          }
+        };
+      }
+      step.replaceChildren(title,detail,row);step.hidden=false;
+    }
     const next=async()=>{
       if(!still())return;
       try{
-        const {frame}=await request('/api/browser',{action:'watch',binding});
+        const {frame,review}=await request('/api/browser',{action:'watch',binding});
         if(!still())return;
+        showReview(review);
         image.src='data:image/png;base64,'+frame;screen.replaceChildren(image);
         watchTimer=setTimeout(next,1800);
       }catch{

@@ -32,3 +32,7 @@
 #samplePreview{max-width:100%;height:auto;border-radius:8px}#imageSample{margin-block:6px}
 
 .visual-review{display:flex;gap:8px;overflow:auto;max-width:100%}.visual-review canvas{max-height:24vh;max-width:90%;object-fit:contain;border-radius:8px}
+
+.ai-plan-line{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-block:14px}.ai-plan-line span{font-size:.88rem;font-variant-numeric:tabular-nums}.ai-plan-line strong{flex-basis:100%}
+
+.watch-review{background:var(--soft);border-radius:12px;padding:14px;margin-block:8px}.watch-review pre{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-height:25vh;font-size:.86rem}.watch-review .browser-controls{margin:0}

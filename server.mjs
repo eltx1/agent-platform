@@ -27,7 +27,7 @@ import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { asDocx, asXlsx } from './lib/agent-office.mjs';
 import { readCsv } from './lib/agent-csv.mjs';
-import {aiControl,identity,identityReply,forbidOverrides} from './lib/ai-control.mjs';
+import {aiControl,identity,identityReply,forbidOverrides,gatewayCatalog} from './lib/ai-control.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
 import { renderSitePage, siteSourceZip } from './lib/agent-site-artifact.mjs';
 import { platform } from './lib/platform.mjs';
@@ -337,6 +337,11 @@ async function api(req,res,path) {
     if(!user)throw fail(401,'login');
     return codeCell(res);
   }
+  if(req.method==='GET'&&path==='/api/admin/ai/routes'){
+    if(!product.admin(user))throw fail(403,'forbidden');
+    limit('read-routes:'+user.id,10,60000);
+    return json(res,200,await gatewayCatalog(gateway,gatewayKey));
+  }
   if(req.method==='GET'&&path==='/api/admin/ai')return json(res,200,ai.read(user,new URL(req.url,origin).searchParams.get('month')));
   if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,{...ads.read(user),inventory:publisherInventory});
   if(req.method==='GET'&&path==='/api/admin/alerts')return json(res,200,alerts.read(user));
@@ -543,8 +548,14 @@ async function api(req,res,path) {
   if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){
     if(data.action==='watch'){
-      if(!routing.live||!db.prepare("SELECT 1 FROM agent_jobs WHERE owner=? AND state='running'").get(user.id))throw fail(409,'runtime_unavailable');
+      const active=routing.live&&db.prepare("SELECT id FROM agent_jobs WHERE owner=? AND state='running'").get(user.id);
+      if(!active)throw fail(409,'runtime_unavailable');
       limit('watch:'+user.id,48,60000);
+      const shot=await browser.control(req,res,user,data);
+      if(!db.prepare("SELECT 1 FROM agent_jobs WHERE id=? AND owner=? AND state='running'").get(active.id,user.id))throw fail(409,'runtime_unavailable');
+      const review=agentAccess.pending(user.id,active.id);
+      if(review)shot.review={...review,detail:ai.filter(user).push(review.detail,true)};
+      return json(res,200,shot);
     }else limit('browser:'+user.id,36,60000);
     return json(res,200,await browser.control(req,res,user,data));
   }
@@ -655,7 +666,10 @@ const server=http.createServer(async(req,res)=>{
     if(path==='/publisher-slot.html')return placementFrame(res,req,ads,new URL(req.url,origin).searchParams,origin);
     // A navigation may be replayed as a form POST by a challenge/interstitial.
     // Never treat it as an API request, or carry its form data into the workspace.
-    if(path==='/'&&req.method==='POST'&&req.headers['sec-fetch-mode']==='navigate'&&req.headers['sec-fetch-dest']==='document'){
+    if(path==='/'&&req.method==='POST'&&(
+      (req.headers['sec-fetch-mode']==='navigate'&&req.headers['sec-fetch-dest']==='document')||
+      (req.headers.accept?.includes('text/html')&&req.headers['content-type']?.split(';')[0]==='application/x-www-form-urlencoded')
+    )){
       res.writeHead(303,{'Cache-Control':'no-store',Location:'/'});return res.end();
     }
     const file=staticFiles.get(path);

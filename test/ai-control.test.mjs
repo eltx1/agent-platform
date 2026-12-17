@@ -1,7 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {aiControl,identityReply,forbidOverrides} from '../lib/ai-control.mjs';
+import {aiControl,identityReply,forbidOverrides,gatewayCatalog} from '../lib/ai-control.mjs';
+test('operator route discovery is fixed to loopback and only returns valid unique route names',async()=>{
+  let calls=0;
+  const read=async(url,options)=>{
+    calls++;
+    assert.equal(url,'http://127.0.0.1:24128/api/v1/models');
+    assert.equal(options.redirect,'error');
+    assert.equal(options.method,'GET');
+    return Response.json({data:[{id:'public-alias',notes:'internal'},{id:'bad?query'},{id:'private-key'},{id:'public-alias'},{id:'vendor/route-2'},null]});
+  };
+  await assert.rejects(gatewayCatalog('https://example.com/v1/chat/completions','private-key',read),{status:503});
+  const data=await gatewayCatalog('http://127.0.0.1:24128/api/v1/chat/completions','private-key',read);
+  assert.deepEqual(data,{routes:['public-alias','vendor/route-2']});
+  assert.equal(calls,1);
+});
 function fixture(){
   const db=new DatabaseSync(':memory:');
   db.exec("CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT); INSERT INTO users VALUES('a','mohamed'); CREATE TABLE plans(code TEXT PRIMARY KEY); INSERT INTO plans VALUES ('Starter'),('Business');CREATE TABLE audit(actor,action,target,created);CREATE TABLE agent_jobs(id,state)");
@@ -34,9 +48,15 @@ test('only operator can change routes, rates and view usage, stale writes cannot
   a.meter('once','u',policy,{prompt_tokens:2000000,completion_tokens:1000000});
   a.meter('once','u',policy,null);
   a.meter('uncounted','u',policy);
-  save({action:'cash',kind:'income',cents:1000,note:'approved invoice'});
+  save({action:'cash',kind:'income',plan:'Business',cents:1000,note:'approved invoice'});
   save({action:'cash',kind:'expense',cents:100,note:'hosting'});
   assert.deepEqual(a.read({id:'op'}).totals,{tasks:0,income:1000,expense:100,costs:3000000,unpriced:1,margin:6000000});
+  const summary=a.read({id:'op'});
+  assert.equal(summary.plans.find(x=>x.plan==='Business').margin,7000000);
+  assert.equal(summary.plans.find(x=>!x.plan).expense,100);
+  assert.equal(summary.plans.reduce((sum,p)=>sum+p.margin,0),summary.totals.margin);
+  assert.throws(()=>save({action:'cash',kind:'income',plan:'Bogus',note:'no plan',cents:1}));
+  assert.equal(a.read({id:'op'}).receipts.length,2);
   save({action:'provider',name:'VendorA',enabled:false});
   assert.throws(()=>a.select('Business','vision'),/vision_unavailable/);
   assert.equal(a.select('Starter','chat').route,'private-v3');

@@ -50,6 +50,14 @@ test('accounts, private results, public posts and origin checks', async t => {
   }
   // Exercise public signup even on hosts with an old SIGNUP_CODE in their environment.
   const a=await signup('salma'),b=await signup('omar');
+  const navigation=await fetch(url+'/',{method:'POST',headers:{'Sec-Fetch-Dest':'document','Content-Type':'application/x-www-form-urlencoded','Accept':'text/html'},body:'unused=true',redirect:'manual'});
+  assert.equal(navigation.status,303);
+  assert.equal(navigation.headers.get('location'),'/');
+  assert.equal(navigation.headers.get('set-cookie'),null);
+  const unchanged=await fetch(url+'/api/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'text/html'},body:'unused=true',redirect:'manual'});
+  assert.equal(unchanged.status,403);
+  assert.equal(unchanged.headers.get('set-cookie'),null);
+  assert.equal((await fetch(url+'/api/admin/ai/routes',{headers:{Cookie:a}})).status,403);
   const guestHome=await fetch(url);
   const memberHome=await fetch(url,{headers:{Cookie:a}});
   assert.match(guestHome.headers.get('cache-control'),/no-store/);

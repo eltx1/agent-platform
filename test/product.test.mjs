@@ -73,6 +73,7 @@ test('subscription adapter enforces HMAC, owner binding, expiry and monotonic re
   event.settlement={kind:'income',currency:'USD',cents:1200,id:'receipt1',occurred:Date.now()};
   await send(event);await send(event);
   assert.equal(db.prepare('SELECT sum(cents) AS n FROM ai_cash').get().n,1200);
+  assert.equal(db.prepare('SELECT plan FROM ai_allocations').get().plan,'Plus');
   await assert.rejects(send({...event,settlement:{...event.settlement,cents:300}}),{status:409});
   await assert.rejects(send({...event,settlement:{...event.settlement,currency:'EUR'}}),{status:400});
   assert.equal(product.entitlement('a').code,'Plus');

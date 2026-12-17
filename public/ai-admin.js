@@ -25,6 +25,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      const wrap=el('label',label);
      const node=el(Array.isArray(type)?'select':'input');
      node.setAttribute('aria-label',label);
+     if(action==='model'&&key==='route'&&!fixed){node.setAttribute('list','gateway-route-choices');node.autocomplete='off'}
      if(Array.isArray(type)){for(const v of type)node.add(new Option(v,v))}
      else node.type=type;
      if(type==='checkbox')node.checked=!!value;
@@ -45,19 +46,45 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      finally{save.disabled=false}
    };
  }
+ const finance=section(tr('الهامش حسب الباقة','Margin by plan'));
+ const planName=code=>code||tr('عام أو غير موزع','General or unallocated');
+ finance.append(el('p',tr('لا توزّع المصروفات العامة على الباقات تلقائيًا.','Shared expenses remain in the general row.')));
+ for(const p of d.plans){
+   const card=el('article',null,'ai-plan-line');
+   card.append(el('strong',planName(p.plan)));
+   for(const [name,amount] of [[tr('المتحصلات','Receipts'),p.income/100],[tr('المرتجعات','Refunds'),p.refund/100],[tr('المصروفات','Expenses'),p.expense/100],[tr('تكلفة الاستخدام','Usage cost'),p.costs/1e6],[tr('الهامش الجزئي','Partial margin'),p.margin/1e6]]){
+     card.append(el('span',name+' '+money(amount)));
+   }
+   if(p.unknown)card.append(el('small',p.unknown+tr(' طلب غير مسعر',' unpriced calls')));
+   finance.append(card);
+ }
  const use=section(tr('تفاصيل الاستخدام','Usage breakdown'));
  for(const x of d.usage)use.append(el('p',[x.plan,x.channel,x.provider,x.route,x.calls+tr(' طلب',' calls'),(x.input??'?')+' / '+(x.output??'?')+' tokens',money((x.cost||0)/1e6),x.unpriced+tr(' غير مسعّر',' unpriced')].join(' · ')));
  const members=section(tr('الاستهلاك حسب الحساب','Usage by account'));
  for(const m of d.accounts)members.append(el('p',['@'+m.handle,m.calls+tr(' طلب',' calls'),(m.input??'?')+' / '+(m.output??'?')+' tokens',money((m.cost||0)/1e6),m.unknown+tr(' غير مسعّر',' unpriced')].join(' · ')));
  const ledger=section(tr('سجّل دفعة أو مصروف','Record a payment or expense'));
  ledger.append(el('p',tr('القيود تُسجّل في الشهر الحالي فقط. لا يتم تحصيل دفعة هنا.','Entries post in the current month. This does not collect a payment.')));
- edit(ledger,'cash',[['kind',tr('النوع','Type'),'income',['income','expense','refund']],['cents','USD',null,'number'],['note',tr('مرجع القيد','Reference'),'']]);
- for(const r of d.receipts)ledger.append(el('p',[new Date(r.created).toLocaleDateString(),r.kind,money(r.cents/100),r.note].join(' · ')));
+ edit(ledger,'cash',[['kind',tr('النوع','Type'),'income',['income','expense','refund']],['plan',tr('الباقة أو عام','Plan or general'),'general',['general',...d.plans.filter(p=>p.plan).map(p=>p.plan)]],['cents','USD',null,'number'],['note',tr('مرجع القيد','Reference'),'']]);
+ for(const r of d.receipts)ledger.append(el('p',[new Date(r.created).toLocaleDateString(),planName(r.plan),r.kind,money(r.cents/100),r.note].join(' · ')));
  const providers=section(tr('المزودون','Providers'));
  providers.append(el('p',tr('استخدم المسارات المفعلة على البوابة الخاصة. لا تكتب مفاتيح الوصول هنا.','Use routes already connected to the private gateway. Never enter keys here.')));
  const on=x=>['enabled',tr('مفعّل','Enabled'),x,'checkbox'];
  for(const p of [...d.providers,{}])edit(providers,'provider',[['name',p.name?tr('الاسم','Name'):tr('مزود جديد','New provider'),p.name,'text',!!p.name],on(p.enabled)]);
  const models=section(tr('الموديلات وأسعار المليون توكن بالدولار','Models and USD per million tokens'));
+ const routeList=el('datalist');routeList.id='gateway-route-choices';
+ const read=el('button',tr('تحميل المسارات المتاحة','Load available routes'));read.type='button';
+ const message=el('small');message.setAttribute('role','status');
+ read.onclick=async()=>{
+   read.disabled=true;
+   try{
+     const {routes}=await request(q+'/routes');
+     if(!active()||!box.isConnected)return;
+     routeList.replaceChildren(...routes.map(x=>new Option(x,x)));
+     message.textContent=routes.length?tr('اختر من حقل المسار الجديد. عدد المسارات ','Choose in New route. Available routes ')+routes.length:tr('لم ترجع البوابة أي مسارات.','No routes returned.');
+   }catch{message.textContent=tr('تعذّر تحميل القائمة. يمكنك إدخال مسار متصل يدويًا.','Catalog unavailable. You can enter a connected route manually.')}
+   finally{read.disabled=false}
+ };
+ models.append(read,message,routeList);
  for(const m of [...d.models,{}])edit(models,'model',[
    ['route',m.route?tr('المسار','Route'):tr('مسار جديد','New route'),m.route,'text',!!m.route],
    ['provider',tr('المزود','Provider'),m.provider||d.providers[0].name,d.providers.map(x=>x.name)],

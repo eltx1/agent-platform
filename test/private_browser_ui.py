@@ -26,7 +26,7 @@ with sync_playwright() as pw:
     def state(route):
         response=route.fetch()
         result=response.json()
-        result.update(user={'handle':'synthetic','language':'en'},privateBrowser=True,browserBinding='fixture')
+        result.update(user={'handle':'synthetic','language':'en'},privateBrowser=True,privateBrowserLive=session.get('live',False),browserBinding='fixture')
         route.fulfill(response=response,json=result)
     def control(route):
         body=route.request.post_data_json
@@ -35,6 +35,10 @@ with sync_playwright() as pw:
         calls.append(action)
         if session['stale']:
             route.fulfill(status=401,json={'error':'login'})
+            return
+        if action=='watch':
+            route.fulfill(json={'frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+                                'review':{'id':'test-decision','detail':'Click the confirmation button','expires':4102444800000}})
             return
         if action not in ('status','extend'):
             session['open']=action=='private'
@@ -91,5 +95,23 @@ with sync_playwright() as pw:
     expect(page.locator('#privateBrowser')).to_be_hidden()
     expect(page.locator('#openBrowser')).to_be_hidden()
     assert calls==['status','erase','private','status','extend','resume','private','extend']
+    session.update(stale=False,live=True,open=False)
+    decisions=[]
+    def decide(route):
+        decisions.append(route.request.post_data_json)
+        route.fulfill(json={'ok':True})
+    page.route('**/api/studio',decide)
+    page.reload()
+    page.locator('#openBrowser').click()
+    page.get_by_role('button',name='Watch agent').click()
+    review=page.locator('.watch-review')
+    expect(review).to_contain_text('Click the confirmation button')
+    expect(screen.locator('img')).to_be_visible()
+    review.get_by_role('button',name='Decline').click()
+    expect(status).to_have_text('Decision saved.')
+    assert decisions==[{'action':'decline','id':'test-decision'}]
+    expect(review).to_be_hidden()
+    page.get_by_role('button',name='Close preview').click()
+    expect(screen).to_be_empty()
     assert not errors,errors
     browser.close()

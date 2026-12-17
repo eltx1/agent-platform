@@ -599,8 +599,8 @@ async function api(req,res,path) {
     if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
     if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});
-    if(data.run===true&&!routing.route(user.id))throw fail(503,'offline');
     const review=data.run===true&&sensitive(title);
+    if(review&&!routing.route(user.id))throw fail(503,'offline');
     const draft=jobs.draft(user.id,title,data.sourceEntry??null,{
       includeSource:data.includeSource,includeAttachment:data.includeAttachment,format:data.format,
       previous:data.previous,file:files.parse(data.file),run:review?false:data.run,requestId:data.requestId

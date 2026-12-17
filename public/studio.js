@@ -109,7 +109,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
          if(!confirm(tr('حذف المشروع وجدوله؟ هتفضل المهام السابقة ونسخ الملاحظات المرفقة بيها.','Delete this project and its schedules? Task history and attached snapshots will remain.')))return;
          await send('forget',{id:p.id,updated:p.updated});selected='';await open(tab);
        }));
-       for(const t of d.recent.filter(x=>x.project===p.id))content.append(button(t.title.split('\n\n').slice(1).join('\n\n').slice(0,100)+' · '+t.state,()=>launch(t.id)));
+       for(const t of d.recent.filter(x=>x.project===p.id))content.append(button(t.title.slice(0,100)+' · '+t.state,()=>launch(t.id)));
      }
    }
    if(tab==='routines'){

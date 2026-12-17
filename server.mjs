@@ -27,7 +27,7 @@ import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { asDocx, asXlsx } from './lib/agent-office.mjs';
 import { readCsv } from './lib/agent-csv.mjs';
-import {aiControl,identity,forbidOverrides} from './lib/ai-control.mjs';
+import {aiControl,identity,identityReply,forbidOverrides} from './lib/ai-control.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
 import { renderSitePage, siteSourceZip } from './lib/agent-site-artifact.mjs';
 import { platform } from './lib/platform.mjs';
@@ -236,7 +236,7 @@ async function chat(req,res,user,data) {
     }
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
-    policy=ai.select(access.code,file?.images?'vision':'chat');
+    policy=ai.select(access.code,file?.images?'vision':'chat',user.id);
     if(access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
     outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
     if(previous){
@@ -270,7 +270,8 @@ async function chat(req,res,user,data) {
       context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
     }
     const content=file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
-    const response=await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
+    const localReply=!file&&!product.admin(user)&&identityReply(prompt);
+    const response=localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
       body:JSON.stringify({model:policy.route,messages:[...(product.admin(user)?[]:[identity]),...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream})});
     if(!response.ok){
@@ -290,7 +291,7 @@ async function chat(req,res,user,data) {
     db.exec('BEGIN IMMEDIATE');
     try{
       db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
-      ai.meter(workId,user.id,policy,usage);
+      if(!localReply)ai.meter(workId,user.id,policy,usage);
       threads.attach(current,workId);files.save(workId,file);
       if(truncated)db.prepare('INSERT INTO chat_reply_details VALUES(?,1)').run(workId);
       db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
@@ -346,7 +347,7 @@ async function api(req,res,path) {
   if(req.method==='GET' && path==='/api/state') {
     if(user)routing.remember(user.id);
     const work=user?db.prepare('SELECT w.id,w.mode,w.title,w.result,w.created,j.state AS job FROM work w LEFT JOIN agent_jobs j ON j.id=w.id WHERE w.user=? ORDER BY w.created DESC,w.rowid DESC LIMIT 35').all(user.id):[];
-    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work:work.map(item=>ai.clean(user,item)),threads:user?threads.list(user.id):[],googleClientId,
+    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work:work.map(item=>ai.clean(user,desk.present(item))),threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
        brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
@@ -426,9 +427,13 @@ async function api(req,res,path) {
       const job=ai.clean(user,jobs.detail(user.id,field(q.get('id'),64)));
       const pending=agentAccess.pending(user.id,job.id);
       if(pending)job.review={...pending,detail:ai.filter(user).push(pending.detail,true)};
-      return json(res,200,job);
+      return json(res,200,desk.present(job));
     }
-    if(path==='/api/agent/runs')return json(res,200,jobs.list(user.id,q.get('before')));
+    if(path==='/api/agent/runs'){
+      const page=jobs.list(user.id,q.get('before'));
+      page.items.forEach(desk.present);
+      return json(res,200,page);
+    }
     if(path==='/api/conversations/search')return json(res,200,threads.search(user.id,q.get('q')||''));
     const file=db.prepare('SELECT f.name,f.content FROM chat_files f JOIN work w ON w.id=f.work WHERE f.work=? AND w.user=?').get(q.get('id'),user.id);
     if(!file)throw fail(404,'not_found');

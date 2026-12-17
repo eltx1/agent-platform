@@ -78,6 +78,13 @@ with tempfile.TemporaryDirectory() as tmp:
     time.sleep(.05)
    check.click()
    expect(page.locator('#messages .chat-turns').get_by_text('Recovered after reload successfully plus final text',exact=True)).to_be_visible()
+   # A challenge must leave the draft usable without replaying the request.
+   page.route('**/api/chat',lambda route:route.fulfill(status=403,content_type='text/html',headers={'cf-mitigated':'challenge'},body='fixture'))
+   page.locator('#prompt').fill('Preserve my attachment draft')
+   page.locator('#submit').click()
+   expect(page.locator('#notice')).to_contain_text('Browser verification needed')
+   expect(page.locator('#prompt')).to_have_value('Preserve my attachment draft')
+   expect(page.locator('.chat-reconnect')).to_have_attribute('target','_blank')
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
    assert state['user']['membership']['chatUsed']==2,state

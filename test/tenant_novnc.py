@@ -66,13 +66,16 @@ def test_display(stack, number):
     x.XSelectInput(display, root, 1)
     x.XSetInputFocus(display, root, 1, 0)
 
-    def expect_key(char):
+    def expect_key(page, char):
         # A disposable X server, with a single predetermined synthetic letter.
         event = (ct.c_long * 24)()
-        for _ in range(150):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
             if x.XCheckMaskEvent(display, 1, event) and x.XLookupKeysym(event, 0) == ord(char):
                 return
-            time.sleep(0.02)
+            # Playwright dispatches the HTTPS relay's intercepted POST only
+            # while its sync loop is serviced. Never retry a key or lengthen the deadline.
+            page.wait_for_timeout(20)
         raise AssertionError("No matching key on the remote desktop")
 
     def square(left, top, size, color):
@@ -217,8 +220,9 @@ with ExitStack() as stack:
         keyboard.click()
         expect(page.locator("#privateKeys")).to_be_hidden()
         keyboard.click()
-        page.locator("#privateKeys").get_by_role("button", name="k", exact=True).click()
-        expect_key("k")
+        letter = "t" if stall else "h" if block_wss else "k"
+        page.locator("#privateKeys").get_by_role("button", name=letter, exact=True).click()
+        expect_key(page, letter)
         if block_wss:
             assert {"open", "read", "write"} <= relay_posts, relay_posts
         else:

@@ -31,7 +31,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.superintelligent.workspace
         WORKSPACE_ORIGIN: https://lordai.net
-        GAM_APP_ID: ""
+        GAM_APP_ID: "from-file"
         GAM_TEST_ADS: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"

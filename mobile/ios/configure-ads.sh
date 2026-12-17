@@ -5,6 +5,13 @@ set -eu
 app=''
 if [ "$CONFIGURATION" = Release ]; then
   app="${GAM_APP_ID:-}"
+  if [ "$app" = from-file ]; then
+    app=''
+    ids="$SRCROOT/../gam-app-ids.json"
+    if [ -f "$ids" ]; then
+      app=$(/usr/bin/plutil -extract ios raw -expect string -o - "$ids")
+    fi
+  fi
   if [ -n "$app" ]; then
     if [ "${#app}" -ne 38 ] || ! printf '%s\n' "$app" | grep -Eq '^ca-app-pub-[0-9]{16}~[0-9]{10}$' || [ "${app%~*}" = 'ca-app-pub-3940256099942544' ]; then
       echo "error: GAM_APP_ID must be an iOS production GAM application ID or empty" >&2

@@ -14,11 +14,17 @@ requires a new binary.
 | --- | --- | --- | --- |
 | Debug | default | default | WebView integration, no native requests |
 | Debug with Google samples | `-PgamTestAds=true` | `GAM_TEST_ADS=YES` | Google's sample app ID and fixed-size test unit only |
-| Release | `-PgamAppId` | `GAM_APP_ID` | Production app ID, eligible units only |
+| Release | `android` in `gam-app-ids.json` | `ios` in `gam-app-ids.json` | Production app ID, eligible units only |
 
-Release ignores the debug test flag and rejects Google's sample app IDs.
-Without a configured application ID, the build uses the WebView integration.
-These properties contain public inventory identifiers, never credentials.
+The shared `mobile/gam-app-ids.json` contains two public application IDs.
+An empty string disables native ads for that platform. Without this file
+both builds default to WebView integration. Local Release builds can override
+the values with `-PgamAppId=…` and `GAM_APP_ID=…`. Release ignores debug test
+flags and rejects Google's sample app IDs. Do not store credentials here.
+CI reads each compiled APK manifest and application plist, checks the selected
+app ID, checks the sample and disabled modes, and saves unsigned Release
+artifacts separately from development builds. The Release archives still need
+signing before installation or distribution.
 A device without origin-scoped web messaging uses the WebView integration.
 
 For a device test, configure a test deployment with an eligible placement,

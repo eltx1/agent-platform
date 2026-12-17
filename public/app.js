@@ -74,8 +74,15 @@ function lastChat(owner,id){
    return sessionStorage.getItem(key);
  }catch{return null;}
 }
+function checkChatResponse(response){
+ const challenge=response.headers.get('cf-mitigated')==='challenge';
+ if(challenge||response.status===403&&response.headers.get('content-type')?.includes('text/html')){
+   throw Error(challenge?'chat_verify':'chat_connection');
+ }
+}
 async function readChat(payload,onUpdate){
  const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify(payload)});
+ checkChatResponse(response);
  if(!response.ok||!response.headers.get('content-type')?.startsWith('application/x-ndjson')){
    const value=await response.json();
    if(!response.ok)throw Error(value.error||'network');
@@ -160,6 +167,7 @@ async function request(path,data){
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);
+   if(path.startsWith('/api/chat/status?'))checkChatResponse(response);
    if(!authRequest&&path!=='/api/state'){
      const value=await response.json();
      if(!response.ok)throw Error(value.error||'network');
@@ -185,7 +193,16 @@ Object.assign(labels.en,{video_pending:'Video is still processing. Try publishin
 Object.assign(labels.ar,{daily_task_cap:'وصلت لحد مهام اليوم. موعد التجديد في الباقات.',monthly_chat_cap:'وصلت لحد رسائل الشهر. موعد التجديد في الباقات.',stale_policy:'تغيّرت إعدادات التشغيل. أعد تحميل الإعدادات.'});
 Object.assign(labels.en,{daily_task_cap:'Daily task limit reached. Check Plans for the reset time.',monthly_chat_cap:'Monthly chat limit reached. Check Plans for the reset time.',stale_policy:'Scheduling policy changed. Reload settings.'});
 function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
-function report(error){notify(t(error.message))}
+Object.assign(labels.en,{chat_verify:'Browser verification needed. Keep this draft open and check your last send before retrying.',chat_connection:'Chat access interrupted. Keep this draft open and check your last send before retrying.'});
+Object.assign(labels.ar,{chat_verify:'الموقع طلب التحقق من المتصفح. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.',chat_connection:'تعذر الوصول للدردشة. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.'});
+function report(error){
+ notify(t(error.message));
+ if(!['chat_verify','chat_connection'].includes(error.message))return;
+ const rail=$('threadRail');
+ if(rail.querySelector('.chat-reconnect'))return;
+ const link=node('a',language==='ar'?'افتح الموقع في تبويب آخر ثم ارجع وافحص آخر إرسال':'Open site in another tab, then return and check last send','chat-reconnect');
+ link.href='/';link.target='_blank';link.rel='noopener noreferrer';rail.append(link);
+}
 function displayAccount(){
  $('account').textContent=state.user?'@'+state.user.handle:(language==='ar'?'تسجيل الدخول':'Sign in');
  $('account').title=state.user?t('signOut'):t('signIn');

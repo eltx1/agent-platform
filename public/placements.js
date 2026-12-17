@@ -25,7 +25,7 @@ export function showPlacements({container,surface,tr}){
   const frames=new Map();
   function remove(frame){
     const record=frames.get(frame);if(!record)return;
-    clearTimeout(record.timeout);
+    clearTimeout(record.timeout);observer.unobserve(record.box);
     record.box.remove();
     frames.delete(frame);
     if(!social.querySelector('.lord-placement-rail'))social.classList.remove('with-inventory');
@@ -75,11 +75,17 @@ export function showPlacements({container,surface,tr}){
     version++;pending?.abort();unmount();observer.disconnect();
   }
   async function update(){
+    // A background tab or an open dialog must not refresh filled web slots.
+    // Recheck policy on return and observe only slots still awaiting a request.
+    if(!mobile&&!signal.aborted&&posts[0].isConnected&&!social.hidden&&
+        location.hash==='#social'&&(document.hidden||document.querySelector('dialog[open]'))){
+      version++;pending?.abort();observer.disconnect();return;
+    }
     if(!visible()){stop();return}
     const ticket=++version;
     pending?.abort();
-    pending=new AbortController();
-    const timeout=setTimeout(()=>pending.abort(),7000);
+    const current=pending=new AbortController();
+    const timeout=setTimeout(()=>current.abort(),7000);
     try{
       const response=await fetch('/api/ads/delivery?surface='+surface,{
         signal:pending.signal,cache:'no-store',redirect:'error',mode:'same-origin',referrerPolicy:'no-referrer'});
@@ -94,7 +100,10 @@ export function showPlacements({container,surface,tr}){
       if(mobile){native(surface,cfg.feed||'');return}
       const rail=desktop.matches&&cfg.rail;
       const key=JSON.stringify([cfg.feed,rail,cfg.interval]);
-      if(signature===key)return;
+      if(signature===key){
+        for(const [frame,record] of frames)if(!frame.hasAttribute('src'))observer.observe(record.box);
+        return;
+      }
       unmount();observer.disconnect();signature=key;
       if(rail)mount('rail');
       if(cfg.feed&&Number.isInteger(cfg.interval)&&cfg.interval>=3){

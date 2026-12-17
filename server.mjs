@@ -82,7 +82,7 @@ for (const [path, [, type]] of staticFiles) {
       staticFiles.has(uri) ? `${attr}="${uri}?v=${assetRevision}"` : match);
     assetBodies.set(path, Buffer.from(html));
   } else if (type === 'text/javascript') {
-    const code = source.toString().replace(/(from\s+['"]\.\/[\w.-]+\.js)(['"])/g, `$1?v=${assetRevision}$2`);
+    const code = source.toString().replace(/((?:from\s+|import\(\s*)['"]\.\/[\w.-]+\.js)(['"])/g, `$1?v=${assetRevision}$2`);
     assetBodies.set(path, Buffer.from(code));
   } else if (type === 'application/manifest+json') {
     const manifest = JSON.parse(source);

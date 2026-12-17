@@ -3,9 +3,15 @@ body:has(.agent-runs[open]){overflow:hidden}
 body:not(.guest) dialog.agent-runs[open]{
   --run-gutter:clamp(16px,3vw,28px);
   display:flex;flex-direction:column;padding:0;overflow:hidden;
-  width:min(760px,calc(100% - 28px));max-height:89vh;max-height:89dvh;
+  width:min(820px,calc(100% - 28px));max-height:89vh;max-height:89dvh;
 }
-dialog.agent-runs::backdrop{background:#17151ab3}
+dialog.agent-runs::backdrop{background:#101a2a9c}
+.agent-runs .dialog-head{background:var(--bg)}
+.agent-runs .run-list .run-title:focus-visible{outline-offset:-3px}
+.agent-runs .run-output .run-assets :is(a,button){min-height:44px}
+.agent-runs .run-output .run-grid tr:nth-child(even){background:color-mix(in srgb,var(--soft) 56%,var(--card))}
+.agent-runs .run-output .run-grid tr:nth-child(even):hover{background:var(--bg)}
+.agent-runs .run-log .run-timeline time{color:var(--muted);font-variant-numeric:tabular-nums}
 body:not(.guest) dialog.agent-runs .dialog-head{
   margin:0;padding:10px calc(var(--run-gutter) - 8px);border-bottom:1px solid var(--line);
   flex:none;gap:4px;
@@ -42,8 +48,9 @@ html[dir=rtl] .agent-runs :is(.icon-back,.icon-followUp){transform:scaleX(-1)}
 }
 .agent-runs .run-badge::before{content:"";width:.54em;height:.54em;border-radius:50%;background:currentColor;flex:none}
 .agent-runs :is(.is-running,.is-queued,.is-uncertain){color:var(--ws-key);background:var(--ws-selected)}
-.agent-runs .is-complete{color:#1f654c;background:#e3f4ec}
-html[data-theme=dark] .agent-runs .is-complete{color:#9ae7c3;background:#213c34}
+.agent-runs .is-complete{color:var(--teal);background:var(--mist)}
+.agent-runs .is-uncertain{background:#fff0f0;color:#9a2039}
+html[data-theme=dark] .agent-runs .is-uncertain{background:#41232c;color:#ffbdc8}
 .agent-runs .is-running::before{
   background:none;border:2px solid currentColor;border-inline-end-color:transparent;
 }
@@ -142,6 +149,9 @@ html[dir=rtl] .agent-runs .run-comparison dd{text-align:right}
   .agent-runs .run-title time{justify-self:end}
   .agent-runs .run-assets>*{flex:1 1 auto}
   .agent-runs .run-follow-up{width:100%}
+  .agent-runs .run-actions{gap:6px}
+  .agent-runs .run-assets{gap:6px}
+  .agent-runs .run-actions :is(button,a){max-width:100%;overflow-wrap:anywhere}
   .agent-runs .run-comparison dl{grid-template-columns:1fr}
   .agent-runs .run-comparison dl>div{padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
   .agent-runs .run-comparison dd{font-size:1rem;margin:0}

@@ -148,9 +148,10 @@ async function request(path,data){
  const authRequest=['/api/register','/api/login','/api/auth/google'].includes(path);
  const browserRequest=path==='/api/browser';
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
- const bounded=authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const adLookup=path.startsWith('/api/placement?');
+ const bounded=adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
- const timer=controller&&setTimeout(()=>controller.abort(),browserRequest?60000:20000);
+ const timer=controller&&setTimeout(()=>controller.abort(),browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);

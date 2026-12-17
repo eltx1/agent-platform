@@ -1,6 +1,5 @@
 import {clearPlacements,showPlacements} from './placements.js';
 import {watchMonitor,renderMonitor} from './monitor.js';
-import {renderAdManager} from './ad-manager.js';
 import {privateInbox} from './inbox.js';
 import {observeRewardCard,stopRewardObservers} from './creator-rewards.js';
 export function center({request,state,lang,reload,auth,report,notify,useInAgent}){
@@ -262,8 +261,10 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         },{threshold:0.5});
         sponsorObserver.observe(sponsor);
         a.addEventListener('click',()=>event('click'));
+      }).catch(()=>{}).then(()=>{
+        // Let GAM determine feed spacing after the sponsorship has been placed.
+        if(seq===sequence&&after?.isConnected)showPlacements({container,surface:platform,tr});
       }).catch(()=>{});
-      showPlacements({container,surface:platform,tr});
     }
     if(!posts.length)container.append(el('p',tr('لا توجد منشورات هنا حتى الآن.','No posts here yet.'),'empty'));
   }
@@ -532,7 +533,17 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     watchMonitor(monitor);
     if(tab==='alerts')return renderMonitor(monitor);
     if(tab==='operations')return operationsPanel(root,seq);
-    if(tab==='ads')renderAdManager({root,request,tr,notify});
+    if(tab==='ads'){
+      try{
+        const {renderAdManager}=await import('./ad-manager.js');
+        if(!active())return;
+        renderAdManager({root,request,tr,notify});
+      }catch{
+        if(!active())return;
+        root.append(el('p',tr('تعذّر تحميل إدارة الإعلانات. راجع مانع الإعلانات وأعد تحميل الصفحة.',
+          'Could not load the ads console. Check your content blocker and reload.'),'attention'));
+      }
+    }
     const query=new URLSearchParams(tab==='members'?{handle:search,after:cursors.at(-1)}:{});
     const loading=el('p',tr('جارٍ التحميل…','Loading…'),'muted');loading.setAttribute('role','status');root.append(loading);
     let data;

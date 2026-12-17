@@ -55,6 +55,7 @@ export function welcome() {
     reveal.setAttribute('aria-pressed', String(on));
   }
   reveal.onclick = () => showPassword(password.type === 'password');
+  window.addEventListener('popstate', () => showPassword(false));
   password.form.addEventListener('reset', () => showPassword(false));
   password.form.addEventListener('submit', () => showPassword(false));
   document.addEventListener('visibilitychange', () => {

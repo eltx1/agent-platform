@@ -333,10 +333,13 @@ html[data-theme=dark] #privateBrowser [data-action=erase] {color:#ffa4aa}
 #center:not(:has(.admin-ui))>h1 {font-size:clamp(1.85rem,4vw,2.7rem)}
 #center .wallet-summary {background:var(--mist);color:var(--teal);border-color:transparent}
 #center .wallet-summary strong {font-variant-numeric:tabular-nums}
+#center .wallet-summary+.panel .run-list {margin:0;list-style:none;padding:0}
+#center .wallet-summary+.panel .run-list li {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px}
+#center .wallet-summary+.panel .run-list strong {color:var(--teal);font-variant-numeric:tabular-nums}
 #center .dm-contact {min-height:66px;grid-template-columns:minmax(0,1fr) auto}
 
 /* Plan comparison and live consumption. */
-#center:has(>.plan-grid) {max-width:960px}
+body:not(.guest) #center:has(>.plan-grid) {max-width:960px}
 #center:has(>.plan-grid) .meter {padding:12px 15px;border-radius:13px;background:var(--bg)}
 #center:has(>.plan-grid) .meter>span {font-size:.92rem}
 #center:has(>.plan-grid) .meter small {grid-column:1/-1;font-variant-numeric:tabular-nums}

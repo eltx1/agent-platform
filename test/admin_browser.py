@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 
 from playwright.sync_api import expect, sync_playwright
-from ads_browser import exercise_ads
+from ads_browser import exercise_ads, exercise_delivery
 
 origin = 'http://127.0.0.1:4173'
 db_path = Path(os.environ['RUNNER_TEMP']) / 'ux.sqlite'
@@ -100,6 +100,7 @@ with sync_playwright() as p:
     page.set_viewport_size({'width': 1280, 'height': 824})
     section.get_by_role('button', name='Ads', exact=True).click()
     exercise_ads(page, section)
+    exercise_delivery(page)
     web = section.locator('.panel').filter(has=page.get_by_role('heading', name='Web', exact=True))
     web.get_by_label('Sponsor headline').fill('Release test sponsor')
     web.get_by_label('HTTPS destination').fill('https://example.org/')

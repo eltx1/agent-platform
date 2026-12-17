@@ -51,6 +51,25 @@ test('admin limits reach chat and agent APIs with one receipt per admission',asy
   assert.equal((await api('admin/operations')).status,403);
   assert.equal((await edit('plan',{plan:'Plus',chat:1,chatPeriod:'month',agent:10,agentDaily:1,outputTokens:800,adfree:true})).status,200);
   assert.equal((await edit('member',{handle:'subscriber',plan:'Plus',days:1,outputTokens:512})).status,200);
+  for(const path of ['admin/ads','admin/alerts']){
+    assert.equal((await api(path)).status,403);
+    assert.equal((await api(path,{})).status,403);
+  }
+  const {surfaces,version}=await (await edit('ads')).json();
+  surfaces.web.feed='/12345/fixture_feed';
+  surfaces.ios.feed='/12345/fixture_ios';
+  assert.equal((await edit('ads',{version,enabled:true,surfaces})).status,200);
+  for(const surface of ['web','ios']){
+    const route='ads/delivery?surface='+surface;
+    assert.deepEqual(await (await api(route)).json(),{enabled:false});
+    assert.equal((await (await call('',route)).json()).feed,surfaces[surface].feed);
+  }
+  assert.equal((await edit('ads',{version:version+1,name:'ads.txt',content:'example.org, id, DIRECT'})).status,200);
+  const file=await fetch(origin+'/ads.txt');
+  assert.equal(await file.text(),'example.org, id, DIRECT');
+  assert.match(file.headers.get('Content-Type'),/^text\/plain/);
+  assert.equal((await fetch(origin+'/app-ads.txt')).status,404);
+  assert.equal((await fetch(origin+'/ads.txt',{method:'HEAD'})).headers.get('Content-Length'),'23');
   const input={requestId:randomUUID(),title:'test'};
   assert.equal((await api('chat',input)).status,201);
   assert.equal((await api('chat',input)).status,200);

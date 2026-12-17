@@ -64,3 +64,75 @@ def exercise_ads(page, section):
     expect(panel.get_by_role('switch', name='Allow ads across the service')).to_be_checked()
     page.screenshot(path='artifacts/admin-placements.png', full_page=True)
     print('PASS ad platform controls, seller drafts, publication, public comparison and rollback')
+
+
+def exercise_delivery(admin):
+    """Use real server policy and CSP with an intercepted, offline tag in Chrome."""
+    origin = 'http://127.0.0.1:4173'
+    assert urlsplit(admin.url).netloc == '127.0.0.1:4173'
+    api = admin.context.request
+    endpoint = origin + '/api/admin/ads'
+    before = api.get(endpoint).json()
+    surfaces = before['surfaces']
+    for name, channel in surfaces.items():
+        channel['feed'] = '/12345/' + name
+    surfaces['web'].update(rail='/12345/rail', interval=3)
+    version = before['version']
+    saved = api.post(endpoint, data=dict(version=version, enabled=True, surfaces=surfaces), headers={'Origin': origin})
+    assert saved.ok
+    posts = [dict(id=str(i), body='Sample post', handle='sample', created=1700000000000, likes=0, replies=0) for i in range(5)]
+    fake = """
+    (() => {
+      const slot = {addService(){}};
+      let limited=false, safe=false, rendered, unit;
+      Object.assign(window.googletag, {
+        defineSlot(name) {unit=name;return slot}, enableServices(){},
+        pubads: () => ({
+          setPrivacySettings(o){limited=o.limitedAds},
+          setForceSafeFrame(value){safe=value},
+          addEventListener(type,cb){if(type==='slotRenderEnded')rendered=cb}
+        }),
+        display() {
+          if(!limited || !safe || self.origin!=='null' || document.referrer || !['/12345/web','/12345/rail'].includes(unit))throw Error('invalid fixture');
+          rendered({slot,isEmpty:false,size:[300,250]});
+        }
+      });
+      window.googletag.cmd.forEach(cb=>cb());
+    })();
+    """
+    try:
+        for surface in ['web', 'android', 'ios']:
+            browser = admin.context.browser
+            ua = {'web': '', 'android': 'AgentPlatformAndroid/2', 'ios': 'AgentPlatformIOS/2'}[surface]
+            ctx = browser.new_context(viewport={'width': 1440, 'height': 920}, locale='en-US',
+                                      **({'user_agent': 'Mozilla/5.0 ' + ua} if ua else {}))
+            page = ctx.new_page()
+            page.set_default_timeout(6500)
+            page.on('pageerror', lambda error: print('fixture page error', error))
+            page.route('**/api/posts?*', lambda r: r.fulfill(json=posts))
+            page.route('**/ad-manager.js*', lambda r: r.abort())
+            page.route('https://pagead2.googlesyndication.com/**', lambda r: r.fulfill(
+                content_type='application/javascript', headers={'Access-Control-Allow-Origin': '*'}, body=fake))
+            if ua:
+                page.add_init_script("""window.units=[];
+                  const bridge={postMessage:msg=>window.units.push(JSON.parse(msg).unit)};
+                  window.LordNativeAds=bridge;window.webkit={messageHandlers:{LordNativeAds:bridge}};""")
+            page.goto(origin + '/#social')
+            expect(page.locator('#feed article.post')).to_have_count(5)
+            if ua:
+                page.wait_for_function("name=>window.units.at(-1)==='/12345/'+name", arg=surface)
+                expect(page.locator('.lord-placement')).to_have_count(0)
+            else:
+                expect(page.locator('.lord-placement-rail.filled')).to_have_count(1)
+                page.locator('.lord-placement-feed').first.scroll_into_view_if_needed()
+                expect(page.locator('.lord-placement-feed.filled')).to_have_count(1)
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.locator('#agentNav').click()
+            if ua:
+                page.wait_for_function("window.units.at(-1)===''")
+            expect(page.locator('.lord-placement')).to_have_count(0)
+            ctx.close()
+    finally:
+        restored = api.post(endpoint, data=dict(version=version + 1, restore=version), headers={'Origin': origin})
+        assert restored.ok
+    print('PASS isolated web feed and sidebar, native banner messages on both platforms and revocation')

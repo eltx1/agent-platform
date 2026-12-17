@@ -1,0 +1,94 @@
+#!/bin/bash
+# Only on a new GitHub-hosted Ubuntu runner with dummy users and a local model stub.
+set -Eeuo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && $EUID == 0 ]]
+base=/srv/agent-platform
+app=/opt/agent-platform/tenant-pilot
+rev=c185d24160f7c0a08a63e7ff0a45aebe3d98770c
+host=$app/infra/tenant/host
+[[ ! -e $base && ! -e /opt/agent-platform && ! -e /etc/agent-platform ]]
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -qy --no-install-recommends slirp4netns uidmap dbus-user-session nginx
+if ! command -v rootlesskit; then apt-get install -qy --no-install-recommends rootlesskit; fi
+mkdir -p /opt/agent-platform/bin "$app" /etc/agent-platform "$base/agent-release" "$base/releases/$rev"
+mkdir -p /etc/nginx/sites-enabled
+touch "$base/agent-release/sync.lock"
+install -m 0755 "$1" /opt/agent-platform/bin/node
+export PATH=/opt/agent-platform/bin:/usr/sbin:/usr/bin:/sbin:/bin
+df -h /srv
+dockerd --version
+# Test Noble's dockerd independently of the runner's preinstalled system daemon.
+if ! dockerd --version | grep -Fq '29.1.3,'; then
+  work=$(mktemp -d)
+  (cd "$work"; apt-get download docker.io; dpkg-deb -x docker.io*.deb root)
+  [[ ! -e /usr/sbin/dockerd ]]
+  install -m 0755 "$(find "$work/root/usr" -name dockerd -type f | head -1)" /usr/sbin/dockerd
+  hash -r
+  dockerd --version
+fi
+cp -R infra "$app/"
+cp -R server.mjs lib public "$base/releases/$rev/"
+ln -s "$rev" "$base/releases/current"
+useradd -M -U -s /usr/sbin/nologin agent-web
+install -d -m 0700 -o agent-web -g agent-web "$base/web-data"
+cat >/etc/agent-platform/web.env <<'ENV'
+APP_ORIGIN=https://lordai.net
+PORT=24417
+HOST=127.0.0.1
+AGENT_WORKER_MODE=external
+AGENT_BROKER_KEY=dummy-broker-only
+AGENT_BROKER_URL=http://127.0.0.1:24190/run
+CHAT_MODEL=synthetic
+CHAT_GATEWAY_URL=http://127.0.0.1:24128/v1/chat/completions
+CHAT_GATEWAY_KEY=fixture-local-only
+CHAT_DAILY_TURNS=1
+DB_PATH=/srv/agent-platform/web-data/workspace.sqlite
+ENV
+chmod 0600 /etc/agent-platform/web.env
+install -m 0644 infra/agent-platform-{web,agent}.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl start agent-platform-web
+curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:24417/health
+runuser -u agent-web -- /opt/agent-platform/bin/node --input-type=module <<'JS'
+import {DatabaseSync} from 'node:sqlite';
+const db=new DatabaseSync('/srv/agent-platform/web-data/workspace.sqlite');
+for(const h of ['mohamedwahieed','trial-other'])
+  db.prepare("INSERT INTO users (id,handle,salt,hash) VALUES(?,?,'fixture','fixture')").run(crypto.randomUUID(),h);
+db.close();
+JS
+systemctl start agent-platform-agent
+cat > /etc/nginx/lordai-platform.locations <<'LOC'
+location / { proxy_pass http://127.0.0.1:24417; }
+LOC
+printf 'server { listen 127.0.0.1:24418; server_name lordai.net; include /etc/nginx/lordai-platform.locations; }\n' >/etc/nginx/sites-enabled/lordai.net.conf
+systemctl restart nginx
+node --input-type=module <<'JS' &
+import {createServer} from 'node:http';
+createServer((q,r)=>r.writeHead(401).end()).listen(24190,'127.0.0.1');
+createServer(async(q,r)=>{
+  let data='';for await(const chunk of q)data+=chunk;
+  if(q.headers.authorization!=='Bearer fixture-local-only'||q.url!=='/v1/chat/completions')return r.writeHead(401).end();
+  const stream=JSON.parse(data).stream;
+  const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
+  const message={role:'assistant',content:'PILOT READY'};
+  if(stream){
+    const part=(delta,finish_reason)=>'data: '+JSON.stringify({...common,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n';
+    r.writeHead(200,{'Content-Type':'text/event-stream'}).end(part(message,null)+part({},'stop')+'data: [DONE]\n\n');
+  }else r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',choices:[{index:0,message,finish_reason:'stop'}]}));
+}).listen(24128,'127.0.0.1');
+JS
+stub=$!
+trap 'kill "$stub" || true' EXIT
+for phase in inspect disk engine viewer image services peers check broker smoke; do
+  echo "::group::Trial $phase"
+  if ! bash "$host/stage.sh" "$phase" mohamedwahieed; then
+    journalctl --no-pager -n 16 _SYSTEMD_USER_UNIT=lord-engine.service
+    journalctl --no-pager -n 16 -u lord-pilot-broker -u lord-pilot-model
+    exit 1
+  fi
+  echo '::endgroup::'
+done
+bash "$host/activate.sh" mohamedwahieed
+curl -fsS http://127.0.0.1:24417/health
+echo 'Validated a disposable one-owner installation and cutover with local stub.'

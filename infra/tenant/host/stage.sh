@@ -105,7 +105,7 @@ if [[ $1 == engine ]]; then
   exit
 fi
 [[ -S /run/user/$uid/docker.sock ]]
-asuser docker info --format '{{json .}}' | node --input-type=module -e '
+asuser docker info --format '{{json .}}' | asuser node --input-type=module -e '
 import {readFileSync} from "node:fs";
 import {checkDaemon,checkStorage} from "./infra/tenant/guards.mjs";
 const info=JSON.parse(readFileSync(0,"utf8"));

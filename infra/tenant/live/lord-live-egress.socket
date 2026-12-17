@@ -1,0 +1,11 @@
+[Unit]
+Description=Lord private HTTPS forwarding socket
+RequiresMountsFor=/srv/agent-platform/agent-tenant/bridge
+[Socket]
+ListenStream=/srv/agent-platform/agent-tenant/bridge/egress.sock
+# Remapped container uid. The parent is private to the rootless service.
+SocketMode=0666
+DirectoryMode=0700
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

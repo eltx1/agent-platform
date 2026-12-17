@@ -51,6 +51,10 @@ def test_display(stack, number):
         ("XSetForeground", integer, [ptr, ptr, xid]),
         ("XFillRectangle", integer, [ptr, xid, ptr, integer, integer, ct.c_uint, ct.c_uint]),
         ("XSync", integer, [ptr, integer]),
+        ("XSetInputFocus", integer, [ptr, xid, integer, xid]),
+        ("XSelectInput", integer, [ptr, xid, ct.c_long]),
+        ("XCheckMaskEvent", integer, [ptr, ct.c_long, ptr]),
+        ("XLookupKeysym", xid, [ptr, integer]),
         ("XCloseDisplay", integer, [ptr]),
     ]:
         fn = getattr(x, name)
@@ -59,6 +63,17 @@ def test_display(stack, number):
     assert display, "Cannot open test display"
     stack.callback(x.XCloseDisplay, display)
     root, gc = x.XDefaultRootWindow(display), x.XDefaultGC(display, 0)
+    x.XSelectInput(display, root, 1)
+    x.XSetInputFocus(display, root, 1, 0)
+
+    def expect_key(char):
+        # A disposable X server, with a single predetermined synthetic letter.
+        event = (ct.c_long * 24)()
+        for _ in range(150):
+            if x.XCheckMaskEvent(display, 1, event) and x.XLookupKeysym(event, 0) == ord(char):
+                return
+            time.sleep(0.02)
+        raise AssertionError("No matching key on the remote desktop")
 
     def square(left, top, size, color):
         x.XSetForeground(display, gc, color)
@@ -76,7 +91,7 @@ def test_display(stack, number):
         x.XSync(display, 0)
         return samples
 
-    return paint
+    return paint, expect_key
 
 
 def expect_pixels(page, samples):
@@ -121,7 +136,7 @@ with ExitStack() as stack:
                      "-nolisten", "tcp", stdout=subprocess.PIPE)
     assert select.select([display.stdout], [], [], 10)[0]
     number = int(display.stdout.readline())
-    paint = test_display(stack, number)
+    paint, expect_key = test_display(stack, number)
     colors = [0xED3030, 0x28D965, 0x3250E0, 0xF6CE28]
     vnc = launch("x11vnc", "-display", f":{number}", "-localhost", "-listen", host,
                  "-no6", "-rfbport", str(rfb), "-nopw", "-forever", "-nosel", "-quiet")
@@ -130,7 +145,7 @@ with ExitStack() as stack:
     wait_server(bridge, ws)
     secret = secrets.token_hex(32)
     app = launch("node", "server.mjs", HOST=host, PORT=str(http), APP_ORIGIN=origin,
-                 DB_PATH=str(tmp / "fixture.sqlite"), LORD_PRIVATE_BROWSER="1",
+                 DB_PATH=str(tmp / "fixture.sqlite"), LORD_PRIVATE_BROWSER="1", LORD_TENANT_LIVE="1",
                  LORD_TENANT_OWNERS="*", LORD_TENANT_KEY=secret,
                  LORD_NOVNC_ROOT=os.environ["LORD_NOVNC_ROOT"])
     wait_server(app, http)
@@ -196,6 +211,14 @@ with ExitStack() as stack:
         expect(page.locator("#privateScreen canvas").first).to_be_visible()
         expect_pixels(page, initial)
         expect_pixels(page, paint(colors[::-1]))
+        keyboard = page.get_by_role("button", name="Keyboard", exact=True)
+        keyboard.click()
+        expect(page.locator("#privateKeys")).to_be_visible()
+        keyboard.click()
+        expect(page.locator("#privateKeys")).to_be_hidden()
+        keyboard.click()
+        page.locator("#privateKeys").get_by_role("button", name="k", exact=True).click()
+        expect_key("k")
         if block_wss:
             assert {"open", "read", "write"} <= relay_posts, relay_posts
         else:
@@ -208,11 +231,12 @@ with ExitStack() as stack:
         logout = api.post(origin + "/api/logout", headers={"Origin": origin}, data={})
         assert logout.status == 200
         expect(page.locator("#privateScreen canvas")).to_have_count(0)
+        expect(page.locator("#privateKeys")).to_have_count(0)
         expect(page.locator("#privateStatus")).to_contain_text("Viewer closed")
         assert api.get(module).status == 404
         assert not errors, errors
         context.close()
-        print(f"PASS real noVNC ({len(imports)} JS modules), {transport}, two rendered frames, renewal and logout on mobile Chromium", flush=True)
+        print(f"PASS real noVNC ({len(imports)} JS modules), {transport}, two rendered frames, remote key, renewal and logout on mobile Chromium", flush=True)
 
     check_viewer(block_wss=False)
     check_viewer(block_wss=True)

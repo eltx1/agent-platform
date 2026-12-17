@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {tmpdir} from 'node:os';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
-import {checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimits,claimStore} from '../infra/tenant/guards.mjs';
+import {checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimits,claimStore,withMemoryReservations} from '../infra/tenant/guards.mjs';
+import {pool,keyOf} from '../infra/tenant/pool.mjs';
 
 test('a second broker cannot clean up an active broker’s containers',t=>{
   const dir=mkdtempSync(join(tmpdir(),'lord-lease-'));
@@ -18,8 +19,86 @@ test('require rootless Docker and delegated, effective CPU, RAM, swap and proces
   for(const patch of [{CgroupDriver:'none'},{SecurityOptions:['name=seccomp']},{CgroupVersion:'1'}])
     assert.throws(()=>checkDaemon({...daemon,...patch}));
   checkLimits('2684354560\n0\n384\n200000 100000');
+  checkLimits('1342177280 0 384 2 1','private');
+  assert.throws(()=>checkLimits('1342177281 0 384 2 1','private'));
   for(const value of ['max 0 384 200000 100000','2684354561 0 384 2 1','256 0 max 2 1','256 0 384 max 1','256 0 384 3 1','256 1 384 2 1',''])
     assert.throws(()=>checkLimits(value));
+});
+const capacity={status:409,capacity:true};
+function memory(availableKiB){
+  return {readFileSync:path=>{
+    assert.equal(path,'/proc/meminfo');
+    return 'MemTotal:    8000000 kB\nMemAvailable:    '+availableKiB()+' kB\n';
+  }};
+}
+test('live memory admission protects the host reserve and each forwarding peer',async()=>{
+  let free;
+  const driver=withMemoryReservations({start(){},stop(){}},memory(()=>free));
+  for(const [mode,limit] of [['private',1280],['agent',2560]]){
+    const minimum=(limit+128+1024)*1024;
+    for(free of [undefined,'',Infinity,minimum-1])await assert.rejects(driver.start('a',mode),capacity);
+    free=minimum;
+    await driver.start('a',mode);
+    await driver.stop('a');
+  }
+});
+test('two overlapping starts cannot spend the same free RAM and the first owner keeps its reservation',async()=>{
+  const entered=Promise.withResolvers(),ready=Promise.withResolvers(),starts=[];
+  const threshold=(1024+2*(2560+128))*1024;
+  let free=threshold-1;
+  const driver=withMemoryReservations({
+    paused:()=>false,
+    async start(k){
+      starts.push(k);
+      if(k===keyOf('a')){entered.resolve();await ready.promise}
+    },
+    stop(){}
+  },memory(()=>free));
+  const runtime=pool(driver,{max:2});
+  const running=runtime.run('a',()=>{});
+  await entered.promise;
+  await assert.rejects(runtime.run('b',assert.fail),capacity);
+  ready.resolve();
+  await running;
+  // The first task is finished, so it is safe to stop its idle container
+  // and admit the next owner immediately, without a five-minute wait.
+  await runtime.run('b',()=>{});
+  assert.deepEqual(starts,[keyOf('a'),keyOf('b')]);
+  assert.equal(runtime.status('a').mode,'off');
+  free=threshold;
+  await runtime.run('a',()=>{});
+  assert.equal(runtime.status('b').mode,'agent');
+  await runtime.drain();
+});
+test('memory pressure never evicts another owner’s live private desktop',async()=>{
+  const paused=new Set();
+  const runtime=pool(withMemoryReservations({
+    paused:k=>paused.has(k),pause:(k,on)=>on?paused.add(k):paused.delete(k),
+    start:()=>({}),stop(){}
+  },memory(()=>4096*1024)),{max:2});
+  await runtime.control('a','private','s');
+  await assert.rejects(runtime.run('b',assert.fail),capacity);
+  assert.equal(runtime.status('a').mode,'private');
+  await runtime.control('a','resume','s');
+  await runtime.run('b',()=>{});
+  await runtime.drain();
+});
+test('failed startup holds its reservation through pending and failed cleanup until a successful stop',async()=>{
+  const blocked=Promise.withResolvers();
+  let first=true;
+  const driver=withMemoryReservations({
+    start(k){if(k==='a')throw Error('Partial launch')},
+    stop(k){if(k==='a'&&first){first=false;return blocked.promise}}
+  },memory(()=>(1024+2*(1280+128))*1024-1));
+  await assert.rejects(driver.start('a','private'),/Partial launch/);
+  const stopping=driver.stop('a');
+  await assert.rejects(driver.start('b','private'),capacity);
+  blocked.reject(Error('Peer still running'));
+  await assert.rejects(stopping,/Peer still running/);
+  await assert.rejects(driver.start('b','private'),capacity);
+  await driver.stop('a');
+  await driver.start('b','private');
+  await driver.stop('b');
 });
 test('internal bridges reject unexpected peers, wrong roles and public routing',()=>{
   const networks=['agent','private'].map(role=>({Id:role,Name:'lord-'+role+'-egress',Internal:true,EnableIPv6:false,

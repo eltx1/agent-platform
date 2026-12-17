@@ -7,7 +7,11 @@ if(process.env.LORD_RUNTIME_MODE && !isolated)throw Error('Unknown runtime mode'
 const BROKER_KEY=isolated?process.env.LORD_TENANT_KEY:process.env.BROKER_KEY;
 if(isolated&&(!BROKER_KEY||BROKER_KEY.length<32||GATEWAY_TOKEN||process.env.BROKER_KEY))
   throw Error('Isolated broker requires separate credentials');
-const allowed=isolated?(await import('./tenant/pilot/owner.mjs')).pilotOwner(process.env.LORD_PILOT_DIR,process.env.LORD_TENANT_OWNERS):()=>true;
+const live=process.env.LORD_TENANT_LIVE==='1';
+if(live&&(!isolated||process.env.LORD_PILOT_DIR||process.env.LORD_RUNTIME_NETWORKS!=='per-owner'||
+    process.env.LORD_TENANT_OWNERS!=='*'))throw Error('Invalid production isolation');
+const allowed=live?id=>typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id):
+  isolated?(await import('./tenant/pilot/owner.mjs')).pilotOwner(process.env.LORD_PILOT_DIR,process.env.LORD_TENANT_OWNERS):()=>true;
 const runtime=isolated?await (await import('./tenant/docker.mjs')).dockerPool():null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
 const digest = value => createHash('sha256').update(value).digest();
@@ -84,6 +88,7 @@ const server=createServer(async (req, res) => {
   } catch(e) {
     if(runtime&&!dispatched&&req.url==='/run'){
       res.setHeader('X-Lord-Dispatch','not-started');
+      if(live&&e.capacity===true&&e.status===409)res.setHeader('X-Lord-Reason','capacity');
       return send(e.status===409?409:503,{});
     }
     send(e.status===409?409:502, {});

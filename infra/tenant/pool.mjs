@@ -4,6 +4,7 @@ export const keyOf=id=>{
   return createHash('sha256').update('lord-runtime-v1:'+id).digest('hex');
 };
 function busy(){throw Object.assign(Error('Workspace unavailable'),{status:409})}
+function full(){throw Object.assign(Error('All workspaces busy'),{status:409,capacity:true})}
 
 const ticketMs=45000,privateIdleMs=300000,privateLimitMs=900000;
 const monotonic=()=>Math.trunc(performance.now());
@@ -65,15 +66,18 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       current.touched=now();return current;
     }
     await stop(key);
-    if(entries.size>=max){
+    // A warm idle agent may hold the RAM needed by the next owner, even if
+    // a second slot is free. Never reclaim a running job or a live viewer.
+    if(entries.size>=max||(entries.size&&driver.canFit&&!driver.canFit(mode))){
       const available=[...entries].filter(([other,e])=>!locks.has(other)&&(e.mode==='agent'||expired(e)))
         .sort((a,b)=>a[1].touched-b[1].touched);
-      if(!available.length)busy();
+      if(!available.length)full();
       const other=available[0][0];
       await lock(other,()=>stop(other));
     }
     // Recheck after every asynchronous eviction before reserving this slot.
-    if(draining||entries.size>=max)busy();
+    if(draining)busy();
+    if(entries.size>=max)full();
     const entry={mode,touched:now(),live:false};
     entries.set(key,entry);
     try{

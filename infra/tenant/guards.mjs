@@ -16,10 +16,45 @@ export function checkDaemon(info){
      !info.DockerRootDir?.startsWith('/'))throw Error('Dedicated rootless Docker with systemd and cgroup v2 required');
 }
 
+export function runtimeMemoryMiB(mode){
+  if(mode==='private')return 1280;
+  if(mode==='agent')return 2560;
+  throw Error('Unknown runtime mode');
+}
+
+// The broker owns one Docker store. Claim each limit synchronously before
+// starting any Docker operation, even when multiple owners arrive together.
+// Count the full reservation until both the workspace and its peer are gone.
+export function withMemoryReservations(driver,io=fs){
+  const held=new Map(),peerMiB=128,hostMiB=1024;
+  const needFor=mode=>runtimeMemoryMiB(mode)+peerMiB;
+  function canFit(mode){
+    let required=hostMiB+needFor(mode);
+    for(const amount of held.values())required+=amount;
+    const raw=io.readFileSync('/proc/meminfo','utf8');
+    const availableKiB=Number(raw.match(/^MemAvailable:[ \t]+(\d+)[ \t]+kB[ \t]*$/m)?.[1]);
+    return Number.isSafeInteger(availableKiB)&&availableKiB>=required*1024;
+  }
+  return {
+    ...driver,canFit,
+    async start(key,mode){
+      if(held.has(key))throw Error('Workspace memory already reserved');
+      if(!canFit(mode))
+        throw Object.assign(Error('Memory reserve'),{status:409,capacity:true});
+      held.set(key,needFor(mode));
+      return driver.start(key,mode);
+    },
+    async stop(key){
+      await driver.stop(key);
+      held.delete(key);
+    }
+  };
+}
+
 const host='/srv/agent-platform',home=host+'/agent-tenant',pilotRuntime=home+'/runtime';
 const GiB=1024**3;
 // Run before creating the broker database and again on each admission. The
-// smaller inner reserve is valid only on the single-owner, capped filesystem.
+// smaller inner reserve is valid only on the dedicated, capped filesystem.
 export function checkStorage(runtime,dockerRoot,pilotDir,io=fs){
   const root=io.realpathSync(runtime);
   const dev=io.statSync(root).dev;
@@ -62,9 +97,9 @@ export function checkVolume(record,key,kind){
 
 // Read the container's effective kernel controls before returning a target.
 // A configured limit alone is insufficient on hosts without delegation.
-export function checkLimits(raw){
+export function checkLimits(raw,mode='agent'){
   const [memory,swap,pids,quota,period]=raw.trim().split(/\s+/).map(Number);
-  if(!(memory>0&&memory<=2560*1024**2&&swap===0&&pids>0&&pids<=384&&
+  if(!(memory>0&&memory<=runtimeMemoryMiB(mode)*1024**2&&swap===0&&pids>0&&pids<=384&&
       quota>0&&period>0&&Number.isFinite(period)&&quota<=2*period))
     throw Error('Runtime limits are not enforced');
 }

@@ -86,6 +86,83 @@ function httpsViewer(proof){
   return channel;
 }
 
+// A touch keyboard without an editable element, local text buffer or clipboard.
+// Each tap goes to this connection only. A site can own the focused field, so
+// never auto-type an address or paste a string after the Ctrl+L shortcut.
+function touchControls(screen,client,copy,active,onError){
+  const root=document.createElement('div'),bar=document.createElement('div'),pad=document.createElement('div');
+  const id='privateKeys';
+  bar.className='browser-controls';
+  pad.id=id;
+  pad.hidden=true;
+  pad.dir='ltr';
+  pad.setAttribute('role','group');
+  pad.setAttribute('aria-label',copy('لوحة مفاتيح المتصفح','Browser keyboard'));
+  root.append(bar,pad);
+  screen.after(root);
+  // The desktop is 1280×800. Keep its keys near the picture on tall phones.
+  const maxHeight=screen.style.maxHeight;
+  screen.style.maxHeight='min(55vw,62dvh)';
+  let arabic=false,shift=false,symbols=false;
+  function button(parent,label,fn){
+    const b=document.createElement('button');
+    b.type='button';
+    b.textContent=label;
+    b.onclick=()=>{
+      if(!b.isConnected||!active())return;
+      try{fn()}catch{onError()}
+    };
+    parent.append(b);
+    return b;
+  }
+  const keyboard=button(bar,copy('لوحة المفاتيح','Keyboard'),()=>{
+    pad.hidden=!pad.hidden;
+    pad.style.display=pad.hidden?'none':'grid';
+    keyboard.setAttribute('aria-expanded',String(!pad.hidden));
+    if(!pad.hidden){
+      draw();
+      pad.scrollIntoView({block:'nearest'});
+    }
+  });
+  keyboard.setAttribute('aria-controls',id);
+  keyboard.setAttribute('aria-expanded','false');
+  button(bar,copy('شريط العنوان','Address bar'),()=>{
+    client.sendKey(0xffe3,'ControlLeft',true);
+    try{client.sendKey(0x6c,'KeyL')}finally{client.sendKey(0xffe3,'ControlLeft',false)}
+    if(pad.hidden)client.focus({preventScroll:true});
+  });
+  function key(label,fn,span=1){
+    const b=button(pad,label,fn);
+    Object.assign(b.style,{gridColumn:'span '+span,minWidth:'0',minHeight:'40px',padding:'0',fontSize:'16px'});
+    return b;
+  }
+  function draw(){
+    pad.replaceChildren();
+    Object.assign(pad.style,{gridTemplateColumns:'repeat(10,minmax(0,1fr))',gap:'2px',marginTop:'6px'});
+    const letters=symbols?'!@#$%^&*()-_=+[]{};:\'"\\|<>?/~`,.':
+      arabic?'ضصثقفغعهخحشسيبلاتنمكظطئءؤرىةوزأإآجدذ؟./@':
+      'qwertyuiopasdfghjkl@zxcvbnm./';
+    for(const ch of '1234567890'+(shift?letters.toUpperCase():letters)){
+      key(ch,()=>{
+        const point=ch.codePointAt(0);
+        client.sendKey(point<=255?point:0x01000000+point,null);
+        if(shift){shift=false;draw()}
+      });
+    }
+    if(!symbols&&!arabic){
+      const upper=key('⇧',()=>{shift=!shift;draw()});
+      upper.setAttribute('aria-pressed',String(shift));
+      upper.setAttribute('aria-label',copy('حروف كبيرة','Shift'));
+    }
+    key(symbols?'ABC':'#+=',()=>{symbols=!symbols;shift=false;arabic=false;draw()},2);
+    key(arabic?'ABC':'عربي',()=>{arabic=!arabic;symbols=false;shift=false;draw()},2);
+    key(copy('مسافة','Space'),()=>client.sendKey(32,'Space'),3);
+    key('⌫',()=>client.sendKey(0xff08,'Backspace')).setAttribute('aria-label',copy('مسح حرف','Backspace'));
+    key('↵',()=>client.sendKey(0xff0d,'Enter'),2).setAttribute('aria-label',copy('إدخال','Enter'));
+  }
+  return ()=>{root.remove();screen.style.maxHeight=maxHeight};
+}
+
 export function privateBrowser({request,language,owner}){
   const el=id=>document.getElementById(id);
   const dialog=el('privateBrowser'),screen=el('privateScreen'),status=el('privateStatus');
@@ -98,6 +175,7 @@ export function privateBrowser({request,language,owner}){
   const copy=(ar,en)=>language()==='ar'?ar:en;
   const message=(ar,en)=>{status.textContent=copy(ar,en)};
   let view=null,channel=null,connected=false,generation=0,busy=false,currentOwner,binding,timer,opening;
+  let live=false,removeKeys,leaseEnd=0;
   function buttons(){
     button.disabled=busy;
     for(const b of controls){
@@ -107,6 +185,10 @@ export function privateBrowser({request,language,owner}){
   }
   function disconnect(){
     generation++;
+    leaseEnd=0;
+    screen.inert=true;
+    removeKeys?.();
+    removeKeys=null;
     clearTimeout(opening);
     clearInterval(timer);
     clock.hidden=true;
@@ -122,7 +204,7 @@ export function privateBrowser({request,language,owner}){
   function showLease(remainingMs){
     if(!Number.isFinite(remainingMs)||remainingMs<=0)throw Error('session_expired');
     clearInterval(timer);
-    const expires=Date.now()+Math.min(300000,remainingMs);
+    const expires=leaseEnd=Date.now()+Math.min(300000,remainingMs);
     const tick=()=>{
       const left=Math.ceil((expires-Date.now())/1000);
       if(left<=0)return closed();
@@ -180,7 +262,11 @@ export function privateBrowser({request,language,owner}){
           client.addEventListener('connect',()=>{
             if(!active()||view!==client)return;
             clearTimeout(opening);
+            if(Date.now()>=leaseEnd)return closed();
             connected=true;buttons();
+            screen.inert=false;
+            if(live)removeKeys=touchControls(screen,client,copy,
+              ()=>connected&&view===client&&active()&&Date.now()<leaseEnd,closed);
             message('الإيجنت موقوف. سجّل الدخول هنا واقفل صفحات البيانات الحساسة قبل الاستئناف.',
               'Agent stopped. Sign in here and close sensitive tabs before resuming.');
           });
@@ -214,6 +300,9 @@ export function privateBrowser({request,language,owner}){
           binding=null;
           button.hidden=true;
           message('الجلسة اتغيّرت. حدّث الصفحة وراجع الحساب المفتوح.','Session changed. Refresh the page and check the current account.');
+        }else if(live&&error.message==='runtime_unavailable'){
+          message('المتصفح غير متاح حاليًا. لو في مهمة شغالة استنى لحد ما تخلص، وبعدها اضغط «تحديث الحالة». ما تكتبش كلمة المرور في الشات.',
+            'Browser unavailable. Let any running task finish, then select Check status. Keep passwords out of chat.');
         }else message('تعذّر تأكيد الحالة. ما تكتبش بيانات دخول. راجع الحالة بعد انتهاء المهمة.',
           'Status unavailable. Do not enter credentials. Check again after the running task finishes.');
       }
@@ -233,13 +322,17 @@ export function privateBrowser({request,language,owner}){
   for(const b of controls)b.onclick=()=>change(b.dataset.action);
   return state=>{
     const next=state.privateBrowser&&state.user&&state.browserBinding;
-    if(dialog.open&&(!next||owner()!==currentOwner||binding!==next))close();
+    const nextLive=state.privateBrowserLive===true;
+    if(dialog.open&&(!next||owner()!==currentOwner||binding!==next||live!==nextLive))close();
+    live=nextLive;
     binding=next;
     button.hidden=!binding;
     button.textContent=copy('المتصفح','Browser');
     el('privateTitle').textContent=copy('متصفحك الخاص','Your browser');
     el('closeBrowser').textContent=copy('إغلاق','Close');
-    el('privateInfo').textContent=copy(
+    el('privateInfo').textContent=live?copy(
+      'اضغط «دخول خاص» واستنى ظهور «الإيجنت موقوف». افتح موقع HTTPS عام وتأكد من عنوانه قبل كتابة كلمة المرور. على الموبايل اختار الخانة ثم «لوحة المفاتيح». الشاشة والكتابة بتمر عبر خادم لورد. جدّد قبل ٥ دقائق، بحد أقصى ١٥ دقيقة. إغلاق الشاشة يسيب الإيجنت موقوف.',
+      'Select Private sign-in and wait for “Agent stopped”. Check the public HTTPS address before entering a password. On mobile, tap the field, then Keyboard. Screen and keystrokes pass through the Lord server. Renew within 5 minutes, up to 15 minutes total. Closing keeps the agent paused.'):copy(
       'الدخول الخاص بيوقف الإيجنت. الشاشة والكتابة بتمر عبر خادم لورد. جدّد الجلسة قبل نهاية ٥ دقائق، بحد أقصى ١٥ دقيقة. إغلاق الشاشة ما بيستأنفش الإيجنت.',
       'Private sign-in stops the agent. Screen and keyboard data pass through the Lord server. Renew within 5 minutes, up to 15 minutes total. Closing the viewer keeps the agent paused.');
     for(const b of controls)b.textContent=copy(b.dataset.ar,b.dataset.en);

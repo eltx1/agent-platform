@@ -23,7 +23,7 @@ async function readVisible(){
       env:{PATH:'/usr/bin:/bin',DISPLAY:':91',HOME:home,LANG:'C.UTF-8'},stdio:['ignore','ignore','ignore','pipe','pipe']});
     const stopped=new Promise(resolve=>chrome.on('exit',resolve).on('error',resolve));
     const inflight=new Map();
-    let id=0,raw=Buffer.alloc(0),sessionId,started=false,loaded=false,received=0;
+    let id=0,raw=Buffer.alloc(0),sessionId,started=false,loaded=false,status=0,received=0;
     const abort=()=>{for(const p of inflight.values())p.reject(Error());inflight.clear();chrome.kill('SIGKILL')};
     const timer=setTimeout(abort,26000);
     const send=(method,params={},session=sessionId)=>new Promise((resolve,reject)=>{
@@ -51,6 +51,7 @@ async function readVisible(){
               if(document&&allowed)started=true;
               (allowed?send('Fetch.continueRequest',{requestId}):send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'})).catch(abort);
             }
+            if(packet.method==='Network.responseReceived'&&packet.params.type==='Document'&&packet.params.response.url===url)status=packet.params.response.status;
             if(packet.method==='Page.loadEventFired'&&started)loaded=true;
           }
         }
@@ -62,6 +63,7 @@ async function readVisible(){
       ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
       await send('Target.activateTarget',{targetId},null);
       await send('Page.enable');
+      await send('Network.enable',{maxTotalBufferSize:0,maxResourceBufferSize:0});
       await send('Emulation.setScriptExecutionDisabled',{value:true});
       await send('Browser.setDownloadBehavior',{behavior:'deny'},null);
       await send('Fetch.enable',{patterns:[{urlPattern:'*'}]});
@@ -71,6 +73,8 @@ async function readVisible(){
       phase='load';
       for(let i=0;!loaded&&i<90;i++)await wait(125);
       if(!loaded)throw Error();
+      phase='status';
+      if(status<200||status>=300)throw Error();
       phase='origin';
       const checkPage=async()=>{
         const {frameTree:{frame}}=await send('Page.getFrameTree');
@@ -78,9 +82,24 @@ async function readVisible(){
       };
       await checkPage();
       phase='text';
+      await wait(500);
       const {nodes}=await send('Accessibility.getFullAXTree',{frameId:nav.frameId});
-      const text=nodes.filter(n=>!n.ignored&&['heading','link','StaticText'].includes(n.role?.value)&&n.name?.value)
-        .map(n=>n.role.value+': '+n.name.value).join('\n').slice(0,20000);
+      // Rendered layout includes text whose accessible name is missing or
+      // split over nodes. Never walk a child document or include form values.
+      const {strings,documents}=await send('DOMSnapshot.captureSnapshot',{computedStyles:[]});
+      const doc=documents.find(d=>strings[d.frameId]===nav.frameId&&strings[d.documentURL]===url);
+      if(!doc)throw Error();
+      const visible=doc.layout.text.flatMap((t,i)=>{
+        const node=doc.layout.nodeIndex[i];
+        if(t<0||doc.nodes.nodeType[node]!==3)return [];
+        for(let p=doc.nodes.parentIndex[node];p>=0;p=doc.nodes.parentIndex[p]){
+          if(['INPUT','TEXTAREA','SELECT','NOSCRIPT','SCRIPT','STYLE'].includes(strings[doc.nodes.nodeName[p]]))return [];
+        }
+        return [strings[t]];
+      }).join(' ').replace(/\s+/g,' ').trim();
+      const names=nodes.filter(n=>!n.ignored&&['heading','link','StaticText'].includes(n.role?.value)&&n.name?.value)
+        .map(n=>n.role.value+': '+n.name.value.replace(/\s+/g,' '));
+      const text=[...names.filter(v=>!v.startsWith('StaticText: ')),visible,...(visible?[]:names)].join('\n').slice(0,20000);
       if(!text.trim())throw Error();
       await wait(2400);
       await checkPage();
@@ -174,7 +193,7 @@ export function callGateway(k,body,reading=false){
       if(code!==0)return fail();
       try{
         const result=JSON.parse(Buffer.concat(chunks).toString());
-        if(reading&&/^(policy|launch|tab|navigate|load|origin|text)$/.test(result?.failed))console.warn('lord-page '+result.failed);
+        if(reading&&/^(policy|launch|tab|navigate|load|status|origin|text)$/.test(result?.failed))console.warn('lord-page '+result.failed);
         if(!payload?result!==true:typeof result!=='string'||!result.trim()||result.length>64000)return fail();
         resolve(result);
       }catch{fail()}

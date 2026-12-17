@@ -77,7 +77,9 @@ createServer(async(q,r)=>{
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
-  const seen=guided&&!payload.tools&&payload.messages.at(-1)?.content?.includes('Example Domain');
+  const page=guided?JSON.parse(payload.messages.at(-1).content):null;
+  const seen=guided&&!payload.tools&&page.url==='https://example.com/'&&/\bExample\s+Domain\b/i.test(page.snapshot);
+  if(guided&&!seen)console.log('Disposable public page check',JSON.stringify({hasTools:!!payload.tools,exactURL:page.url==='https://example.com/',text:page.snapshot?.slice(0,250)}));
   const message={role:'assistant',content:guided?(seen?'VERIFIED HEADING':'UNVERIFIED PAGE'):'PILOT READY'};
   if(stream){
     const part=(delta,finish_reason)=>'data: '+JSON.stringify({...common,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n';

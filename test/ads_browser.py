@@ -23,6 +23,22 @@ def exercise_ads(page, section):
         expect(badge).to_contain_text(f'Version {version}')
         return result.value.json()
 
+    check = panel.locator('.gam-inventory a[href="/publisher-check.html"]')
+    expect(check).to_be_visible()
+    expect(check).to_have_attribute('target', '_blank')
+    expect(check).to_have_attribute('rel', 'noopener noreferrer')
+    # Run the public check in its own browser context without the admin session.
+    diagnostic = page.context.browser.new_page(locale='en-US')
+    tags = []
+    diagnostic.route('https://**/*', lambda r: (tags.append(r.request.url), r.abort()))
+    diagnostic.goto('http://127.0.0.1:4173/publisher-check.html')
+    expect(diagnostic.locator('output')).to_have_attribute('data-ok', 'true')
+    assert not tags
+    diagnostic.close()
+    print('PASS ad frame diagnostic, no third-party requests')
+    panel.locator('[data-choice="pwa"]').click()
+    expect(check).to_be_visible()
+    panel.locator('[data-choice="web"]').click()
     # All test paths stay disabled, even on the disposable server.
     panel.get_by_role('switch', name='Allow ads across the service').uncheck()
     panel.get_by_label('Feed unit path').fill('/1/not valid')
@@ -31,6 +47,7 @@ def exercise_ads(page, section):
     panel.get_by_label('Feed unit path').fill('/1/test_feed')
     panel.get_by_label('Posts between ads').fill('7')
     panel.locator('[data-choice="android"]').click()
+    expect(check).to_have_count(0)
     page.set_viewport_size({'width': 360, 'height': 800})
     button('Use default paths in draft').click()
     expect(panel.get_by_label('Native banner path')).to_have_value(re.compile(r'^/23374456398/LordAI/android_banner$'))
@@ -39,6 +56,7 @@ def exercise_ads(page, section):
     page.screenshot(path='artifacts/admin-android-inventory.png', full_page=True)
     panel.get_by_label('Native banner path').fill('/1/test_android')
     panel.locator('[data-choice="ios"]').click()
+    expect(check).to_have_count(0)
     panel.get_by_label('Native banner path').fill('/1/test_ios')
     data = save('Save all platforms', original + 1)
     assert data['enabled'] is False

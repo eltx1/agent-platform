@@ -63,3 +63,33 @@ test('only the exact parent and matching unit can start the isolated tag once',(
   listener(event);assert.equal(listener,null);
   assert.deepEqual(scripts,['https://pagead2.googlesyndication.com/tag/js/gpt.js']);
 });
+
+import {checkPage,probeStatus} from '../lib/placement-health.mjs';
+test('connectivity tests never load tags or inspect accounts, and identify the stage reached',()=>{
+  const req={method:'GET',headers:{host:'lordai.net'}};
+  const res={writeHead(code,headers){Object.assign(this,{code,headers})},end(body){this.body=body}};
+  const check=(host,site,expected)=>{
+    checkPage(res,req,origin,publisherOrigin(origin));
+    assert.equal(res.code,200);
+    assert.equal(res.headers['Cache-Control'],'private, no-store');
+    const id=res.body.match(/probe=([a-f0-9]{32})/)[1];
+    assert.equal(probeStatus(id),'waiting');
+    assert.doesNotMatch(res.body,/googlesyndication|googletag|lord-start|document\.cookie/);
+    placementFrame(res,{method:'GET',headers:{host,'sec-fetch-dest':'iframe','sec-fetch-site':site}},
+        {delivery:()=>assert.fail('no inventory lookup in the diagnostic')},
+        new URLSearchParams({surface:'web',slot:'rail',probe:id}),origin);
+    assert.equal(probeStatus(id),expected);
+    if(expected==='served'){
+      assert.equal(res.code,200);
+      assert.match(res.body,/lord-probe/);
+      assert.doesNotMatch(res.body,/googlesyndication|googletag|lord-start/);
+    }else assert.equal(res.code,404);
+  };
+  check('www.lordai.net','same-site','served');
+  check('lordai.net','same-site','host');
+  check('www.lordai.net','cross-site','metadata');
+  assert.equal(probeStatus('unknown'),'expired');
+  placementFrame(res,{method:'GET',headers:{host:'www.lordai.net','sec-fetch-dest':'iframe','sec-fetch-site':'same-site'}},
+      {},new URLSearchParams({surface:'web',slot:'rail',probe:"</script>"}),origin);
+  assert.equal(res.code,404);
+});

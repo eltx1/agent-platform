@@ -20,9 +20,10 @@ export function videoComposer(container,lang){
     if(!response.ok)throw Error(result.error||'video_unavailable');
     return result;
   }
-  async function stage(draft){
+  async function stage(draft,notify){
     const ar=lang()==='ar',selected=draft.file;
     function progress(message){
+      if(notify)return notify(message);
       if(pending!==draft)throw Error('video_expired');
       indicator.textContent=message;
     }
@@ -63,5 +64,10 @@ export function videoComposer(container,lang){
   }
   function reset(){pending=null;file.value='';description.value='';indicator.textContent='';refresh();}
   refresh();
-  return {refresh,attach,reset};
+  // One second of solid color. No camera, user draft, or post is involved.
+  async function testUpload(notify){
+    const {sample}=await import('./video-check.js');
+    await stage({file:sample(),request:crypto.randomUUID()},notify);
+  }
+  return {refresh,attach,reset,testUpload};
 }

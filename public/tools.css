@@ -28,3 +28,5 @@
 #livePanel audio{max-width:100%}
 .room-list{display:grid;gap:8px}
 .room-list>button{white-space:normal;text-align:start}
+.watch-frame{width:100%;height:auto;display:block;pointer-events:none}
+#samplePreview{max-width:100%;height:auto;border-radius:8px}#imageSample{margin-block:6px}

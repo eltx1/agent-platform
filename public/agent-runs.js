@@ -345,6 +345,21 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       if(enabled())content.append(button(t('start'),()=>action('/api/agent/submit',job.id),'primary'));
       else content.append(element('p',t('offline'),'muted'));
     }
+    if(job.review){
+      const item=job.review;
+      const decide=async choice=>{
+        if(!dialog.open||selected!==job.id||owner()!==session)return;
+        try{await request('/api/studio',{action:choice,id:item.id})}catch(e){report(e)}
+        if(dialog.open&&selected===job.id)await refresh();
+      };
+      content.append(element('strong',lang()==='ar'?'مطلوب موافقتك للخطوة دي':'This step needs your approval'),
+        element('pre',item.detail,'file-text'),element('small',new Date(item.expires).toLocaleTimeString()),
+        button(lang()==='ar'?'موافقة مرة واحدة':'Approve once',()=>decide('approve'),'primary'),
+        button(lang()==='ar'?'رفض':'Decline',()=>decide('decline')));
+    }
+    if(job.state==='running'&&!document.getElementById('openBrowser').hidden){
+      content.append(button(lang()==='ar'?'شاهد المتصفح':'View browser',()=>document.getElementById('openBrowser').click()));
+    }
     if(job.waitingFor)content.append(element('p',t(job.waitingFor),'muted'));
     if(active(job.state))content.append(element('p',t('pending'),'muted'));
     if(job.state==='queued')content.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
@@ -362,7 +377,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       if(selected){
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
-        const changed=detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
+        const changed=detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         detail=data;
         if(changed){

@@ -13,6 +13,8 @@ test('only operator can change routes, rates and view usage, stale writes cannot
   assert.throws(()=>a.read('member'),/forbidden/);
   assert.throws(()=>a.write('member',{}),/forbidden/);
   for(const key of ['model','provider','ModelID','system','route','messages','max_tokens'])assert.throws(()=>forbidOverrides({[key]:'x'}),/forbidden/);
+  assert.equal(a.select('Starter','vision').route,'private-v3');
+  save({action:'access',plan:'Starter',channel:'vision',route:'private-v3',enabled:false});
   assert.throws(()=>a.select('Starter','vision'),/vision_unavailable/);
   save({action:'provider',name:'VendorA',enabled:true});
   const m={action:'model',route:'v/vision',vision:true,provider:'VendorA',enabled:true,input:50,output:200};

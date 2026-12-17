@@ -65,7 +65,7 @@ ready
 gate idle
 snapshot=$(mktemp -d /var/backups/lord-shared.XXXXXXXX)
 echo "Protected recovery directory $snapshot"
-files=(infra/broker.mjs infra/tenant/{pool,guards,docker}.mjs infra/tenant/pilot/host-model.mjs)
+files=(infra/broker.mjs infra/tenant/{pool,guards,docker}.mjs infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network,rollout}.mjs)
 changed=()
 destination(){
   if [[ $1 == infra/tenant/pilot/host-model.mjs ]]; then echo "$pilot/$1"; else echo "$live/$1"; fi
@@ -74,7 +74,7 @@ for file in "${files[@]}"; do
   dest=$(destination "$file")
   [[ -f $dest && $(realpath "$dest") == "$dest" && $(stat -c %u "$dest") == 0 ]]
   node --check "$file"
-  cp -a "$dest" "$snapshot/${file##*/}"
+  cp -a "$dest" "$snapshot/${file//\//-}"
   if ! cmp -s "$file" "$dest"; then changed+=("$file"); fi
 done
 # Measure before the maintenance window so the currently running web and
@@ -106,7 +106,7 @@ recover(){
   if (( modified )); then
     systemctl stop "$worker" "$web" "$broker" "$model" || failed=1
     for file in "${changed[@]}"; do
-      cp -aT "$snapshot/${file##*/}" "$(destination "$file")" || failed=1
+      cp -aT "$snapshot/${file//\//-}" "$(destination "$file")" || failed=1
     done
     if (( property )); then
       if [[ $prior == max ]]; then prior=infinity; fi

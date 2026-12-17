@@ -219,7 +219,7 @@ function history(){
 let focusEntry=null;
 const task=agentComposer({lang:()=>language,state:()=>state,changeTool,translate:t});
 function resetForm(){
- $('workForm').reset();task.clear();sourceEntry=null;agentSourceFile=null;tool='';
+ $('workForm').reset();$('samplePreview').hidden=true;task.clear();sourceEntry=null;agentSourceFile=null;tool='';
 }
 function mayReplace(){
  return !($('prompt').value||$('chatFile').files.length||task.hasFiles()||$('left').value||$('right').value)||
@@ -426,12 +426,13 @@ function authLabels(){
  $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
-const studioUI=taskStudio({request,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
+const studioUI=taskStudio({request,video,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
 const showBrowser=privateBrowser({request,language:()=>language,owner:()=>state.user?.handle});
 function render(){
  showBrowser(state);studioUI.sync();
  guestExperience.render(language);video.refresh();runs.sync();
  $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
+ $('imageSample').textContent=language==='ar'?'تجربة صورة ألوان':'Try a sample image';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق مستند أو صورة':'Attach a document or image';
  $('attachmentHint').textContent=language==='ar'?'PDF وDOCX وXLSX وTXT وCSV وMD وصور. نرسل النص المستخرج والصور للتحليل. الحد ١٢ ميجا و٢٤ كيلوبايت نص.':'PDF, DOCX, XLSX, TXT, CSV, MD and images. Extracted text and images are sent for analysis. Up to 12 MB and 24 KB of text.';
  $('blogLink').textContent=language==='ar'?'مدونة Lord AI':'Lord AI Blog';
@@ -728,6 +729,24 @@ $('compareTool').onclick=()=>changeTool('compare');
 $('reconcileTool').onclick=()=>changeTool('reconcile');
 $('draftIdea').onclick=()=>startIdea('حوّل الملاحظات دي لخطة مرتبة حسب الأولوية، وحدد الخطوة الجاية لكل بند. [اكتب ملاحظاتك هنا]','Turn these notes into a prioritized plan with next steps. [Add your notes]');
 $('siteIdea').onclick=()=>startIdea('صمّم صفحة هبوط لـ[اسم المشروع ووصفه] تعرض المميزات وطريقة البدء.','Design a landing page for [project name and description] with benefits and getting started steps.');
+$('chatFile').onchange=()=>{$('samplePreview').hidden=true};
+$('imageSample').onclick=()=>{
+ if(!mayReplace())return;
+ const canvas=$('samplePreview'),ctx=canvas.getContext('2d');
+ const choices=['#d62f36','#058142','#154bad','#ecbb13','#8126c7'];
+ for(let i=0;i<3;i++){
+   const color=choices.splice(Math.floor(Math.random()*choices.length),1)[0];
+   ctx.fillStyle=color;ctx.fillRect(110*i,0,110,108);
+ }
+ const owner=state.user?.handle;
+ canvas.toBlob(blob=>{
+   if(!blob||owner!==state.user?.handle||mode!=='chat')return;
+   const transfer=new DataTransfer();transfer.items.add(new File([blob],'sample.jpg',{type:'image/jpeg'}));
+   $('chatFile').files=transfer.files;canvas.hidden=false;
+   $('prompt').value=language==='ar'?'اذكر ألوان المربعات من اليسار لليمين بالترتيب.':'Name the colors of the squares in order from left to right.';
+   $('prompt').focus();
+ },'image/jpeg');
+};
 $('workForm').onsubmit=async e=>{
  e.preventDefault();if(!state.user)return auth();if($('submit').disabled)return;
  $('submit').disabled=$('saveTask').disabled=true;

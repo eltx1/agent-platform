@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
-import {options,sandbox,desktop} from './docker.mjs';
+import {options,sandbox,desktop,agentFrame} from './docker.mjs';
 import {checkViewer} from './smoke-viewer.mjs';
 import {waitForGateway} from './gateway.mjs';
 import {checkLimits,checkVolume,checkNetworks,ownerLabel} from './guards.mjs';
@@ -38,6 +38,7 @@ async function run(key,mode,before,after,test){
     if(mode==='agent'){
       exec('sh','-c','test -w /opt/lord/runtime/browser && test ! -w /opt/lord && test ! -w /opt/lord/lord.json && test -r /opt/lord/lord.json');
       const target=await waitForGateway(key);
+      assert.match(await agentFrame(key),/^iVBORw0KGgo/);
       assert.equal(typeof target.complete,'function');
       exec('sh','-c','test -w /opt/lord/runtime/openclaw.json && test ! -w /opt/lord/lord.json');
       assert.equal(docker('port',n),'');

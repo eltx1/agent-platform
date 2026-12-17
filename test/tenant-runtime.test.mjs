@@ -17,6 +17,27 @@ function setup(options={}){
   const start=()=>pool(driver,{now:()=>time,idle:60000,...options});
   return {start,driver,log,advance:n=>{time+=n},p:start()};
 }
+test('only an active owner agent can be watched and handoff discards late pixels before private sign-in',async()=>{
+  const {p,driver}=setup(),ready=Promise.withResolvers(),done=Promise.withResolvers(),capture=Promise.withResolvers();
+  driver.observe=async k=>{assert.equal(k,keyOf('member'));return 'pixels'};
+  await assert.rejects(p.observe('member'));
+  const run=p.run('member',async()=>{ready.resolve();await done.promise});
+  await ready.promise;
+  assert.equal(await p.observe('member'),'pixels');
+  await assert.rejects(p.observe('another'));
+  driver.observe=()=>capture.promise;
+  const late=p.observe('member');
+  assert.deepEqual(p.handoff('member'),{paused:true,mode:'busy'});
+  capture.resolve('late pixels');await assert.rejects(late);
+  await assert.rejects(p.control('member','private','session'));
+  done.resolve();await run;
+  await assert.rejects(p.run('member',()=>{}));
+  const ticket=await p.control('member','private','session');
+  assert.equal(ticket.paused,true);
+  await assert.rejects(p.observe('member'));
+  assert.throws(()=>p.handoff('member'));
+  await p.control('member','resume','session');await p.drain();
+});
 test('isolated storage and gateway configuration never mounted in the manual viewer',()=>{
   const a=keyOf('userA'),b=keyOf('userB');
   for(const bad of ['../bad','',null,{},'a/b'])assert.throws(()=>keyOf(bad));

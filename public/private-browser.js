@@ -181,6 +181,10 @@ export function privateBrowser({request,language,owner}){
   line.append(position,cancel);
   clock.after(line);
   let view=null,channel=null,connected=false,generation=0,busy=false,currentOwner,binding,timer,opening;
+  const watch=document.createElement('button'),handoff=document.createElement('button');
+  watch.type=handoff.type='button';
+  const observation=document.createElement('div');observation.className='browser-controls';observation.append(watch,handoff);line.after(observation);
+  let watching=false,watchTimer;
   let live=false,removeKeys,leaseEnd=0,waiting,retryTimer;
   function clearWait(withdraw){
     clearTimeout(retryTimer);
@@ -219,6 +223,10 @@ export function privateBrowser({request,language,owner}){
   }
   function buttons(){
     button.disabled=busy;
+    watch.hidden=handoff.hidden=!live||Boolean(view||waiting);
+    watch.disabled=handoff.disabled=busy||!binding;
+    watch.textContent=watching?copy('إغلاق المشاهدة','Close preview'):copy('شاهد الإيجنت','Watch agent');
+    handoff.textContent=copy('استلم بعد المهمة','Take over after task');
     for(const b of controls){
       b.disabled=busy||!binding||(b.dataset.action==='private'&&Boolean(view||waiting));
       if(b.dataset.action==='extend')b.hidden=!connected;
@@ -226,6 +234,7 @@ export function privateBrowser({request,language,owner}){
   }
   function disconnect(){
     generation++;
+    clearTimeout(watchTimer);watching=false;
     clearWait(true);
     leaseEnd=0;
     screen.inert=true;
@@ -359,6 +368,46 @@ export function privateBrowser({request,language,owner}){
       buttons();
     }
   }
+  watch.onclick=async()=>{
+    if(watching){disconnect();message('اتقفلت المشاهدة.','Preview closed.');return}
+    if(view||waiting||busy||!dialog.open||currentOwner!==owner())return;
+    disconnect();watching=true;buttons();
+    const current=generation,still=()=>watching&&current===generation&&dialog.open&&owner()===currentOwner;
+    const image=document.createElement('img');
+    image.alt=copy('معاينة للقراءة فقط','Read-only desktop');
+    image.className='watch-frame';
+    message('معاينة فقط. استخدم الاستلام للدخول الخاص.','Read only. Use Take over to sign in privately.');
+    const next=async()=>{
+      if(!still())return;
+      try{
+        const {frame}=await request('/api/browser',{action:'watch',binding});
+        if(!still())return;
+        image.src='data:image/png;base64,'+frame;screen.replaceChildren(image);
+        watchTimer=setTimeout(next,1800);
+      }catch{
+        if(still()){disconnect();message('المعاينة متاحة أثناء تشغيل مهمة على مضيف يدعمها.','Preview requires a running task on a supported host.')}
+      }
+    };
+    await next();
+  };
+  handoff.onclick=async()=>{
+    if(view||waiting||busy||!dialog.open||currentOwner!==owner())return;
+    disconnect();const current=generation;
+    const active=()=>generation===current&&dialog.open&&owner()===currentOwner&&binding;
+    let action='handoff';
+    const next=async()=>{
+      if(!active())return;
+      try{
+        const result=await request('/api/browser',{action,binding});
+        if(!active())return;
+        if(!result.paused||result.mode==='private')throw Error();
+        if(result.mode!=='busy')return change('private');
+        message('استنى المهمة الحالية تخلص. المهام التالية موقوفة لحد الاستئناف.','Finishing this task. Further tasks stay paused until you resume.');
+        action='status';watchTimer=setTimeout(next,3000);
+      }catch{if(active())message('راجع الحالة قبل الدخول الخاص.','Check status before private sign-in.')}
+    };
+    await next();
+  };
   function close(){
     disconnect();
     dialog.close();

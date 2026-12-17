@@ -1,7 +1,7 @@
 import {DatabaseSync,backup} from 'node:sqlite';
 import {readFileSync,writeFileSync,statSync,statfsSync,realpathSync} from 'node:fs';
 import {parseEnv} from 'node:util';
-import {randomUUID,randomBytes} from 'node:crypto';
+import {randomUUID,randomBytes,createHmac} from 'node:crypto';
 import {keyOf} from '../pool.mjs';
 import {checkVolume} from '../guards.mjs';
 import {execFileSync} from 'node:child_process';
@@ -130,6 +130,13 @@ if(op==='preflight'||op==='backup'){
     // Reuse only the synthetic owner's private profile. Never start, resume
     // or dispatch a test job in the pilot user's saved browser.
     check((await json(ids[0],'resume',session)).mode==='off','Stop first desktop');
+    for(const id of ids){
+      const body=JSON.stringify({action:'probe',owner:keyOf(id),nonce:randomUUID(),at:Date.now()});
+      const sig=createHmac('sha256',web.CHAT_GATEWAY_KEY).update('lord-ai-relay/1\n'+body).digest('hex');
+      const probe=await fetch('http://127.0.0.1:24417/_local/agent-policy',{method:'POST',redirect:'error',
+        headers:{'x-lord-signature':sig},body,signal:AbortSignal.timeout(5000)});
+      check(probe.ok,'Register short-lived synthetic model probe');
+    }
     const job={version:1,workspaceId:ids[1],taskId:randomUUID(),
       prompt:'Return only the two words PILOT READY. No tools.'};
     const result=await fetch('http://127.0.0.1:24191/run',{method:'POST',redirect:'error',

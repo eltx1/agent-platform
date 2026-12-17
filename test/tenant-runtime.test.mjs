@@ -17,6 +17,19 @@ function setup(options={}){
   const start=()=>pool(driver,{now:()=>time,idle:60000,...options});
   return {start,driver,log,advance:n=>{time+=n},p:start()};
 }
+test('a handoff during startup returns a pre-admission conflict without pausing or replaying the job',async()=>{
+  const {p,driver}=setup(),starting=Promise.withResolvers(),boot=Promise.withResolvers(),ready=Promise.withResolvers(),done=Promise.withResolvers();
+  driver.start=()=>{starting.resolve();return boot.promise};
+  let invoked=0;
+  const run=p.run('member',async()=>{invoked++;ready.resolve();await done.promise});
+  await starting.promise;
+  assert.throws(()=>p.handoff('member'),e=>e.status===409&&e.starting===true);
+  assert.equal(driver.paused(keyOf('member')),false);
+  boot.resolve({});await ready.promise;
+  assert.deepEqual(p.handoff('member'),{mode:'busy',paused:true});
+  done.resolve();await run;await p.drain();
+  assert.equal(invoked,1);
+});
 test('only an active owner agent can be watched and handoff discards late pixels before private sign-in',async()=>{
   const {p,driver}=setup(),ready=Promise.withResolvers(),done=Promise.withResolvers(),capture=Promise.withResolvers();
   driver.observe=async k=>{assert.equal(k,keyOf('member'));return 'pixels'};

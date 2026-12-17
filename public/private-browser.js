@@ -186,7 +186,7 @@ export function privateBrowser({request,language,owner}){
   const observation=document.createElement('div');observation.className='browser-controls';observation.append(watch,handoff);line.after(observation);
   const step=document.createElement('section');step.hidden=true;step.className='watch-review';
   step.setAttribute('aria-live','polite');observation.after(step);
-  let watching=false,watchTimer,taking=false;
+  let watching=false,watchTimer,taking=false,deciding=false;
   let live=false,removeKeys,leaseEnd=0,waiting,retryTimer;
   function clearWait(withdraw){
     clearTimeout(retryTimer);
@@ -226,7 +226,8 @@ export function privateBrowser({request,language,owner}){
   function buttons(){
     button.disabled=busy;
     watch.hidden=handoff.hidden=!live||Boolean(view||waiting);
-    watch.disabled=handoff.disabled=busy||taking||!binding;
+    watch.disabled=busy||taking||!binding;
+    handoff.disabled=watch.disabled||!step.hidden||deciding;
     watch.textContent=watching?copy('إغلاق المشاهدة','Close preview'):copy('شاهد الإيجنت','Watch agent');
     handoff.textContent=copy('استلم بعد المهمة','Take over after task');
     for(const b of controls){
@@ -236,7 +237,7 @@ export function privateBrowser({request,language,owner}){
   }
   function disconnect(){
     generation++;
-    clearTimeout(watchTimer);watching=false;taking=false;step.hidden=true;step.replaceChildren();
+    clearTimeout(watchTimer);watching=false;taking=false;deciding=false;step.hidden=true;step.replaceChildren();
     clearWait(true);
     leaseEnd=0;
     screen.inert=true;
@@ -382,7 +383,7 @@ export function privateBrowser({request,language,owner}){
     let shown=null,decided=null,job=null,waitingSince=0,hadFrame=false;
     function showReview(review){
       if(!review||review.expires<=Date.now()||review.id===decided){
-        shown=null;step.hidden=true;step.replaceChildren();return;
+        shown=null;step.hidden=true;step.replaceChildren();buttons();return;
       }
       if(shown===review.id)return;
       shown=review.id;
@@ -394,16 +395,16 @@ export function privateBrowser({request,language,owner}){
         const b=document.createElement('button');b.type='button';b.textContent=caption;row.append(b);
         b.onclick=async()=>{
           if(!still()||shown!==review.id||decided===review.id||review.expires<=Date.now())return;
-          decided=review.id;showReview(null);
+          decided=review.id;deciding=true;showReview(null);
           try{
             await request('/api/studio',{action,id:review.id});
             if(still())message('تم تسجيل قرارك.','Decision saved.');
           }catch{
             if(still()){decided=null;message('تعذر تأكيد القرار. راجع حالة المهمة.','Decision unconfirmed. Check the task status.')}
-          }
+          }finally{if(still()){deciding=false;buttons()}}
         };
       }
-      step.replaceChildren(title,detail,row);step.hidden=false;
+      step.replaceChildren(title,detail,row);step.hidden=false;buttons();
     }
     const next=async()=>{
       if(!still())return;
@@ -439,7 +440,7 @@ export function privateBrowser({request,language,owner}){
     await next();
   };
   handoff.onclick=async()=>{
-    if(view||waiting||busy||taking||!dialog.open||currentOwner!==owner())return;
+    if(view||waiting||busy||taking||!step.hidden||deciding||!dialog.open||currentOwner!==owner())return;
     disconnect();taking=true;buttons();const current=generation;
     const active=()=>generation===current&&dialog.open&&owner()===currentOwner&&binding;
     let action='handoff';
@@ -462,7 +463,11 @@ export function privateBrowser({request,language,owner}){
           message('جاري تجهيز الاستلام، سيب النافذة مفتوحة.','Preparing the handoff. Keep this window open.');
           watchTimer=setTimeout(next,3000);return;
         }
-        end();message('راجع الحالة قبل الدخول الخاص.','Check status before private sign-in.');
+        end();
+        if(error.message==='decision_required'){
+          message('راجع الخطوة المعلّقة في المشاهدة أو تفاصيل المهمة الأول.','Review the pending action in the preview or Task details first.');return;
+        }
+        message('راجع الحالة قبل الدخول الخاص.','Check status before private sign-in.');
       }
     };
     await next();

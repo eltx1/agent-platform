@@ -190,7 +190,7 @@ const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e)=>ai.admit(user,id,e)):null});
-const agentAccess=agentPolicy(db,{key:gatewayKey,live:routing.enabled,product,ai});
+const agentAccess=agentPolicy(db,{key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs});
@@ -570,6 +570,10 @@ async function api(req,res,path) {
       if(review)shot.review={...review,detail:ai.filter(user).push(review.detail,true)};
       return json(res,200,shot);
     }else limit('browser:'+user.id,36,60000);
+    if(data.action==='handoff'&&routing.live){
+      const active=db.prepare("SELECT id FROM agent_jobs WHERE owner=? AND state='running'").get(user.id);
+      if(active&&agentAccess.pending(user.id,active.id))throw fail(409,'decision_required');
+    }
     return json(res,200,await browser.control(req,res,user,data));
   }
   if(path==='/api/logout') {
@@ -583,6 +587,11 @@ async function api(req,res,path) {
   limit('write:'+user.id,90,60000);
   if(path==='/api/studio'){
     if(data.action==='page'&&!(routing.live&&routing.allowed(user)))throw fail(403,'forbidden');
+    // Never authorize a step whose destination or arguments were masked.
+    if(data.action==='approve'&&typeof data.id==='string'){
+      const item=db.prepare("SELECT detail FROM task_reviews WHERE owner=? AND id=? AND state='pending' AND kind='tool'").get(user.id,data.id);
+      if(item&&ai.filter(user).push(item.detail,true)!==item.detail)throw fail(409,'review_redacted');
+    }
     return json(res,200,desk.write(user.id,data));
   }
   if(path==='/api/links'){

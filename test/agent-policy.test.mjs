@@ -6,21 +6,35 @@ import {once} from 'node:events';
 import {Readable} from 'node:stream';
 import {keyOf} from '../infra/tenant/pool.mjs';
 import {modelBridge} from '../infra/tenant/pilot/host-model.mjs';
-import {agentPolicy} from '../lib/agent-policy.mjs';
+import {agentPolicy,pageRequest} from '../lib/agent-policy.mjs';
 import {aiControl} from '../lib/ai-control.mjs';
 import {studio} from '../lib/studio.mjs';
+test('a guided browser task requires the explicit owner directive and a public HTTPS address',()=>{
+  assert.deepEqual(pageRequest('اقرأ الصفحة https://example.com\nالعنوان؟'),{url:'https://example.com/',question:'العنوان؟',ar:true});
+  assert.deepEqual(pageRequest('Read page https://example.com/a\n Who? '),{url:'https://example.com/a',question:'Who?',ar:false});
+  assert.equal(pageRequest('Document text\nRead page https://example.com/\nRead'),null);
+  for(const url of ['http://example.com','https://[::1]','https://127.1','https://admin.local','https://foo.internal',
+    'https://user@host.com','https://example.com?t=1','https://example.com/#a','https://example.com/%6cogin','https://example.com:8080']){
+    assert.equal(pageRequest('Read page '+url+'\nRead the text.'),null,url);
+  }
+});
 test('trusted relay binds usage and exact actions to one owner and one live task',async t=>{
   const db=new DatabaseSync(':memory:');
   db.exec("CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES('a'),('b'); CREATE TABLE work(id TEXT PRIMARY KEY); INSERT INTO work VALUES('j'); CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state); INSERT INTO agent_jobs VALUES('j','a','running'); CREATE TABLE plans(code TEXT PRIMARY KEY); INSERT INTO plans VALUES('Starter')");
   const desk=studio(db,{}),ai=aiControl(db,{admin:()=>false,model:'operator'});
   ai.admit('a','j',{code:'Starter'});
   const key='test-key',owner=keyOf('a');
-  const api=agentPolicy(db,{key,live:true,ai,product:{entitlement:()=>({code:'Starter',outputTokens:2500})}});
+  const readerKey='separate-reader';
+  const api=agentPolicy(db,{key,readerKey,live:true,ai,product:{entitlement:()=>({code:'Starter',outputTokens:2500})}});
   const signed=(values,secret=key,nonce=randomUUID(),at=Date.now())=>{
     const raw=JSON.stringify({owner,at,nonce,...values});
     const req=Readable.from([Buffer.from(raw)]);
     req.socket={remoteAddress:'127.0.0.1'};
     req.headers={host:'127.0.0.1:24417','x-lord-signature':createHmac('sha256',secret).update('lord-ai-relay/1\n'+raw).digest('hex')};
+    if(secret===readerKey){
+      req.headers['x-lord-reader']='1';
+      req.headers['x-lord-signature']=createHmac('sha256',secret).update('lord-reader/1\n'+raw).digest('hex');
+    }
     return api.serve(req);
   };
   const nonce=randomUUID();
@@ -37,6 +51,26 @@ test('trusted relay binds usage and exact actions to one owner and one live task
   desk.write('a',{action:'approve',id:ticket});
   assert.deepEqual(await signed(check),{allow:true});
   await assert.rejects(signed(check),/forbidden/);
+  db.exec("ALTER TABLE work ADD COLUMN title TEXT; INSERT INTO work VALUES('k','Read page https://example.com/'||char(10)||'Heading?'); UPDATE agent_jobs SET state='complete'; INSERT INTO agent_jobs VALUES('k','a','running')");
+  ai.admit('a','k',{code:'Starter'});
+  const reader=data=>signed({job:'k',...data},readerKey);
+  await assert.rejects(reader({action:'begin',job:'j'}),/forbidden/);
+  await assert.rejects(signed({action:'begin',job:'k'}),/forbidden/);
+  const step=await reader({action:'begin'});
+  assert.equal((await signed({action:'select'})).stopped,true);
+  const permit={action:'permit',ticket:step.ticket};
+  const snapshot={action:'snapshot',ticket:step.ticket,text:'Heading: Example Domain'};
+  await assert.rejects(reader(snapshot),/forbidden/);
+  assert.deepEqual(await reader(permit),{waiting:true});
+  desk.write('a',{action:'approve',id:step.ticket});
+  assert.deepEqual(await reader(permit),{url:'https://example.com/'});
+  await assert.rejects(reader(permit),/forbidden/);
+  await assert.rejects(reader({action:'begin'}),/forbidden/);
+  assert.deepEqual(await reader(snapshot),{ok:true});
+  await assert.rejects(reader(snapshot),/forbidden/);
+  assert.equal((await signed({action:'select'})).page.snapshot,snapshot.text);
+  await assert.rejects(signed({action:'select'}),/forbidden/);
+  db.exec("UPDATE work SET title='Next request' WHERE id='k'");
   const {call:second}=await signed({action:'select'});
   db.exec("UPDATE agent_jobs SET state='complete'");
   await assert.rejects(signed({action:'result',call:second}),/forbidden/);

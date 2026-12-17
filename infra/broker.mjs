@@ -76,7 +76,10 @@ const server=createServer(async (req, res) => {
     const infer=async({base,token,complete})=>{
       const body={model:'openclaw/platform',user:session,messages,stream:false};
       dispatched=true;
-      if(runtime)return complete(body);
+      if(runtime){
+        const reader=live&&/^(?:Read page|اقرأ الصفحة) https:/iu.test(prompt);
+        return complete(body,reader?{job:taskId,ar:prompt.startsWith('ا')}:undefined);
+      }
       const upstream = await fetch(base+'/v1/chat/completions', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(108000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },

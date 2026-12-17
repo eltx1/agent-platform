@@ -38,8 +38,10 @@ with sync_playwright() as pw:
             return
         if action=='watch':
             if calls.count('watch')==1:
+                assert 'task' not in body
                 route.fulfill(json={'task':'job-a','preparing':True})
                 return
+            assert body['task']=='job-a'
             route.fulfill(json={'task':'job-a','frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
                                 'review':{'id':'test-decision','detail':'Click the confirmation button','expires':4102444800000}})
             return
@@ -110,9 +112,12 @@ with sync_playwright() as pw:
     expect(status).to_contain_text('automatically')
     review=page.locator('.watch-review')
     expect(review).to_contain_text('Click the confirmation button')
+    handoff=page.get_by_role('button',name='Take over after task')
+    expect(handoff).to_be_disabled()
     expect(screen.locator('img')).to_be_visible()
     review.get_by_role('button',name='Decline').click()
     expect(status).to_have_text('Decision saved.')
+    expect(handoff).to_be_enabled()
     assert decisions==[{'action':'decline','id':'test-decision'}]
     expect(review).to_be_hidden()
     page.get_by_role('button',name='Close preview').click()

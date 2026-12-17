@@ -86,7 +86,7 @@ createServer(async(q,r)=>{
 }).listen(24128,'127.0.0.1');
 JS
 stub=$!
-trap 'kill "$stub" || true' EXIT
+trap 'kill "$stub" || true; journalctl -u lord-pilot-model -u lord-live-broker --no-pager -n 55 -g "lord-(page|relay) " || true' EXIT
 for phase in inspect disk engine viewer image services peers check broker smoke; do
   echo "::group::Trial $phase"
   if ! bash "$host/stage.sh" "$phase" mohamedwahieed; then
@@ -189,6 +189,7 @@ async function readPage(decision){
       assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',url:'https://example.com/'}]);
       const frame=await b.browser('watch');
       assert.ok(frame.frame.startsWith('iVBORw0KGgo')&&frame.task===id&&frame.review.id===job.review.id);
+      await b.call('browser',{action:'handoff'},409);
       await a.call('studio',{action:'approve',id:job.review.id},409);
       await b.call('studio',{action:decision,id:job.review.id});
       await b.call('studio',{action:'approve',id:job.review.id},409);

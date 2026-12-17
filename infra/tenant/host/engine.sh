@@ -84,10 +84,16 @@ StartLimitIntervalSec=120
 StartLimitBurst=3
 [Service]
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# Never inherit a different session's login defaults from the system.
+Environment=HOME=/srv/agent-platform/agent-tenant
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%U/bus
+Environment=XDG_CONFIG_HOME=/srv/agent-platform/agent-tenant/.config
+Environment=XDG_DATA_HOME=/srv/agent-platform/agent-tenant/.local/share
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns
 Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=true
 UnsetEnvironment=_DOCKERD_ROOTLESS_CHILD DOCKERD DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS
-ExecStart=%h/.local/libexec/dockerd-rootless.sh --host=unix://%t/docker.sock --data-root=%h/.local/share/docker --feature=containerd-snapshotter=false --storage-driver=overlay2 --exec-opt=native.cgroupdriver=systemd --log-driver=local
+ExecStart=%h/.local/libexec/dockerd-rootless.sh --host=unix:///run/user/%U/docker.sock --data-root=%h/.local/share/docker --feature=containerd-snapshotter=false --storage-driver=overlay2 --exec-opt=native.cgroupdriver=systemd --log-driver=local
 Restart=on-failure
 RestartSec=5s
 TimeoutStartSec=90s

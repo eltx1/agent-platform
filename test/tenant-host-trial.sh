@@ -88,7 +88,9 @@ trap 'kill "$stub" || true' EXIT
 for phase in inspect disk engine viewer image services peers check broker smoke; do
   echo "::group::Trial $phase"
   if ! bash "$host/stage.sh" "$phase" mohamedwahieed; then
-    journalctl --no-pager -n 16 _SYSTEMD_USER_UNIT=lord-engine.service
+    id agent-tenant || true
+    stat -c '%n %u %a' "/run/user/$(id -u agent-tenant)" || true
+    journalctl --no-pager -n 50 _SYSTEMD_USER_UNIT=lord-engine.service
     journalctl --no-pager -n 16 -u lord-pilot-broker -u lord-pilot-model
     exit 1
   fi

@@ -235,3 +235,141 @@ html[data-theme=dark] body.guest #social {
  .admin-metric bdi{font-size:1.1rem}
  .admin-tabs button{padding-inline:.65rem}
 }
+
+/* Conversations, including the narrow rail with horizontal touch scrolling. */
+#desk.conversation-mode #chatLayout {
+  margin-block-start:20px;
+  grid-template-columns:minmax(180px,23%) minmax(0,1fr);
+}
+#desk #threadRail {
+  border:0;border-radius:13px;background:var(--soft);padding:10px;gap:7px;
+}
+#desk #threadRail>button:first-of-type {
+  background:var(--card);box-shadow:var(--lift);font-weight:650;color:var(--teal);border-radius:10px;
+}
+#desk #threadRail>button {font-size:.9rem;padding-inline:10px}
+#desk #threadRail>button:not([aria-pressed=true]):hover {background:var(--card)}
+#desk #threadRail .chat-search {
+  align-items:center;margin-block:3px 6px;border-bottom:1px solid var(--line);padding-bottom:10px;
+}
+#desk #threadRail .chat-search input {background:var(--card);font-size:.85rem;min-height:42px;padding-inline:.5rem}
+#desk #threadRail .chat-search button {font-size:.82rem;padding-inline:.48rem}
+#desk.conversation-mode .composer {
+  padding:clamp(16px,2vw,26px);min-width:0;box-shadow:var(--lift);border-radius:20px;
+}
+#desk.conversation-mode #messages {padding-block:0 13px;margin-block-end:17px;scrollbar-width:thin}
+#desk.conversation-mode #messages>h2:only-child {
+  min-height:clamp(94px,22vh,220px);display:grid;place-items:center;align-content:center;gap:15px;
+  text-align:center;font-size:clamp(1.28rem,3vw,1.7rem);
+}
+#desk.conversation-mode #messages>h2:only-child::before {
+  content:"";width:43px;height:38px;background:url("/lord-mark.png") center / contain no-repeat;
+}
+#desk.conversation-mode .thread-tools {position:sticky;top:0;background:var(--card);padding-block:2px 8px}
+#desk.conversation-mode .thread-tools h2 {min-width:9ch}
+#desk.conversation-mode #prompt {min-height:94px;border-color:var(--line);border-radius:14px}
+#desk.conversation-mode #chatAttachment {margin-block:4px 0}
+#desk.conversation-mode #chatAttachment summary {font-size:.83rem;width:fit-content}
+#desk.conversation-mode .composer-bottom {margin-block-start:4px}
+#desk .chat-turns .bubble:not(.mine) {background:none;max-width:100%;padding:8px 0;border:0}
+#desk .chat-turns .bubble:not(.mine) small {color:var(--teal)}
+#desk .chat-turns .bubble.mine {border:0;background:var(--soft);width:fit-content;border-end-end-radius:4px}
+#desk .chat-turns .bubble p {line-height:1.72}
+#desk .chat-turns button {
+  padding:.35rem .7rem;max-width:100%;overflow-wrap:anywhere;min-height:38px;
+  font-size:.82rem;color:var(--muted);border-radius:9px;
+}
+body:not(.guest) dialog,body.guest dialog {border-radius:20px;box-shadow:0 32px 96px #101a2a38}
+dialog::backdrop {background:#101a2a88}
+#privateBrowser .browser-controls {margin-block:16px}
+#privateBrowser .browser-controls button {min-height:44px;font-size:.88rem}
+#privateBrowser .browser-controls [data-action=private] {background:var(--primary);color:var(--primary-ink)}
+#privateBrowser #privateInfo {margin-top:16px;color:var(--muted);font-size:.91rem}
+#privateBrowser #privateStatus:not(:empty) {background:var(--soft);border-radius:10px;padding:12px;font-weight:600}
+html[data-theme=dark] #privateBrowser [data-action=erase] {color:#ffa4aa}
+#notice:not(:empty) {z-index:20;box-shadow:var(--lift);overflow-wrap:anywhere}
+
+/* Public social surfaces and profile details. No changes to ad placement geometry. */
+#social > .social-masthead {
+  background:transparent;border:0;padding:0 0 6px;gap:.38rem;
+}
+#social .social-masthead .social-eyebrow {display:flex;align-items:center;gap:.55rem;color:var(--teal)}
+#social .social-masthead .social-eyebrow:not(:empty)::before {
+  content:"";width:22px;height:2px;background:var(--teal)
+}
+#social .social-masthead p:not(.social-eyebrow) {font-size:1rem;max-width:62ch}
+#social #socialTabs .filterbar {
+  border-block-end:1px solid var(--line);padding-block-end:0;gap:7px;scrollbar-width:thin;
+}
+#social #socialTabs :is(button,a) {
+  color:var(--muted);font-size:.9rem;font-weight:610;background:transparent;
+  border:0;border-radius:0;padding-inline:.67rem;border-bottom:3px solid transparent;
+}
+#social #socialTabs :is(button,a):hover {color:var(--ink)}
+#social #socialTabs button[aria-pressed=true] {color:var(--ws-key);border-bottom-color:var(--ws-key)}
+#social #postForm {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px 12px;
+  padding:clamp(14px,2vw,22px);border:1px solid var(--line);box-shadow:var(--lift);
+}
+#social #postForm > * {grid-column:1/-1;min-width:0}
+#social #postForm #post {border:0;background:var(--bg);min-height:90px;margin-block-end:8px}
+#social #postForm #publish {grid-column:2;justify-self:end;margin-block:0}
+#social #postForm #postOptions {grid-column:1;margin:0}
+#social #postForm #postOptions[open] {grid-column:1/-1}
+#social #postForm #postOptions summary {color:var(--teal);width:fit-content}
+#social #postForm .social-composer-note {margin-block:-4px 8px}
+#social #feed .post {box-shadow:var(--lift)}
+#social .avatar {background:var(--mist);color:var(--teal);font-size:1rem;width:39px;height:39px}
+#social .post>p {font-size:1.015rem;line-height:1.7}
+#social .post .postactions button {font-size:.83rem;font-weight:580;border-radius:9px}
+#social .post .postactions button[aria-pressed=true] {background:var(--mist);color:var(--teal)}
+#social .profile-card {box-shadow:var(--lift)}
+#social .profile-card .profile-identity {margin-block-end:5px}
+#social :is(.post,.profile-card,.thread,.posthead,.filterbar) :is(input,textarea,button,strong) {max-width:100%;overflow-wrap:anywhere}
+#social .post video {display:block;max-width:100%;max-height:68vh;border-radius:13px;background:#131920;margin-block:14px}
+#center:not(:has(.admin-ui)) .panel {box-shadow:var(--lift);overflow-wrap:anywhere}
+#center:not(:has(.admin-ui)) .panel .fields>* {min-width:0}
+#center:not(:has(.admin-ui)) .panel :is(input,textarea,button) {max-width:100%}
+#center:not(:has(.admin-ui))>h1 {font-size:clamp(1.85rem,4vw,2.7rem)}
+#center .wallet-summary {background:var(--mist);color:var(--teal);border-color:transparent}
+#center .wallet-summary strong {font-variant-numeric:tabular-nums}
+#center .dm-contact {min-height:66px;grid-template-columns:minmax(0,1fr) auto}
+
+/* Plan comparison and live consumption. */
+#center:has(>.plan-grid) {max-width:960px}
+#center:has(>.plan-grid) .meter {padding:12px 15px;border-radius:13px;background:var(--bg)}
+#center:has(>.plan-grid) .meter>span {font-size:.92rem}
+#center:has(>.plan-grid) .meter small {grid-column:1/-1;font-variant-numeric:tabular-nums}
+#center:has(>.plan-grid) .meter progress {accent-color:var(--teal);height:14px}
+#center .plan-grid > .panel {padding:22px 20px;min-width:0;gap:16px;border-radius:18px}
+#center .plan-grid h2 {
+  display:flex;gap:9px;align-items:center;font-size:1.04rem;direction:ltr;justify-self:start;
+}
+#center .plan-grid h2::before {content:"";width:10px;height:10px;background:var(--muted);border-radius:3px}
+#center .plan-grid > .panel:nth-child(2) h2::before {background:var(--cue)}
+#center .plan-grid > .panel:nth-child(3) h2::before {background:var(--teal)}
+#center .plan-grid .active-plan {border:1px solid var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}
+#center .plan-grid .active-plan button {background:var(--mist);color:var(--teal);border-color:transparent;opacity:1}
+#center .plan-grid .plan-price {font-size:clamp(1.22rem,2vw,1.67rem)}
+#center .plan-features {padding:16px 0 0;list-style:none;font-size:.91rem;color:var(--muted);border-top:1px solid var(--line)}
+#center .plan-features li {display:flex;gap:.55rem}
+#center .plan-features li+li {margin-top:.28rem}
+#center .plan-features li::before {content:"✓";font-weight:700;color:var(--teal)}
+#center .plan-grid button {min-height:46px;width:100%;font-weight:650}
+@media(max-width:720px) {
+  #center .plan-grid {grid-template-columns:1fr;gap:14px;margin-block:14px}
+  #center .plan-grid > .panel {margin:0;gap:12px}
+}
+@media(max-width:650px) {
+  #desk #threadRail {padding:5px;gap:6px}
+  #desk #threadRail .chat-search {margin:0;padding:0;border:0;flex-basis:205px}
+  #desk #threadRail .chat-search input {font-size:1rem}
+  #desk.conversation-mode #chatLayout {margin-block-start:12px}
+  #desk.conversation-mode .composer {padding:13px}
+  #desk.conversation-mode .thread-tools {position:static}
+  #desk .chat-turns button {min-height:44px}
+  #social #socialTabs .filterbar {gap:0}
+  #social #socialTabs :is(button,a) {flex:none}
+  #social .post .postactions button {padding-inline:6px}
+  #social .post video {max-height:55vh}
+}

@@ -148,7 +148,7 @@ async function request(path,data){
  const authRequest=['/api/register','/api/login','/api/auth/google'].includes(path);
  const browserRequest=path==='/api/browser';
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
- const bounded=authRequest||browserRequest||path==='/api/state'||path==='/api/preferences/language';
+ const bounded=authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),browserRequest?60000:20000);
  if(controller)options.signal=controller.signal;

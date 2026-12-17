@@ -78,10 +78,12 @@ final class NativeAds: NSObject, BannerViewDelegate {
               payload.count == 1 else { clear(); return }
         if payload["privacy"] as? Bool == true { showPrivacy(); return }
         guard social(), let path = payload["unit"] as? String, path.utf8.count <= 255,
-              path.range(of: #"\A/[0-9]{1,20}(?:,[0-9]{1,20})?(?:/[A-Za-z0-9_.-]+)+\z"#,
+              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              path.range(of: #"\A/[1-9][0-9]{0,19}(?:,[1-9][0-9]{0,19})?(?:/[A-Za-z0-9_.-]{1,100}){1,10}\z"#,
                          options: .regularExpression) != nil else { clear(); return }
         let sample = Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier") as? String
                     == "ca-app-pub-3940256099942544~1458002511"
+        if !sample && path.lowercased().hasPrefix("/21775744923/example/") { clear(); return }
         let next = sample ? "/21775744923/example/fixed-size-banner" : path
         if next != unit { remove() }
         unit = next

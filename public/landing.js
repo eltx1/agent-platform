@@ -1,10 +1,11 @@
 export const translations = {
   ar: {
     description: 'Lord AI وكيل ذكاء اصطناعي يحوّل ملاحظاتك إلى خطط، ويكتب المسودات ويقارن القوائم في مساحة عمل خاصة.',
+    skip: 'تخطَّ للمحتوى', showPassword: 'إظهار كلمة المرور',
     workspace: 'مساحة العمل', overview: 'نظرة عامة', social: 'المجتمع', plans: 'الباقات', theme: 'المظهر',
     security: 'أمان الحساب', switchLanguage: 'EN', blog: 'مدونة Lord AI',
-    productType: 'وكيل فائق الذكاء', headline: 'سلّم المهمة', headlineEnd: 'لوكيلك الذكي.',
-    lead: 'حوّل ملاحظات الاجتماع لخطة عمل، واكتب رسالة لعميل، أو اعرف إيه اللي اتغيّر بين قائمتين. هتلاقي كل نتيجة في مساحة شغلك الخاصة.',
+    productType: 'مساحة عمل خاصة بالذكاء الاصطناعي', headline: 'سلّم المهمة', headlineEnd: 'لوكيلك الذكي.',
+    lead: 'حوّل ملاحظاتك لخطة عمل، اكتب إيميل لعميل أو قارن ملفّين. احفظ شغلك وكمّل من أي جهاز.',
     signup: 'إنشاء حساب', login: 'تسجيل الدخول', demoTitle: 'مثال من مساحة العمل',
     plan: 'تخطيط', write: 'كتابة', compare: 'مقارنة',
     previewScroll: 'شوف مثال', sampleMode: 'معاينة تفاعلية', yourRequest: '١ · الطلب', sampleResult: '٢ · النتيجة',
@@ -16,11 +17,12 @@ export const translations = {
   },
   en: {
     description: 'Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace.',
+    skip: 'Skip to content', showPassword: 'Show password',
     workspace: 'Workspace', overview: 'Overview', social: 'Social', plans: 'Plans', theme: 'Theme',
     security: 'Account security', switchLanguage: 'عربي', blog: 'Lord AI Blog',
-    productType: 'Super Intelligent Agent',
+    productType: 'Private AI workspace',
     headline: 'Put your Agent', headlineEnd: 'to work.',
-    lead: 'Turn meeting notes into a plan, draft a client email, or spot what changed between two lists. Find each result in your private workspace.',
+    lead: 'Turn meeting notes into a plan, draft a client email or compare files. Save your work and pick it up on any device.',
     signup: 'Create account', login: 'Sign in', demoTitle: 'Workspace example',
     plan: 'Plan', write: 'Write', compare: 'Compare',
     previewScroll: 'See an example', sampleMode: 'Interactive preview', yourRequest: '1 · Request', sampleResult: '2 · Result',
@@ -44,6 +46,22 @@ export const samples = {
   }
 };
 export function welcome() {
+  const main = document.querySelector('main');
+  document.querySelector('.skip-link').onclick = () => main.focus();
+  const password = document.getElementById('password');
+  const reveal = document.getElementById('showPassword');
+  function showPassword(on) {
+    password.type = on ? 'text' : 'password';
+    reveal.setAttribute('aria-pressed', String(on));
+  }
+  reveal.onclick = () => showPassword(password.type === 'password');
+  password.form.addEventListener('reset', () => showPassword(false));
+  password.form.addEventListener('submit', () => showPassword(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) showPassword(false);
+  });
+  document.querySelectorAll('a[href="#login"],a[href="#signup"],#account,#authSwitch,#useExample')
+    .forEach(el => el.addEventListener('click', () => showPassword(false)));
   const elements = document.querySelectorAll('[data-copy]');
   const labels = document.querySelectorAll('[data-label]');
   const buttons = [...document.querySelectorAll('[data-example]')];

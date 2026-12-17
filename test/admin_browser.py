@@ -6,6 +6,7 @@ import secrets
 import sqlite3
 
 from playwright.sync_api import expect, sync_playwright
+from ads_browser import exercise_ads
 
 origin = 'http://127.0.0.1:4173'
 db_path = Path(os.environ['RUNNER_TEMP']) / 'ux.sqlite'
@@ -25,6 +26,9 @@ with sync_playwright() as p:
     assert user.post('/api/register', data={'handle': member, 'password': password}).ok
     assert user.get('/api/admin').status == 403
     assert user.get('/api/admin/operations').status == 403
+    for endpoint in ('/api/admin/alerts', '/api/admin/ads'):
+        assert user.get(endpoint).status == 403
+        assert user.post(endpoint, data={}).status == 403
     assert user.post('/api/admin/operations', data={'paused': True, 'parallel': 1, 'version': 0}).status == 403
     page.goto(origin)
     page.locator('#account').click()
@@ -34,9 +38,21 @@ with sync_playwright() as p:
     page.locator('#adminNav').click()
     section = page.locator('#center')
 
-    section.get_by_label('Search username').fill(member)
+    expect(section.get_by_role('heading', name='Overview', exact=True)).to_be_visible()
+    expect(section.get_by_text('Account distribution', exact=False)).to_be_visible()
+    expect(section.get_by_text('Isolated accounts')).to_be_visible()
+    page.screenshot(path='artifacts/admin-overview.png', full_page=True)
+    page.set_viewport_size({'width': 360, 'height': 800})
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    section.get_by_role('button', name='Reports', exact=True).click()
+    expect(section.get_by_text('No open reports.')).to_be_visible()
+    section.get_by_role('button', name='Overview', exact=True).click()
+    section.get_by_label('Search username').fill('@' + member.upper())
     section.get_by_role('button', name='Search', exact=True).click()
     row = section.locator('details').filter(has_text='@' + member)
+    expect(row).to_have_attribute('open', '')
+    expect(row.get_by_text('Plan limits', exact=True)).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     row.get_by_role('spinbutton', name='Chats per day', exact=True).fill('13')
     with page.expect_response(lambda r: r.url.endswith('/api/admin/quota') and r.request.method == 'POST') as saved:
         row.get_by_role('button', name='Save quota only').click()
@@ -54,6 +70,15 @@ with sync_playwright() as p:
     expect(limit).to_have_value('1')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path='artifacts/admin-operations.png', full_page=True)
+    section.get_by_role('button', name='Alerts', exact=True).click()
+    threshold = section.get_by_label('Queue wait (seconds)')
+    expect(threshold).to_be_visible()
+    threshold.fill('120')
+    with page.expect_response(lambda r: r.url.endswith('/api/admin/alerts') and r.request.method == 'POST') as alert:
+        section.get_by_role('button', name='Save thresholds', exact=True).click()
+    assert alert.value.ok and alert.value.json()['policy']['waitSeconds'] == 120
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.screenshot(path='artifacts/admin-alerts.png', full_page=True)
     section.get_by_role('button', name='Plans', exact=True).click()
     starter = section.locator('.panel').filter(has_text='Starter')
     expect(starter.get_by_label('Monthly price (USD)')).to_be_disabled()
@@ -71,8 +96,10 @@ with sync_playwright() as p:
     assert catalog[1]['outputTokens'] == 2048
     section.get_by_role('button', name='Audit log', exact=True).click()
     expect(section.get_by_text('Scheduling', exact=True)).to_be_visible()
+    expect(section.get_by_text('Alert settings', exact=True)).to_be_visible()
     page.set_viewport_size({'width': 1280, 'height': 824})
     section.get_by_role('button', name='Ads', exact=True).click()
+    exercise_ads(page, section)
     web = section.locator('.panel').filter(has=page.get_by_role('heading', name='Web', exact=True))
     web.get_by_label('Sponsor headline').fill('Release test sponsor')
     web.get_by_label('HTTPS destination').fill('https://example.org/')
@@ -84,5 +111,13 @@ with sync_playwright() as p:
     section.get_by_role('link', name='Creator earnings').click()
     expect(section.get_by_role('button', name='Save rules')).to_be_visible()
     page.screenshot(path='artifacts/admin-creators.png')
+    page.locator('#adminNav').click()
+    section.get_by_role('button', name='Overview', exact=True).click()
+    page.set_viewport_size({'width': 360, 'height': 800})
+    page.locator('#lang').click()
+    expect(section.get_by_role('heading', name='نظرة عامة', exact=True)).to_be_visible()
+    expect(section.get_by_text('حسابات معزولة')).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.screenshot(path='artifacts/admin-arabic.png', full_page=True)
     user.dispose()
     browser.close()

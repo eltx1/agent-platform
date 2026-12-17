@@ -25,7 +25,7 @@ import org.json.JSONObject;
 
 /** A single Social placement. All state transitions are on the UI thread. */
 final class NativeAds {
-    private static final Pattern UNIT = Pattern.compile("/[0-9]{1,20}(?:,[0-9]{1,20})?(?:/[A-Za-z0-9_.-]+)+");
+    private static final Pattern UNIT = Pattern.compile("/[1-9][0-9]{0,19}(?:,[1-9][0-9]{0,19})?(?:/[A-Za-z0-9_.-]{1,100}){1,10}");
     private static final String EXAMPLE = "/21775744923/example/fixed-size-banner";
     private final Activity host;
     private final LinearLayout root;
@@ -94,7 +94,12 @@ final class NativeAds {
                     !UNIT.matcher((String)raw).matches() || !social.getAsBoolean()) {
                 clear(); return;
             }
-            String next = host.getResources().getBoolean(R.bool.gam_test) ? EXAMPLE : (String)raw;
+            for (String part : ((String)raw).split("/")) {
+                if (part.equals(".") || part.equals("..")) { clear(); return; }
+            }
+            boolean sample = host.getResources().getBoolean(R.bool.gam_test);
+            if (!sample && ((String)raw).toLowerCase(Locale.ROOT).startsWith("/21775744923/example/")) { clear(); return; }
+            String next = sample ? EXAMPLE : (String)raw;
             if (!next.equals(unit)) remove();
             unit = next;
             until = SystemClock.elapsedRealtime() + 75000;

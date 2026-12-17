@@ -64,7 +64,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
         if native {
             ads = NativeAds(host: self, rows: rows) { [weak self] in
                 guard let self, let url = self.web.url else { return false }
-                return self.accepts(url) && url.path == "/" && url.fragment == "social"
+                return self.accepts(url) && (url.path.isEmpty || url.path == "/") && url.fragment == "social"
             }
             urlObserver = web.observe(\.url, options: [.new]) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.ads?.clearIfIneligible() }

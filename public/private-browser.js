@@ -2,6 +2,8 @@
 // serialized input, and never replay keys after an ambiguous write failure.
 function httpsViewer(proof){
   const controller=new AbortController();
+  // Keep input below the reverse proxy's in-memory client body buffer.
+  const inputChunk=4096;
   const pending=[];
   let session=null,readSeq=0,writeSeq=0,size=0,sending=false;
   class ViewerChannel {
@@ -13,7 +15,7 @@ function httpsViewer(proof){
       // noVNC immediately reuses the underlying send buffer.
       const bytes=data instanceof Uint8Array?data.slice():new Uint8Array(data).slice();
       size+=bytes.byteLength;
-      for(let i=0;i<bytes.length;i+=65536)pending.push(bytes.subarray(i,i+65536));
+      for(let i=0;i<bytes.length;i+=inputChunk)pending.push(bytes.subarray(i,i+inputChunk));
       if(!sending)flush().catch(()=>finish(false));
     }
     close(){finish(true)}
@@ -66,8 +68,8 @@ function httpsViewer(proof){
     while(pending.length&&channel.readyState===1){
       const batch=pending.shift();
       let body=batch;
-      if(pending.length&&batch.length+pending[0].length<=65536){
-        const buffer=new Uint8Array(Math.min(size,65536));
+      if(pending.length&&batch.length+pending[0].length<=inputChunk){
+        const buffer=new Uint8Array(Math.min(size,inputChunk));
         buffer.set(batch);
         let n=batch.length;
         while(pending.length&&n+pending[0].length<=buffer.length){
@@ -95,7 +97,7 @@ export function privateBrowser({request,language,owner}){
   status.after(clock);
   const copy=(ar,en)=>language()==='ar'?ar:en;
   const message=(ar,en)=>{status.textContent=copy(ar,en)};
-  let view=null,channel=null,connected=false,generation=0,busy=false,currentOwner,binding,timer;
+  let view=null,channel=null,connected=false,generation=0,busy=false,currentOwner,binding,timer,opening;
   function buttons(){
     button.disabled=busy;
     for(const b of controls){
@@ -105,6 +107,7 @@ export function privateBrowser({request,language,owner}){
   }
   function disconnect(){
     generation++;
+    clearTimeout(opening);
     clearInterval(timer);
     clock.hidden=true;
     clock.textContent='';
@@ -166,14 +169,24 @@ export function privateBrowser({request,language,owner}){
           const client=new RFB(screen,channel||'wss://'+location.host+'/api/browser/view',options);
           view=client;
           client.scaleViewport=true;
+          // Some networks silently drop upgrades. End this attempt well
+          // before the single-use ticket expires. Never replay a live session.
+          opening=setTimeout(()=>{
+            if(!active()||view!==client||connected)return;
+            if(fallback)return closed();
+            view=null;
+            try{client.disconnect();attach(true)}catch{closed()}
+          },fallback?25000:10000);
           client.addEventListener('connect',()=>{
             if(!active()||view!==client)return;
+            clearTimeout(opening);
             connected=true;buttons();
             message('الإيجنت موقوف. سجّل الدخول هنا واقفل صفحات البيانات الحساسة قبل الاستئناف.',
               'Agent stopped. Sign in here and close sensitive tabs before resuming.');
           });
           client.addEventListener('disconnect',()=>{
             if(!active()||view!==client)return;
+            clearTimeout(opening);
             view=null;
             // Only a failed initial handshake can use the same unspent ticket.
             // Never reconnect to a desktop after user input could have begun.

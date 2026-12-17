@@ -1,5 +1,6 @@
 """Verify real noVNC pixels through the app and both WebSocket relays on a test X server."""
 import ctypes as ct
+import faulthandler
 import os
 import secrets
 import select
@@ -16,6 +17,7 @@ from playwright.sync_api import sync_playwright, expect
 if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
     raise SystemExit("Use a disposable hosted runner only")
 
+faulthandler.dump_traceback_later(110, exit=True)
 host = "127.0.0.1"
 
 
@@ -142,7 +144,9 @@ with ExitStack() as stack:
     stack.callback(chrome.close)
     fixture = {"handle": "view.fixture", "password": secrets.token_hex(20)}
 
-    def check_viewer(block_wss):
+    def check_viewer(block_wss, stall=False):
+        transport = ("stalled WSS" if stall else "unavailable WSS") if block_wss else "WSS"
+        print(f"Testing private viewer via {transport}", flush=True)
         context = chrome.new_context(ignore_https_errors=True, service_workers="block",
                                      locale="en-US", viewport={"width": 390, "height": 844})
         context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
@@ -168,7 +172,8 @@ with ExitStack() as stack:
         def refuse_socket(route):
             # No connection to the backend, so no server-side ticket is consumed.
             blocked.append(True)
-            route.close(code=1001, reason="Fixture WebSocket unavailable")
+            if not stall:
+                route.close(code=1001, reason="Fixture WebSocket unavailable")
 
         if block_wss:
             page.route_web_socket("**/api/browser/view", refuse_socket)
@@ -191,7 +196,7 @@ with ExitStack() as stack:
         initial = paint(colors)
         page.locator("#openBrowser").click()
         page.locator("[data-action=private]").click()
-        expect(page.locator("#privateStatus")).to_contain_text("Agent stopped", timeout=15000)
+        expect(page.locator("#privateStatus")).to_contain_text("Agent stopped", timeout=22000)
         expect(page.locator("#privateScreen canvas").first).to_be_visible()
         expect_pixels(page, initial)
         expect_pixels(page, paint(colors[::-1]))
@@ -212,8 +217,9 @@ with ExitStack() as stack:
         assert api.get(module).status == 404
         assert not errors, errors
         context.close()
-        transport = "HTTPS fallback" if block_wss else "WSS"
-        print(f"PASS real noVNC ({len(imports)} JS modules), {transport}, two rendered frames, renewal and logout on mobile Chromium")
+        print(f"PASS real noVNC ({len(imports)} JS modules), {transport}, two rendered frames, renewal and logout on mobile Chromium", flush=True)
 
     check_viewer(block_wss=False)
     check_viewer(block_wss=True)
+    check_viewer(block_wss=True, stall=True)
+faulthandler.cancel_dump_traceback_later()

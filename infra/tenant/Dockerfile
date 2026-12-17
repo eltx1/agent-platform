@@ -1,6 +1,6 @@
 FROM ghcr.io/openclaw/openclaw:2026.12.6
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends chromium xvfb x11vnc websockify socat fonts-liberation fonts-noto-core && rm -rf /var/lib/apt/lists/* && \
+RUN apt-get update && apt-get install -y --no-install-recommends chromium libnss3-tools xvfb x11vnc websockify socat fonts-liberation fonts-noto-core && rm -rf /var/lib/apt/lists/* && \
     mkdir -p /home/node/.openclaw /home/node/Downloads /opt/lord/browser/openclaw/user-data /etc/chromium/policies/managed && \
     chown node:node /home/node/.openclaw /home/node/Downloads && chown -R node:node /opt/lord/browser
 COPY policies.json /etc/chromium/policies/managed/lord.json

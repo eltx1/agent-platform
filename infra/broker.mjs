@@ -7,6 +7,7 @@ if(process.env.LORD_RUNTIME_MODE && !isolated)throw Error('Unknown runtime mode'
 const BROKER_KEY=isolated?process.env.LORD_TENANT_KEY:process.env.BROKER_KEY;
 if(isolated&&(!BROKER_KEY||BROKER_KEY.length<32||GATEWAY_TOKEN||process.env.BROKER_KEY))
   throw Error('Isolated broker requires separate credentials');
+const allowed=isolated?(await import('./tenant/pilot/owner.mjs')).pilotOwner(process.env.LORD_PILOT_DIR,process.env.LORD_TENANT_OWNERS):()=>true;
 const runtime=isolated?await (await import('./tenant/docker.mjs')).dockerPool():null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
 const digest = value => createHash('sha256').update(value).digest();
@@ -31,6 +32,7 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
+    if(!allowed(job?.workspaceId))return send(403,{});
     if(req.url==='/browser'){
       const {workspaceId,action,session}=job||{};
       if(!/^[a-f0-9]{64}$/.test(session||''))return send(400,{});
@@ -88,7 +90,7 @@ const server=createServer(async (req, res) => {
   }
 });
 if(runtime){
-  (await import('./tenant/viewer.mjs')).installViewer(server,runtime,authorized);
+  (await import('./tenant/viewer.mjs')).installViewer(server,runtime,req=>authorized(req)&&allowed(req.headers['x-owner']));
   process.once('SIGTERM',()=>{
     server.close();
     runtime.drain().then(()=>process.exit(0),()=>process.exit(1));

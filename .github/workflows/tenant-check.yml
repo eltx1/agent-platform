@@ -20,4 +20,28 @@ jobs:
         run: |
           curl --fail --silent --show-error --retry 3 -o "$RUNNER_TEMP/browser.json" https://raw.githubusercontent.com/microsoft/playwright/v1.56.0/utils/docker/seccomp_profile.json
           echo "cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849  $RUNNER_TEMP/browser.json" | sha256sum -c -
-          LORD_CHROMIUM_POLICY="$RUNNER_TEMP/browser.json" node infra/tenant/smoke.mjs
+          export LORD_PILOT_CI=1 LORD_CHROMIUM_POLICY="$RUNNER_TEMP/browser.json"
+          node infra/tenant/pilot/setup.mjs "$RUNNER_TEMP/lord-pilot"
+          node infra/tenant/pilot/check.mjs "$RUNNER_TEMP/lord-pilot"
+          node infra/tenant/pilot/model-check.mjs "$RUNNER_TEMP/lord-pilot"
+          node infra/tenant/pilot/setup.mjs "$RUNNER_TEMP/lord-pilot" --remove
+          unset LORD_PILOT_CI
+          node infra/tenant/smoke.mjs
+  viewer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Verify real noVNC, private desktop and logout on a disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb x11vnc websockify socat
+          pip install playwright==1.56.0
+          export LORD_NOVNC_ROOT="$RUNNER_TEMP/lord-novnc-1.7.0"
+          bash infra/tenant/pilot/install-viewer.sh "$LORD_NOVNC_ROOT"
+          CHROME_BIN="$(command -v google-chrome)" python test/tenant_novnc.py

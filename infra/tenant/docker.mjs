@@ -7,6 +7,7 @@ import {statfsSync,statSync,realpathSync,readFileSync,writeFileSync,mkdtempSync}
 import {isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pool} from './pool.mjs';
+import {pilotMounts,checkPeers} from './pilot/guard.mjs';
 import {waitForGateway} from './gateway.mjs';
 import {claimStore,checkDaemon,checkNetworks,checkVolume,checkLimits,ownerLabel as label} from './guards.mjs';
 
@@ -32,7 +33,7 @@ export function sandbox(){
   cachedPolicy='--security-opt=seccomp='+target;
   return cachedPolicy;
 }
-export function options(k,mode,config){
+export function options(k,mode,config,pilotDir){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
   const mount=(v,p)=>['--mount','type=volume,src='+volume(k,v)+',dst='+p];
@@ -40,7 +41,7 @@ export function options(k,mode,config){
     '--hostname','lord-workspace','--user','node','--cap-drop=ALL','--security-opt=no-new-privileges',
     '--pids-limit=384','--memory=2560m','--memory-swap=2560m','--cpus=2','--shm-size=384m',
     '--log-driver=none','--network',agent?'lord-agent-egress':'lord-private-egress',
-    '--tmpfs','/tmp:rw,nosuid,nodev,size=256m',...mount('profile','/opt/lord/browser'),...mount('downloads','/home/node/Downloads')];
+    '--tmpfs','/tmp:rw,nosuid,nodev,size=256m',...(pilotDir?pilotMounts(pilotDir):[]),...mount('profile','/opt/lord/browser'),...mount('downloads','/home/node/Downloads')];
   if(!agent)return [...flags,'--entrypoint','/usr/local/bin/private.sh',image];
   if(!isAbsolute(config)||config.includes(','))throw Error('Invalid configuration path');
   return [...flags,...mount('state','/home/node/.openclaw'),
@@ -57,6 +58,7 @@ export function desktop(k){
 export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
   const config=realpathSync(process.env.LORD_TENANT_CONFIG);
+  const pilotDir=process.env.LORD_PILOT_DIR&&realpathSync(process.env.LORD_PILOT_DIR);
   if(process.env.LORD_RUNTIME_NETWORKS!=='provisioned')throw Error('Private egress networks missing');
   if(!process.env.DOCKER_HOST?.startsWith('unix:///')||!statSync(process.env.DOCKER_HOST.slice(7)).isSocket())
     throw Error('A local rootless socket is required');
@@ -77,7 +79,9 @@ export async function dockerPool(){
     if(!lease.isTransaction)throw Error('Runtime ownership lost');
     const disk=statfsSync(root);
     if(disk.bavail*disk.bsize<8*1024**3)throw Error('Disk reserve');
-    checkNetworks(JSON.parse(await docker(['network','inspect','lord-agent-egress','lord-private-egress'])));
+    const networks=JSON.parse(await docker(['network','inspect','lord-agent-egress','lord-private-egress']));
+    checkNetworks(networks);
+    if(pilotDir)checkPeers(pilotDir,config,networks,JSON.parse(await docker(['inspect','--type','container','lord-agent-proxy','lord-private-proxy'])));
   }
   async function storage(k,kind,create){
     const v=volume(k,kind);
@@ -118,7 +122,7 @@ export async function dockerPool(){
       for(const kind of mode==='agent'?['state','profile','downloads']:['profile','downloads'])
         await storage(k,kind,true);
       const token=randomBytes(32).toString('hex');
-      const args=options(k,mode,config);
+      const args=options(k,mode,config,pilotDir);
       args.splice(1,0,sandbox());
       await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
       checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]));

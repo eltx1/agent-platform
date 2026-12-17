@@ -1,0 +1,23 @@
+[Unit]
+Description=Lord pilot model relay
+Requires=lord-pilot-model.socket
+After=lord-pilot-model.socket
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/agent-platform/tenant-pilot/model.env
+ExecStart=/opt/agent-platform/bin/node /opt/agent-platform/tenant-pilot/infra/tenant/pilot/host-model.mjs
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+CapabilityBoundingSet=
+MemoryMax=160M
+UMask=0077

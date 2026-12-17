@@ -1,0 +1,33 @@
+[Unit]
+Description=Lord pilot isolated browser and OpenClaw broker
+After=network.target lord-pilot-model.socket
+Requires=lord-pilot-model.socket
+StartLimitBurst=3
+StartLimitIntervalSec=120s
+[Service]
+User=agent-tenant
+Group=agent-tenant
+WorkingDirectory=/opt/agent-platform/tenant-pilot
+EnvironmentFile=/etc/agent-platform/tenant-pilot/broker.env
+Environment=HOME=/srv/agent-platform/agent-tenant
+Environment=PATH=/opt/agent-platform/bin:/usr/bin:/bin
+ExecStart=/opt/agent-platform/bin/node infra/broker.mjs
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=210s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=/srv/agent-platform/agent-tenant/runtime
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+CapabilityBoundingSet=
+MemoryMax=256M
+UMask=0077
+[Install]
+WantedBy=multi-user.target

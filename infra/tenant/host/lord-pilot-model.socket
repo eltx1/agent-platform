@@ -1,0 +1,11 @@
+[Unit]
+Description=Lord pilot private model transport
+RequiresMountsFor=/srv/agent-platform/agent-tenant/bridge
+[Socket]
+ListenStream=/srv/agent-platform/agent-tenant/bridge/model.sock
+# The parent is private (0700). The single peer runs under a remapped UID.
+SocketMode=0666
+DirectoryMode=0700
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

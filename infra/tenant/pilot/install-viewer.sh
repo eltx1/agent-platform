@@ -27,6 +27,8 @@ grep -q 'export default class RFB' "$work/dist/core/rfb.js"
 grep -q 'options.wsProtocols' "$work/dist/core/rfb.js"
 printf '%s\n' "$pin" > "$work/dist/SOURCE"
 find "$work/dist" -type f -exec chmod 0444 {} +
-find "$work/dist" -type d -exec chmod 0555 {} +
+# Moving a directory to its parent must update its .. entry. Lock the
+# directory tree only once it has reached the final, fresh destination.
 mv -T "$work/dist" "$dest"
+find "$dest" -type d -exec chmod 0555 {} +
 echo 'Installed noVNC v1.7.0 browser modules'

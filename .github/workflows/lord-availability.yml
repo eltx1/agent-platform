@@ -1,5 +1,8 @@
 name: Lord AI public availability
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lord-availability.yml']
   schedule:
     - cron: '8,23,38,53 * * * *'
   workflow_dispatch:

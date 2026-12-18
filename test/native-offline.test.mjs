@@ -48,3 +48,15 @@ test('the browser fixture preserves isolated project continuity responses',()=>{
   assert.equal(reply(body,state,false).content,'CONTEXT FOUND');
   assert.equal(reply(request('SECOND'),state,false).content,'CONTEXT CLEAR');
 });
+test('synthetic turns tolerate a trailing bootstrap reminder and reject missing user markers',()=>{
+  const reminder={role:'user',content:'Check the workspace bootstrap notes.'};
+  const body=request('SECOND');
+  body.messages.push(reminder);
+  assert.equal(reply(body,new Map(),false).content,'CONTEXT CLEAR');
+  body.messages.unshift(...request('FIRST').messages);
+  assert.equal(reply(body,new Map(),false).content,'CONTEXT FOUND');
+  const status=request('STATUS');
+  status.messages.push(reminder);
+  assert.equal(reply(status,new Map(),false).tool_calls[0].function.name,'browser');
+  assert.equal(reply({messages:[reminder,{role:'tool',content:'FIXTURE_BLANK'}],tools},new Map(),true).content,'NO FIXTURE MARKER');
+});

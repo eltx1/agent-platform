@@ -20,13 +20,16 @@ import {closeTaskTabs} from '../native-tabs.mjs';
 // Synthetic model only. A successful browser response requires the real
 // browser tool's result in the next turn, linked to a single issued call.
 export function fixtureMessage(body,issued,canOpen,includeTarget=false){
-  const user=body.messages.filter(m=>m.role==='user');
-  const text=JSON.stringify(user.at(-1)?.content??'');
+  // The first request in a fresh role can end with a bootstrap reminder.
+  // Only synthetic markers in user turns may select the offline operation.
+  const user=body.messages.filter(m=>m.role==='user').map(m=>JSON.stringify(m.content??''));
+  const text=user.findLast(line=>/FIXTURE_(FIRST|SECOND|STATUS|BLANK)\b/.test(line))??'';
   const answer=content=>({role:'assistant',content});
   const action=text.includes('FIXTURE_STATUS')?'status':text.includes('FIXTURE_BLANK')?'open':null;
   if(!action){
-    const prior=user.some(m=>JSON.stringify(m.content).includes('FIXTURE_FIRST'));
-    return answer(text.includes('FIXTURE_SECOND')?(prior?'CONTEXT FOUND':'CONTEXT CLEAR'):'PILOT READY');
+    const prior=user.some(m=>m.includes('FIXTURE_FIRST'));
+    return answer(text.includes('FIXTURE_SECOND')?(prior?'CONTEXT FOUND':'CONTEXT CLEAR'):
+      text.includes('FIXTURE_FIRST')?'PILOT READY':'NO FIXTURE MARKER');
   }
   if(action==='open'&&!canOpen)return answer('DISPLAY UNAVAILABLE');
   const expected=action==='open'?{action,targetUrl:'about:blank'}:{action};
@@ -72,6 +75,9 @@ async function bootstrap(reply){
   const {createServer}=require('node:http'),{spawn}=require('node:child_process');
   const fs=require('node:fs'),issued=new Map();
   const config=JSON.parse(process.env.FIXTURE_CONFIG);
+  // With --network=none there is no production peer. Bind the synthetic
+  // provider to the exact local origin and preserve all browser restrictions.
+  config.models.providers.pilot.baseUrl='http://127.0.0.1:8080/v1';
   fs.writeFileSync(process.env.OPENCLAW_CONFIG_PATH,JSON.stringify(config),{mode:0o600});
   delete process.env.FIXTURE_CONFIG;
   setTimeout(()=>process.exit(2),380000);
@@ -104,6 +110,7 @@ async function bootstrap(reply){
     note('received');
     const body=JSON.parse(raw),message=reply(body,issued,displayReady,true);
     if(message.tool_calls)note('issued');
+    if(message.content==='NO FIXTURE MARKER')note('unmarked');
     if(body.messages.some(m=>m.role==='tool'))note('tool');
     if(message.content==='CONTEXT FOUND')note('continuity');
     if(message.content==='CONTEXT CLEAR')note('clear');
@@ -170,7 +177,7 @@ function reportFixture(){
   try{
     verify();
     const flags=docker(['exec',id,'cat','/tmp/fixture-events']).split(' ');
-    const allowed=new Set(['received','issued','tool','continuity','clear','status','blank','timeout',
+    const allowed=new Set(['received','issued','tool','continuity','clear','status','blank','timeout','unmarked',
       'lookup','refused','network','policy','permission','provider']);
     console.error('Fixture events',flags.filter(flag=>allowed.has(flag)).join(' '));
   }catch{console.error('No fixture events available')}
@@ -201,7 +208,7 @@ function create(){
   console.log(policy?'MODE core + browser status + sandboxed blank tab and cleanup':'MODE core + browser status');
   stage='container creation';
   id=docker(['create','--pull=never','--rm','--name',name,'--label',label+'='+nonce,
-    '--init','--network=none','--add-host=lord-agent-proxy:127.0.0.1','--no-healthcheck','--log-driver=none',
+    '--init','--network=none','--no-healthcheck','--log-driver=none',
     '--cap-drop=ALL','--security-opt=no-new-privileges','--user=node','--pids-limit=256',
     ...(policy?['--security-opt=seccomp='+policy,'--shm-size=384m','-e','DISPLAY=:91']:[]),
     '--memory=2560m','--memory-swap=2560m','--cpus=2','--tmpfs','/tmp:rw,nosuid,nodev,size=256m,mode=1777',

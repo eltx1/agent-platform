@@ -169,6 +169,34 @@ echo 'PASS live multi-user installation, restart and two independent networks'
 stage=$(mktemp -d /opt/agent-platform/review.XXXXXXXX)
 cp -R infra lib public server.mjs "$stage/"
 bash "$stage/infra/tenant/live/upgrade-shared.sh" "$rev"
+# Exercise the installed deployment helper with the real rootless daemon, model
+# socket, worker and broker. Force a post-start capability failure as well.
+echo '::group::Automatic engine deployment and rollback'
+install -d -m 0700 /usr/local/lib/lord-engine-sync /var/lib/lord-engine-sync /opt/agent-platform/engines
+install -m 0600 infra/engine-sync/images.py infra/tenant/Dockerfile /usr/local/lib/lord-engine-sync/
+install -m 0600 infra/compose.yml /opt/agent-platform/engines/
+# The controller creates a private, fresh staging directory per revision.
+next_trial(){
+  trial=$(mktemp -d /opt/agent-platform/engine-XXXXXXXX)
+  cp -R infra lib public server.mjs "$trial/"
+}
+next_trial
+printf '\n// Previous release fixture\n' >>"$live/infra/broker.mjs"
+bash "$trial/infra/tenant/live/upgrade-shared.sh" "$rev" auto
+cmp "$live/infra/broker.mjs" infra/broker.mjs
+before=$(systemctl show lord-live-broker.service -p MainPID --value)
+next_trial
+bash "$trial/infra/tenant/live/upgrade-shared.sh" "$rev" auto
+[[ $before == "$(systemctl show lord-live-broker.service -p MainPID --value)" ]]
+next_trial
+sed -i 's/realtime:1/realtime:0/' "$trial/infra/broker.mjs"
+if bash "$trial/infra/tenant/live/upgrade-shared.sh" "$rev" auto; then exit 1; fi
+[[ -f $trial/.rolled-back && ! -f /var/lib/lord-engine-sync/in-progress ]]
+cmp "$live/infra/broker.mjs" infra/broker.mjs
+systemctl is-active --quiet lord-live-broker
+systemctl is-active --quiet agent-platform-web
+echo 'PASS installed engine update, no-op and failed capability rollback'
+echo '::endgroup::'
 node "$stage/infra/tenant/live/rollout.mjs" shared "$(id -u agent-tenant)"
 # This machine has only a local model fixture. Exercise the actual web and
 # external worker services together after the switch and broker restart.

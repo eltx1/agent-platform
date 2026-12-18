@@ -32,6 +32,8 @@ try{
   if(action==='idle'){
     phase='queued or running tasks';
     check(!db.prepare("SELECT 1 FROM agent_jobs WHERE state IN ('running','queued') LIMIT 1").get());
+    phase='active chat';
+    check(!db.prepare("SELECT 1 FROM inference_uses WHERE state='reserved' LIMIT 1").get());
     // The original production broker predates /capacity. Ask it only for
     // status. A warm idle agent is safe to drain, a live viewer is not.
     phase='private viewer or workspace transition';
@@ -42,7 +44,7 @@ try{
   }else if(action==='ready'){
     phase='shared broker capacity';
     const state=await post('capacity',{});
-    check(state.work===1&&state.native===1&&state.shared===true&&state.draining===false&&state.agents===0&&
+    check(state.work===1&&state.native===1&&state.realtime===1&&state.repository===1&&state.shared===true&&state.draining===false&&(Number(since)===0||state.agents===0)&&
       state.privateSessions===0&&state.starting===0&&state.availableMiB>0);
     phase='fresh worker heartbeat';
     const heartbeat=db.prepare('SELECT h.seen FROM operation_heartbeat h JOIN operation_policy p ON p.id=h.id AND p.version=h.version WHERE h.id=1 AND h.processors>0');

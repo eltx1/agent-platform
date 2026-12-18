@@ -1,0 +1,115 @@
+"""Exercise release and volume recovery without Docker permissions or real credentials."""
+import io
+import os
+from pathlib import Path
+import shutil
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch,call
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'infra/engine-sync'))
+import images
+import sync
+
+REV = 'b'*40
+
+
+class Deployment(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        for key,value in [('STATE',self.tmp),('OPT',self.tmp),('CURRENT',self.tmp/'current')]:
+            mock = patch.object(sync,key,value)
+            mock.start()
+            self.addCleanup(mock.stop)
+        sync.CURRENT.symlink_to(REV)
+        self.addCleanup(os.chdir,os.getcwd())
+        os.chdir(ROOT)
+
+    def test_release_limits(self):
+        for name in ['../outside','public/../../outside','infra/broker.sh','/tmp/bad','lib/a//b']:
+            with self.assertRaises(RuntimeError):
+                sync.extract(io.BytesIO(images.context({name:b'no'})),self.tmp)
+        target = io.BytesIO()
+        with tarfile.open(fileobj=target,mode='w') as out:
+            item = tarfile.TarInfo('public/link')
+            item.type = tarfile.SYMTYPE
+            item.linkname = '/etc'
+            out.addfile(item)
+        target.seek(0)
+        with self.assertRaises(RuntimeError):
+            sync.extract(target,self.tmp)
+        sync.extract(io.BytesIO(images.context({'server.mjs':b'app','infra/tenant/live/upgrade-shared.sh':b'untrusted'})),self.tmp)
+        self.assertFalse((self.tmp/'infra/tenant/live/upgrade-shared.sh').exists())
+        self.assertEqual((self.tmp/'server.mjs').read_bytes(),b'app')
+
+    def test_release_race(self):
+        with patch.object(sync.sp,'check_output',return_value='f'*40+' refs/heads/release/staging'):
+            self.assertFalse(sync.stage_release(REV,self.tmp))
+
+    def test_quarantine_and_defer(self):
+        with patch.object(sync,'stage_release',return_value=True), patch.object(sync.sp,'run') as run:
+            run.return_value.returncode=75
+            self.assertEqual(sync.main(),75)
+            self.assertFalse((self.tmp/'failed').exists())
+            def fail(*args,cwd):
+                (cwd/'.rolled-back').touch()
+                return sync.sp.CompletedProcess([],1)
+            run.side_effect=fail
+            self.assertEqual(sync.main(),1)
+            self.assertEqual(sync.main(),0)
+            self.assertEqual(run.call_count,2)
+            (self.tmp/'in-progress').touch()
+            with self.assertRaises(RuntimeError):
+                sync.main()
+
+    def test_idempotent(self):
+        with patch.object(sync,'stage_release',return_value=True), patch.object(sync.sp,'run') as run:
+            run.return_value.returncode=0
+            self.assertEqual(sync.main(),0)
+            self.assertEqual(sync.main(),0)
+            run.assert_called_once()
+
+    def test_pins_and_payload(self):
+        text = Path('infra/compose.yml').read_text()
+        versions = images.versions(text)
+        with patch.object(images,'HERE',ROOT/'infra/tenant'):
+            files = images.build_files(versions['openclaw'])
+            self.assertEqual(set(files),set(images.FILES+['Dockerfile']))
+        for changed in [text+text,text.replace(versions['omniroute'],'latest'),text.replace('ghcr.io','bad.org')]:
+            with self.assertRaises(RuntimeError):
+                images.versions(changed)
+        pin = 'lord-tenant:'+versions['openclaw']
+        for path in ('.github/workflows/tenant-check.yml','infra/tenant/host/stage.sh'):
+            self.assertIn(pin,Path(path).read_text())
+
+    def test_recover_router_data_and_tag(self):
+        volume = self.tmp/'data'
+        backup = self.tmp/'backup'
+        volume.mkdir()
+        backup.mkdir()
+        (volume/'db').write_text('v1')
+        (self.tmp/'compose.yml').write_text('original')
+        (self.tmp/'.env').write_text('unchanged')
+        plan={'services':{'omniroute':str(volume)},'compose':'upgrade','tenant':['candidate','new','backup','prior']}
+        with patch.object(images,'ENGINES',self.tmp),patch.object(images,'compose') as compose,patch.object(images,'tenant') as tenant:
+            images.activate(plan,backup)
+            self.assertEqual((self.tmp/'compose.yml').read_text(),'upgrade')
+            (volume/'db').write_text('v2')
+            (volume/'migrated').touch()
+            images.restore(plan,backup)
+            self.assertEqual((self.tmp/'compose.yml').read_text(),'original')
+            self.assertEqual((volume/'db').read_text(),'v1')
+            self.assertTrue((backup/'omniroute.failed/migrated').exists())
+            self.assertFalse((volume/'migrated').exists())
+            self.assertEqual((self.tmp/'.env').read_text(),'unchanged')
+            self.assertEqual(tenant.call_args_list,[call('tag','candidate','new'),call('tag','backup','prior')])
+            self.assertEqual(compose.call_args.args[-1],'omniroute')
+
+
+if __name__=='__main__':
+    unittest.main()

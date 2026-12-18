@@ -21,6 +21,12 @@ jobs:
       - name: Install social video tools when missing
         run: command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
       - run: node --check public/app.js && npm test
+      - name: Check the host deployment controller and rollback
+        run: |
+          bash -n infra/engine-sync/install.sh
+          bash -n infra/tenant/live/upgrade-shared.sh
+          systemd-analyze verify infra/engine-sync/lord-engine-sync.{service,timer}
+          python3 test/engine_sync.py
       - run: docker compose --env-file infra/check.env -f infra/compose.yml config --quiet
       - name: Verify public seller files and ad frame routing with Nginx
         run: python3 test/publisher_proxy.py
@@ -55,9 +61,35 @@ jobs:
           sudo docker compose --project-directory /opt/agent-platform/engines -f /opt/agent-platform/engines/compose.yml exec -T openclaw node -e "fetch('http://127.0.0.1:18789/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
           code=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:24128/v1/chat/completions -H 'Content-Type: application/json' -d '{}')
           case "$code" in 401|403) ;; *) echo "Expected authenticated API; got $code"; exit 1 ;; esac
-  promote:
+  runtime-changes:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, engines]
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.diff.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Compare against the deployed branch, including previously failed revisions
+        id: diff
+        run: |
+          set -eu
+          needed=true
+          if git diff --quiet origin/release/staging HEAD -- infra/ lib/browser-access.mjs public/private-browser.js test/tenant-host-trial.sh test/tenant_novnc.py .github/workflows/check.yml .github/workflows/tenant-check.yml; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+  runtime:
+    needs: runtime-changes
+    if: needs.runtime-changes.outputs.needed == 'true'
+    uses: ./.github/workflows/tenant-check.yml
+  promote:
+    needs: [test, engines, runtime-changes, runtime]
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.test.result == 'success' && needs.engines.result == 'success' &&
+      needs.runtime-changes.result == 'success' &&
+      (needs.runtime.result == 'success' ||
+       (needs.runtime-changes.outputs.needed == 'false' && needs.runtime.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions: {contents: write}
     concurrency: {group: staging-promotion, cancel-in-progress: false}

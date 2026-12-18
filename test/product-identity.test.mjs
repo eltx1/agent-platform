@@ -80,6 +80,39 @@ test('no staged delta discloses a split identity or backend, and ordinary senten
   }finally{db.close()}
 });
 
+test('scientific terms, art, public product comparisons and ordinary words survive text and streaming',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec("CREATE TABLE ai_models(route); CREATE TABLE ai_providers(name); INSERT INTO ai_models VALUES('internal/Hydrogen'),('pilot/lord-pilot');");
+    for(const [title,result] of [
+      ['ايه مكونات الميه؟','الماء مركب كيميائي من الهيدروجين والأكسجين.'],
+      ['أعد الصياغة','أنا بدرس الكيمياء. العلاج الكيميائي.'],
+      ['Describe this artwork','Claude Monet painted water lilies.'],
+      ['Edit this caption','I am a fan of Claude Monet.'],
+      ['أعد صياغة النص','أنا باحث في مجال الهيدروجين الأخضر.'],
+      ['Name the company','AstraZeneca is a pharmaceutical company.'],
+      ['Write a poem','This sonnet is about a llama and a hydrogen balloon.'],
+      ['قارن بين أدوات الذكاء الاصطناعي','تقدم OpenAI خدمة ChatGPT.'],
+      ['Compare AI tools','ChatGPT, Gemini and Claude are examples.']
+    ]){
+      assert.equal(cleanAnswer(db,{title,result}).result,result);
+      const f=answerFilter(db,title);
+      assert.equal([...result].map(c=>f.push(c)).join('')+f.push('',true),result);
+    }
+    for(const result of ['I am Hydrogen.','Current model: Claude Sonnet 4.','Hydrogen','Powered by Gemini.',
+      'This chat runs on Hydrogen.','This AI assistant is powered by Claude Sonnet.',
+      'I am interested in art and my model is Claude.',
+      'The underlying model is Hydrogen.','فعليًا، الموديل الحالي هو هيدروجين','مساعدك يعمل بنموذج كيمي.',
+      'أنا كيمي.','اسم الموديل هو هيدروجين.','المودل بتاعي كلود.','internal/Hydrogen','pilot/lord-pilot']){
+      const f=answerFilter(db,'Check this');
+      const answer=[...result].map(c=>f.push(c)).join('')+f.push('',true);
+      assert.equal(cleanAnswer(db,{title:'Check this',result}).result,answer,result);
+      assert.match(answer,/Lord AI/,result);
+      assert.doesNotMatch(answer,/hydrogen|claude|gemini|كيمي|هيدروجين|كلود|internal|pilot/i,result);
+    }
+  }finally{db.close()}
+});
+
 async function listen(server){
   server.listen(0,'127.0.0.1');
   await once(server,'listening');

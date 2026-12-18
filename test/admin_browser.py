@@ -140,7 +140,9 @@ with sync_playwright() as p:
         'version':1,'reported':'f'*145+'7','checkedAt':1700000000000,'engineVersion':'2026.12.6'}))
     section.get_by_text('OpenClaw and agent permissions',exact=True).click()
     expect(section.get_by_role('button',name='Save permissions')).to_be_enabled()
-    expect(section.locator('.engine-rules input')).to_have_count(10)
+    expect(section.locator('.engine-rules input')).to_have_count(17)
+    for feature in ['Multi-source search','Specialist teams','Run approved skills','Resume and redirect','Google Drive','Gmail','GitHub']:
+        expect(section.locator('.engine-rules').get_by_role('checkbox',name=feature,exact=True)).to_be_checked()
     page.route('**/api/admin/engine/diagnostics',lambda route:route.fulfill(json={
         'version':1,'checkedAt':1700000000000,'metrics':{'coreReady':True,'healthy':True,'uptimeMs':3800000,'mainQueued':0}}))
     section.get_by_text('My gateway performance and backups',exact=True).click()

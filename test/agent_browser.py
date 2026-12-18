@@ -294,6 +294,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     assert reply.ok
     data=reply.json()
     data['engine']['enabled']=True
+    data['engine']['work']=True
     data['projects']=[{'id':'demo','name':'Sandbox'}]
     route.fulfill(response=reply,json=data)
    page.route('**/api/studio',studio_caps)
@@ -321,6 +322,26 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    tools=page.locator('dialog.suite-dialog')
    def pick(name):
     tools.get_by_role('button',name=name,exact=True).click()
+   def work_response(route):
+    action=route.request.post_data_json['action']
+    if action=='memory':return route.fulfill(json={'matches':['Selected project note']})
+    assert action=='research'
+    route.fulfill(json={'ticket':'preview','checked':'2026-12-18','items':[
+      {'title':'Study '+str(i),'url':'https://source'+str(i)+'.org','text':'Abstract','date':'2025'} for i in [1,2]]})
+   page.route('**/api/work-tools',work_response)
+   pick('Research & team')
+   tools.get_by_label('Research question',exact=True).fill('Energy')
+   pick('Find sources')
+   expect(tools.get_by_text('Study 1',exact=True)).to_be_visible()
+   tools.get_by_label('Search terms',exact=True).fill('Selected')
+   pick('Search notes')
+   expect(tools.get_by_text('Selected project note',exact=True)).to_be_visible()
+   expect(tools.get_by_role('button',name='Run team',exact=True)).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   capture('research-team')
+   pick('Connections')
+   expect(tools.get_by_text('Google Drive',exact=False).first).to_be_visible()
+   expect(tools.get_by_text('Gmail',exact=False).first).to_be_visible()
    pick('Workspace')
    tools.get_by_text('Language and response style',exact=True).click()
    pick('Load preferences')
@@ -349,6 +370,8 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    tools.get_by_text('Explore skills',exact=True).click()
    tools.get_by_label('Skills for agent').select_option('research')
    pick('Check skills')
+   tools.get_by_text('Run approved skill',exact=True).click()
+   expect(tools.get_by_label('Skill instructions',exact=True)).to_be_visible()
    tools.get_by_text('Task idea',exact=True).click()
    pick('Review task draft')
    expect(tools.get_by_label('Task instructions')).to_have_value(re.compile('.*summarize.*',re.S))

@@ -1,3 +1,4 @@
+import {workOperation} from './native-work.mjs';
 // Runs only in the production broker and in the selected owner's isolated
 // runtime. Keep the WebSocket on loopback. Only a bounded projection may exit.
 import {spawn} from 'node:child_process';
@@ -15,6 +16,10 @@ import {validPreferences,preferences,cleanPreferences} from './native-preference
 export function validRequest(job){
   if(!job||typeof job!=='object'||Array.isArray(job)||typeof job.workspaceId!=='string'||
      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.workspaceId))return false;
+  if(job.action==='research.search')return Object.keys(job).length===4&&job.role==='research'&&
+    typeof job.query==='string'&&!!job.query.trim()&&job.query.length<=850;
+  if(job.action==='memory.search')return Object.keys(job).length===4&&['platform','coding','data','marketing','research'].includes(job.role)&&
+    typeof job.query==='string'&&!!job.query.trim()&&job.query.length<=200;
   if(job.action==='inspect')return Object.keys(job).length===2&&Object.hasOwn(job,'workspaceId')&&Object.hasOwn(job,'action');
   if(job.action==='skills.status')return validSkills(job);
   if(job.action==='diagnostics')return validDiagnostics(job);
@@ -173,17 +178,18 @@ export async function withGateway(socket,token,write,run){
   }
 }
 
-async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose,sessionReport){
+async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose,sessionReport,operate){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
   // Only the selected operation gets a write scope. Branch switching,
   // rewind, manual trimming and agent-file writes require operator.admin.
-  const write=job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
+  const write=['run.stop','research.search'].includes(job.action)?'operator.write':job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
     ['preferences.set','session.change','memory.set','identity.set'].includes(job.action);
   const isMemory=job.action.startsWith('memory.'),isIdentity=job.action.startsWith('identity.');
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
-    (hello,rpc)=>job.action==='inspect'?inspect(hello,rpc,clean):
+    (hello,rpc)=>['research.search','memory.search','run.stop','run.guide'].includes(job.action)?operate(job,rpc,skillList,notes):
+      job.action==='inspect'?inspect(hello,rpc,clean):
       job.action==='diagnostics'?diagnose(job,rpc,hello):
       job.action==='insights'?metrics(job,rpc):
       job.action==='catalog'?index(job,hello):
@@ -199,7 +205,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
 
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
-const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics].join(',')+').catch(()=>process.exit(1))';
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics,workOperation].join(',')+').catch(()=>process.exit(1))';
 async function execute(k,job){
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
@@ -213,7 +219,7 @@ async function execute(k,job){
     command.stdout.on('error',fail);
     command.stdout.on('data',chunk=>{
       size+=chunk.length;
-      if(size>32768)return fail();
+      if(size>60000)return fail();
       chunks.push(chunk);
     });
     command.on('close',code=>{
@@ -224,6 +230,11 @@ async function execute(k,job){
   });
 }
 
+export async function taskOperation(job){
+  if(!['run.stop','run.guide'].includes(job.action))throw Error();
+  return execute(keyOf(job.workspaceId),job);
+}
+
 export async function queryNative(runtime,job,invoke=execute){
   if(!validRequest(job))throw Error('Invalid native query');
   // Serialize against work, sign-in, handoff and shutdown. A rejected
@@ -232,6 +243,15 @@ export async function queryNative(runtime,job,invoke=execute){
     try{return await invoke(keyOf(job.workspaceId),job)}catch{return null}
   });
   if(!result)throw Error('Gateway unavailable');
+  if(job.action==='research.search'){
+    if(!Array.isArray(result.items)||result.items.length>10)throw Error();
+    return {items:result.items.map(({title,url,text,date})=>({title,url,text,date}))};
+  }
+  if(job.action==='memory.search'){
+    if(result.role!==job.role)throw Error('Gateway unavailable');
+    const {related,...note}=result;
+    return {...cleanMemory(note),related:related===true};
+  }
   if(job.action==='inspect')return cleanInspection(result);
   if(job.action.startsWith('session.'))return cleanSession(result,job);
   if(job.action==='diagnostics')return cleanDiagnostics(result);

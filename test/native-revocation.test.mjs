@@ -206,3 +206,15 @@ test('the relay carries the original ticket and reviewed destination through an 
   assert.equal(upstream,1);
   assert.equal(f.count(),1);
 });
+
+test('a resume blocks browser access and old completion callbacks for the same job',async t=>{
+  const f=setup(t),id=f.running();
+  f.db.prepare('INSERT INTO task_controls(job,attempt) VALUES(?,1)').run(id);
+  const selected=await f.invoke({action:'select'});
+  f.db.prepare('UPDATE task_controls SET attempt=2,plan=? WHERE job=?').run(JSON.stringify({resume:true}),id);
+  await assert.rejects(f.invoke({action:'result',call:selected.call,browser:true,detail:'review'}),/forbidden/);
+  const current=await f.invoke({action:'select'});
+  assert.equal(current.browserEnabled,false);
+  f.restrict(['resume']);
+  assert.equal((await f.invoke({action:'select'})).revoked,true);
+});

@@ -100,7 +100,8 @@ const bindings=new Map();
 for(const [surface,list] of Object.entries({
   handshake:'connect',
   inspection:'health agents.list tools.catalog sessions.list cron.status channels.status node.list plugins.list usage.cost sessions.usage tts.status webSearch.status status diagnostics.lanes diagnostics.stability doctor.memory.status backup.status hooks.status',
-  skills:'skills.status',
+  skills:'skills.status skills.files.get',
+  work:'tools.invoke memory.search sessions.abort',
   files:'agents.files.get agents.files.set',
   sessions:'sessions.describe tools.effective sessions.usage.timeseries sessions.branches.list chat.history sessions.patch sessions.goal.clear sessions.goal.update sessions.branches.switch sessions.rewind sessions.compact'
 })){
@@ -148,7 +149,7 @@ function results(root,rows,t){
   summary.setAttribute('role','status');
   const surfaces={
     handshake:t('اتصال البوابة','Gateway handshake'),inspection:t('فحص البوابة','Gateway inspection'),
-    skills:t('مهارات الإيجنت','Agent skills'),files:t('التفضيلات والهوية والذاكرة','Preferences, identity and memory'),
+    work:t('البحث وإيقاف المهام','Research and task control'),skills:t('مهارات الإيجنت','Agent skills'),files:t('التفضيلات والهوية والذاكرة','Preferences, identity and memory'),
     sessions:t('إدارة جلسة المشروع','Project session controls'),reference:t('للمرجع فقط','Reference only')
   };
   function add(label,field){

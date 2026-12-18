@@ -1,0 +1,162 @@
+export function workPanel({root,d,field,button,add,row,request,launch,open,current,tr:t,roles,status}){
+  const rights=d.engine?.access||{},ready=d.engine?.work;
+  const api=async data=>{
+    if(!current())throw Error('stale');
+    const r=await request('/api/work-tools',data);
+    if(!current())throw Error('stale');
+    return r;
+  };
+  const panel=()=>add('div','','suite-panel');
+  function choice(parent,name,checked=false){
+    const wrap=add('label','','work-choice'),box=add('input');
+    box.type='checkbox';box.checked=checked;wrap.append(box,add('span',name));parent.append(wrap);
+    return box;
+  }
+  function runButton(target,options,label){
+    let stamp,id;
+    target.append(button(label||t('تشغيل المهمة','Run task'),async()=>{
+      const data=options();
+      if(!data)return;
+      const next=JSON.stringify(data);
+      if(next!==stamp){stamp=next;id=crypto.randomUUID()}
+      const r=await api({action:'run',request:id,...data});
+      if(r.review)await open('reviews');else await launch(r.id);
+    },'primary'));
+  }
+  function explore(){
+    if(!ready)root.append(add('p',t('تشغيل البحث والتعاون في انتظار تحديث محرك مساحة العمل.','Search and collaboration require the workspace service update.')));
+    if(ready&&rights.webSearch&&rights.research){
+      const box=panel(),result=panel();root.append(box);
+      box.append(add('h3',t('بحث متعدد المصادر','Multi-source research')),
+        add('small',t('هتتبعت عبارة البحث فقط لمحركات البحث. اختار المصادر قبل التحليل.','Only the query and domain filters go to search providers. Select sources before analysis.')));
+      const q=field(box,t('موضوع البحث','Research question'),'','text',250);
+      const domains=field(box,t('نطاقات اختيارية، حتى ٥','Optional domains, up to 5'),'','text',500);
+      domains.placeholder='who.int, un.org';
+      let serial=0;
+      q.oninput=domains.oninput=()=>{serial++;result.replaceChildren()};
+      box.append(button(t('ابحث عن مصادر','Find sources'),async()=>{
+        if(!q.value.trim())return q.focus();
+        const rev=++serial;
+        result.replaceChildren(add('p',t('بجمع المصادر…','Finding sources…')));
+        let r;
+        try{r=await api({action:'research',query:q.value,domains:domains.value})}
+        catch{if(rev===serial)result.textContent=t('تعذّر جلب المصادر. جرّب عبارة تانية أو احذف النطاقات.','No sources returned. Change the query or remove domain filters.');return}
+        if(rev!==serial)return;
+        result.replaceChildren(add('small',t('تاريخ البحث','Retrieved')+' · '+r.checked));
+        if(r.limited)result.append(add('small',t('البحث العام غير متاح. النتائج المتاحة من الموسوعات والفهارس البحثية.','General web search unavailable. Showing encyclopedia and publication indexes.')));
+        const boxes=r.items.map(item=>{
+          const card=add('div','','work-source'),link=add('a',new URL(item.url).hostname);
+          link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
+          const b=choice(card,item.title,true);
+          card.append(add('small',item.text),row(link,add('small',item.date)));
+          result.append(card);return b;
+        });
+        runButton(result,()=>{
+          const selected=boxes.flatMap((b,i)=>b.checked?[i]:[]);
+          if(new Set(selected.map(i=>new URL(r.items[i].url).hostname.replace(/^www\./,''))).size<2){
+            status.textContent=t('اختار مصدرين من نطاقين مختلفين على الأقل.','Choose at least two distinct domains.');return;
+          }
+          return {role:'research',title:q.value,ticket:r.ticket,selected};
+        },t('قارن المصادر مع الإحالات','Compare with citations'));
+      }),result);
+    }
+    if(ready&&rights.team&&roles.length>1){
+      const box=panel();root.append(box);
+      box.append(add('h3',t('فريق لمهمة واحدة','One task, multiple specialists')),
+        add('small',t('كل متخصص يراجع الطلب بشكل مستقل، والقائد يجمع النتيجة. تُحسب مهمة واحدة.','Each specialist reviews the brief independently. The lead combines their findings. Uses one task credit.')));
+      const lead=field(box,t('قائد المهمة','Lead specialist'),roles[0][0],roles),others=panel();
+      box.append(others);
+      const boxes=roles.map(([key,label])=>[key,choice(others,label)]);
+      lead.onchange=()=>{for(const [key,b] of boxes)b.parentNode.hidden=key===lead.value};
+      lead.onchange();
+      const title=field(box,t('طلب الفريق','Team brief'),'','area');
+      runButton(box,()=>{
+        if(!title.value.trim())return title.focus();
+        const team=boxes.filter(([key,b])=>key!==lead.value&&b.checked).map(([k])=>k);
+        if(!team.length){status.textContent=t('اختار متخصص إضافي.','Select another specialist.');return}
+        return {team,role:lead.value,title:title.value};
+      },t('شغّل الفريق','Run team'));
+    }
+    if(rights.memory){
+      const box=panel(),results=panel();root.append(box);
+      box.append(add('h3',t('بحث الذاكرة','Search memory')));
+      const options=[...d.projects.map(p=>['p:'+p.id,t('مشروع','Project')+' · '+p.name]),
+        ...(ready?[['platform',t('الوكيل العام','General agent')],...roles]:[])];
+      if(!options.length){box.append(button(t('إنشاء مشروع','Create a project'),()=>open('projects')));return}
+      const scope=field(box,t('ابحث داخل','Search in'),options[0][0],options);
+      const q=field(box,t('كلمات البحث','Search terms'),'','text',200);
+      let revision=0;
+      scope.onchange=q.oninput=()=>{revision++;results.replaceChildren()};
+      box.append(button(t('ابحث في الذاكرة','Search notes'),async()=>{
+        if(!q.value.trim())return q.focus();
+        const rev=++revision;
+        const r=await api({action:'memory',query:q.value,...(scope.value.startsWith('p:')?{project:scope.value.slice(2)}:{role:scope.value})});
+        if(revision===rev)results.replaceChildren(...(r.matches.length?r.matches.map(m=>add('p',m,'work-source')):[add('small',t('مفيش نتائج مطابقة','No matches'))]));
+      }),results);
+    }
+  }
+  function skill(target,role,id){
+    if(!ready||!rights.executeSkills||!['creative-project','diagram-maker','summarize','visualize','spike'].includes(id))return;
+    const info=add('details'),box=panel();target.append(info);
+    info.append(add('summary',t('تشغيل المهارة','Run approved skill')),box);
+    box.append(add('small',t('تُستخدم تعليمات المهارة لإنتاج رد نصّي فقط.','Uses the installed skill instructions for a text response only.')));
+    const title=field(box,t('طلبك للمهارة','Skill instructions'),'','area');
+    runButton(box,()=>title.value.trim()?{title:title.value,role,skill:id}:title.focus());
+  }
+  function connections(){
+    for(const [provider,name] of [['drive','Google Drive'],['gmail','Gmail'],['github','GitHub']]){
+      const account=d.accounts?.[provider];
+      if(!account||!rights[provider]&&!account.linked)continue;
+      const card=add('details','','work-source'),box=panel(),results=panel(),preview=panel();
+      card.append(add('summary',name+' · '+(account.linked?t('متصل','Connected'):account.configured?t('ربط الحساب','Connect'):provider==='github'?t('المستودعات العامة','Public repositories'):t('يحتاج إعداد','Setup required'))),box);
+      root.append(card);
+      const call=data=>api({...data,provider});
+      if(account.linked)box.append(button(t('فصل الحساب محليًا','Disconnect locally'),async()=>{await call({action:'disconnect'});await open('links')}));
+      if(!rights[provider])continue;
+      if(account.configured&&!account.linked){
+        const connect=panel();
+        box.append(add('small',t('للقراءة فقط. بعد الموافقة في المتصفح ارجع هنا واكتب كود الربط.','Read only. Approve in the browser and enter the code here.')),
+          button(t('بدء الربط','Start linking'),async()=>{
+            const {url}=await call({action:'connect'});
+            const a=add('a',t('افتح صفحة التفويض','Open authorization page'));
+            a.href=url;a.target='_blank';a.rel='noopener noreferrer';
+            connect.replaceChildren(a);
+            const code=field(connect,t('كود الربط','Link code'),'','text',12);
+            connect.append(button(t('تأكيد الربط','Confirm link'),async()=>{await call({action:'confirm',receipt:code.value});await open('links')}));
+          }),connect);
+      }else if(!account.configured)box.append(add('small',t('ربط الحساب يحتاج إعداد التفويض على الخادم.','Account linking needs server configuration.')));
+      if(!account.linked&&provider!=='github')continue;
+      const gh=provider==='github';
+      const query=field(box,gh?t('المستودع','Repository'):provider==='drive'?t('اسم الملف','File name'):t('بحث البريد','Search mail'),'','text',180);
+      if(gh)query.placeholder='owner/repository';
+      let seq=0;
+      query.oninput=()=>{seq++;results.replaceChildren();preview.replaceChildren()};
+      async function load(action,id){
+        const rev=++seq;
+        const r=await call({action,id,query:query.value,repo:query.value.trim()});
+        if(rev!==seq)return;
+        preview.replaceChildren();
+        if(r.items){
+          results.replaceChildren();
+          if(gh&&action==='browse'&&id)results.append(button(t('رجوع للمجلد السابق','Parent directory'),()=>load('browse',id.split('/').slice(0,-1).join('/'))));
+          if(!r.items.length)results.append(add('small',t('مفيش نتائج','No results')));
+          for(const item of r.items)results.append(button((item.directory?'▸ ':'')+item.name,()=>{
+            if(gh&&action==='list'){query.value=item.id;return load('browse')}
+            return load(item.directory?'browse':'read',item.id);
+          }));
+          return;
+        }
+        preview.append(add('strong',r.name),add('pre',r.content,'work-preview'));
+        if(r.partial)preview.append(add('small',t('المتاح مقتطف فقط.','Only an excerpt is available.')));
+        if(!ready||gh&&!rights.coding)return;
+        preview.append(add('small',t('هتُحفظ النسخة المعروضة مع المهمة ويتحلل محتواها. فصل الحساب لا يحذف النسخة.','The visible copy will be saved with the task for analysis and kept after disconnecting.')));
+        const title=field(preview,t('المطلوب','Instructions'),gh?t('راجع الملف واقترح تعديلات بصيغة unified diff واختبارات.','Review this file and propose a unified diff and tests.'):t('لخص المحتوى وحدد أهم نقاط المتابعة.','Summarize the content and identify follow-ups.'),'area');
+        runButton(preview,()=>({ticket:r.ticket,role:gh?'coding':'platform',title:title.value}),t('إرفاق وتشغيل','Attach and run'));
+      }
+      if(account.linked)box.append(button(gh?t('اختيار مستودع','Select repository'):t('بحث','Search'),()=>load('list')));
+      if(gh)box.append(button(t('تصفح الكود','Browse code'),()=>load('browse')));
+      box.append(results,preview);
+    }
+  }
+  return {explore,connections,skill};
+}

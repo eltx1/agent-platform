@@ -15,7 +15,7 @@ const names=descriptors.map(r=>r.name);
 
 test('the release inventory pins all method names, scope declarations and hidden flags',()=>{
   assert.equal(names.length,583);
-  assert.equal(descriptors.filter(r=>r.surface!=='reference').length,33);
+  assert.equal(descriptors.filter(r=>r.surface!=='reference').length,37);
   for(const method of ['tools.effective','sessions.usage.timeseries'])
     assert.equal(descriptors.find(r=>r.name===method).surface,'sessions');
   assert.equal(new Set(names).size,583);

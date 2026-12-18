@@ -100,14 +100,16 @@ const server=createServer(async (req, res) => {
     const session = digest(JSON.stringify(job.sessionGroup?['project',workspaceId,job.specialist,job.sessionGroup]:[workspaceId, taskId])).toString('hex');
     const infer=async({base,token,complete})=>{
       const body={model:'openclaw/'+(job.specialist??'platform'),user:session,messages,stream:false};
-      dispatched=true;
+      dispatched=!extra?.skill;
       if(runtime){
         const reader=live&&/^(?:Read page|اقرأ الصفحة) https:/iu.test(prompt);
         if(live&&job.attempt&&!reader){
           const lead=job.specialist||'platform';
           if(extra?.skill){
-            const {guide}=await native.taskOperation({action:'run.guide',workspaceId,role:lead,skill:extra.skill});
+            const {guide}=await native.taskOperation({action:'run.guide',workspaceId,role:lead,skill:extra.skill})
+              .catch(()=>{throw Object.assign(Error(),{status:409})});
             if(typeof guide!=='string'||!guide.trim())throw Error();
+            dispatched=true;
             messages.unshift({role:'system',content:'Use this approved OpenClaw skill for text output only. Skip instructions requiring tools or external actions.\n'+guide});
           }
           const turn=(role,user,parts)=>running.during(workspaceId,taskId,job.attempt,

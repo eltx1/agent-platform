@@ -206,6 +206,7 @@ const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
 const workAccounts=workSources(db,{origin});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink});
+setInterval(()=>{try{tools.expire()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
@@ -469,7 +470,10 @@ async function api(req,res,path) {
     }
     if(path==='/api/agent/run'){
       const job=ai.clean(user,desk.present(jobs.detail(user.id,field(q.get('id'),64))));
-      if(job.control)job.control.canResume=engineLink.canUse(user.id,'resume');
+      if(job.control){
+        job.control.canResume=engineLink.canUse(user.id,'resume');
+        if(['uncertain','paused'].includes(job.state)&&!(await engineLink.status(user)).work)job.control.canResume=false;
+      }
       job.activity=agentAccess.activity(user.id,job.id);
       const pending=agentAccess.pending(user.id,job.id);
       if(pending)job.review={...pending,detail:ai.filter(user).push(pending.detail,true)};
@@ -665,6 +669,8 @@ async function api(req,res,path) {
   if(path==='/api/agent/control'){
     limit('task-controls:'+user.id,15,60000);
     if(data.action!=='stop'&&(!engineLink.canUse(user.id,'resume')||!product.entitlement(user.id,Date.now(),false).agent))throw fail(403,'forbidden');
+    if(data.action==='resume'&&!(await engineLink.status(user)).work)throw fail(503,'upgrade_pending');
+    if(principal(req)?.id!==user.id)throw fail(403,'forbidden');
     return json(res,200,await jobs.control(user.id,data));
   }
   if(path==='/api/links'){

@@ -248,6 +248,7 @@ export async function queryNative(runtime,job,invoke=execute){
     return {items:result.items.map(({title,url,text,date})=>({title,url,text,date}))};
   }
   if(job.action==='memory.search'){
+    if(result.role!==job.role)throw Error('Gateway unavailable');
     const {related,...note}=result;
     return {...cleanMemory(note),related:related===true};
   }

@@ -350,11 +350,11 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
        }),check);
      if(access.github!==false){
      const gh=action=>request('/api/links',{action});
-     content.append(add('strong','GitHub'));
+     content.append(add('strong',tr('تذاكر GitHub العامة','Public GitHub issues')));
      if(d.github.login){
        content.append(row(add('span','@'+d.github.login),button(tr('فصل الحساب محليًا','Disconnect locally'),async()=>{await gh('disconnect');await open(tab)})));
      }else if(d.github.configured)content.append(button(tr('ربط حساب للقراءة','Connect for reading'),async()=>location.assign((await gh('connect')).url)));
-     else content.append(add('p',tr('ربط الحساب محتاج إعداد تطبيق GitHub. تقدر تقرأ التذاكر العامة دلوقتي.','Account linking requires GitHub app setup. Public issue search is available.')));
+
      const name=field(content,tr('مستودع عام','Public repository'),'','text',142);name.placeholder='owner/repository';
      const results=add('div','','suite-panel');
      if(d.github.login)content.append(button(tr('مستودعاتي العامة','My public repositories'),async()=>{

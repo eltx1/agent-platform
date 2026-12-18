@@ -96,6 +96,15 @@ with tempfile.TemporaryDirectory() as tmp:
    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
    expect(page.locator('#notice')).not_to_be_visible(timeout=9000)
    page.screenshot(path='artifacts/chat-identity-en.png')
+   flag=page.locator('#messages .flag-reply').last
+   page.once('dialog',lambda d:d.dismiss())
+   flag.click()
+   expect(flag).to_have_text('Report answer')
+   page.once('dialog',lambda d:d.accept())
+   with page.expect_request('**/api/answer-report') as reported:
+    flag.click()
+   assert list(reported.value.post_data_json)==['id']
+   expect(flag).to_have_text('Reported')
    # A challenge must leave the draft usable without replaying the request.
    page.route('**/api/chat',lambda route:route.fulfill(status=403,content_type='text/html',headers={'cf-mitigated':'challenge'},body='fixture'))
    page.locator('#prompt').fill('Preserve my attachment draft')

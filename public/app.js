@@ -1,3 +1,4 @@
+import {reportAnswer} from './report-answer.js';
 import {livePanel} from './live.js';
 import {taskStudio} from './studio.js';
 import {documentFile} from './documents.js';
@@ -162,7 +163,7 @@ async function request(path,data){
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
  const adLookup=path.startsWith('/api/placement?');
  const nativeRequest=['/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
- const bounded=nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const bounded=path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
@@ -341,6 +342,7 @@ async function threadView(){
           $('prompt').focus();
         }));
       }
+      if(item.mode==='reply')reply.append(reportAnswer(request,()=>language,item.id));
       frag.append(reply);
     }
    const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id,item.filename,item.title));move.className='chat-to-task';if(body.length<=2000||state.agentExtended)frag.append(move);
@@ -470,6 +472,8 @@ function render(){
  $('imageSample').textContent=language==='ar'?'تجربة صورة ألوان':'Try a sample image';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق مستند أو صورة':'Attach a document or image';
  $('attachmentHint').textContent=language==='ar'?'PDF وDOCX وXLSX وTXT وCSV وMD وصور. نرسل النص المستخرج والصور للتحليل. الحد ١٢ ميجا و٢٤ كيلوبايت نص.':'PDF, DOCX, XLSX, TXT, CSV, MD and images. Extracted text and images are sent for analysis. Up to 12 MB and 24 KB of text.';
+ $('deletionLink').textContent=language==='ar'?'طلب حذف الحساب':'Request account deletion';
+ $('deletionLink').href='/delete-account.html?lang='+language;
  $('blogLink').textContent=language==='ar'?'مدونة Lord AI':'Lord AI Blog';
  document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
  $('lang').textContent=language==='ar'?'EN':'عربي';

@@ -1,3 +1,4 @@
+import {reportAnswer} from './report-answer.js';
 const labels={
   list:['مهامي','My tasks'],detail:['المحادثة','Conversation'],back:['كل المهام','All tasks'],
   you:['أنت','You'],earlier:['الرسائل السابقة','Earlier messages'],next:['الرجوع للرد','Back to reply'],
@@ -371,6 +372,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       }
     }
     if(!prior)block.append(assets);
+    if(job.id)block.append(reportAnswer(request,lang,job.id));
     return block;
   }
   function paintActivity(job){

@@ -1,3 +1,4 @@
+import {userRequests} from './lib/user-requests.mjs';
 import {androidSettings} from './lib/android-settings.mjs';
 import {engine} from './lib/engine.mjs';
 import {agentPolicy} from './lib/agent-policy.mjs';
@@ -71,6 +72,9 @@ const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.c
 for (const file of ['experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
+staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
+for(const file of ['user-requests.css','delete-account.js','report-answer.js'])
+  staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
@@ -201,6 +205,7 @@ const links=connections(db,{origin});
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
+const requests=userRequests(db,product.admin);
 const android=androidSettings(db,product.admin);
 const ads=adSettings(db,{admin:product.admin,entitlement:product.entitlement,seed:origin==='https://lordai.net'?inventorySeed:{}});
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
@@ -355,6 +360,8 @@ async function api(req,res,path) {
   }
   if(req.method==='GET'&&path==='/api/admin/ai')return json(res,200,ai.read(user,new URL(req.url,origin).searchParams.get('month')));
   if(req.method==='GET'&&path==='/api/mobile/android')return json(res,200,android.get());
+  if(req.method==='GET'&&path==='/api/account/deletion')return json(res,200,requests.status(user));
+  if(req.method==='GET'&&path==='/api/admin/user-requests')return json(res,200,requests.queue(user));
   if(req.method==='GET'&&path==='/api/admin/android')return json(res,200,android.read(user));
   if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,{...ads.read(user),inventory:publisherInventory});
   if(req.method==='GET'&&path==='/api/admin/alerts')return json(res,200,alerts.read(user));
@@ -563,6 +570,9 @@ async function api(req,res,path) {
   }
   if(path==='/api/admin/ai'){limit('operator:'+user.id,45,60000);return json(res,200,ai.write(user,data))}
   if(path==='/api/chat'||path==='/api/work'||path.startsWith('/api/agent/'))forbidOverrides(data);
+  if(path==='/api/answer-report'){limit('answer-report:'+user.id,30,60000);return json(res,200,requests.submitFlag(user,data))}
+  if(path==='/api/account/deletion'){limit('erasure:'+user.id,6,60000);return json(res,200,requests.deletion(user,data))}
+  if(path==='/api/admin/user-requests'){limit('operator:'+user.id,45,60000);return json(res,200,requests.review(user,data))}
   if(path==='/api/admin/android'){limit('operator:'+user.id,45,60000);return json(res,200,android.write(user,data))}
   if(path==='/api/admin/ads'||path==='/api/admin/alerts'){
     limit('operator:'+user.id,45,60000);

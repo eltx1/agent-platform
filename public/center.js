@@ -616,7 +616,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const tokenInput=value=>{const n=input(value,'number');n.min='128';n.max='32768';n.placeholder=tr('تلقائي','Automatic');return n};
     const valid=(...fields)=>fields.every(field=>field.reportValidity());
     if(tab==='audit'){
-      const actions={android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
+      const actions={'erasure-start':tr('بدء مراجعة طلب حذف','Deletion review started'),'flag-read':tr('عرض رد مُبلّغ عنه','Reported answer opened'),'flag-review':tr('مراجعة بلاغ رد','Answer reviewed'),android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
       const list=section(tr('آخر ١٠ تعديلات إدارية','Last 10 admin changes'));
       for(const a of data.audit){
         let target=a.target;
@@ -756,7 +756,35 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       root.append(editor);
     }
     if(tab==='reports'){
-      if(!data.reports.length)root.append(el('p',tr('لا توجد بلاغات مفتوحة.','No open reports.'),'empty'));
+      const queue=await request('/api/admin/user-requests');
+      if(!active())return;
+      if(queue.requests.length){
+        const panel=section(tr('طلبات حذف الحساب','Account deletion requests'),
+          el('p',tr('تحقّق من هوية صاحب الحساب قبل تنفيذ الحذف. بدء المراجعة لا يحذف أي بيانات.',
+            'Verify ownership before processing a deletion. Starting review does not erase any data.')));
+        for(const item of queue.requests)panel.append(group('admin-line',el('bdi','@'+item.handle),el('small',when(item.created)),
+          item.acknowledged?el('span',tr('قيد المراجعة','Under review')):
+          button(tr('بدء المراجعة','Start review'),()=>save('user-requests',{action:'acknowledge',id:item.id}))));
+        root.append(panel);
+      }
+      if(queue.reports.length){
+        const panel=section(tr('ردود الذكاء الاصطناعي المُبلّغ عنها','Reported AI answers'));
+        for(const item of queue.reports){
+          const answer=el('pre','','report-review');answer.hidden=true;
+          const inspect=button(tr('عرض الرد','View answer'),async()=>{
+            if(!answer.hidden){answer.textContent='';answer.hidden=true;inspect.textContent=tr('عرض الرد','View answer');return}
+            const response=await request('/api/admin/user-requests',{action:'read',id:item.id});
+            if(!active())return;
+            answer.textContent=response.result;answer.dir='auto';answer.hidden=false;
+            inspect.textContent=tr('إخفاء الرد','Hide answer');
+          });
+          panel.append(group('admin-line',el('strong',item.mode==='agent'?tr('المساعد','Agent'):tr('الدردشة','Chat')),
+            el('small',when(item.created)),inspect,button(tr('إنهاء المراجعة','Mark reviewed'),()=>
+              checkedSave(tr('إغلاق البلاغ بعد مراجعته؟','Close this report after review?'),'user-requests',{action:'review',id:item.id}))),answer);
+        }
+        root.append(panel);
+      }
+      if(!queue.reports.length&&!queue.requests.length&&!data.reports.length)root.append(el('p',tr('لا توجد بلاغات مفتوحة.','No open reports.'),'empty'));
       for(const r of data.reports)root.append(section(tr('بلاغات','Reports')+' · '+r.n,el('p',r.body),group('filterbar',button(tr('إخفاء المنشور','Hide post'),()=>checkedSave(tr('إخفاء المنشور وإغلاق بلاغاته؟','Hide this post and close its reports?'),'moderate',{post:r.id,hide:true}),'admin-danger'),button(tr('إبقاء المنشور','Keep post'),()=>save('moderate',{post:r.id,hide:false})))));
     }
   }

@@ -283,6 +283,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(runs.locator(".run-current .run-document")).to_have_text("أنا Lord AI. اسم الموديل الداخلي مش متاح للعرض.",timeout=5000)
    assert len(broker.calls)==4
    capture("identity-en")
+   flag=runs.locator('.run-current .flag-reply')
+   page.once('dialog',lambda d:d.accept())
+   flag.click()
+   expect(flag).to_have_text('Reported')
    page.keyboard.press("Escape")
    import re
    def studio_caps(route):

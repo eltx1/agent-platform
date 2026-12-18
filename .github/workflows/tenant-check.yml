@@ -1,9 +1,16 @@
 name: Isolated runtime checks
 on:
   push:
+    branches: [main]
     paths: ['infra/tenant/**', 'test/tenant-host-trial.sh', 'test/tenant_novnc.py', 'public/private-browser.js', 'lib/browser-access.mjs', '.github/workflows/tenant-check.yml']
   pull_request:
     paths: ['infra/tenant/**', 'test/tenant-host-trial.sh', 'test/tenant_novnc.py', 'public/private-browser.js', 'lib/browser-access.mjs', '.github/workflows/tenant-check.yml']
+  workflow_dispatch:
+# A new pull request revision supersedes only earlier runs of that same PR.
+# Main pushes and manual runs have independent IDs and never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

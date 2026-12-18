@@ -1,3 +1,4 @@
+import {workPanel} from './work-tools.js';
 const add=(tag,value='',cls='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=value;return n};
 const dt=t=>new Date(t).toLocaleString();
 const timeUTC=t=>new Date(t).toISOString().replace(/[-:]/g,'').split('.')[0]+'Z';
@@ -206,7 +207,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
    tabs.classList.add('tools-navigation');
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['explore',tr('البحث والفريق','Research & team')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
    status.textContent='';status.setAttribute('role','status');
@@ -216,10 +217,12 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    const access=d.engine?.access??{};
    const allowedAgents=agents.filter(([key])=>access[key]!==false);
    const current=()=>serial===token&&owner===user()?.handle;
+   const work=workPanel({root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
+   if(tab==='explore')work.explore();
    if(tab==='workspace'){
      const {workspacePanel}=await import('./engine-panel.js');
      if(!current())return;
-     workspacePanel({root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
+     workspacePanel({runSkill:work.skill,root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
        compose:(id,text)=>{if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}}});
    }
    if(tab==='start'&&!allowedAgents.length)content.append(add('p',tr('الباقة الحالية لا تشمل متخصصين.','This plan has no active specialists.')));
@@ -312,6 +315,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      }
    }
    if(tab==='links'){
+     work.connections();
      if(d.reader){
        content.append(add('strong',tr('قراءة صفحة بالمتصفح','Read a webpage')),
          add('small',tr('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات. القراءة بتستخدم مهمة واحدة. وافق على الرابط خلال ٤٥ ثانية من ظهور الطلب.','Use a public HTTPS link without credentials or query parameters. This uses one task. Confirm the address within 45 seconds of the prompt.')),
@@ -344,6 +348,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
            check.textContent=tr('نجح الرفع والفحص. لم يُنشر شيء.','Upload and processing passed. Nothing was published.');
          }catch(e){check.textContent=tr('تعذّر إكمال الفحص. ','Check failed. ')+check.textContent;throw e}
        }),check);
+     if(access.github!==false){
      const gh=action=>request('/api/links',{action});
      content.append(add('strong','GitHub'));
      if(d.github.login){
@@ -360,6 +365,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
        results.replaceChildren(add('strong',String(items.length)));
        for(const x of items)results.append(button(x.name,()=>{role='coding';draft=tr('حلل التذكرة واقترح حلًا واختبارًا. ','Analyze this issue and propose a fix and test. ')+x.name+'\n'+x.url;return open('start')}));
      }),results);
+     }
    }
    if(tab==='code'){
      content.append(add('p',tr('JavaScript في متصفحك بمهلة ثانيتين. مفيش اتصال بالشبكة أو ملفات المشروع.','JavaScript runs in your browser for up to two seconds with no network or project file access.')));

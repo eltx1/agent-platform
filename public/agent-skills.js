@@ -57,7 +57,7 @@ function templates(t){
   };
 }
 
-export function skills({root,request,tr:t,active,access,compose}){
+export function skills({root,request,tr:t,active,access,compose,runSkill}){
   if(!active()||access?.skills!==true)return;
   const catalog=templates(t);
   // Other entries can describe privileged integrations. Their examples are
@@ -119,6 +119,7 @@ export function skills({root,request,tr:t,active,access,compose}){
         row.append(el('strong',name),el('small',id),el('span',labels[state]));
         if(missing.length)row.append(el('small',t('المطلوب','Requires')+' · '+missing.map(k=>reasons[k]).join(' · ')));
         if(state==='eligible'){
+          runSkill?.(row,role,id);
           const summary=el('summary',t('اقتراح لمهمة','Task idea')),details=el('details');
           const draft=(guides.has(id)?t('استعن بمهارة '+id+' للقراءة فقط إذا سمحت الأدوات المتاحة. ','Use the '+id+' skill in read-only mode if the available tools allow it. '):
             t('راجع فقط ما أرفقته هنا دون استخدام أدوات أو الاتصال بخدمات أو أجهزة. ','Review only what I supply here. Do not use tools or connect to services or devices. '))+

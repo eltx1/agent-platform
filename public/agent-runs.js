@@ -11,7 +11,7 @@ const labels={
   timeline:['سجل المهمة','Task timeline'],start:['تشغيل المهمة','Run task'],
   cancel:['إلغاء قبل التنفيذ','Cancel before execution'],offline:['تقدر تشغّل المسودة لما يتفعّل الوكيل.','You can run this draft when the agent is available.'],
   queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],cancelled:['أُلغيت قبل التنفيذ','Cancelled before execution'],
-  draft:['مسودة','Draft'],complete:['اكتملت','Completed'],uncertain:['تحتاج مراجعة','Needs review'],
+  paused:['متوقفة','Paused'],draft:['مسودة','Draft'],complete:['اكتملت','Completed'],uncertain:['تحتاج مراجعة','Needs review'],
   'privacy-wait':['الإيجنت متوقف لحماية خصوصيتك. اقفل البيانات الحساسة واستأنف الإيجنت من المتصفح الخاص عشان تكمل المهمة.','Your agent is paused for privacy. Close sensitive pages, then resume the agent from your private browser to continue.'],
   capacity:['المهمة محفوظة ومستنية موارد متاحة. هتبدأ تلقائيًا من غير خصم إضافي.','Waiting for capacity. Your task will start automatically without another quota charge.'],
   maintenance:['المهمة محفوظة. هتكمل تلقائيًا لما التشغيل يرجع.','Your task is saved and will continue when service resumes.'],
@@ -540,6 +540,55 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     };
     paint();
   }
+  function taskOptions(job,answer){
+    const c=job.control;
+    if(!c)return;
+    const tr=(ar,en)=>lang()==='ar'?ar:en;
+    const roles={coding:tr('البرمجة','Programming'),research:tr('البحث','Research'),data:tr('البيانات','Data'),marketing:tr('التسويق','Marketing')};
+    if(c.team?.length)answer.append(element('p',tr('المشاركون','Contributors')+' · '+c.team.map(x=>roles[x]).join(' + ')));
+    if(c.done?.length)answer.append(element('small',tr('آراء محفوظة','Saved assessments')+' · '+c.done.map(x=>roles[x]).join(' + ')));
+    if(c.skill)answer.append(element('small',tr('المهارة','Skill')+' · '+c.skill));
+    if(c.direction)answer.append(element('p',tr('آخر توجيه','Latest direction')+' · '+c.direction));
+    if(c.sources?.length){
+      const list=element('ol',undefined,'work-links');
+      for(const item of c.sources){
+        const a=element('a',item.title),li=element('li');
+        if(!item.url.startsWith('https://'))continue;
+        a.href=item.url;a.rel='noopener noreferrer';a.target='_blank';
+        li.append(a,element('small',' · '+(item.date||tr('اطّلعنا عليه ','Retrieved ')+item.checked)));
+        list.append(li);
+      }
+      answer.append(element('strong',tr('مصادر البحث','Search sources')),list);
+    }
+    if(!c.attempt||!['running','paused','uncertain'].includes(job.state))return;
+    const box=element('div',undefined,'work-controls'),input=element('textarea');
+    const running=job.state==='running';
+    input.rows=2;input.maxLength=1000;input.dir='auto';
+    input.placeholder=tr('اكتب توجيه جديد…','Add a new direction…');input.setAttribute('aria-label',input.placeholder);
+    const act=async action=>{
+      if(!dialog.open||selected!==job.id||session!==owner()||!box.isConnected)return;
+      if(action==='steer'&&!input.value.trim())return input.focus();
+      if(action==='resume'&&!confirm(tr('راجعت نتيجة أي خطوة خارجية؟ هنكمل التحليل بنفس الحصة من غير إعادة إجراءات خارجية.','Have you checked any external effects? Resume analysis on the same credit without repeating external actions.')))return;
+      const controls=box.querySelectorAll('button,textarea');
+      controls.forEach(b=>b.disabled=true);
+      let ok=false;
+      try{
+        await request('/api/agent/control',{id:job.id,attempt:c.attempt,action,direction:input.value,reviewed:action==='resume'});
+        ok=true;
+      }catch{}
+      if(selected!==job.id||session!==owner())return;
+      await refresh();
+      if(selected!==job.id||session!==owner())return;
+      if(!ok)status.textContent=tr('تعذّر تأكيد الإجراء. راجع آخر حالة للمهمة.','Action unconfirmed. Check the latest task status.');
+      controls.forEach(b=>b.disabled=false);
+    };
+    if(running)box.append(button(tr('إيقاف المهمة','Stop task'),()=>act('stop'),'run-cancel'));
+    if(c.resumes<3&&c.canResume!==false){
+      box.append(element('small',tr('الاستئناف للتحليل فقط. التوجيه يوقف الدور الحالي ويكمل بعد تأكيد التوقف.','Resumes are analysis only. Redirect stops this turn and continues after confirmation.')),input,
+        button(running?tr('إيقاف وتوجيه','Stop and redirect'):tr('استئناف المهمة','Resume task'),()=>act(running?'steer':'resume'),'primary'));
+    }
+    answer.append(box);
+  }
   function drawDetail(){
     const job=detail;
     const thread=element('div',undefined,'run-thread');
@@ -596,9 +645,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       },'run-browser'));
     }
     if(job.state==='queued')answer.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
-    if(job.state==='cancelled')answer.append(element('p',t('restored'),'muted'));
+    if(job.state==='cancelled'&&!job.control?.resumes)answer.append(element('p',t('restored'),'muted'));
     if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
     if(job.state==='complete')answer.append(resultView(job));
+    taskOptions(job,answer);
     turn.append(references(job),log);
     content.replaceChildren(thread);
     if(previous||job.state==='complete'){
@@ -628,7 +678,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
         if(data.id!==selected)throw Error('not_found');
-        const changed=detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
+        const changed=detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
         detail=data;

@@ -11,6 +11,9 @@ const button=(label,click,cls='')=>{
   return b;
 };
 function labels(t){return {
+  team:t('تعاون التخصصات','Specialist teams'),webSearch:t('بحث متعدد المصادر','Multi-source search'),
+  executeSkills:t('تشغيل المهارات','Run approved skills'),resume:t('استئناف وتوجيه','Resume and redirect'),
+  gmail:'Gmail',drive:'Google Drive',github:'GitHub',
   platform:t('العام','General'),coding:t('البرمجة','Programming'),marketing:t('التسويق','Marketing'),
   research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تعديل التفضيلات والهوية','Edit agent preferences and identity'),
   continuity:t('متابعة جلسة المشروع','Project conversations'),browser:t('استخدام الإيجنت للمتصفح','Agent browser access'),

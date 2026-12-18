@@ -1,3 +1,5 @@
+import {workTools} from './lib/work-tools.mjs';
+import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
 import {androidSettings} from './lib/android-settings.mjs';
 import {engine} from './lib/engine.mjs';
@@ -69,7 +71,7 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
@@ -202,6 +204,8 @@ const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
+const workAccounts=workSources(db,{origin});
+const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink});
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
@@ -337,12 +341,18 @@ async function api(req,res,path) {
     if(!product.admin(user))throw fail(403,'forbidden');
     return json(res,200,await engineLink.status(user,true));
   }
+  if(req.method==='GET'&&/^\/api\/sources\/callback\/(drive|gmail|github)$/.test(path)){
+    const receipt=await workAccounts.callback(path.split('/').at(-1),new URL(req.url,origin).searchParams);
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+      'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"});
+    return res.end('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lord AI</title><h1>Lord AI</h1><p>Enter this code only in the Lord AI session where you started linking. Never share it.</p><h2>'+receipt+'</h2><p dir="rtl">اكتب الكود في نفس جلسة لورد اللي بدأت الربط منها فقط. ما تبعتوش لأي حد.</p></html>');
+  }
   if(req.method==='GET'&&path==='/api/studio'){
     if(!user)throw fail(401,'login');
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    return json(res,200,{...tools,engine,accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -459,6 +469,7 @@ async function api(req,res,path) {
     }
     if(path==='/api/agent/run'){
       const job=ai.clean(user,desk.present(jobs.detail(user.id,field(q.get('id'),64))));
+      if(job.control)job.control.canResume=engineLink.canUse(user.id,'resume');
       job.activity=agentAccess.activity(user.id,job.id);
       const pending=agentAccess.pending(user.id,job.id);
       if(pending)job.review={...pending,detail:ai.filter(user).push(pending.detail,true)};
@@ -646,7 +657,18 @@ async function api(req,res,path) {
     }
     return json(res,200,desk.write(user.id,data));
   }
+  if(path==='/api/work-tools'){
+    limit('work-tools:'+user.id,30,60000);
+    if(data.action==='research')limit('search:'+user.id,5,60000);
+    return json(res,200,await tools.action(user,token(req),data,()=>principal(req)?.id===user.id));
+  }
+  if(path==='/api/agent/control'){
+    limit('task-controls:'+user.id,15,60000);
+    if(data.action!=='stop'&&(!engineLink.canUse(user.id,'resume')||!product.entitlement(user.id,Date.now(),false).agent))throw fail(403,'forbidden');
+    return json(res,200,await jobs.control(user.id,data));
+  }
   if(path==='/api/links'){
+    if(data.action!=='disconnect'&&!engineLink.canUse(user.id,'github'))throw fail(403,'forbidden');
     limit('links:'+user.id,10,60000);
     return json(res,200,await links.action(user.id,token(req),data));
   }

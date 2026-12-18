@@ -5,6 +5,12 @@ on:
     paths: ['mobile/**', '.github/workflows/mobile.yml']
   pull_request:
     paths: ['mobile/**', '.github/workflows/mobile.yml']
+  workflow_dispatch:
+# A new pull request revision supersedes only earlier runs of that same PR.
+# Main pushes and manual runs have independent IDs and never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -16,18 +22,37 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.11.1' }
-      - name: Build debug and unsigned release and verify packaged metadata
+        with: { gradle-version: '8.13' }
+      - name: Build and check debug
         run: |
           set -eu
-          gradle -p mobile/android assembleDebug assembleRelease bundleRelease -PworkspaceOrigin=https://lordai.net
+          gradle -p mobile/android assembleDebug
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print mobile/android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/debug.xml"
+          python3 mobile/verify-ads.py android debug "$RUNNER_TEMP/debug.xml"
+      - name: Check for Firebase Android client configuration
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: android_config
+        env:
+          GOOGLE_SERVICES: ${{ secrets.LORD_ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES" ]; then
+            echo "::warning::No Firebase client config. Release artifacts unavailable."
+            exit 0
+          fi
+          umask 077
+          mkdir -p mobile/android/app/src/release
+          printf '%s' "$GOOGLE_SERVICES" > mobile/android/app/src/release/google-services.json
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Build unsigned release and verify packaged metadata
+        if: steps.android_config.outputs.ready == 'true'
+        run: |
+          set -eu
+          gradle -p mobile/android assembleRelease bundleRelease -PworkspaceOrigin=https://lordai.net
           bundle=mobile/android/app/build/outputs/bundle/release/app-release.aab
           python3 mobile/verify-ads.py android bundle "$bundle"
           dir=mobile/android/app/build/outputs/apk
           analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
-          "$analyzer" manifest print "$dir/debug/app-debug.apk" > "$RUNNER_TEMP/debug.xml"
           "$analyzer" manifest print "$dir/release/app-release-unsigned.apk" > "$RUNNER_TEMP/release.xml"
-          python3 mobile/verify-ads.py android debug "$RUNNER_TEMP/debug.xml"
           python3 mobile/verify-ads.py android release "$RUNNER_TEMP/release.xml"
       - uses: actions/upload-artifact@v4
         with:
@@ -35,6 +60,7 @@ jobs:
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: steps.android_config.outputs.ready == 'true'
         with:
           name: Lord-AI-Android-bundle-unsigned
           path: mobile/android/app/build/outputs/bundle/release/app-release.aab
@@ -47,6 +73,7 @@ jobs:
           python3 mobile/verify-ads.py android sample "$RUNNER_TEMP/sample.xml"
           cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Lord-AI-test-ads.apk"
       - uses: actions/upload-artifact@v4
+        if: steps.android_config.outputs.ready == 'true'
         with:
           name: Lord-AI-Android-release-unsigned
           path: mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk

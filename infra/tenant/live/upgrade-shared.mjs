@@ -42,7 +42,7 @@ try{
   }else if(action==='ready'){
     phase='shared broker capacity';
     const state=await post('capacity',{});
-    check(state.shared===true&&state.draining===false&&state.agents===0&&
+    check(state.native===1&&state.shared===true&&state.draining===false&&state.agents===0&&
       state.privateSessions===0&&state.starting===0&&state.availableMiB>0);
     phase='fresh worker heartbeat';
     const heartbeat=db.prepare('SELECT h.seen FROM operation_heartbeat h JOIN operation_policy p ON p.id=h.id AND p.version=h.version WHERE h.id=1 AND h.processors>0');

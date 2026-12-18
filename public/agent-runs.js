@@ -1,11 +1,14 @@
+import {reportAnswer} from './report-answer.js';
 const labels={
-  list:['مهامي','My tasks'],detail:['تفاصيل المهمة','Task details'],back:['كل المهام','All tasks'],
+  list:['مهامي','My tasks'],detail:['المحادثة','Conversation'],back:['كل المهام','All tasks'],
+  you:['أنت','You'],earlier:['الرسائل السابقة','Earlier messages'],next:['الرجوع للرد','Back to reply'],
+  openTask:['افتح المهمة','Open task'],answerActions:['خيارات الرد','Response actions'],
   close:['إغلاق','Close'],refresh:['تحديث','Refresh'],more:['عرض مهام أقدم','Show older tasks'],
   empty:['هتلاقي مهامك هنا أول ما تبدأ أو تحفظ مسودة.','Start a task or save a draft to see it here.'],
   showPrompt:['عرض الطلب بالكامل','Show full request'],hidePrompt:['اختصر الطلب','Collapse request'],
   loading:['جارٍ التحميل…','Loading…'],failed:['تعذّر التحديث. جرّب مرة تانية.','Could not refresh. Please try again.'],
   source:['المحادثة الأصلية','Source conversation'],archived:['مؤرشفة','Archived'],previous:['المهمة السابقة','Previous task'],
-  timeline:['سجل المهمة','Task timeline'],result:['النتيجة','Result'],start:['تشغيل المهمة','Run task'],
+  timeline:['سجل المهمة','Task timeline'],start:['تشغيل المهمة','Run task'],
   cancel:['إلغاء قبل التنفيذ','Cancel before execution'],offline:['تقدر تشغّل المسودة لما يتفعّل الوكيل.','You can run this draft when the agent is available.'],
   queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],cancelled:['أُلغيت قبل التنفيذ','Cancelled before execution'],
   draft:['مسودة','Draft'],complete:['اكتملت','Completed'],uncertain:['تحتاج مراجعة','Needs review'],
@@ -13,7 +16,8 @@ const labels={
   capacity:['المهمة محفوظة ومستنية موارد متاحة. هتبدأ تلقائيًا من غير خصم إضافي.','Waiting for capacity. Your task will start automatically without another quota charge.'],
   maintenance:['المهمة محفوظة. هتكمل تلقائيًا لما التشغيل يرجع.','Your task is saved and will continue when service resumes.'],
   turn:['المهمة في الطابور. كل حساب بينفذ مهمة واحدة في نفس الوقت.','Queued for a fair turn. Each account runs one task at a time.'],
-  pending:['تقدر تقفل النافذة وتتابع التنفيذ من «مهامي».','Close this window any time. You can check progress in My tasks.'],
+  pending:['تقدر ترجع للمحادثة من «مهامي» في أي وقت.','You can come back to this conversation in My tasks.'],
+  working:['بجهّز الرد…','Preparing a response…'],waiting:['مستني دورك…','Waiting to start…'],
   review:['تعذّر تأكيد النتيجة. احتفظنا بمعرّف المهمة للمراجعة ولم نكرر التنفيذ تلقائيًا.','We couldn’t confirm the result. The task ID is saved for review. We have not retried it automatically.'],
   reference:['معرّف المهمة','Task ID'],referenceMessage:['الرسالة المحددة مرفقة كمرجع','Selected message included as reference'],
   files:['ملفّا المقارنة','Source files'],attachment:['الملف المرجعي','Reference attachment'],restored:['أُعيدت حصة هذه المهمة إلى رصيد فترة الحجز.','The reserved task was returned to its original quota period.'],
@@ -23,7 +27,13 @@ const labels={
   print:['طباعة أو حفظ PDF','Print / Save PDF'],
   download:['نزّل الملف','Download file'],copy:['نسخ','Copy'],copied:['تم النسخ','Copied'],
   copyError:['تعذّر النسخ. حدّد النص وانسخه يدويًا.','Could not copy. Select the text and copy it manually.'],
-  followUp:['كمّل على النتيجة','Continue from result'],website:['افتح معاينة الصفحة','Open website preview'],
+  followUp:['افتح المحرر الكامل لإضافة ملف أو تغيير الصيغة','Open full composer to attach files or change format'],
+  reply:['اكتب متابعة للرد…','Ask a follow-up…'],send:['إرسال المتابعة','Send follow-up'],
+  sending:['جارٍ إرسال المتابعة…','Sending follow-up…'],quota:['كل متابعة بتتحسب مهمة جديدة.','Each follow-up uses one task.'],
+  sendError:['تعذّر تأكيد الإرسال. راجع «مهامي» قبل تعديل الطلب.','Couldn’t confirm delivery. Check My tasks before editing the request.'],
+  too_large:['الرد كبير على المتابعة. ابدأ مهمة جديدة بالجزء المطلوب.','This reply is too long to include. Start a new task with the relevant section.'],
+  not_found:['المهمة السابقة لم تعد متاحة.','The previous task is no longer available.'],
+  website:['افتح معاينة الصفحة','Open website preview'],
   inputRows:['صفوف الملف الأصلي','Source rows'],outputRows:['صفوف النتيجة','Result rows'],columns:['الأعمدة','Columns'],
   preview:['معاينة الجدول','Table preview'],partial:['المعاينة مختصرة. نزّل الملف لعرض الجدول كاملًا.','Showing a sample. Download the file for the full table.'],
   comparison:['نتيجة المطابقة','Reconciliation'],key:['المعرّف','Key'],amount:['المبلغ','Amount'],
@@ -33,6 +43,25 @@ const labels={
   matched:['متطابق','Matched'],amount_changed:['فرق في المبلغ','Amount changed'],
   left_only:['في الملف الأول فقط','First file only'],right_only:['في الملف الثاني فقط','Second file only'],
   duplicates:['معرّفات متكررة جمعنا قيمها','Repeated keys summed before comparison']
+};
+
+// Only event codes are sent to the member. Never display raw gateway data,
+// browser arguments, page contents or reasoning as progress messages.
+const milestones={
+  'task-review':['طلب موافقة على المهمة','Task approval requested'],
+  'page-review':['طلب موافقة لفتح الصفحة','Permission requested to open the page'],
+  'page-released':['أُرسل طلب فتح الصفحة','Page open request sent'],
+  'page-read':['وصل نص الصفحة','Page text received'],
+  'page-analysis':['بدأ تحليل الصفحة','Page analysis started'],
+  'agent-request':['بدأ الإيجنت معالجة الطلب','Agent started processing a request'],
+  'agent-response':['وصل رد للإيجنت','Agent received a response'],
+  'browser-read':['طلب الإيجنت قراءة من المتصفح','Agent requested a browser read'],
+  'browser-review':['طلب موافقة على خطوة بالمتصفح','Browser step submitted for approval'],
+  'browser-released':['أُرسلت الخطوة المعتمدة للإيجنت','Approved step sent back to the agent'],
+  'browser-blocked':['توقفت الخطوة بسبب صلاحيات المتصفح','Browser permissions blocked the step'],
+  approved:['وافقت على الطلب','You approved the request'],
+  declined:['رفضت الطلب','You declined the request'],
+  expired:['انتهت مهلة الموافقة','Approval window closed']
 };
 
 function element(tag,text,cls){
@@ -47,7 +76,11 @@ function icon(name){
     back:'M20 12H4m7-7-7 7 7 7',close:'M6 6l12 12M18 6 6 18',
     refresh:'M20 5v5h-5M4 19v-5h5M20 10a8 8 0 0 0-15-2M4 14a8 8 0 0 0 15 2',
     download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',copy:'M9 9h11v12H9zM5 16H3V3h12v2',
-    followUp:'M20 19v-3a7 7 0 0 0-7-7H4m6-6L4 9l6 6',website:'M14 4h6v6m0-6L10 14M9 5H4v15h15v-5'
+    followUp:'M14 4h6v6m0-6-6 6M10 20H4v-6m0 6 6-6',send:'M12 20V4m-7 7 7-7 7 7',
+    next:'M4 12h16m-7 7 7-7-7-7',website:'M14 4h6v6m0-6L10 14M9 5H4v15h15v-5',
+    print:'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1',
+    file:'M6 2h8l5 5v15H5V2zM14 2v6h5M9 12h6M9 16h5',
+    check:'M4 12l5 5L20 6',chevron:'m6 9 6 6 6-6',clock:'M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0'
   };
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
   const path=document.createElementNS(svg.namespaceURI,'path');
@@ -72,6 +105,8 @@ function documentView(text){
     }
     parent.append(value.slice(offset));
   }
+  // Render simple Markdown tables as data, without interpreting HTML or URLs.
+  const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
   let list=null,paragraph=null;
   for(let i=0;i<lines.length;i++){
     const line=lines[i];
@@ -79,14 +114,45 @@ function documentView(text){
     if(item){
       const kind=item[1]?'ol':'ul';
       if(list?.localName!==kind){
-        list=element(kind);article.append(list);
+        list=element(kind);list.dir='auto';article.append(list);
       }
-      const li=element('li');
+      const li=element('li');li.dir='auto';
       if(item[1])li.value=Number(item[1].replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-0x660)));
       inline(li,item[2]);list.append(li);paragraph=null;continue;
     }
     list=null;
     if(!line.trim()){paragraph=null;continue;}
+    if(line.includes('|')&&lines[i+1]?.includes('|')){
+      const columns=cells(line),rule=cells(lines[i+1]);
+      if(columns.length>1&&columns.length<=20&&columns.length===rule.length&&rule.every(x=>/^:?-{3,}:?$/.test(x))){
+        const wrap=element('div',undefined,'run-grid'),table=element('table');
+        wrap.tabIndex=0;table.dir='auto';wrap.append(table);
+        const add=(row,values,header=false)=>{
+          for(const value of values){
+            const cell=element(header?'th':'td');
+            if(header)cell.scope='col';
+            cell.dir='auto';inline(cell,value);row.append(cell);
+          }
+        };
+        add(table.createTHead().insertRow(),columns,true);
+        const body=table.createTBody();
+        i++;
+        while(lines[i+1]?.includes('|')){
+          const values=cells(lines[i+1]);
+          if(values.length!==columns.length)break;
+          add(body.insertRow(),values);i++;
+        }
+        article.append(wrap);paragraph=null;continue;
+      }
+    }
+    if(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)){
+      article.append(element('hr'));paragraph=null;continue;
+    }
+    const quote=/^>\s+(.+)$/.exec(line);
+    if(quote){
+      const block=element('blockquote');block.dir='auto';inline(block,quote[1]);article.append(block);
+      paragraph=null;continue;
+    }
     if(/^\s*```/.test(line)){
       const start=++i;
       while(i<lines.length&&!/^\s*```\s*$/.test(lines[i]))i++;
@@ -111,19 +177,27 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
   dialog.setAttribute('aria-labelledby',heading.id);
   const header=element('div',undefined,'dialog-head');
   const content=element('div',undefined,'run-content');
+  const footer=element('div',undefined,'run-footer');
   const status=element('p',undefined,'run-status muted');
   status.setAttribute('role','status');
   const back=button('',()=>open(),'run-icon-button');
+  const nextReply=button('',()=>open(later.at(-1),later.slice(0,-1)),'run-icon-button');
   const reloadButton=button('',()=>refresh(),'run-icon-button');
   const close=button('',()=>dialog.close(),'run-icon-button');
-  back.append(icon('back'));reloadButton.append(icon('refresh'));close.append(icon('close'));
-  header.append(back,heading,reloadButton,close);
+  back.append(icon('back'));nextReply.append(icon('next'));reloadButton.append(icon('refresh'));close.append(icon('close'));
+  header.append(back,heading,nextReply,reloadButton,close);
   const announcement=element('span',undefined,'sr');
   announcement.setAttribute('role','status');
-  dialog.append(header,status,content,announcement);
+  dialog.append(header,status,content,footer,announcement);
   document.body.append(dialog);
 
   let selected=null,session=null,language='',version=0,next=null,rows=[],detail=null,timer=null;
+  // Only keep already-viewed turns in memory and only for the signed-in owner.
+  let earlier=[],later=[],draftOwner=null;
+  const drafts=new Map();
+  function checkOwner(){
+    if(draftOwner!==owner()){draftOwner=owner();drafts.clear();earlier=[];later=[];}
+  }
   const t=key=>labels[key]?.[lang()==='ar'?0:1]??key;
   const active=state=>state==='queued'||state==='running';
   const current=ticket=>dialog.open&&owner()===session&&ticket===version;
@@ -148,8 +222,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
   }
   function labelHeader(){
     heading.textContent=t(selected?'detail':'list');
+    dialog.setAttribute('data-view',selected?'conversation':'list');
     back.hidden=!selected;
-    for(const [control,label] of [[back,'back'],[reloadButton,'refresh'],[close,'close']]){
+    nextReply.hidden=!later.length;
+    for(const [control,label] of [[back,'back'],[nextReply,'next'],[reloadButton,'refresh'],[close,'close']]){
       control.title=t(label);control.setAttribute('aria-label',t(label));
     }
   }
@@ -234,42 +310,39 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     }
     wrap.append(table);return wrap;
   }
-  function resultView(job){
+  function resultView(job,prior=false){
     const block=element('section',undefined,'run-output');
-    const top=element('div',undefined,'run-actions');
     const assets=element('div',undefined,'run-assets');
+    assets.setAttribute('role','group');assets.setAttribute('aria-label',t('answerActions'));
     const site=job.format==='site',csv=job.format==='csv';
     const query=new URLSearchParams({id:job.id});
-    top.append(element('h3',t(job.summary?'comparison':'result')));
     function download(ext,office=false){
       const label=office?(csv?'Excel':'Word'):t('download');
-      const link=element('a',undefined,office||(!job.office&&!site)?'primary':'');
-      const name=element('span',label+' ');name.dir='auto';
-      const suffix=element('bdi','(.'+ext+')');suffix.dir='ltr';
-      name.append(suffix);link.append(name);
+      const link=element('a');
+      link.title=label+' (.'+ext+')';link.setAttribute('aria-label',link.title);
+      link.append(icon(office?'file':'download'),element('bdi',office?label:ext.toUpperCase()));
       link.href='/api/agent/artifact?'+query+(office?'&as='+ext:'');
       link.download=site?'lord-ai-site.zip':'lord-ai-result.'+ext;
-      link.prepend(icon('download'));return link;
+      return link;
     }
     if(site){
-      const preview=element('a',t('website'),'primary');
+      const preview=element('a',t('website'),'run-preview');
       preview.href='/api/agent/site-preview?'+query;
       preview.target='_blank';preview.rel='noopener noreferrer';
       preview.prepend(icon('website'));assets.append(preview);
     }else{
-      if(job.office)assets.append(download(csv?'xlsx':'docx',true));
       const copy=button(t('copy'),async()=>{
         try{
           await navigator.clipboard.writeText(job.result);
-          copy.textContent=t('copied');
+          copy.replaceChildren(icon('check'),t('copied'));
           setTimeout(()=>copy.replaceChildren(icon('copy'),t('copy')),2200);
-        }catch{status.textContent=t('copyError');}
+        }catch{if(dialog.open&&selected===job.id&&owner()===session)status.textContent=t('copyError');}
       });
-      copy.setAttribute('aria-live','polite');copy.prepend(icon('copy'));top.append(copy);
+      copy.setAttribute('aria-live','polite');copy.prepend(icon('copy'));assets.append(copy);
     }
     assets.append(download(site?'zip':job.format));
-    block.append(top,assets);
-    if(job.summary)block.append(summaryView(job.summary));
+    if(job.office&&!site)assets.append(download(csv?'xlsx':'docx',true));
+    if(job.summary)block.append(element('h4',t('comparison')),summaryView(job.summary));
     if(job.csv){
       const {before,after,columns}=job.csv;
       const facts=[[t('outputRows'),after],[t('columns'),columns]];
@@ -291,87 +364,261 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       }
     }else{
       const article=csv?element('pre',job.result,'run-document'):documentView(job.result);
-      block.append(article);
+      article.dir='auto';block.append(article);
       if(!csv&&typeof window.print==='function'){
-        assets.append(button(t('print'),()=>window.print()));
+        const print=button('',()=>window.print());
+        print.title=t('print');print.setAttribute('aria-label',print.title);print.append(icon('print'),'PDF');
+        assets.append(print);
       }
     }
-    if(followUp&&enabled()&&canFollowUp()&&!job.summary){
-      const follow=button(t('followUp'),()=>{dialog.close();return followUp(job);},'run-follow-up');
-      follow.prepend(icon('followUp'));block.append(follow);
-    }
+    if(!prior)block.append(assets);
+    if(job.id)block.append(reportAnswer(request,lang,job.id));
     return block;
   }
-  function drawDetail(){
-    const job=detail;
-    const info=element('div',undefined,'run-info');
-    info.append(badge(job.state),time(job.created));
-    const prompt=element('h3',job.title,'run-prompt');prompt.dir='auto';
-    const context=element('div',undefined,'run-context');
+  function paintActivity(job){
+    const updates=(job.activity??[]).filter(e=>Object.hasOwn(milestones,e.kind));
+    const message=e=>milestones[e.kind][lang()==='ar'?0:1];
+    const latest=content.querySelector('.run-live-step');
+    latest.hidden=job.state!=='running'||!updates.length;
+    latest.textContent=latest.hidden?'':message(updates.at(-1));
+    const timeline=content.querySelector('.run-timeline');
+    // Preflight decisions can share a millisecond with queue admission.
+    // Keep execution events between running and completion on timestamp ties.
+    const entries=[...job.events,...updates.map((e,i)=>({...e,
+      preflight:e.kind==='task-review'||updates[i-1]?.kind==='task-review'&&['approved','declined','expired'].includes(e.kind)
+    }))];
+    const rank=e=>e.state==='draft'?0:e.preflight?1:e.state==='queued'?2:e.state==='running'?3:e.kind?4:5;
+    entries.sort((a,b)=>a.created-b.created||rank(a)-rank(b));
+    timeline.replaceChildren(...entries.map(e=>{
+      const line=element('li',undefined,e.kind?'run-milestone':'');
+      line.append(element('span',e.kind?message(e):t(e.state)),time(e.created,true));
+      return line;
+    }));
+    announcement.textContent=latest.hidden?t(job.state):latest.textContent;
+  }
+  function userMessage(job,prior=false){
+    const user=element('section',undefined,'run-user');
+    user.setAttribute('aria-label',t('you'));
+    const prompt=element('p',job.title,'run-prompt');prompt.dir='auto';
+    user.append(prompt);
+    if(prior)return user;
     const lines=job.title.split(/\r\n?|\n/);
     if(job.title.length>220||lines.length>4){
       const excerpt=Array.from(lines.slice(0,4).join('\n')).slice(0,205).join('')+'…';
       let expanded=Boolean(content.querySelector('.run-expand[aria-expanded=true]'));
       const toggle=button('',()=>{expanded=!expanded;paint();},'run-expand');
+      prompt.id='runPrompt';toggle.setAttribute('aria-controls',prompt.id);
       function paint(){
         prompt.textContent=expanded?job.title:excerpt;
         toggle.textContent=t(expanded?'hidePrompt':'showPrompt');toggle.setAttribute('aria-expanded',String(expanded));
       }
-      paint();context.append(toggle);
+      paint();user.append(toggle);
     }
+    return user;
+  }
+  function references(job){
+    const context=element('div',undefined,'run-context');
     if(job.source){
-      const label=t('source')+' · '+job.source.title+(job.source.archived?' · '+t('archived'):'');
-      if(!job.source.archived&&openSource){
-        context.append(button(label,()=>{dialog.close();return openSource(job.source.thread,job.source.entry);}));
-      }else context.append(element('p',label));
+      const ref=!job.source.archived&&openSource
+        ?button('',()=>{dialog.close();return openSource(job.source.thread,job.source.entry);})
+        :element('p');
+      ref.append(t('source')+' · ',element('bdi',job.source.title),job.source.archived?' · '+t('archived'):'');
+      context.append(ref);
     }
-    if(job.context?.previous)context.append(button(t('previous'),()=>open(job.context.previous)));
+    if(job.context?.previous)context.append(button(t('previous'),()=>open(job.context.previous,[...later,job.id])));
     if(job.context?.message&&!job.context.previous)context.append(element('p',t('referenceMessage')));
     if(job.context?.attachment){
       const ref=element('p',t(job.summary?'files':'attachment')+' · ');
       ref.append(element('bdi',job.context.attachment));context.append(ref);
     }
+    return context;
+  }
+  function assistantLabel(){
+    const label=element('h3',undefined,'run-author');
+    const mark=element('img');
+    mark.src='/icon-192.png';mark.width=26;mark.height=26;mark.alt='';
+    label.append(mark,element('bdi','Lord AI'));
+    return label;
+  }
+  function previousTurns(job){
+    // Only show turns from this open conversation, in the order confirmed
+    // by the server's previous references. Older jobs still have full links.
+    const history=element('details',undefined,'run-earlier');
+    history.open=content.querySelector('.run-earlier')?.open??true;
+    const label=element('summary');
+    label.append(icon('chevron'),t('earlier'));
+    history.append(label);
+    const chain=[];
+    let parent=job.context?.previous;
+    for(const prior of earlier){
+      if(!parent||prior.id!==parent||prior.state!=='complete')break;
+      chain.unshift(prior);
+      parent=prior.context?.previous;
+    }
+    for(const prior of chain){
+      const entry=element('div',undefined,'run-past');
+      entry.append(userMessage(prior,true),assistantLabel(),resultView(prior,true),
+        button(t('openTask'),()=>open(prior.id,[...later,job.id]),'run-open-task'));
+      history.append(entry);
+    }
+    return chain.length?history:null;
+  }
+  const canReply=job=>job?.state==='complete'&&!job.summary&&Boolean(followUp&&enabled()&&canFollowUp());
+  function drawReply(job){
+    footer.replaceChildren();
+    if(!canReply(job))return;
+    const user=session;
+    const draft=drafts.get(job.id)??{text:'',busy:false};
+    const form=element('form',undefined,'run-reply');
+    const box=element('div',undefined,'run-field');
+    const note=element('p',undefined,'run-reply-note');
+    note.id='runReplyNote';note.setAttribute('role','status');
+    const input=element('textarea');
+    input.value=draft.text;input.rows=1;input.maxLength=2000;
+    input.placeholder=t('reply');input.setAttribute('aria-label',t('reply'));
+    input.setAttribute('aria-describedby',note.id);
+    const selectedJob=()=>dialog.open&&user===session&&owner()===user&&selected===job.id;
+    const expand=button('',async()=>{
+      if(!selectedJob()||draft.busy||!canReply(detail))return;
+      if(await followUp(job,input.value)===false)return;
+      if(selectedJob()){drafts.delete(job.id);dialog.close();}
+    },'run-follow-up');
+    expand.title=t('followUp');expand.setAttribute('aria-label',expand.title);expand.append(icon('followUp'));
+    const send=element('button',undefined,'run-send');
+    send.type='submit';send.title=t('send');send.setAttribute('aria-label',send.title);send.append(icon('send'));
+    box.append(expand,input,send);form.append(box,note);footer.append(form);
+    function paint(){
+      input.dir=input.value?'auto':lang()==='ar'?'rtl':'ltr';
+      input.readOnly=expand.disabled=draft.busy;
+      send.disabled=draft.busy||!input.value.trim();
+      const message=t(draft.busy?'sending':draft.error||'quota');
+      if(note.textContent!==message)note.textContent=message;
+      note.setAttribute('data-error',String(Boolean(draft.error)));
+    }
+    input.oninput=()=>{
+      draft.text=input.value;draft.error=null;
+      if(draft.text||draft.request)drafts.set(job.id,draft);
+      else drafts.delete(job.id);
+      paint();
+    };
+    input.onkeydown=e=>{
+      if(e.key!=='Enter'||e.isComposing||e.shiftKey||e.altKey)return;
+      if(!e.ctrlKey&&!e.metaKey&&window.matchMedia('(pointer: coarse)').matches)return;
+      e.preventDefault();
+      if(!e.repeat&&!send.disabled)form.requestSubmit();
+    };
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const title=input.value.trim();
+      if(!selectedJob()||!canReply(detail)||draft.busy||!title||title.length>2000)return;
+      // Retain the receipt across connection loss and retries. A changed
+      // prompt represents a different request to the existing task queue.
+      if(draft.request?.title!==title)draft.request={title,requestId:crypto.randomUUID()};
+      draft.text=input.value;draft.busy=true;draft.error=null;
+      drafts.set(job.id,draft);paint();
+      let result;
+      try{
+        result=await request('/api/work',{mode:'agent',run:true,format:'auto',previous:job.id,...draft.request});
+        if(!result?.id)throw Error('unexpected_reply');
+      }catch(e){
+        draft.busy=false;
+        draft.error=['monthly_cap','daily_task_cap','too_large','not_found'].includes(e.message)?e.message:'sendError';
+        if(!selectedJob())return;
+        if(e.message==='login'){dialog.close();return;}
+        if(form.isConnected){paint();input.focus();}else drawReply(detail);
+        return;
+      }
+      if(user!==owner()||drafts.get(job.id)!==draft)return;
+      drafts.delete(job.id);
+      try{
+        if(selectedJob()){
+          if(result.review){dialog.close();await review();}
+          else await open(result.id,[],[job,...earlier].slice(0,3));
+        }
+        if(user===owner())await reload();
+      }catch(e){if(user===owner())report(e);}
+    };
+    paint();
+  }
+  function drawDetail(){
+    const job=detail;
+    const thread=element('div',undefined,'run-thread');
+    const previous=earlier.length&&previousTurns(job);
+    if(previous)thread.append(previous);
+    const turn=element('div',undefined,'run-current');
+    const answer=element('section',undefined,'run-answer');
+    turn.append(userMessage(job),answer);
+    thread.append(turn);
     const log=element('details',undefined,'run-log');
-    log.open=content.querySelector('.run-log')?.open??active(job.state);
+    const oldLog=content.querySelector('.run-log');
+    log.open=oldLog?.open??false;
+    const summary=element('summary');
+    summary.append(icon('clock'),element('span',t('timeline')),icon('chevron'),time(job.created));
     const timeline=element('ol',undefined,'run-timeline');
-    for(const event of job.events){
-      const line=element('li');line.append(element('span',t(event.state)),time(event.created,true));timeline.append(line);
-    }
-    log.append(element('summary',t('timeline')),timeline);
+    log.append(summary,timeline);
     const previousScroll=content.scrollTop;
+    const atLatest=!oldLog||previousScroll+content.clientHeight>=content.scrollHeight-8;
     const focusLog=document.activeElement?.matches('.run-log summary');
-    content.replaceChildren(info,prompt,context);
+    const author=assistantLabel();
+    if(active(job.state))author.append(element('span',undefined,'run-pulse'));
+    else if(job.state!=='complete')author.append(badge(job.state));
+    answer.append(author,element('p',undefined,'run-live-step'));
     if(job.state==='draft'){
-      if(enabled())content.append(button(t('start'),()=>action('/api/agent/submit',job.id),'primary'));
-      else content.append(element('p',t('offline'),'muted'));
+      if(enabled())answer.append(button(t('start'),()=>action('/api/agent/submit',job.id),'primary'));
+      else answer.append(element('p',t('offline'),'muted'));
     }
+    if(active(job.state)&&!job.waitingFor&&!job.review)
+      answer.append(element('p',t(job.state==='queued'?'waiting':'working'),'run-working'));
     if(job.review){
       const item=job.review;
+      const panel=element('section',undefined,'run-approval');
+      const info=element('pre',item.detail,'file-text');info.dir='auto';
       const decide=async choice=>{
-        if(!dialog.open||selected!==job.id||owner()!==session)return;
+        if(!dialog.open||selected!==job.id||owner()!==session||detail.review?.id!==item.id)return;
+        approve.disabled=decline.disabled=true;
         try{await request('/api/studio',{action:choice,id:item.id})}catch(e){report(e)}
-        if(dialog.open&&selected===job.id)await refresh();
+        if(dialog.open&&selected===job.id&&owner()===session)await refresh();
+        approve.disabled=decline.disabled=false;
       };
-      content.append(element('strong',lang()==='ar'?'مطلوب موافقتك للخطوة دي':'This step needs your approval'),
-        element('pre',item.detail,'file-text'),element('small',new Date(item.expires).toLocaleTimeString()),
-        button(lang()==='ar'?'موافقة مرة واحدة':'Approve once',()=>decide('approve'),'primary'),
-        button(lang()==='ar'?'رفض':'Decline',()=>decide('decline')));
+      const approve=button(lang()==='ar'?'موافقة مرة واحدة':'Approve once',()=>decide('approve'),'primary');
+      const decline=button(lang()==='ar'?'رفض':'Decline',()=>decide('decline'));
+      panel.append(element('strong',lang()==='ar'?'مطلوب موافقتك للخطوة دي':'This step needs your approval'),
+        info,element('small',new Date(item.expires).toLocaleTimeString()),approve,decline);
+      answer.append(panel);
     }
-    if(job.state==='running'&&!document.getElementById('openBrowser').hidden){
-      content.append(button(lang()==='ar'?'شاهد المتصفح':'View browser',()=>{
+    if(job.waitingFor)answer.append(element('p',t(job.waitingFor)));
+    if(active(job.state))answer.append(element('p',t('pending'),'muted'));
+    const browser=document.getElementById('openBrowser');
+    if(job.state==='running'&&browser&&!browser.hidden){
+      answer.append(button(lang()==='ar'?'شاهد المتصفح':'View browser',()=>{
         if(!dialog.open||selected!==job.id||owner()!==session)return;
-        document.getElementById('openBrowser').dispatchEvent(new CustomEvent('preview-task',{detail:job.id}));
-      }));
+        browser.dispatchEvent(new CustomEvent('preview-task',{detail:job.id}));
+      },'run-browser'));
     }
-    if(job.waitingFor)content.append(element('p',t(job.waitingFor),'muted'));
-    if(active(job.state))content.append(element('p',t('pending'),'muted'));
-    if(job.state==='queued')content.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
-    if(job.state==='cancelled')content.append(element('p',t('restored'),'muted'));
-    if(job.state==='uncertain')content.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
-    if(job.state==='complete')content.append(resultView(job));
-    content.append(log);
-    content.scrollTop=previousScroll;
-    if(focusLog)log.firstElementChild.focus({preventScroll:true});
+    if(job.state==='queued')answer.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
+    if(job.state==='cancelled')answer.append(element('p',t('restored'),'muted'));
+    if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
+    if(job.state==='complete')answer.append(resultView(job));
+    turn.append(references(job),log);
+    content.replaceChildren(thread);
+    if(previous||job.state==='complete'){
+      // The first actual block knows its direction even when every paragraph
+      // opts into dir=auto and the surrounding article inherits the UI locale.
+      for(const message of thread.querySelectorAll('.run-answer,.run-past')){
+        const body=message.querySelector('.run-document,.run-site');
+        if(!body)continue;
+        const first=body.querySelector('h4,p,li,pre,blockquote,th')??body;
+        const dir=getComputedStyle(first).direction;
+        message.querySelector('.run-author').dir=dir;
+        const actions=message.querySelector('.run-assets');
+        if(actions)actions.dir=dir;
+        if((dir==='rtl')!==(lang()==='ar'))(message===answer?turn:message).classList.add('run-opposite');
+      }
+    }
+    drawReply(job);
+    paintActivity(job);
+    content.scrollTop=previous&&atLatest?Math.max(0,turn.offsetTop-28):previousScroll;
+    if(focusLog)summary.focus({preventScroll:true});
   }
   async function refresh(append=false){
     const ticket=++version;
@@ -380,13 +627,13 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       if(selected){
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
+        if(data.id!==selected)throw Error('not_found');
         const changed=detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
+        const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
         detail=data;
-        if(changed){
-          drawDetail();
-          announcement.textContent=t(data.state);
-        }
+        if(changed)drawDetail();
+        else if(progress)paintActivity(data);
       }else{
         const cursor=append?next:null;
         const data=await request('/api/agent/runs'+(cursor?'?before='+encodeURIComponent(cursor):''));
@@ -402,26 +649,28 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     }catch(error){
       if(!current(ticket))return;
       if(error.message==='login'){dialog.close();return;}
-      if(error.message==='not_found'){detail=null;rows=[];content.replaceChildren();}
+      if(error.message==='not_found'){detail=null;rows=[];earlier=[];content.replaceChildren();footer.replaceChildren();}
       status.textContent=t('failed');
     }finally{if(current(ticket))schedule();}
   }
-  async function open(id=null){
+  async function open(id=null,trail=[],parents=[]){
     if(!owner())return;
-    stop();
+    stop();checkOwner();
+    later=trail;earlier=parents;
     selected=id;session=owner();language=lang();detail=null;rows=[];next=null;
-    labelHeader();content.replaceChildren();status.textContent=t('loading');announcement.textContent='';
+    labelHeader();content.replaceChildren();footer.replaceChildren();status.textContent=t('loading');announcement.textContent='';
     if(!dialog.open)dialog.showModal();
     heading.focus();
     await refresh();
   }
   function sync(){
+    checkOwner();
     if(!dialog.open)return;
     if(!owner()||session!==owner()){dialog.close();return;}
     if(language!==lang()){
       language=lang();labelHeader();
       if(detail)drawDetail();else if(!selected)drawList();
-    }
+    }else if(detail&&canReply(detail)!==Boolean(footer.firstElementChild))drawReply(detail);
   }
   // A fixed dialog clips long reports to its first page in print. Print only the
   // rendered document in normal page flow, even for asynchronous print dialogs.
@@ -431,7 +680,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     paper.remove();paper=null;document.body.classList.remove('printing-result');
   }
   window.addEventListener('beforeprint',()=>{
-    const article=content.querySelector('article.run-document');
+    const article=content.querySelector('.run-current article.run-document');
     if(!dialog.open||!article||owner()!==session||paper)return;
     paper=article.cloneNode(true);paper.classList.add('run-paper');
     document.body.append(paper);document.body.classList.add('printing-result');
@@ -441,7 +690,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     if(dialog.open)return;
     clearPaper();
     stop();version++;session=null;selected=null;detail=null;rows=[];next=null;
-    content.replaceChildren();status.textContent='';announcement.textContent='';
+    earlier=[];later=[];footer.replaceChildren();content.replaceChildren();status.textContent='';announcement.textContent='';
   });
   document.addEventListener('visibilitychange',()=>{
     if(!dialog.open||document.hidden){stop();return;}

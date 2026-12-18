@@ -1,6 +1,6 @@
 // Only the fixed operator-owned local model service can be called here.
 // No caller credentials, endpoint, account, provider selection or cookies pass through.
-import {createHmac,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
@@ -82,8 +82,38 @@ function emitTurn(body,res,message,finish='stop'){
   const frame=(delta,reason)=>'data: '+JSON.stringify({...base,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason:reason}]})+'\n\n';
   res.end(frame(message,null)+frame({},finish_reason)+'data: [DONE]\n\n');
 }
-const callId=()=> 'call_'+randomUUID().replaceAll('-','').slice(0,23);
+// OpenClaw 2026.12.6 strips punctuation in strict OpenAI-compatible
+// transcripts. Issue canonical IDs so receipts still match byte for byte.
+const callId=()=> 'call'+randomUUID().replaceAll('-','');
 const browserCall=(args,id=callId())=>({type:'function',id,function:{name:'browser',arguments:JSON.stringify(args)}});
+// The pinned OpenClaw tool is presented directly (toolSearch/codeMode off).
+// Never expose a dispatcher, profile import, node, dashboard or host files.
+const passive=new Set(['status','tabs','snapshot','screenshot']);
+const permitted=new Set([...passive,'start','stop','open','navigate','focus','close','text','act','dialog']);
+const disallowedArgs=new Set(['browser','systemProfile','into','domains','profileId','dashboard','node','fn','path','paths','inputRef','actions','__proto__','constructor','prototype']);
+function browserRequest(args){
+  if(!args||Array.isArray(args)||!permitted.has(args.action))throw Error();
+  if(args.profile!==undefined&&args.profile!=='openclaw')throw Error();
+  if(args.target!==undefined&&args.target!=='host')throw Error();
+  const encoded=JSON.stringify(args);
+  if(encoded.length>3500||/password|passwd|authorization|secret|access[_-]?token|one.time.code|كلمة (?:السر|المرور)/iu.test(encoded))throw Error();
+  for(const obj of [args,args.request]){
+    if(obj===undefined)continue;
+    if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>disallowedArgs.has(k)))throw Error();
+    if(obj!==args&&['action','target','profile','request'].some(k=>Object.hasOwn(obj,k)))throw Error();
+    if(obj.kind!==undefined&&(args.action!=='act'||!['click','clickCoords','type','press','hover','scrollIntoView','drag','select','fill','resize','wait','close'].includes(obj.kind)))throw Error();
+  }
+  if(args.request!==undefined&&args.action!=='act')throw Error();
+  if(['open','navigate'].includes(args.action)){
+    if(args.url!==undefined&&args.targetUrl!==undefined)throw Error();
+    const address=args.targetUrl??args.url;
+    if(typeof address!=='string'||!/^https:\/\//i.test(address)||/[\s\\@]/u.test(address))throw Error();
+    const u=new URL(address);
+    // Chromium egress still independently resolves and checks every connection.
+    if(u.username||u.password||u.port||!u.hostname.includes('.')||/(\.\d+|\.localhost|\.internal|\.local)\.?$/i.test(u.hostname))throw Error();
+  }
+  return args;
+}
 function pageTurn(page){
   if(typeof page.snapshot!=='string'||!page.snapshot.trim())throw Error('No signed browser snapshot');
   return {messages:[
@@ -91,27 +121,101 @@ function pageTurn(page){
     {role:'user',content:JSON.stringify({question:page.question,url:page.url,snapshot:page.snapshot.slice(0,20000)})}
   ]};
 }
-async function protectedTurn({owner,key,body,signal,transport,url,res,policy}){
+// Headed Chromium on 2026.12.6 cannot inspect redirects in a direct CDP
+// "open". Bind one blank-tab result to this approved job, then use native
+// Playwright navigation. Never choose a default tab or reuse a stale result.
+function blankTarget(messages,id){
+  const result=messages.at(-1),call=messages.at(-2);
+  if(result?.role!=='tool'||result.tool_call_id!==id||call?.role!=='assistant'||call.tool_calls?.length!==1)return;
+  const request=call.tool_calls[0];
+  if(request.id!==id||request.function?.name!=='browser')return;
+  let args;
+  try{args=JSON.parse(request.function.arguments)}catch{return}
+  if(args?.action!=='open'||args.targetUrl!=='about:blank'||Object.keys(args).length!==2)return;
+  const output=Array.isArray(result.content)?result.content.map(p=>p.text??'').join(''):result.content;
+  if(typeof output!=='string'||output.length>12000||output.match(/"url"\s*:/g)?.length!==1)return;
+  const targets=[...output.matchAll(/"targetId"\s*:\s*"([A-Za-z0-9_-]{1,96})"/g)];
+  if(targets.length!==1)return;
+  try{
+    // OpenClaw surrounds the JSON with external-content delimiters.
+    const tab=JSON.parse(output.slice(output.indexOf('{'),output.lastIndexOf('}')+1));
+    if(tab.url==='about:blank'&&tab.targetId===targets[0][1]&&!tab.error)return tab.targetId;
+  }catch{}
+}
+// Only the private broker can collect these one-shot receipts. Browser labels
+// and friendly IDs can migrate to a different page in OpenClaw. Retain only
+// full, immutable Chromium target IDs linked to our own approved blank opens.
+function tabReceipts(now){
+  const tasks=new Map();
+  const expire=()=>{for(const [key,row] of tasks)if(row.until<=now())tasks.delete(key)};
+  return {
+    add(owner,job,id){
+      if(!/^[a-f0-9]{32}$/i.test(id)||typeof job!=='string'||!/^[-\w]{1,80}$/.test(job))return;
+      expire();
+      const key=createHash('sha256').update('lord-task-tabs/1\n'+owner+'\n'+job).digest('hex');
+      const row=tasks.get(key)??{ids:new Set(),until:now()+300000};
+      if(row.ids.size<64)row.ids.add(id);
+      if(tasks.size<512||tasks.has(key))tasks.set(key,row);
+    },
+    take(key){
+      expire();
+      const row=tasks.get(key);
+      tasks.delete(key);
+      return row?[...row.ids]:[];
+    }
+  };
+}
+async function protectedTurn({owner,key,body,signal,transport,url,res,policy,opens,tabs,now}){
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
+  const request=JSON.parse(body.payload);
+  for(const [k,entry] of opens)if(entry.until<=now())opens.delete(k);
+  const pending=opens.get(owner);
+  opens.delete(owner);
+  // A revocation or failed navigation should still release the blank tab.
+  // Only the original reviewed job can claim it, even if selection changed.
+  const targetId=pending&&blankTarget(request.messages,pending.id);
+  if(targetId)tabs.add(owner,pending.job,targetId);
   const query=data=>policy({...data,owner},key,signal);
-  const selected=await query({action:'select'}),request=JSON.parse(body.payload);
+  const selected=await query({action:'select',bindBrowser:true});
   const respond=(en,ar)=>emitTurn(body,res,{role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
-  const stop=()=>respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
+  const stop=(reason=selected)=>reason.revoked?respond('Access to this task has changed. Processing stopped.','اتغيّرت صلاحيات المهمة، فتوقف التنفيذ.'):respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
   if(selected.stopped)return stop();
+  if(pending&&pending.job===selected.jobId&&selected.browserEnabled!==false&&!selected.page){
+    if(now()>=pending.navigateUntil)return stop();
+    const decision=await query({action:'finishOpen',call:selected.call,url:pending.url,ticket:pending.ticket});
+    if(!decision.allow||now()>=pending.navigateUntil)return stop(decision);
+    if(!targetId)return respond('The new tab could not be verified. No navigation was attempted.','تعذر التحقق من التبويب الجديد. لم يُفتح الرابط.');
+    // Bound cold Playwright attachment and page load after authorization.
+    // Do not extend the approval window or replay the navigation.
+    const next=browserCall({action:'navigate',targetId,targetUrl:pending.url,timeoutMs:45000});
+    return emitTurn(body,res,{role:'assistant',content:null,tool_calls:[next]});
+  }
   if(!selected.probe){
     if(!selected.route||!selected.call)throw Error('Policy unavailable');
     request.model=selected.route;
     request.max_tokens=selected.limit;
   }
   request.stream=false;
-  if(request.tools){
+  if(selected.browserEnabled===false){
+    // A permission change may happen between an approved action and the
+    // following completion. Keep previous tool results out of that request.
+    if(selected.page)return stop();
+    request.messages=request.messages.filter(m=>m&&['system','developer','user','assistant'].includes(m.role)&&
+      !m.tool_calls&&!m.function_call&&!m.tool_call_id&&(!Array.isArray(m.content)||m.content.every(p=>p?.type==='text')));
+    delete request.tools;delete request.tool_choice;delete request.parallel_tool_calls;
+  }else if(request.tools){
     request.tools=request.tools.filter(x=>x.type==='function'&&x.function?.name==='browser');
+    for(const tool of request.tools){
+      const field=tool.function.parameters?.properties?.action;
+      if(Array.isArray(field?.enum))field.enum=field.enum.filter(action=>permitted.has(action));
+    }
     if(!request.tools.length){delete request.tools;delete request.tool_choice}
   }
   const decide=async data=>{
     let result=await query({action:'result',call:selected.call,...data});
     if(result.ticket){
       const until=Date.now()+45000,ticket=result.ticket;
+      if(opening)opening.ticket=ticket;
       do{
         await wait(900,undefined,{signal});
         result=await query({action:'decision',ticket,call:selected.call});
@@ -134,19 +238,22 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy}){
   const raw=JSON.parse(Buffer.concat(chunks).toString()),choice=raw.choices?.[0],reply=choice?.message;
   if(!reply||reply.function_call||raw.error)throw Error('Unexpected response');
   const message={role:'assistant',content:typeof reply.content==='string'?reply.content:null};
-  let detail='';
+  let detail='',opening;
   const usage={prompt_tokens:raw.usage?.prompt_tokens??raw.usage?.input_tokens,completion_tokens:raw.usage?.completion_tokens??raw.usage?.output_tokens};
   if(reply.tool_calls?.length){
     if(selected.probe)throw Error('Invalid probe tool request');
     try{
-      if(selected.page||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
+      if(selected.page||selected.browserEnabled===false||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
       const changes=[];
       message.tool_calls=reply.tool_calls.map(tool=>{
         if(tool.type!=='function'||tool.function?.name!=='browser')throw Error();
         const value=tool.function.arguments;
-        const args=typeof value==='string'?JSON.parse(value):value;
-        if(typeof args?.action!=='string'||Array.isArray(args)||/password|passwd|authorization|secret|access[_-]?token|one.time.code|كلمة (?:السر|المرور)/iu.test(JSON.stringify(args)))throw Error();
-        if(!['status','tabs','snapshot','screenshot'].includes(args.action))changes.push(args);
+        const args=browserRequest(typeof value==='string'?JSON.parse(value):value);
+        if(!passive.has(args.action))changes.push(args);
+        if(args.action==='open'&&selected.jobId){
+          if(reply.tool_calls.length!==1)throw Error();
+          opening={job:selected.jobId,url:args.targetUrl??args.url};
+        }
         // IDs from some upstreams contain separators or encoded routing
         // metadata. Replace them on both the call and subsequent tool result.
         return browserCall(args);
@@ -154,26 +261,44 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy}){
       if(changes.length)detail=JSON.stringify(changes,null,2);
       if(detail.length>3500)throw Error();
     }catch{
-      await decide({detail:'',usage});
+      const withheld=await decide({detail:'',usage});
+      if(withheld.revoked)return stop(withheld);
       console.warn('lord-relay withheld invalid tool');
       return respond('The browser step could not be verified. Use Private sign-in for credentials.','تعذر التحقق من الخطوة. استخدم الدخول الخاص لبيانات التسجيل.');
     }
   }
   if(!selected.probe){
-    const decision=await decide({detail,usage});
-    if(!decision.allow){if(decision.stopped)return stop();throw Error('Action not approved')}
+    const decision=await decide({detail,usage,...(message.tool_calls?.length?{browser:true}:{})});
+    if(!decision.allow){if(decision.stopped)return stop(decision);throw Error('Action not approved')}
+    if(opening){
+      if(!opening.ticket)throw Error('Missing approval');
+      const blank=browserCall({action:'open',targetUrl:'about:blank'});
+      message.tool_calls=[blank];
+      // A slow browser or a queued callback can outlive the approval. Retain
+      // its cleanup binding for the task without extending the navigation grant.
+      opens.set(owner,{...opening,id:blank.id,navigateUntil:now()+45000,until:now()+300000});
+    }
   }
   return emitTurn(body,res,message,choice.finish_reason);
 }
 export function modelBridge(settings,transport=fetch,{policy=consult,parallelism=availableParallelism(),now=()=>performance.now()}={}){
   const {url,key,model}=modelSettings(settings);
   if(!Number.isSafeInteger(parallelism)||parallelism<1)throw Error('Invalid processor count');
+  const opens=new Map(),tabs=tabReceipts(now);
   const admit=admissions(Math.min(parallelism,sockets),now);
   const server=createServer({maxHeaderSize:8192},async(req,res)=>{
     function fail(status){
       if(res.destroyed||res.writableEnded)return;
       if(res.headersSent)res.destroy();
       else res.writeHead(status,{'Cache-Control':'no-store'}).end();
+    }
+    // This path is local to the host's existing private Unix socket. The
+    // workspace peer forwards only /v1/chat/completions with fixed headers.
+    if(req.method==='POST'&&req.url==='/_broker/task-tabs'){
+      const key=req.headers['x-lord-claim'];
+      if(req.socket.remoteAddress!==undefined||req.headers.origin||req.headers.authorization||req.headers['x-lord-owner']||
+        req.headers['content-length']!=='0'||req.headers['transfer-encoding']||!/^[0-9a-f]{64}$/.test(key))return fail(403);
+      return res.writeHead(200,{'Cache-Control':'no-store','Content-Type':json}).end(JSON.stringify(tabs.take(key)));
     }
     if(req.method!=='POST'||req.url!=='/v1/chat/completions'||req.headers.origin||req.headers.authorization||
        req.headers['content-type']?.split(';')[0]!==json)return fail(403);
@@ -194,7 +319,7 @@ export function modelBridge(settings,transport=fetch,{policy=consult,parallelism
       if(!release||now()>=expires)return fail(504);
       ac.signal.throwIfAborted();
       const owner=req.headers['x-lord-owner'];
-      if(owner!==undefined)return await protectedTurn({owner,key,body,signal:ac.signal,transport,url,res,policy});
+      if(owner!==undefined)return await protectedTurn({owner,key,body,signal:ac.signal,transport,url,res,policy,opens,tabs,now});
       const upstream=await transport(url,{method:'POST',redirect:'error',signal:ac.signal,
         headers:{Authorization:'Bearer '+key,'Content-Type':json},body:body.payload});
       const type=upstream.headers.get('content-type')?.split(';')[0];

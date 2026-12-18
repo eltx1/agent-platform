@@ -1,3 +1,4 @@
+import {reportAnswer} from './report-answer.js';
 import {livePanel} from './live.js';
 import {taskStudio} from './studio.js';
 import {documentFile} from './documents.js';
@@ -42,7 +43,7 @@ let stateReady = false;
 let mode = 'agent', tool = '', register = false, state = {user:null,work:[]}, noticeTimer;
 const labels = {
 ar:{spaceLabel:'مساحة العمل الخاصة',heading:'عايز تنجز إيه؟',subtitle:'ابدأ بمهمة، أو ارجع لشغلك من حيث توقفت.',leftLabel:'القائمة الأصلية',rightLabel:'القائمة الجديدة',visibility:'خاص بحسابك',historyHeading:'أعمالك الأخيرة',compareTool:'⇄  مقارنة قائمتين',freeTool:'✎  مسودة جديدة',feedTitle:'المجتمع',postLabel:'منشور عام',publish:'نشر',handleLabel:'اسم المستخدم · 3–32 من الحروف الإنجليزية والأرقام و _ والنقطة',passLabel:'كلمة المرور · 10 أحرف على الأقل',signIn:'دخول',signUp:'إنشاء حساب',signOut:'خروج',existing:'لدي حساب',newAccount:'إنشاء حساب جديد',empty:'هتلاقي هنا المسودات والنتائج اللي حفظتها.',noPosts:'لسه مفيش منشورات. اكتب أول منشور في المجتمع.',agent:'احفظ فكرة المهمة',chat:'اكتب رسالتك',draft:'حفظ مسودة',run:'تشغيل المقارنة',compare:'مقارنة قائمتين',lines:'اكتب عنصرًا واحدًا في كل سطر.',offline:'الخدمة قيد الإعداد. تقدر تحفظ مسودة.',newer:'مضاف',removed:'محذوف',common:'مشترك',saved:'اتحفظ في مساحة عملك.',posted:'تم نشر المنشور.',auth:'سجّل الدخول لحفظ شغلك.',emptyValue:'لا يوجد',titleCompare:'عنوان المقارنة',done:'نتيجة',draftTag:'مسودة',postedAs:'اكتب منشورًا عامًا…',confirmOut:'تسجيل الخروج من الحساب؟',network:'تعذّر الاتصال. جرّب تاني.',invalid:'راجع البيانات المطلوبة.',credentials:'اسم المستخدم أو كلمة المرور غير صحيح.',credentials_format:'راجع شروط الاسم وكلمة المرور.',too_many:'طلبات كتير. جرّب بعد قليل.',handle_used:'الاسم مستخدم بالفعل.',too_large:'النص أكبر من الحد.',login:'سجّل الدخول أولًا.'},
-en:{spaceLabel:'Private workspace',heading:'What will you work on?',subtitle:'Start a task or pick up where you left off.',leftLabel:'Original list',rightLabel:'Updated list',visibility:'Private to you',historyHeading:'Recent work',compareTool:'⇄  Compare two lists',freeTool:'✎  New draft',feedTitle:'Community',postLabel:'Public post',publish:'Publish',handleLabel:'Username · 3–32 letters, digits, dots or _',passLabel:'Password · at least 10 characters',signIn:'Sign in',signUp:'Create account',signOut:'Sign out',existing:'I have an account',newAccount:'Create an account',empty:'Your saved drafts and results appear here.',noPosts:'No posts yet. Start the conversation.',agent:'Describe your task',chat:'Write your message',draft:'Save draft',run:'Compare lists',compare:'List comparison',lines:'Enter one item per line.',offline:'Service setup is in progress. Drafts are available.',newer:'Added',removed:'Removed',common:'In both',saved:'Saved to your workspace.',posted:'Post published.',auth:'Sign in to save your work.',emptyValue:'None',titleCompare:'Name this comparison',done:'Result',draftTag:'Draft',postedAs:'Write a public post…',confirmOut:'Sign out of this account?',network:'Connection failed. Try again.',invalid:'Check the required fields.',credentials:'Incorrect username or password.',credentials_format:'Check the username and password requirements.',too_many:'Too many requests. Try again later.',handle_used:'That username is taken.',too_large:'Your text exceeds the limit.',login:'Sign in first.'}
+en:{spaceLabel:'Private workspace',heading:'What can I help you get done?',subtitle:'Start a task or pick up where you left off.',leftLabel:'Original list',rightLabel:'Updated list',visibility:'Private to you',historyHeading:'Recent work',compareTool:'⇄  Compare two lists',freeTool:'✎  New draft',feedTitle:'Community',postLabel:'Public post',publish:'Publish',handleLabel:'Username · 3–32 letters, digits, dots or _',passLabel:'Password · at least 10 characters',signIn:'Sign in',signUp:'Create account',signOut:'Sign out',existing:'I have an account',newAccount:'Create an account',empty:'Your saved drafts and results appear here.',noPosts:'No posts yet. Start the conversation.',agent:'Describe your task',chat:'Write your message',draft:'Save draft',run:'Compare lists',compare:'List comparison',lines:'Enter one item per line.',offline:'Service setup is in progress. Drafts are available.',newer:'Added',removed:'Removed',common:'In both',saved:'Saved to your workspace.',posted:'Post published.',auth:'Sign in to save your work.',emptyValue:'None',titleCompare:'Name this comparison',done:'Result',draftTag:'Draft',postedAs:'Write a public post…',confirmOut:'Sign out of this account?',network:'Connection failed. Try again.',invalid:'Check the required fields.',credentials:'Incorrect username or password.',credentials_format:'Check the username and password requirements.',too_many:'Too many requests. Try again later.',handle_used:'That username is taken.',too_large:'Your text exceeds the limit.',login:'Sign in first.'}
 };
 Object.assign(labels.ar,{send:'إرسال',reply:'ردّ',inference_pending:'الطلب مسجّل بالفعل. حدّث الصفحة للاطّلاع على النتيجة.',daily_cap:'وصلت لحد المحادثات اليومي.',provider_failed:'تعذّر تأكيد نتيجة الطلب. لم نكرر الطلب تلقائيًا.'});
 Object.assign(labels.en,{send:'Send',reply:'Reply',inference_pending:'Request already recorded. Refresh to check its result.',daily_cap:'Daily chat limit reached.',provider_failed:'The result could not be confirmed. The request was not repeated.'});
@@ -161,9 +162,10 @@ async function request(path,data){
  const browserRequest=path==='/api/browser';
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
  const adLookup=path.startsWith('/api/placement?');
- const bounded=adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const nativeRequest=['/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
+ const bounded=path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
- const timer=controller&&setTimeout(()=>controller.abort(),browserRequest?60000:adLookup?6500:20000);
+ const timer=controller&&setTimeout(()=>controller.abort(),nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);
@@ -244,9 +246,9 @@ function mayReplace(){
 }
 const runs=agentRuns({
  canFollowUp:()=>state.agentExtended,
- followUp(job){
-   if(!mayReplace())return;
-   resetForm();task.follow(job);mode='agent';location.hash='#agent';composer();$('prompt').focus();
+ followUp(job,text=''){
+   if(!mayReplace())return false;
+   resetForm();task.follow(job);$('prompt').value=text;mode='agent';location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());return true;
  },
  openSource(thread,entry){
  if(!mayReplace())return;
@@ -278,6 +280,15 @@ async function threadView(){
  $('chatLayout').classList.toggle('thread-layout',mode==='chat');
  if(mode!=='chat'){messages.replaceChildren();return;}
  rail.replaceChildren(node('h2',ar?'محادثاتي':'My chats'),chatButton(ar?'＋ محادثة جديدة':'＋ New chat',()=>selectThread(null)));
+ if(state.user){
+   const toggle=chatButton(ar?'محادثاتي':'My chats',()=>setExpanded(!rail.classList.contains('expanded')));
+   toggle.className='rail-toggle';
+   function setExpanded(isOpen){
+     rail.classList.toggle('expanded',isOpen);
+     toggle.setAttribute('aria-expanded',String(isOpen));
+   }
+   rail.append(toggle);setExpanded(false);
+ }
  const owner=state.user?.handle,latest=owner&&lastChat(owner);
  if(latest){const check=chatButton(t('chat_check'),()=>checkChat(owner,latest));check.className='chat-check-send';rail.append(check);}
  if(state.user){
@@ -291,7 +302,7 @@ async function threadView(){
    }catch(e){report(e)}};
  }
  for(const row of state.threads||[]){
-   const entry=chatButton(row.title,()=>selectThread(row.id));entry.setAttribute('aria-pressed',String(currentThread===row.id));rail.append(entry);
+   const entry=chatButton(row.title,()=>selectThread(row.id));entry.dir='auto';entry.setAttribute('aria-pressed',String(currentThread===row.id));rail.append(entry);
  }
  if(state.user)rail.append(chatButton(ar?'الأرشيف':'Archive list',async()=>{
    const rows=await request('/api/conversations/archived');if(ticket!==threadVersion)return;
@@ -303,7 +314,8 @@ async function threadView(){
  if(!currentThread){messages.append(node('h2',ar?'محادثة جديدة':'New conversation'));return;}
  const data=await request('/api/conversation?'+new URLSearchParams({id:currentThread,...(focusEntry?{focus:focusEntry}:{})}));if(ticket!==threadVersion)return;
  const id=data.id;
- const tools=node('div','','thread-tools');tools.append(node('h2',data.title),
+ const heading=node('h2',data.title);heading.dir='auto';
+ const tools=node('div','','thread-tools');tools.append(heading,
    chatButton(ar?'تسمية':'Rename',async()=>{const title=prompt(ar?'اسم المحادثة':'Conversation name',data.title);if(title?.trim()){await request('/api/conversation/edit',{id,title});await load();}}),
    chatButton(ar?'أرشفة':'Archive',async()=>{if(confirm(ar?'أرشفة المحادثة؟':'Archive conversation?')){await request('/api/conversation/edit',{id,archive:true});currentThread=null;await load();}}));
  if(focusEntry)tools.append(chatButton(ar?'أحدث الرسائل':'Latest messages',()=>{focusEntry=null;return threadView();}));
@@ -316,10 +328,12 @@ async function threadView(){
    messages.scrollTop+=messages.scrollHeight-height;
  });older.hidden=!data.before;messages.append(older,turns);
  function renderEntries(items){const frag=document.createDocumentFragment();for(const item of items){
-   const msg=node('div','',item.id===focusEntry?'bubble mine focused-entry':'bubble mine');msg.append(node('small',item.mode==='chat'?t('draftTag'):(ar?'أنت':'You')),node('p',item.title));frag.append(msg);
+   const msg=node('div','',item.id===focusEntry?'bubble mine focused-entry':'bubble mine');
+   if(item.mode==='chat')msg.append(node('small',t('draftTag')));
+   msg.append(chatText(item.title));frag.append(msg);
    if(item.filename)msg.append(chatButton('📎 '+item.filename,async()=>{const f=await request('/api/chat-file?id='+encodeURIComponent(item.id));if(ticket===threadVersion){const preview=node('pre',f.content,'file-text');msg.replaceChildren(node('strong',f.name),preview);}}));
     if(item.result){
-      const reply=node('div','','bubble');reply.append(node('small','AI'),node('p',item.result));
+      const reply=node('div','','bubble');reply.append(node('small','Lord AI'),chatText(item.result));
       if(item.truncated){
         reply.append(node('small',t('chat_truncated'),'muted'));
         if(item===data.entries.at(-1)&&!focusEntry)reply.append(chatButton(t('chat_continue'),()=>{
@@ -328,12 +342,14 @@ async function threadView(){
           $('prompt').focus();
         }));
       }
+      if(item.mode==='reply')reply.append(reportAnswer(request,()=>language,item.id));
       frag.append(reply);
     }
-   const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id,item.filename,item.title));if(body.length<=2000||state.agentExtended)frag.append(move);
+   const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id,item.filename,item.title));move.className='chat-to-task';if(body.length<=2000||state.agentExtended)frag.append(move);
  }return frag;}turns.append(renderEntries(data.entries));
  messages.scrollTop=messages.scrollHeight;
 }
+function chatText(text){const paragraph=node('p',text);paragraph.dir='auto';return paragraph;}
 function selectThread(id){
  if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
  focusEntry=null;currentThread=id;pendingChat=null;$('chatFile').value='';$('prompt').value='';return threadView();
@@ -449,9 +465,15 @@ function render(){
  showBrowser(state);studioUI.sync();
  guestExperience.render(language);video.refresh();runs.sync();
  $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
+ for(const id of ['runsButton','openBrowser','openStudio']){
+   const control=$(id);
+   if(control.textContent)control.title=control.textContent;
+ }
  $('imageSample').textContent=language==='ar'?'تجربة صورة ألوان':'Try a sample image';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق مستند أو صورة':'Attach a document or image';
  $('attachmentHint').textContent=language==='ar'?'PDF وDOCX وXLSX وTXT وCSV وMD وصور. نرسل النص المستخرج والصور للتحليل. الحد ١٢ ميجا و٢٤ كيلوبايت نص.':'PDF, DOCX, XLSX, TXT, CSV, MD and images. Extracted text and images are sent for analysis. Up to 12 MB and 24 KB of text.';
+ $('deletionLink').textContent=language==='ar'?'طلب حذف الحساب':'Request account deletion';
+ $('deletionLink').href='/delete-account.html?lang='+language;
  $('blogLink').textContent=language==='ar'?'مدونة Lord AI':'Lord AI Blog';
  document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
  $('lang').textContent=language==='ar'?'EN':'عربي';
@@ -803,8 +825,11 @@ $('workForm').onsubmit=async e=>{
       const check=chatButton(t('chat_check'),()=>lastChat(owner)&&checkChat(owner,lastChat(owner)));
       check.className='chat-check-send';rail.append(check);
     }
-    preview=node('div','','bubble');preview.setAttribute('aria-live','off');
-    const live=node('p',t('chat_wait'));preview.append(node('small','AI'),live);
+    preview=node('div','','chat-turns live-turn');preview.setAttribute('aria-live','off');
+    const mine=node('div','','bubble mine'),reply=node('div','','bubble');
+    mine.append(chatText(sent.title));
+    const live=chatText(t('chat_wait'));reply.append(node('small','Lord AI'),live);
+    preview.append(mine,reply);
     $('messages').append(preview);$('messages').scrollTop=$('messages').scrollHeight;
     let answer='';
     const response=await readChat(sent,delta=>{
@@ -823,7 +848,10 @@ $('workForm').onsubmit=async e=>{
    const response=await request('/api/work',payload);responseThread=response.thread;pendingCompare=null;
  }
  if(state.user?.handle!==owner)return;
- if(stillEditing()){focusEntry=null;if(responseThread)currentThread=responseThread;resetForm();}await load();if(cmp||(mode==='chat'&&state.inference))$('historyList').querySelector('details')?.setAttribute('open','');notify(t('saved'));
+ if(stillEditing()){focusEntry=null;if(responseThread)currentThread=responseThread;resetForm();}
+ await load();
+ if(cmp)$('historyList').querySelector('details')?.setAttribute('open','');
+ if(mode!=='chat'||!state.inference)notify(t('saved'));
   }catch(err){if(mode==='agent')task.error(err);else report(err);}
  finally{preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
 };
@@ -844,6 +872,7 @@ $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth()
  await video.attach(payload);payload.requestId=pages.socialRequestId(payload);await request('/api/posts',payload);video.reset();pages.resetSocialPost();$('postForm').reset();$('postOptions').open=false;await feed();notify(t('posted'))}catch(err){report(err)}finally{$('publish').disabled=false}};
 window.addEventListener('hashchange',event=>{
  const authWasOpen=$('auth').open;
+ if(['#agent-workspace','#tools'].includes(location.hash))studioUI.sync();
  route();
  if(!authWasOpen&&!$('auth').open&&new URL(event.oldURL).hash!==location.hash)window.scrollTo(0,0);
 });

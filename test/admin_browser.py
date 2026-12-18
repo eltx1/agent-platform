@@ -46,6 +46,47 @@ with sync_playwright() as p:
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     section.get_by_role('button', name='Reports', exact=True).click()
     expect(section.get_by_text('No open reports.')).to_be_visible()
+    visitor=browser.new_page(viewport={'width':360,'height':740},locale='en-US')
+    visitor.goto(origin+'/delete-account.html?lang=ar')
+    expect(visitor.locator('#signIn')).to_be_visible()
+    expect(visitor.get_by_text('memoapps2027@gmail.com', exact=True)).to_be_visible()
+    expect(visitor.locator('#lostAccess')).to_contain_text('كلمة السر')
+    visitor.locator('#switchLanguage').click()
+    expect(visitor.locator('#lostAccess')).to_contain_text('Never send passwords')
+    visitor.locator('#switchLanguage').click()
+    expect(visitor.locator('#deletion')).not_to_be_visible()
+    expect(visitor.locator('html')).to_have_attribute('dir','rtl')
+    assert visitor.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    assert user.get('/api/admin/user-requests').status==403
+    visitor.context.add_cookies(user.storage_state()['cookies'])
+    visitor.goto(origin+'/')
+    visitor.locator('#deletionLink').click()
+    expect(visitor.locator('#deletion')).to_be_visible()
+    visitor.locator('#confirmHandle').fill(owner)
+    expect(visitor.locator('#send')).to_be_disabled()
+    visitor.locator('#confirmHandle').fill(member)
+    visitor.locator('#send').click()
+    expect(visitor.locator('#noticeText')).to_contain_text('Deletion requested')
+    section.get_by_role('button',name='Reports',exact=True).click()
+    section.get_by_role('button',name='Start review').click()
+    expect(section.get_by_text('Under review',exact=True)).to_be_visible()
+    visitor.reload()
+    expect(visitor.locator('#noticeText')).to_contain_text('under review')
+    visitor.close()
+    flag_id=secrets.token_hex(16)
+    with sqlite3.connect(db_path) as db:
+        member_id=db.execute('SELECT id FROM users WHERE handle=?',(member,)).fetchone()[0]
+        db.execute("INSERT INTO work VALUES(?,?,'reply','not shared','example <b>reply</b>',1)",(flag_id,member_id))
+    assert user.post('/api/answer-report',data={'id':flag_id}).ok
+    section.get_by_role('button',name='Reports',exact=True).click()
+    section.get_by_role('button',name='View answer').click()
+    expect(section.locator('.report-review')).to_have_text('example <b>reply</b>')
+    expect(section.locator('.report-review b')).to_have_count(0)
+    expect(section.get_by_text('not shared',exact=True)).to_have_count(0)
+    page.once('dialog',lambda d:d.accept())
+    section.get_by_role('button',name='Mark reviewed').click()
+    expect(section.get_by_role('button',name='Mark reviewed')).to_have_count(0)
+    expect(section.get_by_text('Under review',exact=True)).to_be_visible()
     section.get_by_role('button', name='Overview', exact=True).click()
     section.get_by_label('Search username').fill('@' + member.upper())
     section.get_by_role('button', name='Search', exact=True).click()
@@ -84,6 +125,37 @@ with sync_playwright() as p:
     assert user.get('/api/admin/ai').status == 403
     assert user.post('/api/admin/ai',data={'action':'provider','name':'nope','enabled':True,'version':0}).status==403
     assert user.post('/api/chat',data={'model':'forbidden','title':'test'}).status==403
+    assert user.get('/api/admin/engine').status == 403
+    assert user.post('/api/admin/engine/catalog',data={'action':'catalog'}).status == 403
+    assert user.post('/api/admin/engine/inspect',data={'action':'inspect'}).status == 403
+    assert user.post('/api/admin/engine/diagnostics',data={'action':'diagnostics'}).status == 403
+    # Render the shipped controls using a synthetic gateway on this web-only runner.
+    # The separate tenant workflow calls the actual pinned engine.
+    def native_caps(route):
+        reply=route.fetch()
+        assert reply.ok
+        route.fulfill(response=reply,json={**reply.json(),'enabled':True})
+    page.route('**/api/admin/engine',native_caps)
+    page.route('**/api/admin/engine/catalog',lambda route:route.fulfill(json={
+        'version':1,'reported':'f'*145+'7','checkedAt':1700000000000,'engineVersion':'2026.12.6'}))
+    section.get_by_text('OpenClaw and agent permissions',exact=True).click()
+    expect(section.get_by_role('button',name='Save permissions')).to_be_enabled()
+    expect(section.locator('.engine-rules input')).to_have_count(10)
+    page.route('**/api/admin/engine/diagnostics',lambda route:route.fulfill(json={
+        'version':1,'checkedAt':1700000000000,'metrics':{'coreReady':True,'healthy':True,'uptimeMs':3800000,'mainQueued':0}}))
+    section.get_by_text('My gateway performance and backups',exact=True).click()
+    section.get_by_role('button',name='Check performance').click()
+    expect(section.locator('.engine-result .ai-stats > div').filter(has_text='Core ready').locator('strong')).to_have_text('Yes')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    section.get_by_text('My gateway performance and backups',exact=True).click()
+    section.get_by_text('OpenClaw method catalog',exact=True).click()
+    section.get_by_role('button',name='Check my gateway methods').click()
+    expect(section.get_by_text('Matching methods 583',exact=True)).to_be_visible()
+    section.get_by_label('Search methods').fill('sessions.describe')
+    expect(section.get_by_text('sessions.describe',exact=True)).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.screenshot(path='artifacts/admin-engine.png')
+    section.get_by_text('OpenClaw and agent permissions',exact=True).click()
     # The disposable server starts with no routes. Exercise authenticated writes only here.
     def save_ai(form):
         page.once('dialog',lambda d:d.accept())
@@ -123,7 +195,13 @@ with sync_playwright() as p:
     expect(section.get_by_text('Scheduling', exact=True)).to_be_visible()
     expect(section.get_by_text('Alert settings', exact=True)).to_be_visible()
     page.set_viewport_size({'width': 1280, 'height': 824})
-    section.get_by_role('button', name='Ads', exact=True).click()
+    section.get_by_role('button', name='Android', exact=True).click()
+    section.get_by_label('App analytics',exact=True).uncheck()
+    expect(section.get_by_label('Measure screens without conversation contents')).to_be_disabled()
+    section.get_by_role('button',name='Save app settings').click()
+    expect(section.get_by_text('Saved version 1')).to_be_visible()
+    assert user.get('/api/mobile/android').json()==dict(version=1,analytics=False,screens=False,notifications=True)
+    section.get_by_role('button',name='Manage Horus ads').click()
     exercise_ads(page, section)
     exercise_delivery(page)
     web = section.locator('.panel').filter(has=page.get_by_role('heading', name='Web', exact=True))

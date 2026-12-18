@@ -1,0 +1,169 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {Readable} from 'node:stream';
+import {createHmac,randomUUID} from 'node:crypto';
+import {keyOf} from '../infra/tenant/pool.mjs';
+import {agentPolicy} from '../lib/agent-policy.mjs';
+
+function fixture(t){
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`
+    CREATE TABLE work(id TEXT PRIMARY KEY,title TEXT);
+    CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner TEXT,state TEXT);
+    CREATE TABLE ai_tasks(job TEXT,owner TEXT);
+    INSERT INTO work VALUES('a','test'),('b','Read page https://example.com/private-address'||char(10)||'private question');
+    INSERT INTO agent_jobs VALUES ('a','alice','running'),('b','bob','running');
+    INSERT INTO ai_tasks VALUES('a','alice'),('b','bob');
+  `);
+  let enabled=true;
+  const options={
+    live:true,key:'relay',readerKey:'reader',
+    browserEnabled(owner){assert.ok(['alice','bob'].includes(owner));return enabled},
+    product:{entitlement:()=>({code:'fixture'})},
+    ai:{select:()=>({route:'not-for-display'}),meter:()=>{}}
+  };
+  const policy=agentPolicy(db,options);
+  // The web process creates the reviews table after the policy service.
+  db.exec('CREATE TABLE task_reviews(id TEXT PRIMARY KEY,owner TEXT,job TEXT,kind TEXT,detail TEXT,state TEXT,expires INTEGER,created INTEGER,decided INTEGER)');
+  function send(owner,body,reader=false){
+    const raw=JSON.stringify({owner:keyOf(owner),nonce:randomUUID(),at:Date.now(),...body});
+    const req=Readable.from([Buffer.from(raw)]);
+    req.socket={remoteAddress:'127.0.0.1'};
+    req.headers={host:'127.0.0.1:24417',
+      'x-lord-signature':createHmac('sha256',reader?options.readerKey:options.key)
+        .update((reader?'lord-reader/1\n':'lord-ai-relay/1\n')+raw).digest('hex')};
+    if(reader)req.headers['x-lord-reader']='1';
+    return policy.serve(req);
+  }
+  const kinds=(owner='alice',job='a')=>policy.activity(owner,job).map(x=>x.kind);
+  return {policy,db,options,kinds,
+    model:body=>send('alice',body),analyze:body=>send('bob',body),reader:body=>send('bob',{job:'b',...body},true),
+    decide:(ticket,state='approved')=>db.prepare("UPDATE task_reviews SET state=?,decided=? WHERE id=?").run(state,Date.now(),ticket),
+    toggle:on=>{enabled=on}};
+}
+
+test('only owner can read durable sanitized milestones and polling never duplicates reviews',async t=>{
+  const {policy,db,options,kinds,model,decide}=fixture(t);
+  const at=Date.now(),nonce=randomUUID();
+  db.prepare("INSERT INTO task_reviews VALUES('t','alice','a','task','private task','approved',?,?,?)").run(at+1200,at,at);
+  const {call}=await model({action:'select',nonce,at});
+  await assert.rejects(model({action:'select',nonce,at}),/forbidden/);
+  const {ticket}=await model({action:'result',call,detail:'private browser contents',browser:true});
+  for(let i=0;i<3;i++)assert.deepEqual(await model({action:'decision',call,ticket}),{waiting:true});
+  assert.deepEqual(kinds(),['task-review','approved','agent-request','browser-review']);
+  assert.deepEqual(policy.activity('bob','a'),[]);
+  assert.deepEqual(policy.activity('alice','b'),[]);
+  decide(ticket);
+  assert.deepEqual(await model({action:'decision',call,ticket}),{allow:true});
+  await assert.rejects(model({action:'decision',call,ticket}),/forbidden/);
+  const result=await model({action:'select'});
+  await model({action:'result',call:result.call,browser:true,detail:''});
+  await assert.rejects(model({action:'result',call:result.call}),/forbidden/);
+  db.exec("UPDATE agent_jobs SET state='complete' WHERE id='a'");
+  const history=agentPolicy(db,options).activity('alice','a');
+  assert.deepEqual(history.map(x=>x.kind),['task-review','approved','agent-request','browser-review','approved','browser-released','agent-request','browser-read']);
+  for(const event of history){
+    assert.deepEqual(Object.keys(event),['kind','created']);
+    assert.ok(Number.isSafeInteger(event.created));
+  }
+  assert.doesNotMatch(JSON.stringify(history),/alice|private|not-for-display|[a-f0-9-]{36}/);
+});
+
+test('a signed page read reports approval, opening, receipt, analysis and response without disclosing the page',async t=>{
+  const {reader,policy,kinds,decide,analyze}=fixture(t);
+  const {ticket}=await reader({action:'begin'});
+  const permit=()=>reader({action:'permit',ticket});
+  await permit();await permit();
+  const snapshot={action:'snapshot',text:'private page with secrets',ticket};
+  await assert.rejects(reader(snapshot),/forbidden/);
+  assert.deepEqual(kinds('bob','b'),['page-review']);
+  decide(ticket);
+  await permit();await reader(snapshot);
+  await assert.rejects(permit(),/forbidden/);
+  await assert.rejects(reader(snapshot),/forbidden/);
+  const {call}=await analyze({action:'select'});
+  await analyze({action:'result',call});
+  assert.deepEqual(kinds('bob','b'),['page-review','approved','page-released','page-read','page-analysis','agent-response']);
+  assert.doesNotMatch(JSON.stringify(policy.activity('bob','b')),/example|private|secrets/);
+  assert.deepEqual(kinds(),[]);
+});
+
+test('a denial or timeout is visible after a relay disconnect and never represents tool execution',async t=>{
+  const {reader,decide,db,kinds,model}=fixture(t);
+  const {ticket}=await reader({action:'begin'});
+  decide(ticket,'declined');
+  assert.deepEqual(await reader({action:'permit',ticket}),{stopped:true});
+  assert.deepEqual(kinds('bob','b'),['page-review','declined']);
+  const {call}=await model({action:'select'});
+  const proposed=await model({action:'result',call,detail:'private'});
+  db.prepare("UPDATE task_reviews SET expires=created WHERE id=?").run(proposed.ticket);
+  assert.deepEqual(kinds(),['agent-request','browser-review','expired']);
+  assert.deepEqual(await model({action:'decision',call,ticket:proposed.ticket}),{allow:false,stopped:true});
+  assert.deepEqual(kinds(),['agent-request','browser-review','expired']);
+});
+
+test('browser controls cover ordinary requests, page approval, pending actions and mid-flight revocation',async t=>{
+  const {policy,model,reader,kinds,decide,toggle}=fixture(t);
+  toggle(false);
+  await assert.rejects(reader({action:'begin'}),/forbidden/);
+  const disabled=await model({action:'select'});
+  assert.equal(disabled.browserEnabled,false);
+  const ordinary=await model({action:'select'});
+  assert.deepEqual(await model({action:'result',call:ordinary.call}),{allow:true});
+  toggle(true);
+  assert.deepEqual(await model({action:'result',call:disabled.call,browser:true}),{allow:false,stopped:true});
+  const {call}=await model({action:'select'});
+  const talk=await model({action:'select'});
+  const {ticket}=await model({action:'result',call,detail:'private'});
+  const read=await reader({action:'begin'});
+  decide(read.ticket);
+  toggle(false);
+  assert.deepEqual(await reader({action:'permit',ticket:read.ticket}),{stopped:true});
+  assert.deepEqual(await model({action:'decision',call,ticket}),{allow:false,stopped:true});
+  assert.equal(policy.pending('alice','a'),null);
+  assert.deepEqual(await model({action:'result',call:talk.call,detail:'private'}),{allow:false,stopped:true});
+  assert.ok(!kinds().includes('browser-released'));
+  assert.deepEqual(kinds('bob','b'),['page-review','approved','browser-blocked']);
+});
+
+test('open task refreshes the timeline in either language on progress alone and clears on owner change',async t=>{
+  const {agentRuns}=await import('../public/agent-runs.js');
+  class Element extends EventTarget{
+    constructor(tag){super();this.tag=tag;this.children=[];this.classList={add(){}}}
+    setAttribute(key,value){this[key]=value}
+    append(...children){this.children.push(...children)}
+    replaceChildren(...children){this.children=children}
+    showModal(){this.open=true}
+    close(){this.open=false;this.dispatchEvent(new Event('close'))}
+    focus(){}
+    *tree(){yield this;for(const node of this.children)if(node instanceof Element)yield* node.tree()}
+    querySelector(selector){return [...this.tree()].find(e=>'.'+e.className===selector)}
+  }
+  const body=new Element('body');
+  const doc=Object.assign(new EventTarget(),{body,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),getElementById:()=>({hidden:true})});
+  globalThis.document=doc;globalThis.window=new EventTarget();
+  t.after(()=>{delete globalThis.document;delete globalThis.window});
+  let owner='alice',lang='en';
+  const job={id:'a',title:'Task',created:1,state:'running',events:[{state:'running',created:2}],activity:[{kind:'agent-request',created:3}]};
+  const view=agentRuns({lang:()=>lang,owner:()=>owner,request:async()=>structuredClone(job)});
+  await view.open(job.id);
+  const dialog=body.children[0];
+  t.after(()=>dialog.close());
+  const latest=body.querySelector('.run-live-step');
+  assert.equal(latest.textContent,'Agent started processing a request');
+  const log=body.querySelector('.run-log');
+  assert.equal(log.open,false);
+  log.open=true;
+  job.activity.push({kind:'page-read',created:4},{kind:'unknown-content',created:5});
+  await [...dialog.tree()].find(e=>e.title==='Refresh').onclick();
+  assert.equal(latest.textContent,'Page text received');
+  assert.equal(body.querySelector('.run-log').open,true);
+  assert.equal(body.querySelector('.run-timeline').children.length,3);
+  lang='ar';view.sync();
+  assert.equal(body.querySelector('.run-live-step').textContent,'وصل نص الصفحة');
+  owner='bob';view.sync();
+  assert.equal(dialog.open,false);
+  assert.equal(body.querySelector('.run-live-step'),undefined);
+});

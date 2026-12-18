@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="preferences" android:shortcutShortLabel="@string/preferences">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="app.superintelligent.workspace" android:targetClass="app.superintelligent.workspace.PreferencesActivity"/>
+  </shortcut>
+</shortcuts>

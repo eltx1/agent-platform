@@ -16,23 +16,14 @@ body:has(#desk:not([hidden])){background:var(--bg)}
 }
 #desk #runsButton::before{content:"";width:15px;height:15px;flex:none;border:1.6px solid currentColor;border-radius:50%;margin:0;background:linear-gradient(currentColor,currentColor) 50% 32%/1.5px 5px no-repeat,linear-gradient(currentColor,currentColor) 64% 55%/4px 1.5px no-repeat}
 #desk:not(.conversation-mode) .hero{
-  display:flex;justify-content:space-between;gap:12px;background:none;border:0;
-  text-align:start;min-height:auto;padding:clamp(22px,4.3vh,54px) 0 27px;overflow:visible;
+  display:flex;flex-direction:column;align-items:center;gap:14px;background:none;border:0;
+  text-align:center;min-height:auto;padding:clamp(28px,8vh,106px) 0 28px;overflow:visible;
 }
-#desk .hero-text{flex:1;min-width:0}
-#desk .hero .eyebrow{
-  display:flex;gap:.56rem;align-items:center;font-weight:650;font-size:.76rem;color:var(--teal);
-  margin:0 0 10px;letter-spacing:.075em;text-transform:uppercase
-}
-#desk:lang(ar) .hero .eyebrow{letter-spacing:0;font-size:.89rem}
-#desk .hero .eyebrow::before{
-  width:8px;height:8px;background:var(--teal);box-shadow:0 0 0 4px var(--mist);margin-inline-start:4px;
-}
-#desk .hero h1{font-size:clamp(2rem,3.5vw,3.1rem);font-weight:710;line-height:1.15;letter-spacing:-.048em}
-#desk:lang(ar) .hero h1{letter-spacing:0;line-height:1.35}
-#desk .hero .workspace-emblem{order:1;width:32%;height:auto;aspect-ratio:auto;color:var(--plane)}
-#desk .workspace-emblem .flight{display:block;width:100%;height:auto}
-#desk .hero-text #subtitle{font-size:1rem;line-height:1.55;margin:10px 0 0}
+#desk .hero .workspace-emblem{display:block;object-fit:contain;width:46px;height:42px}
+#desk .hero .eyebrow,#desk .hero-text #subtitle{display:none}
+#desk .hero h1{font-size:clamp(1.8rem,3.1vw,2.55rem);font-weight:650;line-height:1.2;letter-spacing:-.04em;text-wrap:balance}
+#desk:lang(ar) .hero h1{letter-spacing:0;line-height:1.4}
+#desk:not(.conversation-mode) :is(#chatLayout,#workspaceStarters,.history){max-width:780px;margin-inline:auto}
 #desk:not(.conversation-mode) .composer{
   margin:0 auto;position:relative;border-radius:22px;border-color:var(--line);
   padding:22px 24px 14px;box-shadow:0 15px 46px -25px #11254130,0 1px 3px #11254106;
@@ -42,7 +33,7 @@ body:has(#desk:not([hidden])){background:var(--bg)}
   border-color:var(--ws-focus);box-shadow:0 0 0 3px var(--peach),var(--lift);
 }
 #desk:not(.conversation-mode) #prompt{
- padding:0 2px;background:transparent;min-height:112px;margin:0 0 12px;line-height:1.65;font-size:1.1rem;
+ padding:0 2px;background:transparent;min-height:62px;margin:0 0 12px;line-height:1.65;font-size:1.1rem;
  border:0;border-radius:0;outline:0;resize:vertical;max-height:50vh
 }
 #desk:not(.conversation-mode) #prompt::placeholder{color:var(--muted);opacity:.93}
@@ -55,7 +46,13 @@ body:has(#desk:not([hidden])){background:var(--bg)}
 #desk :is(.workspace-starter,#attachTask) svg{stroke:currentColor;fill:none;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}
 #desk :is(#freeTool,#saveTask){margin-inline-start:auto;border-color:transparent;color:var(--muted);font-weight:600}
 #desk #submit{padding-inline:19px;border-radius:13px;display:flex;align-items:center;justify-content:center;gap:9px}
-#desk:not(.tool-mode,.conversation-mode) #submit::after{content:'↑';font:600 1.15rem/1 system-ui}
+#desk #submit.send-action{
+ padding:0;min-width:44px;width:44px;height:44px;border-radius:50%;font-size:0;gap:0;flex:none;
+}
+#desk #submit.send-action::after{
+ content:"";width:22px;height:22px;background:currentColor;
+ clip-path:polygon(50% 7%,92% 49%,85% 56%,55% 26%,55% 94%,45% 94%,45% 26%,15% 56%,8% 49%);
+}
 #desk :is(#saveTask,#freeTool):not([hidden])~#submit{margin-inline-start:0}
 #desk #agentFoot{border-top:1px solid var(--line);margin-top:13px;padding-top:10px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;color:var(--muted);font-size:.78rem}
 #desk #agentFiles,#desk #agentReference{
@@ -66,35 +63,32 @@ body:has(#desk:not([hidden])){background:var(--bg)}
 #desk :is(#agentFiles,#agentReference) button{border:0;font-size:1.25rem;min-width:44px;min-height:44px}
 #desk #agentContextOptions{border:1px solid var(--line);border-radius:12px;padding-inline:12px;margin-bottom:12px}
 #desk #agentError{background:var(--ws-selected);color:var(--ws-key);padding:12px;border-radius:12px;font-size:.9rem;margin-block:10px}
-#desk #workspaceStarters{margin-top:29px}
-#desk #workspaceStarterTitle{
-  width:auto;height:auto;overflow:visible;position:static;clip-path:none;color:var(--ink);font-size:1rem;font-weight:670;margin-bottom:12px
-}
+#desk #workspaceStarters{margin-top:20px}
 #desk #taskMeter{font-variant-numeric:tabular-nums;font-weight:600}
 #desk .send-key{font:500 .72rem/1.5 ui-monospace,monospace;margin-inline-start:auto;color:var(--muted)}
 #desk #taskMeter:not(:empty){padding-inline-start:12px;border-inline-start:1px solid var(--line)}
 #desk #taskPrivacy:empty,#desk #taskMeter:empty{display:none}
-#desk #workspaceStarterActions{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-#desk #workspaceStarterActions.compact{grid-template-columns:repeat(3,minmax(0,1fr))}
+#desk #workspaceStarterActions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px}
 #desk .workspace-starter{
- border-radius:15px;align-items:start;display:flex;flex-direction:column;gap:14px;border:1px solid var(--line);background:var(--card);
- padding:16px;line-height:1.5;font-weight:650;font-size:.94rem;transition:border-color .16s ease,box-shadow .16s ease
+ border-radius:99px;align-items:center;display:flex;flex-direction:row;gap:8px;border:1px solid var(--line);background:var(--card);
+ padding-block:8px;padding-inline:10px 14px;line-height:1.45;font-weight:560;font-size:.87rem;
+ transition:border-color .16s ease,box-shadow .16s ease
 }
 #desk .workspace-starter::before{content:none}
-#desk .workspace-starter svg{width:38px;height:38px;padding:8px;border-radius:11px;color:var(--ws-key);background:var(--peach)}
+#desk .workspace-starter svg{width:28px;height:28px;padding:5px;border-radius:50%;color:var(--ws-key);background:var(--peach)}
 #desk #reconcileTool svg{color:var(--teal);background:var(--mist)}
 #desk #siteIdea svg{color:#6640ab;background:#f2ebff}
 #desk #compareTool svg{color:#325db3;background:#e9f1ff}
 html[data-theme=dark] #desk #siteIdea svg{color:#d6c1ff;background:#3b2c53}
 html[data-theme=dark] #desk #compareTool svg{color:#afcbff;background:#243654}
-#desk .workspace-starter small{display:block;font-size:.79rem;color:var(--muted);font-weight:450;margin-top:3px}
+#desk .workspace-starter small{display:none}
 #desk .workspace-starter:hover{box-shadow:var(--lift);border-color:var(--ws-contrast-line)}
 #desk .history{margin-top:32px;background:none;padding:0;border:0}
 #desk #historyHeading{font-size:1rem;line-height:1.6;margin-bottom:10px}
 #desk #historyList{gap:0;border:1px solid var(--line);padding:4px 10px;background:var(--card);border-radius:16px}
 #desk #historyList>:last-child{border:0}
 #desk :is(.recent-task,.entry){border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px;font-weight:500;font-size:.94rem}
-#desk .recent-task{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;text-align:start;min-height:60px}
+#desk .recent-task{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;text-align:start;min-height:52px}
 #desk .recent-task span:first-child,#desk .entry summary span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #desk .recent-task time{font-size:.8rem;color:var(--muted)}
 #desk .recent-task .meta{font-size:.8rem;padding:4px 10px;border-radius:99px;background:var(--soft)}
@@ -115,23 +109,21 @@ html[data-theme=dark] #desk .recent-task [data-state=complete]{background:#23403
  #desk .workspace-starter small{font-size:.75rem}
 }
 @media(max-width:740px){
- #desk .hero .workspace-emblem{display:none}
- #desk .hero .eyebrow{margin-bottom:6px}
+ #desk .hero .workspace-emblem{width:35px;height:31px}
  #desk #workspaceStarters{margin-block-start:20px}
  #desk .send-key{display:none}
  #desk #taskMeter:not(:empty){padding-inline-start:0;border-inline-start:0}
  #desk :is(#runsButton,#openBrowser){gap:6px;padding-inline:10px;font-size:.8rem}
  #desk .workspace-toolbar{gap:6px}
- #desk:not(.conversation-mode) .hero{padding:20px 0;gap:6px}
- #desk .hero-text #subtitle{font-size:.88rem}
+ #desk:not(.conversation-mode) .hero{padding:26px 0 22px;gap:9px}
  #desk .hero h1{font-size:clamp(1.55rem,6.8vw,2.2rem)}
  #desk:not(.conversation-mode) .composer{padding:15px 14px 11px;border-radius:19px}
- #desk:not(.conversation-mode) #prompt{min-height:90px;font-size:1rem}
- #desk #workspaceStarterActions{grid-template-columns:repeat(2,minmax(0,1fr))}
- #desk #workspaceStarterActions.compact .workspace-starter{flex-direction:column;align-items:center;gap:6px;padding:12px 4px;font-size:.82rem}
+ #desk:not(.conversation-mode) #prompt{min-height:54px;font-size:1rem}
+ #desk #workspaceStarterActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #desk #workspaceStarterActions.compact .workspace-starter:last-child{grid-column:1/-1;justify-self:center}
  #desk #workspaceStarterActions.compact small{display:none}
  #desk .workspace-starter{font-size:.85rem}
- #desk .workspace-starter svg{width:31px;height:31px;padding:6px;border-radius:9px}
+ #desk .workspace-starter svg{width:27px;height:27px;padding:5px}
  #desk .workspace-toolbar .switch button{min-width:4.4rem}
  #desk #runsButton{padding-inline:8px}
  #desk #agentFoot{font-size:.73rem}
@@ -154,7 +146,7 @@ html[data-theme=dark] #desk .recent-task [data-state=complete]{background:#23403
  #desk .reconcile-inputs button{min-height:48px}
 }
 @media(max-width:390px){
- #desk :is(#runsButton,#openBrowser)::before{display:none}
+
  #desk .workspace-toolbar .switch button{min-width:52px;padding-inline:6px}
  #desk .workspace-toolbar:has(#openBrowser:not([hidden])) .switch{flex-wrap:nowrap}
 }
@@ -192,4 +184,92 @@ body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
  #desk .format-control svg{display:none}
  #desk .format-control{font-size:.76rem;padding-inline:4px}
  #desk #submit{min-width:auto;padding-inline:8px}
+}
+
+/* In a conversation the only outlined surface is the composer. */
+#desk.conversation-mode .composer{background:transparent;border:0;margin:0;padding:0;box-shadow:none}
+#desk.conversation-mode #workForm{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px;
+ background:var(--card);border:1px solid var(--line);border-radius:22px;padding:12px 14px 9px;box-shadow:var(--lift)
+}
+#desk.conversation-mode #workForm:focus-within{border-color:var(--ws-focus)}
+#desk.conversation-mode #prompt{
+ grid-column:1/-1;min-height:40px;max-height:25vh;max-height:25dvh;margin:0;
+ padding:2px 4px;resize:none;line-height:1.55;field-sizing:content;font-size:1rem;
+ border:0;background:transparent;outline:0
+}
+#desk.conversation-mode #chatAttachment{margin:0;padding:0;min-width:0}
+#desk.conversation-mode #chatAttachment[open]{grid-column:1/-1}
+#desk.conversation-mode #chatAttachment[open]~.composer-bottom{grid-column:1/-1}
+#desk.conversation-mode #chatAttachment summary{min-height:44px;display:flex;align-items:center;gap:6px;font-weight:550}
+#desk.conversation-mode #chatAttachment summary::-webkit-details-marker{display:none}
+#desk.conversation-mode #chatAttachment summary::before{content:"+";font:400 1.5rem/1 system-ui;color:var(--teal)}
+#desk.conversation-mode #chatAttachment[open] summary::before{content:"−"}
+#desk.conversation-mode .composer-bottom{margin:0;justify-content:end}
+#desk.conversation-mode #visibility{font-size:.75rem;flex:initial}
+#desk.conversation-mode #messages{
+ height:clamp(260px,calc(100dvh - 266px),910px);max-height:none;overflow:auto;overscroll-behavior:contain;
+ scrollbar-gutter:stable;padding-inline:8px;margin:0 0 10px;border:0;scroll-padding-block-start:60px
+}
+#desk.conversation-mode #messages>h2:only-child{height:100%;min-height:0}
+#desk.conversation-mode #messages:has(.live-turn)>h2{display:none}
+#desk.conversation-mode .thread-tools{background:var(--bg);z-index:1}
+#desk.conversation-mode .thread-tools button{border-color:transparent;min-height:38px;color:var(--muted);padding-inline:8px}
+#desk.conversation-mode .thread-tools h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.93rem}
+#desk .chat-turns .bubble{overflow-wrap:anywhere;font-size:1rem}
+#desk .chat-turns .bubble.mine{
+ max-width:87%;margin-inline:auto 0;border-radius:19px;border-end-end-radius:6px;padding:10px 16px
+}
+#desk .chat-turns .bubble p{text-align:start;margin:0;line-height:1.65;unicode-bidi:plaintext}
+#desk .chat-turns .bubble:not(.mine)>small:first-child{
+ display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:.9rem;color:var(--ink)
+}
+#desk .chat-turns .bubble:not(.mine)>small:first-child::before{
+ content:"";width:25px;height:25px;background:url("/icon-192.png") center/contain no-repeat;border-radius:7px
+}
+/* Keep the author and transfer action aligned with the text in mixed-language conversations. */
+#desk .chat-turns .bubble:not(.mine):has(>p:dir(rtl)){direction:rtl}
+#desk .chat-turns .bubble:not(.mine):has(>p:dir(ltr)){direction:ltr}
+#desk .chat-turns .bubble:not(.mine):has(>p:dir(rtl))+.chat-to-task{display:block;margin-left:auto;margin-right:0}
+#desk .chat-turns .bubble:not(.mine):has(>p:dir(ltr))+.chat-to-task{display:block;margin-left:0;margin-right:auto}
+#desk .chat-turns .chat-to-task{
+ border:0;background:transparent;min-height:40px;font-size:.8rem;padding:4px 6px;margin-block:-6px 10px;color:var(--teal)
+}
+#desk .chat-turns .chat-to-task:hover{background:var(--mist)}
+#desk #threadRail .rail-toggle{display:none}
+#desk #openStudio{border-radius:12px;font-size:.88rem;font-weight:610}
+@media(max-width:740px){
+ #desk .workspace-toolbar{margin-block-end:10px}
+ #desk .workspace-starter{padding:8px 10px}
+ #desk #openStudio{font-size:.8rem}
+}
+@media(max-width:650px){
+ #desk.conversation-mode #chatLayout{margin-top:0}
+ #desk #threadRail{
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px;max-height:45dvh;overflow-y:auto;overflow-x:hidden;
+  background:transparent;margin:0 0 8px;padding:0
+ }
+ #desk #threadRail .rail-toggle{display:flex;gap:7px;align-items:center;margin-inline-start:auto}
+ #desk #threadRail .rail-toggle::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translateY(-2px)}
+ #desk #threadRail .rail-toggle[aria-expanded=true]::after{transform:rotate(-135deg)}
+ #desk #threadRail:not(.expanded)>:is(form,button:not(:first-of-type,.rail-toggle,.chat-check-send)){display:none}
+ #desk #threadRail .chat-search,#desk #threadRail>button:not(:first-of-type,.rail-toggle){flex-basis:100%;max-width:100%}
+ #desk #threadRail .chat-check-send{color:var(--teal);background:var(--mist)}
+ #desk #threadRail>button{font-size:.85rem}
+ #desk.conversation-mode #messages{height:clamp(200px,calc(100dvh - 386px),740px);padding-inline:3px;scrollbar-gutter:auto}
+ #desk.conversation-mode #workForm{padding:10px 10px 7px;border-radius:18px}
+ #desk.conversation-mode #prompt{min-height:34px}
+ #desk.conversation-mode #visibility{display:none}
+}
+@media(max-width:500px){
+ #desk .workspace-toolbar{gap:4px;flex-wrap:nowrap}
+ #desk .workspace-toolbar .switch{flex:none}
+ #desk :is(#runsButton,#openBrowser){justify-content:center;min-width:44px;min-height:44px;gap:0;padding:0;font-size:0}
+ #desk #openStudio{padding-inline:9px}
+ #desk #openStudio::before{content:none}
+}
+@media(max-width:350px){
+ #desk #openStudio{font-size:.73rem;white-space:normal;padding-inline:4px;line-height:1.2}
+ #desk #openStudio,#desk :is(#runsButton,#openBrowser){min-width:40px}
+ #desk .workspace-starter{font-size:.76rem;padding:7px;gap:4px}
 }

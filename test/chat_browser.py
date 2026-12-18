@@ -31,7 +31,7 @@ with socket.socket() as sock:
  sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
 origin=f'http://127.0.0.1:{port}'
 with tempfile.TemporaryDirectory() as tmp:
- env={**os.environ,'APP_ORIGIN':origin,'PORT':str(port),'HOST':'127.0.0.1','DB_PATH':tmp+'/chat.sqlite','CHAT_GATEWAY_URL':f'http://127.0.0.1:{stub.server_port}','CHAT_MODEL':'browser-test','CHAT_GATEWAY_KEY':'test-only','CHAT_DAILY_TURNS':'2','CHAT_GATEWAY_STREAM':'1','CHAT_MAX_OUTPUT_TOKENS':'4096','GOOGLE_CLIENT_ID':''}
+ env={**os.environ,'APP_ORIGIN':origin,'PORT':str(port),'HOST':'127.0.0.1','DB_PATH':tmp+'/chat.sqlite','CHAT_GATEWAY_URL':f'http://127.0.0.1:{stub.server_port}','CHAT_MODEL':'browser-test','CHAT_GATEWAY_KEY':'test-only','CHAT_DAILY_TURNS':'4','CHAT_GATEWAY_STREAM':'1','CHAT_MAX_OUTPUT_TOKENS':'4096','GOOGLE_CLIENT_ID':''}
  app=subprocess.Popen(['node','server.mjs'],env=env)
  try:
   for i in range(80):
@@ -78,6 +78,33 @@ with tempfile.TemporaryDirectory() as tmp:
     time.sleep(.05)
    check.click()
    expect(page.locator('#messages .chat-turns').get_by_text('Recovered after reload successfully plus final text',exact=True)).to_be_visible()
+   # Compact controls should keep history, search and the newest message reachable.
+   rail=page.locator('#threadRail')
+   expect(rail.locator('.chat-search')).not_to_be_visible()
+   rail.get_by_role('button',name='My chats').click()
+   expect(rail.locator('.chat-search')).to_be_visible()
+   rail.get_by_role('button',name='New chat').click()
+   expect(rail.locator('.chat-search')).not_to_be_visible()
+   for n,question in enumerate(['اهلا اسمك ايه','ايه الموديل بتاعك']):
+    page.locator('#prompt').fill(question)
+    page.locator('#submit').click()
+    expect(page.locator('#messages .chat-turns .bubble:not(.mine) p')).to_have_count(n+1)
+    expected=['أهلًا، أنا Lord AI. أقدر أساعدك في إيه؟','أنا Lord AI. اسم الموديل الداخلي مش متاح للعرض.']
+    expect(page.locator('#messages .chat-turns .bubble:not(.mine) p').last).to_have_text(expected[n])
+    expect(page.locator('#prompt')).to_have_value('')
+   expect(page.locator('#messages .bubble.mine p').last).to_have_attribute('dir','auto')
+   assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+   expect(page.locator('#notice')).not_to_be_visible(timeout=9000)
+   page.screenshot(path='artifacts/chat-identity-en.png')
+   flag=page.locator('#messages .flag-reply').last
+   page.once('dialog',lambda d:d.dismiss())
+   flag.click()
+   expect(flag).to_have_text('Report answer')
+   page.once('dialog',lambda d:d.accept())
+   with page.expect_request('**/api/answer-report') as reported:
+    flag.click()
+   assert list(reported.value.post_data_json)==['id']
+   expect(flag).to_have_text('Reported')
    # A challenge must leave the draft usable without replaying the request.
    page.route('**/api/chat',lambda route:route.fulfill(status=403,content_type='text/html',headers={'cf-mitigated':'challenge'},body='fixture'))
    page.locator('#prompt').fill('Preserve my attachment draft')
@@ -87,8 +114,8 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator('.chat-reconnect')).to_have_attribute('target','_blank')
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
-   assert state['user']['membership']['chatUsed']==2,state
-   print('PASS: real mobile-size Chromium signup, definitive 429 preserved composer, streamed first text before EOF, rendered length marker and continuation, reloaded pending turn recovered once without replay, exactly two successful quota uses')
+   assert state['user']['membership']['chatUsed']==4,state
+   print('PASS: real mobile-size Chromium signup, definitive 429 preserved composer, streamed first text before EOF, rendered length marker and continuation, reloaded pending turn recovered once without replay, two upstream turns and two local identity turns counted once each')
    browser.close()
  finally:
   release_reloaded_response.set()

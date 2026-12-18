@@ -34,7 +34,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
  }
  function field(parent,label,value='',type='text',max=1500){
    const wrap=add('label',label),input=add(type==='area'?'textarea':Array.isArray(type)?'select':'input');
-   if(Array.isArray(type)){for(const [v,n] of type)input.add(new Option(n,v))}
+   if(Array.isArray(type)){input.setAttribute('aria-label',label);for(const [v,n] of type)input.add(new Option(n,v))}
    else if(type==='area')input.rows=5;
    else input.type=type;
    input.value=value;input.maxLength=max;wrap.append(input);parent.append(wrap);return input;
@@ -47,7 +47,154 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      modal.close();serial++;owner=handle;draft='';selected='';role='coding';content.replaceChildren();
    }
    trigger.hidden=!handle;trigger.textContent=tr('أدوات العمل','Work tools');
-   if(handle&&location.hash==='#tools'){history.replaceState(null,'','#agent');open('links').catch(report)}
+   if(handle&&['#tools','#agent-workspace'].includes(location.hash)){
+     const section=location.hash==='#agent-workspace'?'workspace':'links';
+     history.replaceState(null,'','#agent');open(section).catch(report);
+   }
+ }
+ function threadControls({root,agent,project,current,reset}){
+   const panel=add('div','','engine-result'),notice=add('small','','muted');
+   notice.setAttribute('role','status');
+   let revision=0,busy=false;
+   const inspect=button(tr('إدارة الجلسة','Manage session'),()=>send());
+   root.append(row(inspect,reset),panel,notice);
+   function clear(){
+     revision++;panel.replaceChildren();notice.textContent='';
+   }
+   async function send(change){
+     if(!current()||!project.value||busy)return;
+     const ticket=++revision,role=agent.value,id=project.value;
+     const active=()=>current()&&revision===ticket&&role===agent.value&&id===project.value;
+     busy=true;reset.disabled=true;inspect.disabled=true;panel.replaceChildren();
+     notice.textContent=change?tr('جارٍ تطبيق التغيير والتحقق منه…','Applying and verifying…'):
+       tr('جارٍ فحص الجلسة. قد يستغرق بدء التشغيل دقيقة.','Checking the session. Startup can take a minute.');
+     try{
+       const result=await request('/api/project-session',{project:id,role,action:change?'session.change':'session.status',...change});
+       if(!active()||result.role!==role)return;
+       if(!result.found){
+         notice.textContent=tr('مفيش جلسة حالية. فعّل المتابعة وشغّل مهمة في المشروع مع المتخصص ده.','No current session. Enable continuation and run a task with this project and specialist.');return;
+       }
+       render(result,active);
+       if(!change)panel.scrollIntoView({block:'nearest'});
+       notice.textContent=result.applied===true?tr('اتأكدنا من التغيير.','Change verified.'):
+         result.applied===false?tr('لم يُقتطع أي سجل.','No records were trimmed.'):'';
+     }catch(e){
+       if(!active())return;
+       notice.textContent=e?.message==='conflict'?tr('الجلسة اتغيرت. افحصها تاني قبل أي تعديل.','Session changed. Inspect it again before making changes.'):
+         e?.message==='workspace_busy'?tr('انتظر انتهاء المهمة أو التحكم الخاص، ثم حاول تاني.','Wait for the task or private control to end and try again.'):
+         e?.message==='forbidden'?tr('الجلسة غير متاحة لحسابك.','This session is unavailable for your account.'):
+         change?tr('التغيير لم يتأكد. افحص الجلسة قبل المحاولة من جديد.','Change unconfirmed. Check the session before trying again.'):
+           tr('تعذّر فحص الجلسة الآن.','Unable to check the session right now.');
+     }finally{busy=false;reset.disabled=false;inspect.disabled=false}
+   }
+   function render(r,active){
+     const names={
+       idle:tr('متاحة','Idle'),busy:tr('مشغولة','Busy'),archived:tr('مؤرشفة','Archived'),done:tr('مكتملة','Done'),
+       failed:tr('تعذّر التنفيذ','Failed'),interrupted:tr('انقطع التشغيل','Interrupted'),timeout:tr('انتهت المهلة','Timed out'),killed:tr('توقّف التشغيل','Stopped'),
+       active:tr('نشط','Active'),paused:tr('متوقف مؤقتًا','Paused'),blocked:tr('محظور','Blocked'),complete:tr('مكتمل','Complete'),
+       usage_limited:tr('تم بلوغ حد الاستخدام','Usage limit reached'),budget_limited:tr('تم بلوغ حد الميزانية','Budget limit reached'),
+       default:tr('تلقائي','Default'),off:tr('بدون','Off'),minimal:tr('أدنى','Minimal'),low:tr('منخفض','Low'),medium:tr('متوسط','Medium'),
+       high:tr('مرتفع','High'),xhigh:tr('مرتفع جدًا','Extra high'),max:tr('أقصى','Maximum'),adaptive:tr('تكيفي','Adaptive'),ultra:tr('فائق','Ultra')
+     };
+     const stats=add('div','','ai-stats');
+     function stat(label,value){const n=add('div',label);n.append(add('strong',value));stats.append(n)}
+     stat(tr('آخر حالة','Last status'),names[r.state]);
+     const numbers=new Intl.NumberFormat(tr('ar-EG','en'));
+     stat(tr('توكنات السياق','Context tokens'),[r.tokens,r.context].map(x=>x==null?'—':numbers.format(x)).join(' / '));
+     stats.lastChild.lastChild.dir='ltr';
+     if(r.branches)stat(tr('الفروع','Branches'),String(r.branches.length));
+     if(r.goal)stat(tr('الهدف الحالي','Current goal'),names[r.goal]);
+     panel.append(stats);
+     if(r.updated)panel.append(add('small',tr('آخر تعديل · ','Updated · ')+dt(r.updated)));
+     if(r.metrics?.usage||r.metrics?.tools){
+       const info=add('details','','session-metrics'),{usage,tools}=r.metrics;
+       info.append(add('summary',tr('استهلاك الجلسة وأدواتها','Session usage and tools')));
+       function item(label,value){
+         const line=add('div','','suite-row');line.append(add('span',label),add('strong',value));info.append(line);
+       }
+       if(tools){
+         const show=v=>v?tr('متاحة','Available'):tr('غير متاحة','Unavailable');
+         item(tr('أداة المتصفح','Browser tool'),show(tools.browser));
+         item(tr('أداة حالة الجلسة','Session status tool'),show(tools.sessionStatus));
+         info.append(add('small',tr('الإتاحة حسب فحص المحرك والباقة. قد تحتاج الخطوة لموافقتك.',
+           'Availability reflects the engine and plan. An action may still require approval.')));
+       }
+       if(usage){
+         item(tr('إجمالي التوكنات المسجلة','Recorded tokens'),numbers.format(usage.tokens));
+         item(tr('الإدخال','Input'),numbers.format(usage.input));
+         item(tr('الإخراج','Output'),numbers.format(usage.output));
+         item(tr('قراءة التخزين المؤقت','Cache reads'),numbers.format(usage.cacheRead));
+         item(tr('كتابة التخزين المؤقت','Cache writes'),numbers.format(usage.cacheWrite));
+         if(usage.recent.length){
+           info.append(add('strong',tr('أحدث قراءات التوكنات','Recent token samples')));
+           const peak=Math.max(1,...usage.recent.map(x=>x.tokens));
+           const time=new Intl.DateTimeFormat(tr('ar-EG','en'),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+           for(const {at,tokens} of [...usage.recent].reverse()){
+             const stamp=add('time',time.format(at)),meter=add('meter'),line=add('div','','suite-row');
+             stamp.dateTime=new Date(at).toISOString();
+             meter.min=0;meter.max=peak;meter.value=tokens;meter.setAttribute('aria-hidden','true');
+             line.append(stamp,meter,add('strong',numbers.format(tokens)));info.append(line);
+           }
+         }
+         info.append(add('small',tr('قد تجمع القراءة عدة رسائل. يحسب المحرك الاستهلاك من السجل المتاح وقد يختلف عن حساب الباقة.',
+           'A sample can cover several messages. Usage reflects retained history and can differ from plan accounting.')));
+       }
+       panel.append(info);
+     }
+     if(!r.editable){panel.append(add('small',tr('الجلسة متاحة للعرض فقط في حالتها الحالية.','This session is currently read-only.')));return}
+     const apply=(setting,value,question)=>{
+       if(!active()||busy)return;
+       const selection=project.selectedOptions[0].text+' · '+agent.selectedOptions[0].text;
+       if(confirm(selection+'\n\n'+question))return send({revision:r.revision,setting,value,confirm:true});
+     };
+     if(r.levels.length&&r.thinking!==null){
+       const group=row();
+       const choices=[...new Set(['default',...r.levels,r.thinking])].map(k=>[k,names[k]]);
+       const level=field(group,tr('مستوى التفكير','Thinking level'),r.thinking,choices);
+       const save=button(tr('تطبيق المستوى','Apply level'),()=>apply('thinking',level.value,
+         tr('تغيير مستوى التفكير للمهام التالية في نفس الجلسة؟ قد يتغير وقت الرد واستهلاك التوكنات.','Change thinking level for future tasks in this session? Response time and token usage can change.')));
+       level.onchange=()=>{save.disabled=level.value===r.thinking};level.onchange();
+       group.append(save);panel.append(group);
+     }
+     if(r.goal){
+       const actions=row();
+       const option=(value,label,question)=>actions.append(button(label,()=>apply('goal',value,question)));
+       if(r.goal==='active')option('pause',tr('إيقاف الهدف مؤقتًا','Pause goal'),tr('إيقاف الهدف؟ الاستئناف التلقائي غير متاح هنا.','Pause this goal? Automatic resumption is unavailable here.'));
+       if(r.goal!=='complete')option('complete',tr('إنهاء الهدف','Complete goal'),tr('تحديد هذا الهدف كمكتمل؟','Mark this goal complete?'));
+       option('clear',tr('حذف الهدف','Clear goal'),tr('حذف هدف الجلسة نهائيًا؟ لا يمكن استعادته هنا.','Permanently clear this goal? It cannot be restored here.'));
+       panel.append(actions);
+     }
+     const options=add('details');
+     options.append(add('summary',tr('الرجوع والفروع وتقليص السجل','Rewind, branches and trimming')));
+     const branches=r.branches??[],activeBranch=branches.find(b=>b.active);
+     if(branches.some(b=>!b.active)){
+       const group=row();
+       const branch=field(group,tr('فرع سابق','Earlier branch'),'',[
+         ['',tr('اختار فرع','Choose a branch')],...branches.flatMap((b,i)=>b.active?[]:[[b.token,
+           '#'+(i+1)+' · '+b.count+tr(' رسالة',' messages')+(b.updated?' · '+dt(b.updated):'')]])]);
+       group.append(button(tr('فتح الفرع','Switch branch'),()=>branch.value?apply('branch',branch.value,
+         tr('استخدام الفرع المختار في مهام المتابعة التالية؟','Use the selected branch on future continuations?')):branch.focus()));
+       options.append(group);
+     }
+     if(activeBranch&&branches.length<40&&r.turns?.length){
+       const group=row();
+       const turn=field(group,tr('قبل طلب سابق','Before a previous request'),'',[
+         ['',tr('اختار توقيت الطلب','Choose request time')],...r.turns.map((t,i)=>[t.token,'#'+(i+1)+' · '+dt(t.at)])]);
+       group.append(button(tr('ارجع للنقطة دي','Rewind here'),()=>turn.value?apply('rewind',turn.value,
+         tr('الرجوع لما قبل الطلب المحدد؟ سيخرج الطلب وما بعده من السياق الحالي. تظل نتائج المهام والإجراءات التي تمت كما هي.','Rewind to before the selected request? It and newer turns leave the active context. Completed actions and saved task results remain unchanged.')):turn.focus()));
+       options.append(group,add('small',tr('أحدث الطلبات أولًا. لا نعرض هنا محتوى المحادثة الداخلي.','Most recent requests first. Internal messages stay private.')));
+     }
+     if(branches.length===1&&activeBranch&&!r.goal){
+       const group=row();
+       const trim=field(group,tr('عدد السجلات المطلوب الاحتفاظ بها','Records to keep'),'250',['250','100','50'].map(k=>[k,k]));
+       group.append(button(tr('تقليص السجل','Trim history'),()=>apply('trim',trim.value,
+         tr('سيحذف المحرك السجلات الأقدم نهائيًا ويحتفظ بآخر نحو ','Older session records will be permanently deleted. Keep approximately the latest ')+trim.value+
+         tr(' سجلًا تقنيًا. قد يحتوي الطلب الواحد على عدة سجلات. العملية بلا تلخيص ولا يمكن التراجع عنها. هل تريد المتابعة؟',' technical records? Each request may span several records. There is no summary or undo.'))));
+       options.append(group,add('small',tr('الحذف نهائي ويخص سياق الجلسة فقط. تبقى نتائج المهام وملاحظات المشروع.','Trimming is permanent. Saved task results and project notes remain.')));
+     }
+     if(options.children.length>1)panel.append(options);
+   }
+   return clear;
  }
  async function open(section='start'){
    if(!user()||owner!==user().handle)return;
@@ -58,27 +205,54 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    const head=add('h2',tr('أدوات العمل','Work tools'));head.id='tools-heading';
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
+   tabs.classList.add('tools-navigation');
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
    status.textContent='';status.setAttribute('role','status');
    modal.replaceChildren(row(head,close),tabs,content,status);content.replaceChildren();
    const launch=async id=>{modal.close();await refresh();if(owner===user()?.handle)await show(id)};
    const agents=[['coding',tr('البرمجة','Programming')],['marketing',tr('التسويق','Marketing')],['research',tr('البحث','Research')],['data',tr('تحليل البيانات','Data analysis')]];
-   if(tab==='start'){
+   const access=d.engine?.access??{};
+   const allowedAgents=agents.filter(([key])=>access[key]!==false);
+   const current=()=>serial===token&&owner===user()?.handle;
+   if(tab==='workspace'){
+     const {workspacePanel}=await import('./engine-panel.js');
+     if(!current())return;
+     workspacePanel({root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
+       compose:(id,text)=>{if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}}});
+   }
+   if(tab==='start'&&!allowedAgents.length)content.append(add('p',tr('الباقة الحالية لا تشمل متخصصين.','This plan has no active specialists.')));
+   if(tab==='start'&&allowedAgents.length){
+     if(!allowedAgents.some(([k])=>k===role))role=allowedAgents[0][0];
      const group=row();content.append(group);
-     const agent=field(group,tr('التخصص','Specialist'),role,agents);
+     const agent=field(group,tr('التخصص','Specialist'),role,allowedAgents);
      agent.onchange=()=>role=agent.value;
      const project=field(group,tr('المشروع','Project'),selected,[['',tr('بدون ذاكرة','No memory')],...d.projects.map(p=>[p.id,p.name])]);
-     project.onchange=()=>selected=project.value;
+     const track=add('div','','engine-thread'),follow=add('input'),line=add('label','','engine-choice');
+     follow.type='checkbox';line.append(follow,add('span',tr('تابع جلسة هذا المتخصص في المشروع','Continue this specialist’s project session')));
+     const reset=button(tr('ابدأ سياقًا جديدًا','Start a new thread'),async()=>{
+       const projectId=project.value,roleId=agent.value;
+       if(!projectId||!confirm(tr('فصل المحادثة السابقة لهذا المتخصص عن مهام المشروع المقبلة؟ لن تُحذف المهام السابقة.','Disconnect earlier conversation context for this specialist and project? Previous tasks will stay in history.')))return;
+       await send('resetSession',{project:projectId,role:roleId});
+       if(current()&&project.value===projectId&&agent.value===roleId){clearSession();follow.checked=true;status.textContent=tr('ستبدأ الجلسة من جديد.','The next run starts a new thread.')}
+     });
+     track.append(line,add('small',tr('الاختيار يشمل المهام اليدوية اللي اتشغل فيها الخيار ده فقط. تعديل المشروع يبدأ سياقًا جديدًا. المواعيد تعمل في جلسات منفصلة.','Only opted-in manual runs share this thread. Editing the project starts a fresh thread. Scheduled runs always use separate sessions.')));
+     const clearSession=threadControls({root:track,agent,project,current,reset});
+     const adjust=()=>{clearSession();follow.checked=false;track.hidden=!selected||!d.engine?.enabled||!access.continuity};
+     agent.onchange=()=>{role=agent.value;adjust()};
+     project.onchange=()=>{selected=project.value;adjust()};adjust();content.append(track);
      const title=field(content,tr('وصف المهمة','Task instructions'),draft,'area');
      title.oninput=()=>draft=title.value;
+     if(d.engine?.enabled&&access.browser)content.append(add('small',tr(
+       'للتصفح أضف روابط HTTPS المباشرة إلى وصف المهمة. راجع العنوان قبل كل موافقة. أدخل كلمات السر في جلسة التحكم الخاص فقط.',
+       'For browsing, include direct HTTPS links in the task. Review each destination before approving. Enter passwords only in private control.')));
      content.append(add('small',tr('تُرفق ذاكرة المشروع المختار بكل تشغيل. تخصم المهام من حصتك المعتادة.','The selected project shares its notes with each run. Normal task quotas apply.')));
      const payload=()=>({title:title.value.trim(),role:agent.value,project:project.value||null});
      let key='',requestId='';
      content.append(button(tr('ابدأ الآن','Run now'),async()=>{
        if(!title.value.trim())return title.focus();
-       const values=payload(),stamp=JSON.stringify(values);
+       const values={...payload(),...(!track.hidden&&follow.checked?{continuity:true}:{})},stamp=JSON.stringify(values);
        if(key!==stamp){key=stamp;requestId=crypto.randomUUID()}
        const result=await send('start',{...values,request:requestId});
        draft='';if(result.review)await open('reviews');else await launch(result.id);
@@ -109,7 +283,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
          if(!confirm(tr('حذف المشروع وجدوله؟ هتفضل المهام السابقة ونسخ الملاحظات المرفقة بيها.','Delete this project and its schedules? Task history and attached snapshots will remain.')))return;
          await send('forget',{id:p.id,updated:p.updated});selected='';await open(tab);
        }));
-       for(const t of d.recent.filter(x=>x.project===p.id))content.append(button(t.title.slice(0,100)+' · '+t.state,()=>launch(t.id)));
+       for(const t of d.recent.filter(x=>x.project===p.id))content.append(button(t.title.slice(0,100)+' · '+t.state+(t.continuity?tr(' · جلسة متصلة',' · Shared context'):''),()=>launch(t.id)));
      }
    }
    if(tab==='routines'){

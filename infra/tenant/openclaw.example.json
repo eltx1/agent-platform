@@ -4,7 +4,11 @@
     "controlUi": {"enabled":false},
     "http": {"endpoints":{"chatCompletions":{"enabled":true}}}
   },
-  "tools": {"allow":["session_status","browser"]},
+  "tools": {
+    "allow":["session_status","browser"],
+    "toolSearch":false,
+    "codeMode":false
+  },
   "browser": {
     "enabled":true,
     "defaultProfile":"openclaw",

@@ -1,9 +1,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <application android:icon="@mipmap/ic_launcher" android:label="Lord AI" android:usesCleartextTraffic="false" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <meta-data android:name="com.google.android.gms.ads.${gamKey}" android:value="${gamValue}"/>
     <meta-data android:name="com.google.android.gms.ads.DELAY_APP_MEASUREMENT_INIT" android:value="true"/>
+    <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
+    <meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/>
+    <meta-data android:name="google_analytics_automatic_screen_reporting_enabled" android:value="false"/>
+    <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false"/>
+    <meta-data android:name="google_analytics_default_allow_ad_personalization_signals" android:value="false"/>
+    <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="lord_updates"/>
+    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_notification"/>
+    <service android:name=".LordMessaging" android:exported="false">
+      <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
+    </service>
+    <activity android:name=".PreferencesActivity" android:exported="false"/>
     <activity android:name=".WorkspaceActivity" android:exported="true">
+      <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
   </application>

@@ -98,7 +98,7 @@ final class NativeAds {
                 if (part.equals(".") || part.equals("..")) { clear(); return; }
             }
             boolean sample = host.getResources().getBoolean(R.bool.gam_test);
-            if (!sample && ((String)raw).toLowerCase(Locale.ROOT).startsWith("/21775744923/example/")) { clear(); return; }
+            if (!sample && !((String)raw).startsWith("/23374456398/LordAI/")) { clear(); return; }
             String next = sample ? EXAMPLE : (String)raw;
             if (!next.equals(unit)) remove();
             unit = next;

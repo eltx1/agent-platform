@@ -77,6 +77,51 @@ createServer(async(q,r)=>{
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
+  // Only the model is simulated. Require a real, directly advertised browser
+  // schema and a second model turn containing OpenClaw's own status reply.
+  if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content??'').includes('LORD_BROWSER_SCHEMA'))){
+    const schema=payload.tools?.find(t=>t.function?.name==='browser')?.function.parameters;
+    const result=payload.messages.findLast(m=>m.role==='tool');
+    const call=payload.messages.findLast(m=>m.role==='assistant'&&m.tool_calls?.length)?.tool_calls?.[0];
+    const output=Array.isArray(result?.content)?result.content.map(p=>p.text??'').join(''):String(result?.content??'');
+    const verified=!!result&&!!call?.id&&call.function?.name==='browser'&&call.id===result.tool_call_id&&
+      /"enabled"\s*:\s*true/.test(output)&&/"running"\s*:\s*(true|false)/.test(output);
+    const hasTool=!!schema?.properties?.action;
+    console.log('Native tool fixture',JSON.stringify({hasTool,hasResult:!!result,linked:!!call&&call.id===result?.tool_call_id,verified}));
+    const message=!result&&!call&&hasTool?
+      {role:'assistant',content:null,tool_calls:[{id:'call_browser_status',type:'function',function:{name:'browser',arguments:'{"action":"status"}'}}]}:
+      {role:'assistant',content:verified?'BROWSER READY':'BROWSER ABSENT'};
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',
+      choices:[{index:0,message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
+  }
+  if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content??'').includes('LORD_NATIVE_TAB'))){
+    const result=payload.messages.findLast(m=>m.role==='tool');
+    const call=payload.messages.findLast(m=>m.role==='assistant'&&m.tool_calls?.length)?.tool_calls?.[0];
+    const output=Array.isArray(result?.content)?result.content.map(p=>p.text??'').join(''):String(result?.content??'');
+    const prior=call?.function?.name==='browser'&&call.id===result?.tool_call_id?JSON.parse(call.function.arguments):null;
+    const targetId=output.match(/"targetId"\s*:\s*"([A-Za-z0-9_-]{1,96})"/)?.[1];
+    const verified=prior?.action==='snapshot'&&!!prior.targetId&&/Example Domains/i.test(output)&&/documentation purposes/i.test(output);
+    const args=!result&&!call?{action:'open',targetUrl:'https://www.iana.org/help/example-domains'}:
+      prior?.action==='navigate'&&prior.targetId&&prior.targetUrl==='https://www.iana.org/help/example-domains'?{action:'snapshot',targetId:prior.targetId,snapshotFormat:'ai',interactive:false,maxChars:16000,timeoutMs:15000}:null;
+    console.log('Native tab fixture',JSON.stringify({prior:prior?.action,hasTab:!!targetId,verified}));
+    if(result&&!verified&&(!args||!targetId))console.log('Synthetic tab diagnostic',JSON.stringify({
+      action:prior?.action,connection:/unreachable|disconnect|connection|browser control/i.test(output),
+      navigation:/navigation|net::ERR_|resolve|certificate/i.test(output),
+      hasTitle:/Example Domains/i.test(output),hasBody:/documentation purposes/i.test(output),
+      policy:/private|policy|denied|blocked|forbidden/i.test(output),startup:/launch|start|cdp|sandbox/i.test(output),
+      hostname:/hostname-based|IP-literal/i.test(output),redirect:/redirect-hop/i.test(output),proxy:/proxy-routed/i.test(output),
+      timeout:/timed? ?out/i.test(output),tab:/unknown tab|tab not found/i.test(output),length:output.length
+    }));
+    const message=args?{role:'assistant',content:null,tool_calls:[{id:'call_browser_'+args.action,type:'function',function:{name:'browser',arguments:JSON.stringify(args)}}]}:
+      {role:'assistant',content:verified?'TAB VERIFIED':'TAB UNAVAILABLE'};
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',
+      choices:[{index:0,message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
+  }
+  if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('PROJECT_SECOND'))){
+    const ok=payload.messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('PROJECT_FIRST'));
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',
+      choices:[{index:0,message:{role:'assistant',content:ok?'CONTEXT FOUND':'CONTEXT CLEAR'},finish_reason:'stop'}]}));
+  }
   const page=guided?JSON.parse(payload.messages.at(-1).content):null;
   const top=page?.snapshot.match(/^Top navigation links in order: (.*)$/m)?.[1];
   const links=top?JSON.parse(top).map(s=>s.toLowerCase()):[];
@@ -133,7 +178,20 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
 import {parseEnv} from 'node:util';
 import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 const base='http://127.0.0.1:24417/api/';
+// Exercise private gateway capabilities against the existing disposable
+// fixture without making a test member an administrator.
+async function direct(data){
+  const db=new DatabaseSync('/srv/agent-platform/web-data/workspace.sqlite',{readOnly:true});
+  const {id}=db.prepare('SELECT id FROM users WHERE handle=?').get('second.live');
+  db.close();
+  const key=parseEnv(readFileSync('/etc/agent-platform/tenant-live/app.env','utf8')).LORD_TENANT_KEY;
+  const reply=await fetch('http://127.0.0.1:24191/native',{method:'POST',redirect:'error',
+    headers:{Authorization:'Bearer '+key},body:JSON.stringify({...data,workspaceId:id})});
+  assert.equal(reply.status,200,data.action);
+  return reply.json();
+}
 async function capacity(){
   const key=parseEnv(readFileSync('/etc/agent-platform/tenant-live/app.env','utf8')).LORD_TENANT_KEY;
   const reply=await fetch('http://127.0.0.1:24191/capacity',{method:'POST',redirect:'error',
@@ -146,7 +204,7 @@ async function account(handle){
   const call=async(path,data,expected=200)=>{
     const res=await fetch(base+path,{method:data?'POST':'GET',redirect:'error',
       headers:{Origin:'https://lordai.net','Content-Type':'application/json',Cookie:cookie},
-      body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(60000)});
+      body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(99000)});
     assert.equal(res.status,expected,path);
     if(path==='register')cookie=res.headers.get('set-cookie').split(';')[0];
     return res.json();
@@ -177,6 +235,100 @@ for(;;){
   if(job.state==='complete'){assert.equal(job.result.trim(),'PILOT READY');break}
   assert.ok(['queued','running'].includes(job.state)&&Date.now()<deadline,'Unexpected job state '+job.state);
   await wait(2000);
+}
+{
+  assert.equal((await b.call('studio')).engine.enabled,true);
+  const report=await b.call('engine',{action:'inspect'});
+  console.log('Native gateway evidence',JSON.stringify(report));
+  assert.equal(report.healthy,true);
+  assert.deepEqual(report.profiles.slice().sort(),['coding','data','marketing','platform','research']);
+  assert.ok(report.skills?.total>=0);
+  assert.equal(report.tools,undefined);
+  await b.call('admin/engine/inspect',{action:'inspect'},403);
+  await b.call('engine',{action:'inspect',workspaceId:'other'},400);
+  await a.call('engine',{action:'inspect'},409);
+  console.log('PASS native owner inspection, profiles, skills, pause and admin denial');
+  const metrics=await b.call('agent-insights',{action:'insights',days:7});
+  assert.equal(metrics.days,7);
+  assert.equal(metrics.nodes?.connected,0);
+  console.log('PASS private usage report',Object.keys(metrics).filter(k=>metrics[k]!==null).join(' '));
+  const methods=await direct({action:'catalog'});
+  assert.match(methods.reported,/^[0-9a-f]{145}[0-7]$/);
+  assert.ok(!/^0+$/.test(methods.reported));
+  const health=await direct({action:'diagnostics'});
+  assert.equal(health.metrics?.healthy,true);
+  console.log('PASS real gateway inventory and diagnostics',Object.values(health.metrics).filter(x=>x!==null).length);
+  const oldName=await direct({action:'identity.get',role:'data'});
+  const newName=await direct({...oldName,action:'identity.set',displayName:'Sample analyst',description:'Research'});
+  assert.equal(newName.displayName,'Sample analyst');
+  assert.equal((await direct({...oldName,action:'identity.set',revision:newName.revision})).displayName,oldName.displayName);
+  console.log('PASS per-agent identity write and restore');
+  const getPrefs=role=>b.call('agent-preferences',{action:'preferences.get',role});
+  const old=await getPrefs('research');
+  const save={...old,action:'preferences.set',choices:{...old.choices,detail:'brief'}};
+  const changed=await b.call('agent-preferences',save);
+  assert.notEqual(old.revision,changed.revision);
+  assert.equal((await getPrefs('research')).choices.detail,'brief');
+  assert.equal((await getPrefs('coding')).choices.detail,'auto');
+  await b.call('agent-preferences',save,409);
+  console.log('PASS per-agent native preference write, readback and stale revision denial');
+  const catalog=await b.call('agent-skills',{action:'skills.status',role:'research'});
+  assert.equal(catalog.role,'research');
+  assert.ok(Array.isArray(catalog.items));
+  assert.ok(catalog.items.every(x=>!x.description&&!x.filePath&&!x.workspace));
+  console.log('PASS native per-role skill projection',catalog.items.length);
+  const getNote=role=>b.call('agent-memory',{action:'memory.get',role});
+  const initial=await getNote('marketing');
+  assert.equal(initial.note,'');
+  const taskNote={action:'memory.set',role:'marketing',revision:initial.revision,note:'Example packaging is green.'};
+  const changedNote=await b.call('agent-memory',taskNote);
+  assert.equal((await getNote('marketing')).note,taskNote.note);
+  assert.equal((await getNote('research')).note,'');
+  await b.call('agent-memory',taskNote,409);
+  const cleared=await b.call('agent-memory',{...taskNote,revision:changedNote.revision,note:''});
+  assert.equal(cleared.note,'');
+  await b.call('admin/engine/catalog',{action:'catalog'},403);
+  console.log('PASS native memory save, conflict, per-role isolation and clear');
+  const p=await b.call('studio',{action:'project',name:'Disposable project',memory:''});
+  async function invoke(title,role='research'){
+    const run=await b.call('studio',{action:'start',title,project:p.id,role,request:randomUUID(),continuity:true});
+    const until=Date.now()+175000;
+    for(;;){
+      const job=await b.call('agent/run?id='+run.id);
+      if(job.state==='complete'){assert.ok(job.activity.some(x=>x.kind==='agent-request'));return job.result.trim()}
+      assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Project task '+job.state);
+      await wait(800);
+    }
+  }
+  assert.equal(await invoke('PROJECT_FIRST'),'PILOT READY');
+  assert.equal(await invoke('PROJECT_SECOND'),'CONTEXT FOUND');
+  assert.equal(await invoke('PROJECT_SECOND','coding'),'CONTEXT CLEAR');
+  const session=await b.call('project-session',{action:'session.status',role:'research',project:p.id});
+  console.log('Native thread projection',JSON.stringify({found:session.found,editable:session.editable,branches:session.branches?.length,turns:session.turns?.length}));
+  assert.equal(session.found,true);
+  assert.ok(!session.key&&!session.sessionId&&!session.model&&!session.messages);
+  assert.equal(session.editable,true,'Synthetic thread must support controls after the task settles');
+  assert.ok(session.turns?.length>=1,'Verified user turns are required');
+  if(session.branches?.length===1&&session.branches[0].active&&!session.goal){
+    const verified=await b.call('project-session',{action:'session.change',project:p.id,role:'research',
+      revision:session.revision,setting:'trim',value:'250',confirm:true});
+    assert.equal(verified.applied,false);
+    console.log('PASS inspected a short test thread and verified a no-op trim without inference');
+  }
+  await b.call('studio',{action:'resetSession',project:p.id,role:'research'});
+  assert.equal(await invoke('PROJECT_SECOND'),'CONTEXT CLEAR');
+  console.log('PASS actual OpenClaw continuity, specialist isolation, fresh session and event projection');
+}
+{
+  const {id}=await b.call('work',{mode:'agent',title:'LORD_BROWSER_SCHEMA',requestId:randomUUID(),run:true},201);
+  const until=Date.now()+155000;
+  for(;;){
+    const job=await b.call('agent/run?id='+id);
+    if(job.state==='complete'){assert.equal(job.result.trim(),'BROWSER READY');break}
+    assert.ok(['queued','running'].includes(job.state)&&!job.review&&Date.now()<until,'Native browser status '+job.state);
+    await wait(1300);
+  }
+  console.log('PASS OpenClaw browser status through actual native tool, owner policy and a complete tool result turn');
 }
 async function readPage(decision){
   const {id}=await b.call('studio',{action:'page',url:'https://www.iana.org/help/example-domains',question:'Read the heading and first navigation link.',request:randomUUID()});
@@ -212,4 +364,23 @@ assert.equal((await a.browser('status')).paused,true);
 assert.equal((await b.browser('stop')).mode,'off');
 assert.equal((await a.browser('resume')).paused,false);
 console.log('PASS two new registrations, private handoff, selective reset and an owner-bound external worker result');
+{
+  const {id}=await c.call('work',{mode:'agent',title:'LORD_NATIVE_TAB https://www.iana.org/help/example-domains',requestId:randomUUID(),run:true},201);
+  const until=Date.now()+195000;
+  let decided=false;
+  for(;;){
+    const job=await c.call('agent/run?id='+id);
+    if(job.state==='complete'){assert.ok(decided);assert.equal(job.result.trim(),'TAB VERIFIED');break}
+    assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Native tab '+job.state);
+    if(job.review&&!decided){
+      assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',targetUrl:'https://www.iana.org/help/example-domains'}]);
+      await b.call('studio',{action:'approve',id:job.review.id},409);
+      await c.call('studio',{action:'approve',id:job.review.id});
+      decided=true;
+    }
+    await wait(1300);
+  }
+  assert.equal((await c.browser('stop')).mode,'off');
+  console.log('PASS real OpenClaw open and target-bound snapshot after a single owner approval');
+}
 JS

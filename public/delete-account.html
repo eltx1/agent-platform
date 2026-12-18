@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Request account deletion · Lord AI</title>
+<link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/user-requests.css">
+<script type="module" src="/delete-account.js"></script></head>
+<body class="erasure-page">
+<main>
+<div class="request-head"><a class="brand" href="/"><img src="/icon-192.png" width="40" height="40" alt=""> Lord AI</a>
+<button type="button" id="switchLanguage">عربي</button></div>
+<h1 id="title">Request account deletion</h1>
+<p id="scope">Ask Lord AI to delete your account and associated personal data, including your profile, chats, tasks, files, social content and browser sessions.</p>
+<p id="review">The team reviews each request before deletion. Sending a request does not immediately erase your data. Records required for security, fraud prevention or accounting may be retained where legally necessary.</p>
+<section class="panel">
+<p id="noticeText" role="status">Checking account…</p>
+<a href="/#login" id="signIn" hidden>Sign in to Lord AI</a>
+<form id="deletion" hidden>
+<label><span id="label"></span><input id="confirmHandle" required autocomplete="off" autocapitalize="none" maxlength="32" spellcheck="false" dir="ltr"></label>
+<button class="primary" id="send" disabled>Submit deletion request</button>
+</form>
+<button type="button" id="retry" hidden>Retry</button>
+</section>
+<p><span id="lostAccess">Can't sign in? Contact support for help verifying ownership. Never send passwords or verification codes.</span>
+<bdi dir="ltr">memoapps2027@gmail.com</bdi></p>
+<a href="/" id="back">Back to Lord AI</a>
+</main></body></html>

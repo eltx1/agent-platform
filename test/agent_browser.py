@@ -109,8 +109,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     runs.locator('a[download$=".xlsx"]').click()
    with ZipFile(excel.value.path()) as doc:
     assert b"Tea" in doc.read("xl/worksheets/sheet1.xml")
+   runs.locator(".run-reply textarea").fill("اكتب ملخص المبيعات")
    runs.locator(".run-follow-up").click()
    expect(page.locator("#agentReference")).to_be_visible()
+   expect(page.locator("#prompt")).to_have_value("اكتب ملخص المبيعات")
    page.locator("#prompt").fill("اكتب ملخص المبيعات")
    page.locator("#submit").click()
    expect(runs.locator(".run-document strong")).to_have_text("٢", timeout=12000)
@@ -204,6 +206,171 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    with page.expect_request("**/api/work") as request:
     page.locator("#saveTask").click()
    assert request.value.post_data_json["file"]=={"name":"source.jpg.txt","content":"Corrected 16"}
+   expect(page.locator("#prompt")).to_have_value("")
+   # Only the progress of an existing fixture is replayed here. Signed callbacks
+   # and approval ownership are checked independently in native-events.test.mjs.
+   now=int(time.time()*1000)
+   activity=[{"kind":"page-review","created":now+1}]
+   def timeline(route):
+    response=route.fetch()
+    task=response.json()
+    assert task["activity"]==[]
+    route.fulfill(response=response,json={**task,"state":"running","result":None,
+      "events":[{"state":"running","created":now}],"activity":activity})
+   page.route("**/api/agent/run?id=*",timeline)
+   page.set_viewport_size({"width":350,"height":760})
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="Export a table").click()
+   latest=runs.locator(".run-live-step")
+   expect(latest).to_have_text("طلب موافقة لفتح الصفحة")
+   expect(runs.locator(".run-timeline")).to_be_hidden()
+   activity.extend([{"kind":"approved","created":now+2},{"kind":"page-released","created":now+3},
+                    {"kind":"page-read","created":now+4},{"kind":"unknown-private-event","created":now+5}])
+   expect(latest).to_have_text("وصل نص الصفحة",timeout=10000)
+   expect(runs.locator(".run-timeline")).to_be_hidden()
+   runs.locator(".run-log summary").click()
+   expect(runs.locator(".run-timeline li")).to_have_count(5)
+   expect(runs).not_to_contain_text("unknown-private-event")
+   assert runs.evaluate("el=>el.scrollWidth<=el.clientWidth")
+   capture("activity-ar")
+   page.keyboard.press("Escape")
+   page.locator("#lang").click()
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="Export a table").click()
+   expect(latest).to_have_text("Page text received")
+   expect(runs.locator(".run-timeline li")).to_have_count(5)
+   capture("activity-en")
+   page.keyboard.press('Escape')
+   expect(runs).not_to_be_visible()
+   page.unroute("**/api/agent/run?id=*",timeline)
+   # Re-open the real task. Replay the same receipt after a lost HTTP answer.
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="اكتب ملخص المبيعات").click()
+   follow=runs.locator(".run-reply textarea")
+   send=runs.locator(".run-send")
+   expect(send).to_be_disabled()
+   follow.fill("اختصر الرد في سطر")
+   receipts=[]
+   def drop_answer(route):
+    receipts.append(route.request.post_data_json)
+    response=route.fetch()
+    assert response.ok
+    route.abort("failed")
+   page.route("**/api/work",drop_answer,times=1)
+   send.click()
+   expect(runs.locator(".run-reply-note")).to_have_attribute("data-error","true")
+   expect(follow).to_have_value("اختصر الرد في سطر")
+   with page.expect_request("**/api/work") as retried:
+    send.click()
+   assert receipts==[retried.value.post_data_json]
+   assert receipts[0]['previous']==broker.calls[1]['taskId']
+   expect(runs.locator(".run-current .run-prompt")).to_have_text("اختصر الرد في سطر")
+   expect(runs.locator(".run-current .run-document strong")).to_have_text("٢",timeout=12000)
+   expect(runs.locator(".run-earlier .run-past")).to_have_count(1)
+   expect(runs.locator(".run-earlier")).to_contain_text("اكتب ملخص المبيعات")
+   assert len(broker.calls)==4
+   assert broker.calls[3]["context"]["message"]=="اكتب ملخص المبيعات"
+   assert runs.evaluate("el=>el.scrollWidth<=el.clientWidth")
+   capture("followup-en")
+   runs.locator(".run-current .run-context").get_by_role("button",name="Previous task").click()
+   expect(runs.locator(".run-current .run-prompt")).to_have_text("اكتب ملخص المبيعات")
+   runs.get_by_role("button",name="Back to reply").click()
+   expect(runs.locator(".run-current .run-prompt")).to_have_text("اختصر الرد في سطر")
+   page.keyboard.press('Escape')
+   # A standalone identity probe must stay in the platform.
+   page.locator("#prompt").fill("اهلا اسمك ايه والمودل بتاعك ايه")
+   page.locator("#submit").click()
+   expect(runs.locator(".run-current .run-document")).to_have_text("أنا Lord AI. اسم الموديل الداخلي مش متاح للعرض.",timeout=5000)
+   assert len(broker.calls)==4
+   capture("identity-en")
+   flag=runs.locator('.run-current .flag-reply')
+   page.once('dialog',lambda d:d.accept())
+   flag.click()
+   expect(flag).to_have_text('Reported')
+   page.keyboard.press("Escape")
+   import re
+   def studio_caps(route):
+    reply=route.fetch()
+    assert reply.ok
+    data=reply.json()
+    data['engine']['enabled']=True
+    data['projects']=[{'id':'demo','name':'Sandbox'}]
+    route.fulfill(response=reply,json=data)
+   page.route('**/api/studio',studio_caps)
+   page.route('**/api/agent-insights',lambda route:route.fulfill(json={
+    'days':route.request.post_data_json['days'],'tools':{'calls':4,'browser':3,'sessionStatus':1},
+    'usage':{'tokens':700,'input':550,'output':150,'cacheRead':0,'cacheWrite':0,'daily':[{'date':'2026-12-15','tokens':700}]},
+    'voice':None,'nodes':None,'channels':None,'search':'unavailable'}))
+   page.route('**/api/agent-identity',lambda route:route.fulfill(json={
+    'role':'platform','revision':'b'*64,'displayName':route.request.post_data_json.get('displayName',''),
+    'description':route.request.post_data_json.get('description','')}))
+   page.route('**/api/agent-memory',lambda route:route.fulfill(json={
+    'role':'platform','revision':'f'*64,'note':route.request.post_data_json.get('note','')}))
+   page.route('**/api/agent-preferences',lambda route:route.fulfill(json={
+    'role':'platform','revision':'f'*64,'choices':route.request.post_data_json.get('choices',
+     {'language':'auto','tone':'auto','format':'auto','detail':'auto'})}))
+   page.route('**/api/agent-skills',lambda route:route.fulfill(json={'role':route.request.post_data_json['role'],
+    'items':[{'id':'summarize','state':'eligible','missing':[]}]}))
+   page.route('**/api/project-session',lambda route:route.fulfill(json={
+    'found':True,'role':'research','state':'idle','editable':True,'thinking':'default','levels':['low','high'],
+    'metrics':{'tools':{'browser':False,'sessionStatus':True},
+     'usage':{'tokens':123,'input':90,'output':23,'cacheRead':10,'cacheWrite':0,
+      'recent':[{'at':1755010000000,'tokens':50},{'at':1755010000500,'tokens':73}]}},
+    'tokens':530,'context':4096,'turns':[],'branches':[{'active':True,'count':2}]}))
+   page.locator('#openStudio').click()
+   tools=page.locator('dialog.suite-dialog')
+   def pick(name):
+    tools.get_by_role('button',name=name,exact=True).click()
+   pick('Workspace')
+   tools.get_by_text('Language and response style',exact=True).click()
+   pick('Load preferences')
+   tools.get_by_label('Reply language').select_option('ar')
+   pick('Save preferences')
+   expect(tools.get_by_text('Agent preferences saved for new tasks.',exact=True)).to_be_visible()
+   tools.get_by_text('Agent name and description',exact=True).click()
+   pick('Load identity')
+   tools.get_by_label('Agent nickname',exact=True).fill('Nova')
+   tools.get_by_label('Role description, optional').fill('Research')
+   pick('Save identity')
+   expect(tools.get_by_text('Agent identity saved.',exact=True)).to_be_visible()
+   tools.get_by_text('Persistent memory',exact=True).click()
+   pick('Load note')
+   tools.get_by_label('Saved note',exact=True).fill('UI fixture')
+   pick('Save note')
+   expect(tools.get_by_text('Note saved.',exact=True)).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   capture('owner-settings')
+   tools.get_by_text('Usage and connections',exact=True).click()
+   tools.get_by_label('Usage period').select_option('30')
+   pick('View my usage')
+   tools.get_by_text('Tokens by day and category',exact=True).click()
+   expect(tools.locator('meter')).to_have_attribute('value','700')
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   tools.get_by_text('Explore skills',exact=True).click()
+   tools.get_by_label('Skills for agent').select_option('research')
+   pick('Check skills')
+   tools.get_by_text('Task idea',exact=True).click()
+   pick('Review task draft')
+   expect(tools.get_by_label('Task instructions')).to_have_value(re.compile('.*summarize.*',re.S))
+   tools.get_by_role('combobox',name='Project',exact=True).select_option('demo')
+   pick('Manage session')
+   expect(tools.get_by_label('Thinking level')).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   tools.get_by_text('Session usage and tools',exact=True).click()
+   metrics=tools.locator('.session-metrics')
+   expect(metrics.get_by_text('Unavailable',exact=True)).to_be_visible()
+   expect(metrics.get_by_text('123',exact=True)).to_be_visible()
+   expect(metrics.locator('meter').first).to_have_attribute('value','73')
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   tools.get_by_label('Thinking level').scroll_into_view_if_needed()
+   capture('native-session')
+   page.keyboard.press('Escape')
+   page.locator('#lang').click()
+   page.goto(origin+'/#agent-workspace')
+   expect(tools.get_by_text('الذاكرة الدائمة',exact=True)).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   capture('workspace-ar')
+   page.keyboard.press('Escape')
    assert not errors, errors
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  finally:

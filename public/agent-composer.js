@@ -247,7 +247,9 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     event.preventDefault();addFiles([...event.dataTransfer.files],null);
   });
   form.addEventListener('keydown',event=>{
-    if((event.ctrlKey||event.metaKey)&&event.key==='Enter'&&!event.isComposing&&!$('submit').disabled){
+    const desktopSend=event.target===$('prompt')&&!view.tool&&!event.shiftKey&&!event.altKey&&
+      window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    if((event.ctrlKey||event.metaKey||desktopSend)&&event.key==='Enter'&&!event.repeat&&!event.isComposing&&event.keyCode!==229&&!$('submit').disabled){
       event.preventDefault();form.requestSubmit($('submit'));
     }
   });
@@ -294,7 +296,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     $('threadRail').setAttribute('aria-label',tr('المحادثات','Conversations'));
     $('workspaceModes').setAttribute('aria-label',tr('طريقة العمل','Workspace modes'));
     $('promptLabel').textContent=cmp?tr('اسم المقارنة','Comparison name'):match?tr('اسم المراجعة','Report name'):main?tr('وصف المهمة','Task instructions'):tr('رسالتك','Your message');
-    $('promptLabel').classList.toggle('sr',main);
+    $('promptLabel').classList.toggle('sr',main||!agent);
     $('saveTask').hidden=!(main&&agentReady);
     $('saveTask').lastElementChild.textContent=$('saveTask').title=tr('حفظ مسودة','Save draft');
     $('saveTask').setAttribute('aria-label',$('saveTask').title);
@@ -311,6 +313,9 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
       $('prompt').placeholder=tool?tr('اسم للمهمة','Name this task'):previous?tr('اكتب التعديلات اللي محتاجها…','Describe your changes…'):tr('اكتب المهمة هنا…','Describe your task…');
       $('submit').textContent=cmp?tr('قارن','Compare'):match?tr('راجع الكشفين','Reconcile'):agentReady?tr('ابدأ المهمة','Run task'):tr('حفظ مسودة','Save draft');
     }
+    const submit=$('submit');
+    submit.title=submit.textContent;submit.setAttribute('aria-label',submit.textContent);
+    submit.classList.toggle('send-action',agent?main&&agentReady:!!state().inference);
     drawFiles();
   }
   function payload(title,run){

@@ -19,6 +19,15 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  function section(title,open=false){
    const detail=el('details');detail.open=open;detail.append(el('summary',title));box.append(detail);return detail;
  }
+ const engine=section(tr('محرك OpenClaw وصلاحيات الإيجنت','OpenClaw and agent permissions'));
+ engine.addEventListener('toggle',async()=>{
+   if(!engine.open||engine.dataset.started)return;
+   engine.dataset.started='1';
+   try{
+     const {engineAdmin}=await import('./engine-panel.js');
+     if(active()&&engine.isConnected)await engineAdmin({root:engine,request,tr,active});
+   }catch{delete engine.dataset.started;notify(tr('تعذر تحميل إعدادات المحرك','Engine settings unavailable'))}
+ });
  function edit(parent,action,fields,extra={}){
    const form=el('form'),values={};
    for(const [key,label,value,type='text',fixed=false] of fields){

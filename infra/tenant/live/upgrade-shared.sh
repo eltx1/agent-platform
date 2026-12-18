@@ -65,15 +65,22 @@ ready
 gate idle
 snapshot=$(mktemp -d /var/backups/lord-shared.XXXXXXXX)
 echo "Protected recovery directory $snapshot"
-files=(infra/broker.mjs infra/tenant/{pool,guards,docker,gateway}.mjs infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network,rollout}.mjs)
+files=(infra/broker.mjs infra/tenant/{pool,guards,docker,gateway,native,native-preferences,native-skills,native-sessions,native-session-metrics,native-memory,native-catalog,native-insights,native-identity,native-diagnostics,native-tabs}.mjs infra/tenant/openclaw.example.json infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network,rollout}.mjs)
 changed=()
 destination(){
   if [[ $1 == infra/tenant/pilot/host-model.mjs ]]; then echo "$pilot/$1"; else echo "$live/$1"; fi
 }
 for file in "${files[@]}"; do
   dest=$(destination "$file")
-  [[ -f $dest && $(realpath "$dest") == "$dest" && $(stat -c %u "$dest") == 0 ]]
-  node --check "$file"
+  [[ $(realpath "$(dirname "$dest")") == "$(dirname "$dest")" && $(stat -c %u "$(dirname "$dest")") == 0 ]]
+  if [[ $file == *.json ]]; then node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$file"
+  else node --check "$file"; fi
+  if [[ ! -e $dest && ! -L $dest && $file == infra/tenant/native*.mjs ]]; then
+    touch "$snapshot/${file//\//-}.absent"
+    changed+=("$file")
+    continue
+  fi
+  [[ -f $dest && ! -L $dest && $(realpath "$dest") == "$dest" && $(stat -c %u "$dest") == 0 ]]
   cp -a "$dest" "$snapshot/${file//\//-}"
   if ! cmp -s "$file" "$dest"; then changed+=("$file"); fi
 done
@@ -106,7 +113,11 @@ recover(){
   if (( modified )); then
     systemctl stop "$worker" "$web" "$broker" "$model" || failed=1
     for file in "${changed[@]}"; do
-      cp -aT "$snapshot/${file//\//-}" "$(destination "$file")" || failed=1
+      if [[ -f "$snapshot/${file//\//-}.absent" ]]; then
+        rm -f -- "$(destination "$file")" || failed=1
+      else
+        cp -aT "$snapshot/${file//\//-}" "$(destination "$file")" || failed=1
+      fi
     done
     if (( property )); then
       if [[ $prior == max ]]; then prior=infinity; fi

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f8fa"><title>Lord AI</title><meta name="description" content="Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace."><link rel="canonical" href="https://lordai.net/"><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/landing.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-composer.css"><link rel="stylesheet" href="/agent-results.css">
-<link rel="stylesheet" href="/experience.css">
+<link rel="stylesheet" href="/experience.css"><link rel="stylesheet" href="/user-requests.css">
 <link rel="stylesheet" href="/admin.css">
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/monitor.css">
@@ -101,18 +101,7 @@
     <button id="runsButton" class="task-library" type="button"></button>
   </div>
   <div class="hero">
-    <div class="workspace-emblem" aria-hidden="true"><svg class="flight" aria-hidden="true" viewBox="0 0 370 122" width="370" height="122">
-          <circle cx="276" cy="66" r="51" fill="currentColor" opacity=".08"/>
-          <circle cx="276" cy="66" r="42" fill="none" stroke="currentColor" opacity=".18"/>
-          <path d="M4 84c46-1 128 51 174 9 45-42-48-61-33-9 11 37 69 20 106-10" stroke="currentColor" stroke-dasharray="4 6" stroke-linecap="round" fill="none" stroke-width="1.7"/>
-          <g class="paper">
-            <path fill="#f95826" d="m210 56 124-45-90 57z"/>
-            <path fill="#b03211" d="m244 68 90-57-69 65-14 24z"/>
-            <path fill="#ff986e" d="m251 100 14-24 15 7z"/>
-            <path fill="#ff7541" d="m254 72 80-61-33 83z"/>
-          </g>
-          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M185 18v11m-5.5-5.5h11m144 54v12m-6-6h12M122 50v6m-3-3h6"/></g>
-        </svg></div>
+    <img class="workspace-emblem" src="/lord-mark.png" width="48" height="43" alt="">
     <div class="hero-text"><p class="eyebrow" id="spaceLabel"></p><h1 id="heading"></h1><p id="subtitle"></p></div>
   </div>
   <div id="chatLayout">
@@ -123,7 +112,7 @@
         <form id="workForm">
           <div id="agentReference" hidden><span dir="auto"></span><button id="removeReference" type="button">×</button></div>
           <label for="prompt" id="promptLabel" class="composer-label"></label>
-          <textarea id="prompt" maxlength="2000" required dir="auto"></textarea>
+          <textarea id="prompt" rows="2" maxlength="2000" required dir="auto"></textarea>
           <details id="chatAttachment" hidden>
             <summary id="attachmentLabel"></summary>
             <input id="chatFile" type="file" accept=".txt,.csv,.md,.pdf,.docx,.xlsx,.jpg,.jpeg,.png,.webp"><small id="attachmentHint"></small>
@@ -191,7 +180,7 @@
   </section>
   <section class="history"><h2 id="historyHeading"></h2><div id="historyList"></div></section>
 </section>
-<section id="social" aria-labelledby="feedTitle" hidden><div class="social-masthead"><p class="social-eyebrow" id="socialEyebrow"></p><h1 id="feedTitle"></h1><p id="socialDescription"></p></div><div id="livePanel" hidden></div><div id="socialTabs"></div><div id="socialGuestAccess" class="social-guest-access" hidden><p id="socialGuestNote"></p><a id="socialJoin" href="#signup"></a></div><form class="composer" id="postForm"><label for="post" id="postLabel"></label><p id="socialComposerNote" class="social-composer-note"></p><textarea id="post" required maxlength="1000"></textarea><details id="postOptions"><summary id="extraLabel"></summary><label><span id="photoLabel"></span><input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp"></label><label><span id="altLabel"></span><input id="photoAlt" maxlength="250"></label><label><span id="pollLabel"></span><textarea id="choices" maxlength="330"></textarea></label></details><button class="primary" id="publish"></button></form><div id="feed" class="feed"></div></section><section id="center" hidden></section></main><footer class="site-footer"><span class="guest-footer"><a href="#social" data-copy="socialLink">Explore Social</a></span><a id="blogLink" data-copy="blog" href="https://blog.lordai.net/">Lord AI Blog</a></footer>
+<section id="social" aria-labelledby="feedTitle" hidden><div class="social-masthead"><p class="social-eyebrow" id="socialEyebrow"></p><h1 id="feedTitle"></h1><p id="socialDescription"></p></div><div id="livePanel" hidden></div><div id="socialTabs"></div><div id="socialGuestAccess" class="social-guest-access" hidden><p id="socialGuestNote"></p><a id="socialJoin" href="#signup"></a></div><form class="composer" id="postForm"><label for="post" id="postLabel"></label><p id="socialComposerNote" class="social-composer-note"></p><textarea id="post" required maxlength="1000"></textarea><details id="postOptions"><summary id="extraLabel"></summary><label><span id="photoLabel"></span><input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp"></label><label><span id="altLabel"></span><input id="photoAlt" maxlength="250"></label><label><span id="pollLabel"></span><textarea id="choices" maxlength="330"></textarea></label></details><button class="primary" id="publish"></button></form><div id="feed" class="feed"></div></section><section id="center" hidden></section></main><footer class="site-footer"><span class="guest-footer"><a href="#social" data-copy="socialLink">Explore Social</a></span><a id="blogLink" data-copy="blog" href="https://blog.lordai.net/">Lord AI Blog</a><a id="deletionLink" href="/delete-account.html">Request account deletion</a></footer>
 <dialog id="privateBrowser" aria-labelledby="privateTitle">
   <div class="dialog-head"><h2 id="privateTitle"></h2><button type="button" id="closeBrowser"></button></div>
   <p id="privateInfo"></p>

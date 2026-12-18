@@ -1,0 +1,12 @@
+.erasure-page main{width:min(100% - 32px,42rem);margin:clamp(1rem,7vh,6rem) auto;display:grid;gap:1rem;line-height:1.65}
+.erasure-page :is(h1,p){margin:0}.erasure-page h1{font-size:clamp(1.65rem,4vw,2.3rem);line-height:1.25}
+.erasure-page :is(.request-head,.brand){display:flex;align-items:center;gap:.65rem}
+.erasure-page .request-head{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:1rem}
+.erasure-page .brand img{border-radius:12px}
+.erasure-page form:not([hidden]),.erasure-page .panel{display:grid;gap:1rem}
+.erasure-page :is(p,label){overflow-wrap:anywhere}
+.erasure-page [hidden]{display:none!important}
+.site-footer #deletionLink{margin-inline-start:1.25rem}
+button.flag-reply{color:var(--muted);background:transparent;border:none;font-size:.8rem;padding:.45rem;min-height:40px;line-height:1.45}
+button.flag-reply:hover{color:var(--ink);text-decoration:underline}
+.report-review{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;font:inherit}

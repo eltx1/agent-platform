@@ -18,12 +18,38 @@ export function verifyBridge(net,k,connected=false){
     net.Internal===true&&net.EnableIPv6===false&&net.Options?.[isolation]==='isolated'&&
     names.length===(connected?2:1)&&names.includes(peer(k))&&(!connected||names.includes('lord-tenant-'+k)));
 }
-export function configFor(token){
+// Under strict OpenClaw navigation policy DNS names need an explicit grant.
+// Only the signed task text supplies candidates. Page text, attachments,
+// model output and earlier jobs cannot extend the list. The separate host
+// proxy still resolves and pins public addresses, checks SNI and denies LAN.
+const publicHost=host=>typeof host==='string'&&host.length<=253&&
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)&&
+  !/(^|\.)(localhost|localdomain|local|internal|arpa|lan|corp|home|private|intranet|onion|alt|invalid|test|example|lordai\.net)$/.test(host);
+export function taskHosts(prompt){
+  const hosts=new Set();
+  if(typeof prompt!=='string'||prompt.length>2000||/^(?:Read page|اقرأ الصفحة) https:/iu.test(prompt))return [];
+  for(const [raw] of prompt.matchAll(/https:\/\/[^\s<>"'`]+/giu)){
+    if(hosts.size===8)break;
+    try{
+      if(raw.includes('\\')||raw.includes('@'))continue;
+      const u=new URL(raw.replace(/[),،؛!]+$/u,''));
+      if(!u.port&&!u.username&&!u.password&&publicHost(u.hostname))hosts.add(u.hostname);
+    }catch{}
+  }
+  return [...hosts].sort();
+}
+export function configFor(token,hosts=[]){
   ensure(/^[a-f0-9]{64}$/.test(token));
   const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
+  ensure(Array.isArray(hosts)&&hosts.length<=8&&hosts.every(publicHost));
+  if(hosts.length)config.browser.ssrfPolicy.allowedHostnames=[...new Set(hosts)];
   config.models={mode:'replace',providers:{pilot:{baseUrl:'http://lord-agent-proxy:8080/v1',
     apiKey:token,api:'openai-completions',models:[{id:'lord-pilot',name:'Lord AI',input:['text'],contextWindow:64000,maxTokens:4096}]}}};
-  config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},list:[{id:'platform',default:true}]};
+  // These paths live on the owner's state volume. Keep the original default
+  // agent and its existing data, and let OpenClaw allocate each agentDir.
+  const entries={platform:{default:true,workspace:'/home/node/.openclaw/workspace'}};
+  for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
+  config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},entries};
   return config;
 }
 export const policies={
@@ -56,7 +82,7 @@ export function networkManager(docker,root,image){
       .map(n=>n.replace(/^lord-(net|netpeer)-/,'')));
     for(const k of keys)await stop(k);
   }
-  async function prepare(k,role){
+  async function prepare(k,role,hosts){
     ensure(valid(k)&&['agent','private'].includes(role));
     const agent=role==='agent';
     const dir=join(links,k);
@@ -75,7 +101,7 @@ export function networkManager(docker,root,image){
     };
     const token=randomBytes(32).toString('hex');
     write('policies.json',policies);
-    if(agent){write('model.token',token);write('config.json',configFor(token))}
+    if(agent){write('model.token',token);write('config.json',configFor(token,hosts))}
     await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,
       '--opt',isolation+'=isolated',bridge(k)]);
     await docker(['run','-d','--name',peer(k),'--label',tag+'='+k,'--pull=never','--no-healthcheck',

@@ -196,12 +196,17 @@ async function readPage(k,{job,ar}){
 
 // No published gateway port. Use an internal loopback request with data on
 // stdin so task text and the gateway credential cannot enter process arguments.
+// v2026.12.6 /healthz reports liveness even during chat startup.
+// /readyz distinguishes a blocked core from an optional channel outage.
+export function readyForDispatch(status,data){
+  if(status===200)return data?.ready===true&&data.coreReady!==false;
+  return status===503&&data?.ready===false&&data.coreReady===true;
+}
 const client=`
   (async()=>{
     if(process.argv[1]==='health'){
-      const response=await fetch('http://127.0.0.1:18789/healthz',{redirect:'error',signal:AbortSignal.timeout(1200)});
-      if(!response.ok)throw Error();
-      await response.text();
+      const response=await fetch('http://127.0.0.1:18789/readyz',{redirect:'error',signal:AbortSignal.timeout(1200)});
+      if(!(${readyForDispatch})(response.status,await response.json()))throw Error();
       console.log('true');
       return;
     }
@@ -253,8 +258,8 @@ export function callGateway(k,body,reading=false){
   });
 }
 
-export async function waitForGateway(k){
-  const deadline=performance.now()+60000;
+export async function waitForGateway(k,checkStart,deadline=performance.now()+60000){
+  let attempts=0;
   while(performance.now()<deadline){
     try{if(await callGateway(k))return {complete:async(body,reader)=>{
       if(reader){
@@ -263,6 +268,7 @@ export async function waitForGateway(k){
       }
       return callGateway(k,body);
     }}}catch{}
+    if(checkStart&&++attempts%3===0)await checkStart(deadline-performance.now());
     await new Promise(resolve=>setTimeout(resolve,750));
   }
   throw Error('Gateway unavailable');

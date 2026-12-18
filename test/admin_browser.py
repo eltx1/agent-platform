@@ -126,6 +126,8 @@ with sync_playwright() as p:
     assert user.post('/api/admin/ai',data={'action':'provider','name':'nope','enabled':True,'version':0}).status==403
     assert user.post('/api/chat',data={'model':'forbidden','title':'test'}).status==403
     assert user.get('/api/admin/engine').status == 403
+    assert user.get('/api/admin/github-setup').status == 403
+    assert user.get('/api/admin/github-setup/return').status == 403
     assert user.post('/api/admin/engine/catalog',data={'action':'catalog'}).status == 403
     assert user.post('/api/admin/engine/inspect',data={'action':'inspect'}).status == 403
     assert user.post('/api/admin/engine/diagnostics',data={'action':'diagnostics'}).status == 403

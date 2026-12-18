@@ -1,4 +1,5 @@
 import {workTools} from './lib/work-tools.mjs';
+import {githubSetup} from './lib/github-setup.mjs';
 import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
 import {androidSettings} from './lib/android-settings.mjs';
@@ -204,7 +205,8 @@ const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
-const workAccounts=workSources(db,{origin});
+const registration=githubSetup(db,{origin});
+const workAccounts=workSources(db,{origin,registered:registration.client});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink});
 setInterval(()=>{try{tools.expire()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
@@ -337,6 +339,23 @@ async function api(req,res,path) {
     res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'public, max-age=60, must-revalidate',
       'Content-Length':Buffer.byteLength(contents)});
     return res.end(req.method==='GET'?contents:undefined);
+  }
+  if(req.method==='GET'&&['/api/admin/github-setup','/api/admin/github-setup/return'].includes(path)){
+    if(!product.admin(user))throw fail(403,'forbidden');
+    limit('github-setup:'+user.id,15,60000);
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('Referrer-Policy','no-referrer');
+    if(path.endsWith('/return')){
+      await registration.finish(token(req),new URL(req.url,origin).searchParams,()=>{
+        const current=principal(req);
+        return current?.id===user.id&&product.admin(current);
+      });
+      res.writeHead(303,{Location:'/api/admin/github-setup'});return res.end();
+    }
+    const body=registration.start(token(req));
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8',
+      'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action https://github.com"});
+    return res.end(body);
   }
   if(req.method==='GET'&&path==='/api/admin/engine'){
     if(!product.admin(user))throw fail(403,'forbidden');

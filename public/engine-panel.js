@@ -97,6 +97,9 @@ export async function engineAdmin({root,request,tr:t,active}){
     notice.textContent=d.enabled?t('المضيف يدعم الربط المباشر. الفحص يخص مساحة الأدمن وحدها.','Direct integration supported. Inspection covers only your own admin workspace.'):
       t('الربط المباشر غير متاح حاليًا. يظهر الفحص بعد ترقية المضيف وعودة الاتصال.','Direct checks require a connected and upgraded host.');
     if(d.state)panel.append(stats([[t('بيئات نشطة','Active runtimes'),d.state.agents],[t('جلسات خاصة','Private sessions'),d.state.privateSessions],[t('قيد التشغيل','Starting'),d.state.starting]]));
+    const setup=node('a',t('إعداد ربط GitHub للمنصة','Set up GitHub for Lord AI'));
+    setup.href='/api/admin/github-setup';
+    panel.append(setup);
     const names=labels(t),picker=node('select'),wrap=node('label',t('باقة الإيجنت','Agent plan')),rules=node('div','','engine-rules');
     const saveNote=node('small');saveNote.setAttribute('role','status');
     const history=node('details');

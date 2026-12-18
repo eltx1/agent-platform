@@ -113,6 +113,11 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       const call=data=>api({...data,provider});
       if(account.linked)box.append(button(t('فصل الحساب محليًا','Disconnect locally'),async()=>{await call({action:'disconnect'});await open('links')}));
       if(!rights[provider])continue;
+      if(provider==='github'&&account.install){
+        const install=add('a',t('اختيار مستودعات GitHub المتاحة للقراءة','Choose repositories for read access'));
+        install.href=account.install;install.target='_blank';install.rel='noopener noreferrer';
+        box.append(install);
+      }
       if(account.configured&&!account.linked){
         const connect=panel();
         box.append(add('small',t('للقراءة فقط. بعد الموافقة في المتصفح ارجع هنا واكتب كود الربط.','Read only. Approve in the browser and enter the code here.')),

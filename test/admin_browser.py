@@ -126,6 +126,8 @@ with sync_playwright() as p:
     assert user.post('/api/admin/ai',data={'action':'provider','name':'nope','enabled':True,'version':0}).status==403
     assert user.post('/api/chat',data={'model':'forbidden','title':'test'}).status==403
     assert user.get('/api/admin/engine').status == 403
+    assert user.get('/api/admin/github-setup').status == 403
+    assert user.get('/api/admin/github-setup/return').status == 403
     assert user.post('/api/admin/engine/catalog',data={'action':'catalog'}).status == 403
     assert user.post('/api/admin/engine/inspect',data={'action':'inspect'}).status == 403
     assert user.post('/api/admin/engine/diagnostics',data={'action':'diagnostics'}).status == 403
@@ -140,6 +142,43 @@ with sync_playwright() as p:
         'version':1,'reported':'f'*145+'7','checkedAt':1700000000000,'engineVersion':'2026.12.6'}))
     section.get_by_text('OpenClaw and agent permissions',exact=True).click()
     expect(section.get_by_role('button',name='Save permissions')).to_be_enabled()
+    # Exercise the real admin gate and a phone-sized rendering of the production
+    # form. Intercept every request before navigation. Never create a GitHub App.
+    setup_link=section.locator('a[href="/api/admin/github-setup"]')
+    expect(setup_link).to_be_visible()
+    setup_page=page.request.get(origin+'/api/admin/github-setup')
+    assert setup_page.ok and setup_page.headers['cache-control']=='no-store'
+    assert 'form-action https://github.com' in setup_page.headers['content-security-policy']
+    import json, subprocess
+    from urllib.parse import parse_qs, urlsplit
+    html=subprocess.check_output(['node','--input-type=module','-e',"""
+        import {githubSetup} from './lib/github-setup.mjs';
+        import {DatabaseSync} from 'node:sqlite';
+        const env={LORD_CONNECTION_KEY:'x'.repeat(48)};
+        console.log(githubSetup(new DatabaseSync(':memory:'),{origin:'https://lordai.net',env}).start('example'));
+    """],text=True)
+    phone=browser.new_page(viewport={'width':375,'height':780},service_workers='block')
+    def intercept_registration(route):
+        if route.request.url=='https://lordai.net/api/admin/github-setup':
+            route.fulfill(status=200,content_type='text/html; charset=utf-8',body=html,
+                          headers={'Content-Security-Policy':setup_page.headers['content-security-policy']})
+        else:
+            route.fulfill(status=200,content_type='text/plain',body='Simulated GitHub')
+    phone.route('**/*',intercept_registration)
+    phone.goto('https://lordai.net/api/admin/github-setup')
+    for width in (320,375,430):
+        phone.set_viewport_size({'width':width,'height':780})
+        assert phone.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        expect(phone.get_by_role('button')).to_be_visible()
+        if width==375:
+            phone.screenshot(path='artifacts/github-mobile.png')
+    with phone.expect_request('https://github.com/**',timeout=5000) as registration_request:
+        phone.get_by_role('button').click()
+    sent=registration_request.value
+    assert sent.method=='POST' and urlsplit(sent.url).path=='/settings/apps/new'
+    assert len(parse_qs(urlsplit(sent.url).query)['state'][0])==64
+    assert json.loads(parse_qs(sent.post_data)['manifest'][0])['default_permissions']=={'contents':'read','metadata':'read'}
+    phone.close()
     expect(section.locator('.engine-rules input')).to_have_count(17)
     for feature in ['Multi-source search','Specialist teams','Run approved skills','Resume and redirect','Google Drive','Gmail','GitHub']:
         expect(section.locator('.engine-rules').get_by_role('checkbox',name=feature,exact=True)).to_be_checked()

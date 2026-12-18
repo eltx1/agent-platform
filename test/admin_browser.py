@@ -177,7 +177,7 @@ with sync_playwright() as p:
     sent=registration_request.value
     assert sent.method=='POST' and urlsplit(sent.url).path=='/settings/apps/new'
     assert len(parse_qs(urlsplit(sent.url).query)['state'][0])==64
-    assert json.loads(parse_qs(sent.post_data)['manifest'][0])['default_permissions']=={'contents':'read','metadata':'read'}
+    assert json.loads(parse_qs(sent.post_data)['manifest'][0])['default_permissions']=={'contents':'write','pull_requests':'write','metadata':'read'}
     phone.close()
     expect(section.locator('.engine-rules input')).to_have_count(17)
     for feature in ['Multi-source search','Specialist teams','Run approved skills','Resume and redirect','Google Drive','Gmail','GitHub']:

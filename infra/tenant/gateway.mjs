@@ -202,6 +202,71 @@ export function readyForDispatch(status,data){
   if(status===200)return data?.ready===true&&data.coreReady!==false;
   return status===503&&data?.ready===false&&data.coreReady===true;
 }
+// The same strict parser handles fragmented UTF-8 and SSE, and rejects
+// interrupted replies. Only visible assistant text leaves the container.
+export async function readNative(response,onDelta){
+  const MAX_ANSWER_CHARS=64000,MAX_WIRE_BYTES=2097152;
+function addAnswer(result,chunk,onDelta){
+  if(typeof chunk!=='string'||!chunk)return;
+  if(result.answer.length+chunk.length>MAX_ANSWER_CHARS)throw Error('response');
+  result.answer+=chunk;
+  onDelta(chunk);
+}
+function consumeFrame(frame,result,onDelta){
+  const raw=frame.split(/\r?\n/).filter(x=>x.startsWith('data:')).map(x=>x.slice(5).replace(/^ /,'')).join('\n');
+  if(!raw)return false;
+  if(raw==='[DONE]')return true;
+  const body=JSON.parse(raw);
+  if(body.error)throw Error('response');
+  if(body.usage)result.usage=body.usage;
+  const choice=body.choices?.[0];
+  if(!choice)return false; // Valid usage-only or keepalive event.
+  addAnswer(result,choice.delta?.content,onDelta);
+  if(typeof choice.finish_reason==='string')result.reason=choice.finish_reason;
+  return false;
+}
+async function readChatAnswer(response,onDelta=()=>{}){
+  if(!response.body)throw Error('response');
+  const stream=/^text\/event-stream\b/i.test(response.headers.get('content-type')||'');
+  const reader=response.body.getReader();
+  const decoder=new TextDecoder('utf-8',{fatal:true});
+  const result={answer:'',reason:null};
+  let buffer='',bytes=0,doneMarker=false;
+  try {
+    while(!doneMarker){
+      const {value,done}=await reader.read();
+      if(done){buffer+=decoder.decode();break;}
+      bytes+=value.byteLength;
+      if(bytes>MAX_WIRE_BYTES)throw Error('response');
+      buffer+=decoder.decode(value,{stream:true});
+      if(stream)while(true){
+        const boundary=/\r?\n\r?\n/.exec(buffer);
+        if(!boundary)break;
+        const frame=buffer.slice(0,boundary.index);
+        buffer=buffer.slice(boundary.index+boundary[0].length);
+        if(consumeFrame(frame,result,onDelta)){doneMarker=true;break;}
+      }
+    }
+    if(stream){
+      if(!doneMarker&&buffer.trim())doneMarker=consumeFrame(buffer,result,onDelta);
+      if(!doneMarker&&!result.reason)throw Error('response');
+    }else{
+      const body=JSON.parse(buffer);
+      if(body.error)throw Error('response');
+      if(body.usage)result.usage=body.usage;
+  const choice=body.choices?.[0];
+      addAnswer(result,choice?.message?.content,onDelta);
+      result.reason=choice?.finish_reason;
+    }
+    if(!result.answer.trim())throw Error('response');
+    return {...(result.usage?{usage:result.usage}:{}),answer:result.answer,truncated:result.reason==='length'||result.reason==='max_tokens'};
+  }finally{
+    reader.cancel().catch(()=>{});
+  }
+}
+
+  return readChatAnswer(response,onDelta);
+}
 const client=`
   (async()=>{
     if(process.argv[1]==='health'){
@@ -221,15 +286,43 @@ const client=`
     // Include browser startup, the human decision and subsequent tool turns.
     const response=await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(198000)});
     if(!response.ok)throw Error();
+    if(JSON.parse(body).stream){
+      const send=delta=>process.stdout.write(JSON.stringify({delta})+'\\n');
+      await (${readNative})(response,send);
+      process.stdout.write(JSON.stringify({done:true})+'\\n');
+      return;
+    }
     const answer=(await response.json()).choices?.[0]?.message?.content;
     if(typeof answer!=='string'||!answer.trim()||answer.length>64000)throw Error();
     process.stdout.write(JSON.stringify(answer));
   })().catch(()=>process.exit(1));
 `;
-export function callGateway(k,body,reading=false){
+export function nativeFrames(emit){
+  const decoder=new TextDecoder('utf8',{fatal:true});
+  let buffer='',answer='',done=false;
+  return {
+    add(bytes){
+      buffer+=decoder.decode(bytes,{stream:true});
+      let end;
+      while((end=buffer.indexOf('\n'))!==-1){
+        if(done)throw Error('Trailing frame');
+        const event=JSON.parse(buffer.slice(0,end));buffer=buffer.slice(end+1);
+        if(event.done===true){done=true;continue}
+        if(typeof event.delta!=='string'||answer.length+event.delta.length>64000)throw Error();
+        answer+=event.delta;emit(event.delta);
+      }
+    },
+    finish(){
+      if(!done||buffer+decoder.decode()||!answer.trim())throw Error('Incomplete gateway response');
+      return answer;
+    }
+  };
+}
+export function callGateway(k,body,reading=false,emit){
   if(!/^[a-f0-9]{64}$/.test(k))throw Error('Invalid workspace');
   const payload=body===undefined?'':JSON.stringify(body);
   return new Promise((resolve,reject)=>{
+    const frames=body?.stream&&!reading?nativeFrames(emit):null;
     const script=reading?'('+readVisible.toString()+')('+pageOutline.toString()+').then(()=>{},()=>process.exit(1))':client;
     const command=spawn('docker',['exec',...(payload?['-i']:[]),'lord-tenant-'+k,'node','-e',script,payload?'task':'health'],{
       stdio:[payload?'pipe':'ignore','pipe','ignore'],timeout:reading?32000:payload?202000:3500,
@@ -242,12 +335,14 @@ export function callGateway(k,body,reading=false){
     command.stdout.once('error',fail);
     command.stdout.on('data',chunk=>{
       size+=chunk.length;
-      if(size>400000)return fail();
+      if(size>(frames?2097152:400000))return fail();
+      if(frames){try{frames.add(chunk)}catch{fail()}return}
       chunks.push(chunk);
     });
     command.once('close',code=>{
       if(code!==0)return fail();
       try{
+        if(frames)return resolve(frames.finish());
         const result=JSON.parse(Buffer.concat(chunks).toString());
         if(reading&&/^(policy|launch|tab|navigate|load|status|origin|text)$/.test(result?.failed))console.warn('lord-page '+result.failed);
         if(!payload?result!==true:typeof result!=='string'||!result.trim()||result.length>64000)return fail();
@@ -261,12 +356,12 @@ export function callGateway(k,body,reading=false){
 export async function waitForGateway(k,checkStart,deadline=performance.now()+60000){
   let attempts=0;
   while(performance.now()<deadline){
-    try{if(await callGateway(k))return {complete:async(body,reader)=>{
+    try{if(await callGateway(k))return {complete:async(body,reader,emit)=>{
       if(reader){
         const stop=await readPage(k,reader);
         if(stop)return stop;
       }
-      return callGateway(k,body);
+      return callGateway(k,emit?{...body,stream:true}:body,false,emit);
     }}}catch{}
     if(checkStart&&++attempts%3===0)await checkStart(deadline-performance.now());
     await new Promise(resolve=>setTimeout(resolve,750));

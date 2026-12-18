@@ -165,7 +165,64 @@ function tabReceipts(now){
     }
   };
 }
-async function protectedTurn({owner,key,body,signal,transport,url,res,policy,opens,tabs,now}){
+// Forward assistant text progressively. Never forward an upstream tool fragment,
+// reasoning block, model name or unverified function. Reassemble function calls
+// before passing them through the same authorization path as JSON completions.
+export async function liveCompletion(response,res){
+  const decoder=new TextDecoder('utf-8',{fatal:true}),tools=[];
+  const base={id:'chatcmpl-'+randomUUID(),model:'lord-pilot',object:'chat.completion.chunk',created:Math.floor(Date.now()/1000)};
+  let buf='',bytes=0,reason,usage,done=false,length=0;
+  const write=(delta,finish_reason=null)=>{
+    if(!res.headersSent)res.writeHead(200,{'Cache-Control':'no-store','Content-Type':sse});
+    res.write('data: '+JSON.stringify({...base,choices:[{index:0,delta,finish_reason}]})+'\n\n');
+  };
+  function parse(frame){
+    const data=frame.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n');
+    if(!data)return;
+    if(data==='[DONE]'){done=true;return}
+    const value=JSON.parse(data);
+    if(value.error)throw Error('Stream error');
+    if(value.usage)usage=value.usage;
+    const choice=value.choices?.[0];
+    if(!choice)return;
+    const delta=choice.delta||{};
+    if(delta.function_call||choice.index>0||reason)throw Error('Unexpected stream');
+    if(delta.content){
+      if(typeof delta.content!=='string'||(length+=delta.content.length)>64000)throw Error('Bad text');
+      write({role:'assistant',content:delta.content});
+    }
+    for(const part of delta.tool_calls??[]){
+      const i=part.index;
+      if(!Number.isInteger(i)||i<0||i>3||i>tools.length||part.type&&part.type!=='function')throw Error('Bad tool');
+      const call=tools[i]??={type:'function',function:{name:'',arguments:''}};
+      for(const k of ['name','arguments']){
+        const s=part.function?.[k]??'';
+        if(typeof s!=='string'||call.function[k].length+s.length>24000)throw Error('Bad tool');
+        call.function[k]+=s;
+      }
+    }
+    reason=choice.finish_reason;
+  }
+  for await(const data of response.body){
+    if((bytes+=data.length)>2097152)throw Error('Too large');
+    buf+=decoder.decode(data,{stream:true});
+    let m;
+    while(!done&&(m=/\r?\n\r?\n/.exec(buf))){
+      parse(buf.slice(0,m.index));buf=buf.slice(m.index+m[0].length);
+    }
+    if(done)break;
+  }
+  if(!done)parse(buf+decoder.decode());
+  if(!done||(!tools.length&&!length)||tools.length&&reason!=='tool_calls'||!tools.length&&reason&&!['stop','length','max_tokens'].includes(reason))throw Error('Interrupted response');
+  return {usage,choices:[{message:{content:null,...(tools.length?{tool_calls:tools}:{})},finish_reason:reason}],
+    finish(message){
+      if(message.content)write({role:'assistant',content:message.content});
+      if(message.tool_calls)write({role:'assistant',tool_calls:message.tool_calls.map((t,index)=>({...t,index}))});
+      write({},message.tool_calls?'tool_calls':reason==='length'?'length':'stop');
+      res.end('data: [DONE]\n\n');
+    }};
+}
+async function protectedTurn({owner,scope,key,body,signal,transport,url,res,policy,opens,tabs,now}){
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
   const request=JSON.parse(body.payload);
   for(const [k,entry] of opens)if(entry.until<=now())opens.delete(k);
@@ -175,9 +232,12 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
   // Only the original reviewed job can claim it, even if selection changed.
   const targetId=pending&&blankTarget(request.messages,pending.id);
   if(targetId)tabs.add(owner,pending.job,targetId);
-  const query=data=>policy({...data,owner},key,signal);
+  if(scope!==undefined&&!/^[0-9a-f]{64}$/.test(scope))throw Error('Invalid chat');
+  const query=data=>policy({...data,owner,...(scope?{scope,action:'chat.'+data.action}:{})},key,signal);
   const selected=await query({action:'select',bindBrowser:true});
-  const respond=(en,ar)=>emitTurn(body,res,{role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
+  let stream;
+  const deliver=(message,reason)=>stream?stream.finish(message):emitTurn(body,res,message,reason);
+  const respond=(en,ar)=>deliver({role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
   const stop=(reason=selected)=>reason.revoked?respond('Access to this task has changed. Processing stopped.','اتغيّرت صلاحيات المهمة، فتوقف التنفيذ.'):respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
   if(selected.stopped)return stop();
   if(pending&&pending.job===selected.jobId&&selected.browserEnabled!==false&&!selected.page){
@@ -195,8 +255,14 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
     request.model=selected.route;
     request.max_tokens=selected.limit;
   }
-  request.stream=false;
-  if(selected.browserEnabled===false){
+  request.stream=Boolean(selected.liveText&&body.stream);
+  if(request.stream)request.stream_options={include_usage:true};
+  const github=name=>['github__repository','mcp__github__repository','github_repository','repository'].includes(name);
+  if(selected.repository){
+    request.tools=request.tools?.filter(x=>x.type==='function'&&github(x.function?.name))||[];
+    if(!request.tools.length)throw Error('OpenClaw repository tool unavailable');
+    request.parallel_tool_calls=false;
+  }else if(selected.browserEnabled===false){
     // A permission change may happen between an approved action and the
     // following completion. Keep previous tool results out of that request.
     if(selected.page)return stop();
@@ -229,13 +295,19 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
   }
   const upstream=await transport(url,{method:'POST',redirect:'error',signal,
     headers:{Authorization:'Bearer '+key,'Content-Type':json},body:JSON.stringify(request)});
-  if(!upstream.ok||upstream.headers.get('content-type')?.split(';')[0]!==json){
+  const media=upstream.headers.get('content-type')?.split(';')[0];
+  if(!upstream.ok||media!==json&&!(request.stream&&media===sse)){
     console.warn('lord-relay upstream '+upstream.status);
     await upstream.body?.cancel();throw Error('Upstream unavailable');
   }
-  let size=0;const chunks=[];
-  for await(const bytes of upstream.body){if((size+=bytes.length)>2097152)throw Error('Too large');chunks.push(bytes)}
-  const raw=JSON.parse(Buffer.concat(chunks).toString()),choice=raw.choices?.[0],reply=choice?.message;
+  let raw;
+  if(media===sse)raw=stream=await liveCompletion(upstream,res);
+  else{
+    let size=0;const chunks=[];
+    for await(const bytes of upstream.body){if((size+=bytes.length)>2097152)throw Error('Too large');chunks.push(bytes)}
+    raw=JSON.parse(Buffer.concat(chunks).toString());
+  }
+  const choice=raw.choices?.[0],reply=choice?.message;
   if(!reply||reply.function_call||raw.error)throw Error('Unexpected response');
   const message={role:'assistant',content:typeof reply.content==='string'?reply.content:null};
   let detail='',opening;
@@ -243,9 +315,15 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
   if(reply.tool_calls?.length){
     if(selected.probe)throw Error('Invalid probe tool request');
     try{
-      if(selected.page||selected.browserEnabled===false||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
+      if(selected.page||(!selected.repository&&selected.browserEnabled===false)||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
       const changes=[];
       message.tool_calls=reply.tool_calls.map(tool=>{
+        if(selected.repository){
+          if(tool.type!=='function'||!github(tool.function?.name)||reply.tool_calls.length!==1)throw Error();
+          const args=JSON.parse(tool.function.arguments);
+          if(!['list','read','stage','restore'].includes(args?.action)||tool.function.arguments.length>24000)throw Error();
+          return {type:'function',id:callId(),function:{name:tool.function.name,arguments:JSON.stringify(args)}};
+        }
         if(tool.type!=='function'||tool.function?.name!=='browser')throw Error();
         const value=tool.function.arguments;
         const args=browserRequest(typeof value==='string'?JSON.parse(value):value);
@@ -268,7 +346,7 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
     }
   }
   if(!selected.probe){
-    const decision=await decide({detail,usage,...(message.tool_calls?.length?{browser:true}:{})});
+    const decision=await decide({detail,usage,...(scope?{truncated:['length','max_tokens'].includes(choice.finish_reason)}:{}),...(!selected.repository&&message.tool_calls?.length?{browser:true}:{})});
     if(!decision.allow){if(decision.stopped)return stop(decision);throw Error('Action not approved')}
     if(opening){
       if(!opening.ticket)throw Error('Missing approval');
@@ -279,7 +357,7 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
       opens.set(owner,{...opening,id:blank.id,navigateUntil:now()+45000,until:now()+300000});
     }
   }
-  return emitTurn(body,res,message,choice.finish_reason);
+  return deliver(message,choice.finish_reason);
 }
 export function modelBridge(settings,transport=fetch,{policy=consult,parallelism=availableParallelism(),now=()=>performance.now()}={}){
   const {url,key,model}=modelSettings(settings);
@@ -293,12 +371,24 @@ export function modelBridge(settings,transport=fetch,{policy=consult,parallelism
       else res.writeHead(status,{'Cache-Control':'no-store'}).end();
     }
     // This path is local to the host's existing private Unix socket. The
-    // workspace peer forwards only /v1/chat/completions with fixed headers.
+    // workspace peer never forwards this receipt endpoint.
     if(req.method==='POST'&&req.url==='/_broker/task-tabs'){
       const key=req.headers['x-lord-claim'];
       if(req.socket.remoteAddress!==undefined||req.headers.origin||req.headers.authorization||req.headers['x-lord-owner']||
         req.headers['content-length']!=='0'||req.headers['transfer-encoding']||!/^[0-9a-f]{64}$/.test(key))return fail(403);
       return res.writeHead(200,{'Cache-Control':'no-store','Content-Type':json}).end(JSON.stringify(tabs.take(key)));
+    }
+    if(req.method==='POST'&&req.url==='/repository'){
+      const owner=req.headers['x-lord-owner'];
+      if(req.socket.remoteAddress!==undefined||req.headers.origin||req.headers.authorization||req.headers['x-lord-chat']||
+        !/^[a-f0-9]{64}$/.test(owner)||req.headers['content-type']!==json)return fail(403);
+      try{
+        const chunks=[];let size=0;
+        for await(const c of req){if((size+=c.length)>80000)return fail(413);chunks.push(c)}
+        const {job,attempt,args}=JSON.parse(Buffer.concat(chunks).toString());
+        const value=await policy({owner,action:'repository',job,attempt,args},key,AbortSignal.timeout(34000));
+        return res.writeHead(200,{'Cache-Control':'no-store','Content-Type':json}).end(JSON.stringify(value));
+      }catch{return fail(403)}
     }
     if(req.method!=='POST'||req.url!=='/v1/chat/completions'||req.headers.origin||req.headers.authorization||
        req.headers['content-type']?.split(';')[0]!==json)return fail(403);
@@ -319,7 +409,7 @@ export function modelBridge(settings,transport=fetch,{policy=consult,parallelism
       if(!release||now()>=expires)return fail(504);
       ac.signal.throwIfAborted();
       const owner=req.headers['x-lord-owner'];
-      if(owner!==undefined)return await protectedTurn({owner,key,body,signal:ac.signal,transport,url,res,policy,opens,tabs,now});
+      if(owner!==undefined)return await protectedTurn({owner,scope:req.headers['x-lord-chat'],key,body,signal:ac.signal,transport,url,res,policy,opens,tabs,now});
       const upstream=await transport(url,{method:'POST',redirect:'error',signal:ac.signal,
         headers:{Authorization:'Bearer '+key,'Content-Type':json},body:body.payload});
       const type=upstream.headers.get('content-type')?.split(';')[0];

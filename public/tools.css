@@ -92,3 +92,20 @@
 .work-preview{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.86rem}
 .run-answer .work-controls{display:grid;gap:10px;margin-block:14px;min-width:0}
 .run-answer .work-controls textarea{border-radius:12px;background:var(--card);color:inherit;border:1px solid var(--line);padding:12px;font:inherit;width:100%;min-width:0}
+
+.run-current .run-delta {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+  margin-block: .75rem;
+  unicode-bidi: plaintext;
+}
+.run-current .run-delta::after {
+  content: "";
+  display: inline-block;
+  width: .45em;
+  height: .95em;
+  margin-inline-start: .25em;
+  background: currentColor;
+  opacity: .65;
+}

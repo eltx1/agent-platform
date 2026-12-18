@@ -214,6 +214,37 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     return node;
   }
   function stop(){clearTimeout(timer);timer=null;}
+  let feed;
+  function disconnect(){
+    feed?.source.close();
+    feed=null;
+  }
+  function paintPreview(){
+    const node=content.querySelector('.run-current .run-delta');
+    if(!node||!feed||feed.id!==selected||owner()!==session)return;
+    const stick=content.scrollHeight-content.scrollTop-content.clientHeight<90;
+    node.textContent=feed.text;
+    node.hidden=!feed.text;
+    if(stick)content.scrollTop=content.scrollHeight;
+  }
+  function live(job){
+    const attempt=job.control?.attempt;
+    if(!window.EventSource||document.hidden||job.state!=='running'||!attempt||
+       job.format&&job.format!=='txt'){disconnect();return}
+    if(feed?.id===job.id&&feed.attempt===attempt)return;
+    disconnect();
+    const source=new EventSource('/api/agent/stream?id='+encodeURIComponent(job.id));
+    const entry=feed={id:job.id,attempt,source,text:''};
+    source.onmessage=e=>{
+      if(feed!==entry||owner()!==session||!dialog.open||selected!==job.id)return source.close();
+      const packet=JSON.parse(e.data);
+      if(packet.type==='close'){disconnect();void refresh();return}
+      if(packet.type!=='text'||packet.at!==entry.text.length||typeof packet.delta!=='string')return disconnect();
+      entry.text+=packet.delta;
+      paintPreview();
+    };
+    source.onerror=()=>{source.close();if(feed===entry)disconnect()};
+  }
   function schedule(){
     stop();
     const pending=selected?active(detail?.state):rows.some(row=>active(row.state));
@@ -589,6 +620,39 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     }
     answer.append(box);
   }
+  function repositoryReview(job,answer){
+    const r=job.github;
+    if(!r)return;
+    const tr=(ar,en)=>lang()==='ar'?ar:en;
+    const box=element('section',undefined,'run-approval');
+    answer.append(box);
+    box.append(element('strong',r.repo+' · '+r.branch+' @ '+r.base.slice(0,10)));
+    if(!r.changes.length){box.append(element('p',tr('لم تُجهّز تعديلات للنشر.','No edits were staged.')));return}
+    for(const patch of r.changes){
+      const section=element('details');
+      section.append(element('summary',patch.path));
+      for(const [label,text] of [[tr('قبل','Before'),patch.before],[tr('بعد','After'),patch.after]]){
+        const pre=element('pre',text??tr('ملف جديد','New file'),'file-text');
+        pre.dir='ltr';section.append(element('strong',label),pre);
+      }
+      box.append(section);
+    }
+    if(r.pr){
+      const link=element('a','GitHub · PR #'+r.pr);
+      link.href='https://github.com/'+r.repo+'/pull/'+r.pr;link.target='_blank';link.rel='noopener noreferrer';
+      box.append(link);return;
+    }
+    box.append(element('p',r.head));
+    if(r.state!=='review'){
+      box.append(element('p',tr('تعذّر تأكيد النشر. راجع الفرع على GitHub قبل إعادة أي خطوة.','Publication unconfirmed. Inspect this branch on GitHub before any further action.')));return;
+    }
+    box.append(element('small',tr('النشر ينشئ فرعًا وطلب دمج وقد يشغّل إجراءات المستودع. لن يتم الدمج تلقائيًا.','Publishing creates a branch and pull request and may trigger repository workflows. There is no automatic merge.')));
+    box.append(button(tr('موافقة وإنشاء طلب دمج','Approve and create pull request'),async()=>{
+      if(selected!==job.id||!box.isConnected||!confirm(tr('أنشر التعديلات المعروضة في فرع جديد على ','Publish these changes on a new branch in ')+r.repo+'?'))return;
+      try{await request('/api/agent/github-publish',{id:job.id,digest:r.digest})}
+      finally{if(selected===job.id&&session===owner()&&dialog.open)await refresh()}
+    },'primary'));
+  }
   function drawDetail(){
     const job=detail;
     const thread=element('div',undefined,'run-thread');
@@ -618,6 +682,11 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     }
     if(active(job.state)&&!job.waitingFor&&!job.review)
       answer.append(element('p',t(job.state==='queued'?'waiting':'working'),'run-working'));
+    if(job.state==='running'){
+      const preview=element('div',undefined,'run-delta');
+      preview.hidden=true;preview.dir='auto';preview.setAttribute('aria-live','off');
+      answer.append(preview);
+    }
     if(job.review){
       const item=job.review;
       const panel=element('section',undefined,'run-approval');
@@ -647,10 +716,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     if(job.state==='queued')answer.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
     if(job.state==='cancelled'&&!job.control?.resumes)answer.append(element('p',t('restored'),'muted'));
     if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
-    if(job.state==='complete')answer.append(resultView(job));
+    if(job.state==='complete'){answer.append(resultView(job));repositoryReview(job,answer)}
     taskOptions(job,answer);
     turn.append(references(job),log);
-    content.replaceChildren(thread);
+    content.replaceChildren(thread);paintPreview();
     if(previous||job.state==='complete'){
       // The first actual block knows its direction even when every paragraph
       // opts into dir=auto and the surrounding article inherits the UI locale.
@@ -678,10 +747,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
         if(data.id!==selected)throw Error('not_found');
-        const changed=detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
+        const changed=detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
-        detail=data;
+        detail=data;live(data);
         if(changed)drawDetail();
         else if(progress)paintActivity(data);
       }else{
@@ -705,7 +774,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
   }
   async function open(id=null,trail=[],parents=[]){
     if(!owner())return;
-    stop();checkOwner();
+    stop();disconnect();checkOwner();
     later=trail;earlier=parents;
     selected=id;session=owner();language=lang();detail=null;rows=[];next=null;
     labelHeader();content.replaceChildren();footer.replaceChildren();status.textContent=t('loading');announcement.textContent='';
@@ -738,12 +807,12 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
   window.addEventListener('afterprint',clearPaper);
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
-    clearPaper();
+    clearPaper();disconnect();
     stop();version++;session=null;selected=null;detail=null;rows=[];next=null;
     earlier=[];later=[];footer.replaceChildren();content.replaceChildren();status.textContent='';announcement.textContent='';
   });
   document.addEventListener('visibilitychange',()=>{
-    if(!dialog.open||document.hidden){stop();return;}
+    if(!dialog.open||document.hidden){stop();disconnect();return;}
     if(selected||rows.length<=20)refresh();
   });
   return {open,sync};

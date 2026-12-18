@@ -91,7 +91,7 @@ test('one approved linked target reaches only its owning broker task through the
   const r=await relay(t),fixture=browser([page(a),page(b)]);
   const answer=await withTaskTabs(task,async()=>{
     const nav=await r.link(a);
-    assert.deepEqual(JSON.parse(nav.tool_calls[0].function.arguments),{action:'navigate',targetId:a,targetUrl:'https://example.org/'});
+    assert.deepEqual(JSON.parse(nav.tool_calls[0].function.arguments),{action:'navigate',targetId:a,targetUrl:'https://example.org/',timeoutMs:45000});
     assert.deepEqual(await r.claim(other),[]);
     assert.deepEqual(await r.claim(owner,'job-2'),[]);
     assert.equal(fixture.calls.length,0);

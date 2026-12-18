@@ -11,6 +11,8 @@ function render(){
     'Ask Lord AI to delete your account and associated personal data, including your profile, chats, tasks, files, social content and browser sessions.');
   $('review').textContent=t('يراجع الفريق كل طلب قبل الحذف. إرسال الطلب لا يمسح البيانات فورًا. قد تُحفظ السجلات اللازمة للأمان أو منع الاحتيال أو المحاسبة عند وجود التزام قانوني.',
     'The team reviews each request before deletion. Sending a request does not immediately erase your data. Records required for security, fraud prevention or accounting may be retained where legally necessary.');
+  $('lostAccess').textContent=t('مش قادر تدخل حسابك؟ راسل الدعم عشان يساعدك في إثبات ملكيتك للحساب. ما تبعتش كلمة السر أو أكواد التحقق.',
+    "Can't sign in? Contact support for help verifying ownership. Never send passwords or verification codes.");
   $('back').textContent=t('العودة إلى Lord AI','Back to Lord AI');
   $('signIn').textContent=t('تسجيل الدخول','Sign in to Lord AI');
   $('retry').textContent=t('إعادة المحاولة','Retry');

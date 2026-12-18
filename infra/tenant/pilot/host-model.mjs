@@ -185,7 +185,9 @@ async function protectedTurn({owner,key,body,signal,transport,url,res,policy,ope
     const decision=await query({action:'finishOpen',call:selected.call,url:pending.url,ticket:pending.ticket});
     if(!decision.allow||now()>=pending.navigateUntil)return stop(decision);
     if(!targetId)return respond('The new tab could not be verified. No navigation was attempted.','تعذر التحقق من التبويب الجديد. لم يُفتح الرابط.');
-    const next=browserCall({action:'navigate',targetId,targetUrl:pending.url});
+    // Bound cold Playwright attachment and page load after authorization.
+    // Do not extend the approval window or replay the navigation.
+    const next=browserCall({action:'navigate',targetId,targetUrl:pending.url,timeoutMs:45000});
     return emitTurn(body,res,{role:'assistant',content:null,tool_calls:[next]});
   }
   if(!selected.probe){

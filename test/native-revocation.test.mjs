@@ -201,7 +201,7 @@ test('the relay carries the original ticket and reviewed destination through an 
   assert.deepEqual(JSON.parse(blank.function.arguments),{action:'open',targetUrl:'about:blank'});
   history.push(first,{role:'tool',tool_call_id:blank.id,content:JSON.stringify({url:'about:blank',targetId:'TAB1'})});
   const next=await complete();
-  assert.deepEqual(JSON.parse(next.tool_calls[0].function.arguments),{action:'navigate',targetId:'TAB1',targetUrl:address});
+  assert.deepEqual(JSON.parse(next.tool_calls[0].function.arguments),{action:'navigate',targetId:'TAB1',targetUrl:address,timeoutMs:45000});
   assert.equal(reviews,1);
   assert.equal(upstream,1);
   assert.equal(f.count(),1);

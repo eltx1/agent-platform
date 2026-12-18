@@ -102,11 +102,11 @@ createServer(async(q,r)=>{
     const targetId=output.match(/"targetId"\s*:\s*"([A-Za-z0-9_-]{1,96})"/)?.[1];
     const verified=prior?.action==='snapshot'&&!!prior.targetId&&/Example Domains/i.test(output)&&/documentation purposes/i.test(output);
     const args=!result&&!call?{action:'open',targetUrl:'https://www.iana.org/help/example-domains'}:
-      prior?.action==='navigate'&&prior.targetId&&prior.targetUrl==='https://www.iana.org/help/example-domains'?{action:'snapshot',targetId:prior.targetId,snapshotFormat:'ai',interactive:false,maxChars:16000}:null;
+      prior?.action==='navigate'&&prior.targetId&&prior.targetUrl==='https://www.iana.org/help/example-domains'?{action:'snapshot',targetId:prior.targetId,snapshotFormat:'ai',interactive:false,maxChars:16000,timeoutMs:15000}:null;
     console.log('Native tab fixture',JSON.stringify({prior:prior?.action,hasTab:!!targetId,verified}));
-    if(result&&!verified)console.log('Synthetic tab diagnostic',JSON.stringify({
-      // Log only fixed diagnostic labels from the synthetic tool, never page text or IDs.
-      flags:['error','failed','unavailable','unknown','invalid','allowed','resolve','DNS','navigation','Playwright','connection','refused','closed','context','attached','missing','unreachable','target','lost','detached','retry','does not exist','limit','CDP','Timeout','ms','snapshot','blank','profile','expired','cancel','browser control','extension','waiting','certificate','security','redirect','blocked','host','network','protocol','unsupported','strict','private','binding','route','denied','requires','untrusted','external','empty','disabled','not enabled','not supported','not installed','not available','not running','not found','not reachable','not permitted','timed out','aria','localhost','failed to','must','auth','chromium','service','disconnected','page','deadline','exceeded','safety','gateway','control','sandbox','capture','agent','forbidden','rejected','explicit','url','safe','proxy','validation','refused','match','status','exception','iana.org','stale','permission','invalidated','127.0.0.1','net::','ERR_'].filter(word=>output.toLowerCase().includes(word.toLowerCase())),
+    if(result&&!verified&&(!args||!targetId))console.log('Synthetic tab diagnostic',JSON.stringify({
+      action:prior?.action,connection:/unreachable|disconnect|connection|browser control/i.test(output),
+      navigation:/navigation|net::ERR_|resolve|certificate/i.test(output),
       hasTitle:/Example Domains/i.test(output),hasBody:/documentation purposes/i.test(output),
       policy:/private|policy|denied|blocked|forbidden/i.test(output),startup:/launch|start|cdp|sandbox/i.test(output),
       hostname:/hostname-based|IP-literal/i.test(output),redirect:/redirect-hop/i.test(output),proxy:/proxy-routed/i.test(output),

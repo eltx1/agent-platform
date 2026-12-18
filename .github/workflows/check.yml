@@ -21,6 +21,12 @@ jobs:
       - name: Install social video tools when missing
         run: command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
       - run: node --check public/app.js && npm test
+      - name: Check the host deployment controller and rollback
+        run: |
+          bash -n infra/engine-sync/install.sh
+          bash -n infra/tenant/live/upgrade-shared.sh
+          systemd-analyze verify infra/engine-sync/lord-engine-sync.{service,timer}
+          python3 test/engine_sync.py
       - run: docker compose --env-file infra/check.env -f infra/compose.yml config --quiet
       - name: Verify public seller files and ad frame routing with Nginx
         run: python3 test/publisher_proxy.py

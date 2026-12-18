@@ -1,0 +1,19 @@
+[Unit]
+Description=Lord AI verified OpenClaw and OmniRoute deployment
+After=network-online.target docker.service agent-platform-web.service
+Wants=network-online.target
+ConditionPathExists=/srv/agent-platform/releases/current
+[Service]
+Type=oneshot
+StateDirectory=lord-engine-sync
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+LimitCORE=0
+TimeoutStartSec=45min
+TimeoutStopSec=12min
+KillMode=mixed
+Environment=PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 -I /usr/local/lib/lord-engine-sync/sync.py
+SuccessExitStatus=75

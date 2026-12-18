@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Lord AI engine releases after web promotion
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=2min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target

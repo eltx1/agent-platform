@@ -81,3 +81,30 @@ export async function collaborate({roles,lead,session,messages,turn,checkpoint=[
     {role:'user',content:JSON.stringify({assessments:notes})}]);
   return final.paused?{paused:true,checkpoint:notes}:final;
 }
+
+import {createHmac,createHash,randomUUID} from 'node:crypto';
+// A slow preview client must never block task delivery or trigger a replay.
+export function previewStream(user,job,attempt,key,transport=fetch){
+  const owner=createHash('sha256').update('lord-runtime-v1:'+user).digest('hex');
+  let pending='',busy=false,ended=false,index=0,failed=false,timer;
+  async function flush(){
+    timer=null;
+    if(busy||failed||!pending)return;
+    busy=true;
+    const text=pending.slice(0,8000);pending=pending.slice(text.length);
+    const body=JSON.stringify({owner,job,attempt,action:'live.text',text,index:index++,end:ended&&!pending,at:Date.now(),nonce:randomUUID()});
+    const signature=createHmac('sha256',key).update('lord-reader/1\n'+body).digest('hex');
+    try{
+      const r=await transport('http://127.0.0.1:24417/_local/agent-policy',{method:'POST',body,redirect:'error',
+        headers:{'x-lord-reader':'1','x-lord-signature':signature},signal:AbortSignal.timeout(3000)});
+      if(!r.ok)failed=true;
+      await r.body?.cancel();
+    }catch{failed=true}
+    busy=false;
+    if(!failed&&pending&&!timer)timer=setTimeout(flush,ended?0:100).unref();
+  }
+  return {
+    push(delta){if(!failed&&!ended){pending+=delta;if(!timer&&!busy)timer=setTimeout(flush,100).unref()}},
+    end(){ended=true;clearTimeout(timer);timer=null;void flush()}
+  };
+}

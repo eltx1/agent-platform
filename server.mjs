@@ -4,7 +4,7 @@ import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
 import {androidSettings} from './lib/android-settings.mjs';
 import {engine} from './lib/engine.mjs';
-import {agentPolicy} from './lib/agent-policy.mjs';
+import {agentPolicy,jobAllowed} from './lib/agent-policy.mjs';
 import {liveRooms} from './lib/live.mjs';
 import {studio,sensitive} from './lib/studio.mjs';
 import {connections} from './lib/connections.mjs';
@@ -14,7 +14,8 @@ import {adSettings} from './lib/ad-settings.mjs';
 import {checkPage,probeStatus} from './lib/placement-health.mjs';
 import {placementFrame,publisherOrigin} from './lib/placement-frame.mjs';
 import {inventorySeed,publisherInventory} from './lib/publisher-inventory.mjs';
-import {operations} from './lib/operations.mjs';
+import {liveOutput} from './lib/openclaw-live.mjs';
+import {operations,brokerCapacity} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
 import {browserAccess} from './lib/browser-access.mjs';
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
@@ -193,6 +194,7 @@ const extras=postExtras(db,videos,groups);
 const dm=messaging(db);
 const files=chatFiles(db);
 const threads=conversations(db);
+db.exec('CREATE TABLE IF NOT EXISTS native_chat_threads(thread TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE)');
 const pilotWallet=wallet(db);
 const accounts=memberWallet(db);
 const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
@@ -200,7 +202,8 @@ const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e,local)=>ai.admit(user,id,e,local)):null});
 const engineLink=engine(db,{product,ai,routing});
-const agentAccess=agentPolicy(db,{canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
+const output=liveOutput(db);
+const agentAccess=agentPolicy(db,{output,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
@@ -208,7 +211,7 @@ const links=connections(db,{origin});
 const registration=githubSetup(db,{origin});
 const workAccounts=workSources(db,{origin,registered:registration.client});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink});
-setInterval(()=>{try{tools.expire()}catch{alerts.failure()}},60000).unref();
+setInterval(()=>{try{tools.expire();output.clean()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
@@ -232,7 +235,7 @@ async function chat(req,res,user,data) {
   const prompt=field(data.title,2000);
   const file=files.parse(data.file,true);
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
-  let current,outputBudget,policy;
+  let current,outputBudget,policy,nativeTurn;
   db.exec('BEGIN IMMEDIATE');
   try{
     const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
@@ -288,10 +291,30 @@ async function chat(req,res,user,data) {
       context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
     }
     const content=file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
-    const localReply=!file&&identityReply(prompt);
-    const response=localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
+    // A runtime without a negotiated streaming protocol stays compatible
+    // during a rolling upgrade. Never fall back after sending a turn.
+    const capacity=routing.live?await brokerCapacity(routing):null;
+    if(routing.live&&!capacity)throw Error('Runtime unavailable');
+    const native=capacity?.realtime===1&&!file?.images;
+    const localReply=!native&&!file&&identityReply(prompt);
+    let nativeResponse;
+    if(native){
+      const destination=routing.route(user.id);
+      if(!destination?.isolated||capacity.draining)throw Error('Private workspace unavailable');
+      nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,valid:()=>{
+        if(principal(req)?.id!==user.id)return false;
+        const e=product.entitlement(user.id,Date.now(),false);
+        return ai.select(e.code,'chat',user.id).route===policy.route;
+      }});
+      const prior=db.prepare('SELECT 1 FROM native_chat_threads WHERE thread=?').get(current);
+      nativeResponse=await fetch(new URL('/chat',destination.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(270000),
+        headers:{Authorization:'Bearer '+destination.key,'Content-Type':'application/json','Idempotency-Key':id},
+        body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,
+          messages:[identity,...(prior?[]:context),{role:'user',content:userMessage}]})});
+    }
+    const response=nativeResponse??(localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:policy.route,messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})});
+      body:JSON.stringify({model:policy.route,messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)){
@@ -303,12 +326,15 @@ async function chat(req,res,user,data) {
     const filter=answerFilter(db,prompt);
     let answer='';
     const append=delta=>{if(delta){answer+=delta;send({type:'delta',delta})}};
-    const {truncated,usage}=await readChatAnswer(response,delta=>append(filter.push(delta)));
+    const read=await readChatAnswer(response,delta=>append(filter.push(delta)));
+    const truncated=read.truncated||nativeTurn?.truncated===true,usage=nativeTurn?.usage??read.usage;
     append(filter.push('',true));
     const workId=randomUUID();
     db.exec('BEGIN IMMEDIATE');
     try{
       db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
+      if(nativeTurn)db.prepare('INSERT OR IGNORE INTO native_chat_threads VALUES(?)').run(current);
+      else db.prepare('DELETE FROM native_chat_threads WHERE thread=?').run(current);
       if(!localReply)ai.meter(workId,user.id,policy,usage);
       threads.attach(current,workId);files.save(workId,file);
       if(truncated)db.prepare('INSERT INTO chat_reply_details VALUES(?,1)').run(workId);
@@ -324,6 +350,7 @@ async function chat(req,res,user,data) {
     alerts.failure();
     send({type:'error',code});
   }finally{
+    nativeTurn?.release();
     clearInterval(heartbeat);
     if(streamed&&!res.destroyed)res.end();
   }
@@ -454,6 +481,16 @@ async function api(req,res,path) {
   if(req.method==='GET'&&path==='/api/conversations/archived'){
     if(!user)throw fail(401,'login');
     return json(res,200,db.prepare('SELECT id,title FROM conversations WHERE user=? AND archived=1 ORDER BY updated DESC LIMIT 200').all(user.id));
+  }
+  if(req.method==='GET'&&path==='/api/agent/stream'){
+    if(!user)throw fail(401,'login');
+    limit('task-stream:'+user.id,30,60000);
+    const id=field(new URL(req.url,origin).searchParams.get('id'),64);
+    const task=db.prepare("SELECT t.attempt FROM agent_jobs j JOIN task_controls t ON t.job=j.id WHERE j.owner=? AND j.id=? AND j.state='running'");
+    const attempt=task.get(user.id,id)?.attempt;
+    if(!attempt)throw fail(404,'not_found');
+    return output.subscribe(req,res,user.id,id,attempt,()=>principal(req)?.id===user.id&&task.get(user.id,id)?.attempt===attempt&&
+      jobAllowed(db,user.id,id,engineLink.canUse));
   }
   if(req.method==='GET' && ['/api/agent/runs','/api/agent/run','/api/agent/artifact','/api/agent/site-preview','/api/conversations/search','/api/chat-file'].includes(path)){
     if(!user)throw fail(401,'login');

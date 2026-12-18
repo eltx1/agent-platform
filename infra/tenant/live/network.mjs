@@ -99,6 +99,8 @@ export function networkManager(docker,root,image){
       ensure(realpathSync(path)===path&&statSync(path).isSocket());
       return mount(path,'/run/'+name+'.sock');
     };
+    const chat=hosts?.chat;
+    if(chat){ensure(role==='agent'&&/^[a-f0-9]{64}$/.test(chat));hosts=[]}
     const token=randomBytes(32).toString('hex');
     write('policies.json',policies);
     if(agent){write('model.token',token);write('config.json',configFor(token,hosts))}
@@ -111,6 +113,7 @@ export function networkManager(docker,root,image){
       ...mount(join(src,'peer.mjs'),'/run/live.mjs'),...socket('egress'),
       ...(agent?[...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),...socket('model')]:[]),
       ...(agent?['--env','LORD_PEER_OWNER='+k]:[]),
+      ...(chat?['--env','LORD_PEER_CHAT='+chat]:[]),
       '--entrypoint','node',image,'/run/live.mjs',role]);
     const n=await inspect(k);
     verifyBridge(n,k);

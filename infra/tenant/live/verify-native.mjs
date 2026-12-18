@@ -33,13 +33,11 @@ export function fixtureMessage(body,issued,canOpen,includeTarget=false){
   }
   if(action==='open'&&!canOpen)return answer('DISPLAY UNAVAILABLE');
   const expected=action==='open'?{action,targetUrl:'about:blank'}:{action};
-  const end=body.messages.at(-1);
-  const afterReminder=end?.role==='user'&&body.messages.at(-2)?.role==='tool';
-  const last=afterReminder?body.messages.at(-2):end,previous=body.messages.at(afterReminder?-3:-2);
+  const last=body.messages.at(-1),previous=body.messages.at(-2);
   if(!issued.has(action)){
     if(last?.role==='tool'||!body.tools?.some(t=>t.type==='function'&&t.function?.name==='browser'&&
        t.function.parameters?.properties?.action))return answer('SCHEMA UNAVAILABLE');
-    const id='call_'+crypto.randomUUID().replaceAll('-','').slice(0,23);
+    const id='call'+crypto.randomUUID().replaceAll('-','');
     issued.set(action,id);
     return {role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name:'browser',arguments:JSON.stringify(expected)}}]};
   }

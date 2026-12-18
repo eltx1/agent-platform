@@ -75,10 +75,12 @@ async function relay(t){
   });
   state.link=async(targetId,change={})=>{
     const first=await send(),issued=first.tool_calls[0];
+    assert.match(issued.id,/^call[a-f0-9]{32}$/);
     assert.deepEqual(JSON.parse(issued.function.arguments),{action:'open',targetUrl:'about:blank'});
     if(state.revokeAfterOpen)state.revoked=true;
     state.now+=state.delay??0;
-    messages.push(first,{role:'tool',tool_call_id:issued.id,content:'EXTERNAL CONTENT\n'+JSON.stringify({targetId,url:'about:blank'})+'\nEND EXTERNAL',...change});
+    const canonical=issued.id.replace(/[^a-zA-Z0-9]/g,'');
+    messages.push(first,{role:'tool',tool_call_id:canonical,content:'EXTERNAL CONTENT\n'+JSON.stringify({targetId,url:'about:blank'})+'\nEND EXTERNAL',...change});
     return send();
   };
   state.claim=(key=owner,id=task.taskId)=>claimTabs(key,id,socketPath);

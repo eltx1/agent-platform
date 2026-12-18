@@ -12,6 +12,7 @@ function linked(marker,content){
   const call=reply(body,issued,true);
   assert.equal(call.tool_calls.length,1);
   assert.equal(call.tool_calls[0].function.name,'browser');
+  assert.match(call.tool_calls[0].id,/^call[a-f0-9]{32}$/);
   const result={role:'tool',tool_call_id:call.tool_calls[0].id,content};
   body.messages.push(call,result);
   const read=()=>reply(body,issued,true).content;

@@ -82,7 +82,9 @@ function emitTurn(body,res,message,finish='stop'){
   const frame=(delta,reason)=>'data: '+JSON.stringify({...base,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason:reason}]})+'\n\n';
   res.end(frame(message,null)+frame({},finish_reason)+'data: [DONE]\n\n');
 }
-const callId=()=> 'call_'+randomUUID().replaceAll('-','').slice(0,23);
+// OpenClaw 2026.12.6 strips punctuation in strict OpenAI-compatible
+// transcripts. Issue canonical IDs so receipts still match byte for byte.
+const callId=()=> 'call'+randomUUID().replaceAll('-','');
 const browserCall=(args,id=callId())=>({type:'function',id,function:{name:'browser',arguments:JSON.stringify(args)}});
 // The pinned OpenClaw tool is presented directly (toolSearch/codeMode off).
 // Never expose a dispatcher, profile import, node, dashboard or host files.

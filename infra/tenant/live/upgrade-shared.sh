@@ -2,6 +2,7 @@
 # Run once per reviewed release from a fresh root-owned /opt/agent-platform
 # staging directory. This updates an existing all-account installation only.
 set -Eeuo pipefail
+trap 'echo "Runtime preflight failed at line $LINENO" >&2' ERR
 umask 077
 export PATH=/opt/agent-platform/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 unset NODE_OPTIONS NODE_PATH NODE_USE_ENV_PROXY
@@ -92,7 +93,7 @@ snapshot=$(mktemp -d /var/backups/lord-shared.XXXXXXXX)
 echo "Protected recovery directory $snapshot"
 files=(infra/broker.mjs infra/tenant/{pool,guards,docker,gateway,native,native-work,native-github,native-preferences,native-skills,native-sessions,native-session-metrics,native-memory,native-catalog,native-insights,native-identity,native-diagnostics,native-tabs}.mjs infra/tenant/openclaw.example.json infra/tenant/pilot/{host-model,peer}.mjs infra/tenant/live/{peer,network}.mjs)
 if (( auto )); then
-  files+=(infra/tenant/pilot/guard.mjs)
+  files+=(infra/tenant/pilot/guard.mjs infra/tenant/viewer.mjs)
 else
   files+=(infra/tenant/live/rollout.mjs)
 fi
@@ -115,7 +116,7 @@ for file in "${files[@]}"; do
   if ! cmp -s "$file" "$dest"; then changed+=("$file"); fi
 done
 if (( auto )); then
-  if (( ! ${#changed[@]} )) && [[ ! -e .image-change ]]; then
+  if (( ! ${#changed[@]} )) && [[ ! -e .image-change && $(<"$group/memory.max") != max ]]; then
     gate ready 0
     rm -r -- "$snapshot"
     echo "No runtime changes. Services left running."
@@ -138,7 +139,7 @@ if (( limit > upper )); then limit=$upper; fi
 limit=$((limit/page*page))
 if [[ $old != max ]] && (( old < limit )); then limit=$old; fi
 (( used > 0 && limit > used ))
-if (( auto )); then limit=$old; fi
+if (( auto )) && [[ $old != max ]] && (( old <= upper )); then limit=$old; fi
 printf '%s\n' "$old" >"$snapshot/previous-memory.max"
 printf '%s\n' "$1" >"$snapshot/release"
 modified=0
@@ -180,6 +181,7 @@ recover(){
   fi
   exit "$rc"
 }
+trap - ERR
 trap 'recover "$LINENO" "$?"' EXIT
 trap 'exit 1' HUP INT TERM
 # Repeat the idle check after closing admission, before touching the broker.

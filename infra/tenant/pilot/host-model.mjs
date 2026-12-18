@@ -257,7 +257,12 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   }
   request.stream=Boolean(selected.liveText&&body.stream);
   if(request.stream)request.stream_options={include_usage:true};
-  if(selected.browserEnabled===false){
+  const github=name=>['github__repository','mcp__github__repository','github_repository','repository'].includes(name);
+  if(selected.repository){
+    request.tools=request.tools?.filter(x=>x.type==='function'&&github(x.function?.name))||[];
+    if(!request.tools.length)throw Error('OpenClaw repository tool unavailable');
+    request.parallel_tool_calls=false;
+  }else if(selected.browserEnabled===false){
     // A permission change may happen between an approved action and the
     // following completion. Keep previous tool results out of that request.
     if(selected.page)return stop();
@@ -310,9 +315,15 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(reply.tool_calls?.length){
     if(selected.probe)throw Error('Invalid probe tool request');
     try{
-      if(selected.page||selected.browserEnabled===false||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
+      if(selected.page||(!selected.repository&&selected.browserEnabled===false)||!Array.isArray(reply.tool_calls)||reply.tool_calls.length>4)throw Error();
       const changes=[];
       message.tool_calls=reply.tool_calls.map(tool=>{
+        if(selected.repository){
+          if(tool.type!=='function'||!github(tool.function?.name)||reply.tool_calls.length!==1)throw Error();
+          const args=JSON.parse(tool.function.arguments);
+          if(!['list','read','stage','restore'].includes(args?.action)||tool.function.arguments.length>24000)throw Error();
+          return {type:'function',id:callId(),function:{name:tool.function.name,arguments:JSON.stringify(args)}};
+        }
         if(tool.type!=='function'||tool.function?.name!=='browser')throw Error();
         const value=tool.function.arguments;
         const args=browserRequest(typeof value==='string'?JSON.parse(value):value);
@@ -335,7 +346,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
     }
   }
   if(!selected.probe){
-    const decision=await decide({detail,usage,...(scope?{truncated:['length','max_tokens'].includes(choice.finish_reason)}:{}),...(message.tool_calls?.length?{browser:true}:{})});
+    const decision=await decide({detail,usage,...(scope?{truncated:['length','max_tokens'].includes(choice.finish_reason)}:{}),...(!selected.repository&&message.tool_calls?.length?{browser:true}:{})});
     if(!decision.allow){if(decision.stopped)return stop(decision);throw Error('Action not approved')}
     if(opening){
       if(!opening.ticket)throw Error('Missing approval');
@@ -360,12 +371,24 @@ export function modelBridge(settings,transport=fetch,{policy=consult,parallelism
       else res.writeHead(status,{'Cache-Control':'no-store'}).end();
     }
     // This path is local to the host's existing private Unix socket. The
-    // workspace peer forwards only /v1/chat/completions with fixed headers.
+    // workspace peer never forwards this receipt endpoint.
     if(req.method==='POST'&&req.url==='/_broker/task-tabs'){
       const key=req.headers['x-lord-claim'];
       if(req.socket.remoteAddress!==undefined||req.headers.origin||req.headers.authorization||req.headers['x-lord-owner']||
         req.headers['content-length']!=='0'||req.headers['transfer-encoding']||!/^[0-9a-f]{64}$/.test(key))return fail(403);
       return res.writeHead(200,{'Cache-Control':'no-store','Content-Type':json}).end(JSON.stringify(tabs.take(key)));
+    }
+    if(req.method==='POST'&&req.url==='/repository'){
+      const owner=req.headers['x-lord-owner'];
+      if(req.socket.remoteAddress!==undefined||req.headers.origin||req.headers.authorization||req.headers['x-lord-chat']||
+        !/^[a-f0-9]{64}$/.test(owner)||req.headers['content-type']!==json)return fail(403);
+      try{
+        const chunks=[];let size=0;
+        for await(const c of req){if((size+=c.length)>80000)return fail(413);chunks.push(c)}
+        const {job,attempt,args}=JSON.parse(Buffer.concat(chunks).toString());
+        const value=await policy({owner,action:'repository',job,attempt,args},key,AbortSignal.timeout(34000));
+        return res.writeHead(200,{'Cache-Control':'no-store','Content-Type':json}).end(JSON.stringify(value));
+      }catch{return fail(403)}
     }
     if(req.method!=='POST'||req.url!=='/v1/chat/completions'||req.headers.origin||req.headers.authorization||
        req.headers['content-type']?.split(';')[0]!==json)return fail(403);

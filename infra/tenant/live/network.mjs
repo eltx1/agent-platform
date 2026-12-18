@@ -38,7 +38,7 @@ export function taskHosts(prompt){
   }
   return [...hosts].sort();
 }
-export function configFor(token,hosts=[]){
+export function configFor(token,hosts=[],repo){
   ensure(/^[a-f0-9]{64}$/.test(token));
   const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
   ensure(Array.isArray(hosts)&&hosts.length<=8&&hosts.every(publicHost));
@@ -50,6 +50,11 @@ export function configFor(token,hosts=[]){
   const entries={platform:{default:true,workspace:'/home/node/.openclaw/workspace'}};
   for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
   config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},entries};
+  if(repo){
+    ensure(/^[a-f0-9-]{36}$/.test(repo.job)&&Number.isSafeInteger(repo.attempt));
+    config.tools.allow=['github__repository','mcp__github__repository','github_repository','repository'];
+    config.mcp={servers:{github:{command:'node',args:['/opt/lord/native-github.mjs',repo.job,String(repo.attempt)],requestTimeoutMs:40000}}};
+  }
   return config;
 }
 export const policies={
@@ -99,11 +104,12 @@ export function networkManager(docker,root,image){
       ensure(realpathSync(path)===path&&statSync(path).isSocket());
       return mount(path,'/run/'+name+'.sock');
     };
-    const chat=hosts?.chat;
+    const chat=hosts?.chat,repo=hosts?.repository;
+    if(repo){ensure(role==='agent'&&!chat);hosts=[]}
     if(chat){ensure(role==='agent'&&/^[a-f0-9]{64}$/.test(chat));hosts=[]}
     const token=randomBytes(32).toString('hex');
     write('policies.json',policies);
-    if(agent){write('model.token',token);write('config.json',configFor(token,hosts))}
+    if(agent){write('model.token',token);write('config.json',configFor(token,hosts,repo))}
     await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,
       '--opt',isolation+'=isolated',bridge(k)]);
     await docker(['run','-d','--name',peer(k),'--label',tag+'='+k,'--pull=never','--no-healthcheck',
@@ -125,6 +131,7 @@ export function networkManager(docker,root,image){
         await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
         return {network:bridge(k),config:file('config.json'),flags:[
           '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
+          ...(repo?mount(join(src,'../native-github.mjs'),'/opt/lord/native-github.mjs'):[]),
           ...bind('resolv.conf','/etc/resolv.conf'),...bind('policies.json','/etc/chromium/policies/managed/lord.json')]};
       }catch{await sleep(150)}
     }

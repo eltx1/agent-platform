@@ -1,4 +1,5 @@
 import {workTools} from './lib/work-tools.mjs';
+import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
 import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
@@ -203,14 +204,15 @@ const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e,local)=>ai.admit(user,id,e,local)):null});
 const engineLink=engine(db,{product,ai,routing});
 const output=liveOutput(db);
-const agentAccess=agentPolicy(db,{output,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
+const registration=githubSetup(db,{origin});
+const workAccounts=workSources(db,{origin,registered:registration.client});
+const repository=githubWorkspace(db,workAccounts.repository);
+const agentAccess=agentPolicy(db,{output,repository,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
-const registration=githubSetup(db,{origin});
-const workAccounts=workSources(db,{origin,registered:registration.client});
-const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink});
+const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository});
 setInterval(()=>{try{tools.expire();output.clean()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
@@ -530,6 +532,8 @@ async function api(req,res,path) {
         job.control.canResume=engineLink.canUse(user.id,'resume');
         if(['uncertain','paused'].includes(job.state)&&!(await engineLink.status(user)).work)job.control.canResume=false;
       }
+      if(job.state==='complete'&&job.control?.source==='github'&&jobAllowed(db,user.id,job.id,engineLink.canUse))
+        job.github=repository.review(user.id,job.id);
       job.activity=agentAccess.activity(user.id,job.id);
       const pending=agentAccess.pending(user.id,job.id);
       if(pending)job.review={...pending,detail:ai.filter(user).push(pending.detail,true)};
@@ -716,6 +720,13 @@ async function api(req,res,path) {
       if(item&&ai.filter(user).push(item.detail,true)!==item.detail)throw fail(409,'review_redacted');
     }
     return json(res,200,desk.write(user.id,data));
+  }
+  if(path==='/api/agent/github-publish'){
+    limit('publish:'+user.id,6,60000);
+    const id=field(data.id,36);
+    const valid=()=>principal(req)?.id===user.id&&jobAllowed(db,user.id,id,engineLink.canUse)&&
+      Boolean(db.prepare("SELECT 1 FROM agent_jobs WHERE owner=? AND id=? AND state='complete'").get(user.id,id));
+    return json(res,200,await repository.publish(user.id,id,field(data.digest,64),valid));
   }
   if(path==='/api/work-tools'){
     limit('work-tools:'+user.id,30,60000);

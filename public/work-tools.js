@@ -114,13 +114,13 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       if(account.linked)box.append(button(t('فصل الحساب محليًا','Disconnect locally'),async()=>{await call({action:'disconnect'});await open('links')}));
       if(!rights[provider])continue;
       if(provider==='github'&&account.install){
-        const install=add('a',t('اختيار مستودعات GitHub المتاحة للقراءة','Choose repositories for read access'));
+        const install=add('a',t('اختيار مستودعات GitHub وصلاحياتها','Choose GitHub repositories and permissions'));
         install.href=account.install;install.target='_blank';install.rel='noopener noreferrer';
         box.append(install);
       }
       if(account.configured&&!account.linked){
         const connect=panel();
-        box.append(add('small',t('للقراءة فقط. بعد الموافقة في المتصفح ارجع هنا واكتب كود الربط.','Read only. Approve in the browser and enter the code here.')),
+        box.append(add('small',provider==='github'?t('راجع صلاحيات GitHub، وبعد الموافقة اكتب كود الربط هنا. نشر التعديلات يحتاج موافقتك لكل مهمة.','Review GitHub permissions and enter the link code here. Publishing changes requires your approval for each task.'):t('للقراءة فقط. بعد الموافقة في المتصفح ارجع هنا واكتب كود الربط.','Read only. Approve in the browser and enter the code here.')),
           button(t('بدء الربط','Start linking'),async()=>{
             const {url}=await call({action:'connect'});
             const a=add('a',t('افتح صفحة التفويض','Open authorization page'));
@@ -134,6 +134,18 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       const gh=provider==='github';
       const query=field(box,gh?t('المستودع','Repository'):provider==='drive'?t('اسم الملف','File name'):t('بحث البريد','Search mail'),'','text',180);
       if(gh)query.placeholder='owner/repository';
+      if(gh&&account.linked&&rights.coding&&ready&&d.engine.repository){
+        const task=panel();
+        task.append(add('strong',t('العمل على مستودع','Work on a repository')),
+          add('small',t('اختار مستودع عندك صلاحية تعديله. هيقدر مساعد البرمجة يقرأ ملفات المشروع ويجهّز تغييرات تراجعها قبل فتح طلب دمج.','Choose a writable repository. The coding assistant can inspect files and stage edits for your review before a pull request.')));
+        const instruction=field(task,t('المطلوب في المشروع','Repository task'),'','area');
+        runButton(task,()=>{
+          if(!query.value.trim()){query.focus();return}
+          if(!instruction.value.trim()){instruction.focus();return}
+          return {role:'coding',repository:query.value.trim(),title:instruction.value};
+        },t('تشغيل على المستودع','Start repository task'));
+        box.append(task);
+      }
       let seq=0;
       query.oninput=()=>{seq++;results.replaceChildren();preview.replaceChildren()};
       async function load(action,id){
@@ -146,7 +158,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
           if(gh&&action==='browse'&&id)results.append(button(t('رجوع للمجلد السابق','Parent directory'),()=>load('browse',id.split('/').slice(0,-1).join('/'))));
           if(!r.items.length)results.append(add('small',t('مفيش نتائج','No results')));
           for(const item of r.items)results.append(button((item.directory?'▸ ':'')+item.name,()=>{
-            if(gh&&action==='list'){query.value=item.id;return load('browse')}
+            if(gh&&action==='list'){query.value=item.id;preview.replaceChildren();return load('browse')}
             return load(item.directory?'browse':'read',item.id);
           }));
           return;

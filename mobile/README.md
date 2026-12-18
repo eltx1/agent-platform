@@ -17,10 +17,9 @@ requires a new binary.
 | Release | `android` in `gam-app-ids.json` | `ios` in `gam-app-ids.json` | Production app ID, eligible units only |
 
 The shared `mobile/gam-app-ids.json` contains two public application IDs.
-An empty string disables native ads for that platform. Without this file
-both builds default to WebView integration. Local Release builds can override
-the values with `-PgamAppId=…` and `GAM_APP_ID=…`. Release ignores debug test
-flags and rejects Google's sample app IDs. Do not store credentials here.
+Android release builds require the verified Horus app ID, production origin
+and the registered Firebase Android client. An empty iOS ID disables native
+ads on iOS. Never commit signing keys or client configuration.
 CI reads each compiled APK manifest and application plist, checks the selected
 app ID, checks the sample and disabled modes, and saves unsigned Release
 artifacts separately from development builds. The Android release includes an
@@ -69,3 +68,35 @@ The client does not pass prompts, credentials or account identifiers to GAM.
 The SDK runs only after consent checks and an eligible native placement.
 Native apps use the [Android UMP guide](https://developers.google.com/ad-manager/mobile-ads-sdk/android/privacy)
 and [iOS UMP guide](https://developers.google.com/ad-manager/mobile-ads-sdk/ios/privacy).
+
+
+## Lord AI Android release
+
+Use JDK 17, Gradle 8.13 and Android SDK 36. Download the Android client file
+for app.superintelligent.workspace from the lord-ai-c7113 project in the
+Firebase console. Place it in mobile/android/app/src/release/google-services.json.
+For the main branch build, supply the file as LORD_ANDROID_GOOGLE_SERVICES_JSON
+in Actions secrets. Pull requests build only debug variants without that secret.
+From the repository root run these commands before signing.
+
+```sh
+gradle -p mobile/android assembleRelease bundleRelease
+python3 mobile/verify-ads.py android bundle mobile/android/app/build/outputs/bundle/release/app-release.aab
+```
+
+Deploy the policy API before device testing. Administration → Android controls
+notifications, usage analytics and screen measurement. The Android app fetches
+/api/mobile/android on resume and retains its last accepted revision offline.
+A fresh installation waits for a valid policy. Users can decline both options
+and revisit them from the App privacy launcher shortcut. The Android settings
+screen links administrators to Firebase campaigns and analytics. Stop active
+campaigns in Firebase separately, since inactive devices can still have tokens.
+
+On a test phone, verify no analytics before opting in, deny notification
+permission, then enable it and send a targeted test to that device. Check
+foreground and background delivery, opening by tap, and disabling notifications.
+Use Analytics DebugView to check screen names and ensure the payload excludes
+conversation text and URLs. Disable each admin switch, resume the app and
+verify that device choices cannot override the admin's decision.
+Verify the Android placement /23374456398/LordAI/android_banner in Ads.
+Use only test inventory or a designated test device during verification.

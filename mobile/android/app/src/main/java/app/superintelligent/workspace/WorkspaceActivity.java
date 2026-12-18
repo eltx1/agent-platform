@@ -23,6 +23,7 @@ public final class WorkspaceActivity extends Activity {
     private WebView web;
     private NativeAds ads;
     private Uri origin;
+    private AppPolicy policy;
 
     private boolean sameOrigin(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && uri.getUserInfo() == null
@@ -41,6 +42,7 @@ public final class WorkspaceActivity extends Activity {
         origin = Uri.parse(getString(R.string.workspace_origin));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        policy = new AppPolicy(this);
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         web.getSettings().setJavaScriptEnabled(true);
@@ -64,10 +66,14 @@ public final class WorkspaceActivity extends Activity {
             MobileAds.registerWebView(web);
         }
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (sameOrigin(Uri.parse(url))) policy.record(Uri.parse(url).getFragment());
+            }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (ads != null) ads.clear();
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (sameOrigin(Uri.parse(url))) policy.record(Uri.parse(url).getFragment());
                 if (ads != null && !social()) ads.clear();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -94,13 +100,22 @@ public final class WorkspaceActivity extends Activity {
                 return window;
             });
         }
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                () -> { if (web.canGoBack()) web.goBack(); else finish(); });
+        }
         setContentView(root);
         if (state == null || web.restoreState(state) == null) web.loadUrl(origin.toString());
     }
 
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && policy != null) policy.offerPreferences();
+    }
     @Override public void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); web.saveState(state); }
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); if (ads != null) ads.resume(); }
+    @Override protected void onResume() { super.onResume(); web.onResume(); policy.refresh(); if (ads != null) ads.resume(); }
     @Override protected void onPause() { if (ads != null) ads.pause(); web.onPause(); super.onPause(); }
     @Override protected void onStop() { if (ads != null) ads.clear(); super.onStop(); }
     @Override protected void onDestroy() {
@@ -108,6 +123,7 @@ public final class WorkspaceActivity extends Activity {
             ads.destroy();
             ads = null;
         }
+        policy.close();
         web.destroy();
         super.onDestroy();
     }

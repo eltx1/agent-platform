@@ -1,3 +1,4 @@
+import {androidSettings} from './lib/android-settings.mjs';
 import {engine} from './lib/engine.mjs';
 import {agentPolicy} from './lib/agent-policy.mjs';
 import {liveRooms} from './lib/live.mjs';
@@ -200,6 +201,7 @@ const links=connections(db,{origin});
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
+const android=androidSettings(db,product.admin);
 const ads=adSettings(db,{admin:product.admin,entitlement:product.entitlement,seed:origin==='https://lordai.net'?inventorySeed:{}});
 const chatEnabled = Boolean(gateway && gatewayKey && chatModel && Number.isSafeInteger(turnCap) && turnCap>0);
 function chatStatus(user,id){
@@ -352,6 +354,8 @@ async function api(req,res,path) {
     return json(res,200,await gatewayCatalog(gateway,gatewayKey));
   }
   if(req.method==='GET'&&path==='/api/admin/ai')return json(res,200,ai.read(user,new URL(req.url,origin).searchParams.get('month')));
+  if(req.method==='GET'&&path==='/api/mobile/android')return json(res,200,android.get());
+  if(req.method==='GET'&&path==='/api/admin/android')return json(res,200,android.read(user));
   if(req.method==='GET'&&path==='/api/admin/ads')return json(res,200,{...ads.read(user),inventory:publisherInventory});
   if(req.method==='GET'&&path==='/api/admin/alerts')return json(res,200,alerts.read(user));
   if(req.method==='GET'&&path==='/api/ads/delivery'){
@@ -559,6 +563,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/admin/ai'){limit('operator:'+user.id,45,60000);return json(res,200,ai.write(user,data))}
   if(path==='/api/chat'||path==='/api/work'||path.startsWith('/api/agent/'))forbidOverrides(data);
+  if(path==='/api/admin/android'){limit('operator:'+user.id,45,60000);return json(res,200,android.write(user,data))}
   if(path==='/api/admin/ads'||path==='/api/admin/alerts'){
     limit('operator:'+user.id,45,60000);
     if(path==='/api/admin/ads')return json(res,200,{...ads.write(user,data),inventory:publisherInventory});

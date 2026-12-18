@@ -5,3 +5,11 @@ data/
 *.sqlite*
 node_modules/
 artifacts/
+mobile/android/.gradle/
+mobile/android/**/build/
+mobile/android/local.properties
+**/google-services.json
+**/*.jks
+**/*.p12
+**/*.keystore
+__pycache__/

@@ -403,6 +403,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     alerts:'M18 10c0-9-12-9-12 0 0 4-1 4-2 7h16c-1-3-2-3-2-7 M10 20q2 2 4 0 M12 2v1',
     plans:'M4 5h16q1 0 1 1v12q0 1-1 1H4q-1 0-1-1V6q0-1 1-1 M3 9h18 M7 15h4',
     audit:'M4 5v5h5 M4 10a8.5 8.5 0 1 1 1 7 M12 7v5l3 2',
+    android:'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 18h4',
     ads:'M3 10h5l11-5v14L8 14H3z M8 10v4 M5 14l2 6h3l-2-6 M21 10v4',
     reports:'M5 21V4q3-2 7 0t7 0v10q-3 2-7 0t-7 0',
     creator:'M4 20h16 M6 16V8 M12 16V4 M18 16v-6',
@@ -500,7 +501,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const sections=[
       ['overview',tr('نظرة عامة','Overview')],['members',tr('الحسابات','Members')],
       ['operations',tr('التشغيل','Operations')],['alerts',tr('التنبيهات','Alerts')],
-      ['plans',tr('الباقات','Plans')],['intelligence',tr('الذكاء والتكلفة','AI & costs')],['ads',tr('الإعلانات','Ads')],
+      ['plans',tr('الباقات','Plans')],['intelligence',tr('الذكاء والتكلفة','AI & costs')],['ads',tr('الإعلانات','Ads')],['android','Android'],
       ['reports',tr('البلاغات','Reports')],['audit',tr('سجل التعديلات','Audit log')]
     ];
     const tabs=group('admin-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',tr('أقسام الإدارة','Admin sections'));
@@ -537,6 +538,42 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       const {aiAdmin}=await import('./ai-admin.js');
       if(active())await aiAdmin({root,request,tr,notify,active});
       return;
+    }
+    if(tab==='android'){
+      const config=await request('/api/admin/android');
+      if(!active())return;
+      const panel=group('panel',el('h2','Lord AI · Android'),el('small','app.superintelligent.workspace'));
+      const controls={};
+      for(const [key,label] of [
+        ['notifications',tr('إشعارات التطبيق','App notifications')],
+        ['analytics',tr('إحصائيات استخدام التطبيق','App analytics')],
+        ['screens',tr('قياس أقسام التطبيق بدون محتوى المحادثات','Measure screens without conversation contents')]
+      ]){
+        const field=document.createElement('input');field.type='checkbox';field.checked=config[key];
+        controls[key]=field;
+        const line=el('label',null,'admin-line');line.append(field,el('span',label));panel.append(line);
+      }
+      const sync=()=>{controls.screens.disabled=!controls.analytics.checked;if(controls.screens.disabled)controls.screens.checked=false};
+      controls.analytics.onchange=sync;sync();
+      const status=el('p');status.setAttribute('role','status');
+      const save=button(tr('حفظ إعدادات التطبيق','Save app settings'),async()=>{
+        const next={version:config.version};
+        for(const [k,v] of Object.entries(controls))next[k]=v.checked;
+        try{
+          const saved=await request('/api/admin/android',next);
+          config.version=saved.version;
+          status.textContent=tr('تم حفظ الإصدار ','Saved version ')+number(saved.version);
+        }catch(e){status.textContent=tr('تعذّر الحفظ. أعد تحميل الإعدادات.','Could not save. Reload settings.')}
+      },'primary');
+      panel.append(el('p',tr('تُطبَّق التغييرات عند فتح التطبيق أو تحديث الإعدادات. يختار كل مستخدم ما يسمح به على جهازه. أوقِف الحملات الجارية من Firebase.','Devices apply changes on open or refresh. Users choose what to allow on each device. Pause ongoing campaigns in Firebase.')),
+        group('admin-line',save,button(tr('تحديث','Reload settings'),()=>go('android'))),status);
+      const tools=group('panel',el('h2',tr('خدمات التطبيق','App services')));
+      for(const [path,label] of [['notification',tr('إدارة حملات الإشعارات','Manage notification campaigns')],['analytics',tr('تحليلات Firebase','Firebase Analytics')]]){
+        const a=el('a',label);a.href='https://console.firebase.google.com/project/lord-ai-c7113/'+path;
+        a.target='_blank';a.rel='noopener noreferrer';tools.append(group('admin-line',a));
+      }
+      tools.append(button(tr('إدارة إعلانات حورس','Manage Horus ads'),()=>go('ads')));
+      root.append(panel,tools);return;
     }
     if(tab==='operations')return operationsPanel(root,seq);
     if(tab==='ads'){
@@ -579,7 +616,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const tokenInput=value=>{const n=input(value,'number');n.min='128';n.max='32768';n.placeholder=tr('تلقائي','Automatic');return n};
     const valid=(...fields)=>fields.every(field=>field.reportValidity());
     if(tab==='audit'){
-      const actions={ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
+      const actions={android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
       const list=section(tr('آخر ١٠ تعديلات إدارية','Last 10 admin changes'));
       for(const a of data.audit){
         let target=a.target;
@@ -590,7 +627,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
             number(policy.errorLimit)+tr(' أخطاء في الدقيقة',' errors/min')].join(' · ');
         }catch{target='—'}
         const memberAction=['member','release','quota','decline'].includes(a.action);
-        const destination={ads:'ads',plan:'plans',dispatch:'operations',placement:'ads','alert-settings':'alerts','alert-ack':'alerts',moderate:'reports'}[a.action];
+        const destination={android:'android',ads:'ads',plan:'plans',dispatch:'operations',placement:'ads','alert-settings':'alerts','alert-ack':'alerts',moderate:'reports'}[a.action];
         const detail=memberAction?button('@'+target,()=>find(target),'admin-action'):
           destination?button(target,()=>go(destination),'admin-action'):el('bdi',target);
         list.append(group('admin-line audit-event',el('strong',actions[a.action]||a.action),detail,el('small',when(a.created))));

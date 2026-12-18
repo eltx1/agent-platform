@@ -33,7 +33,9 @@ export function fixtureMessage(body,issued,canOpen,includeTarget=false){
   }
   if(action==='open'&&!canOpen)return answer('DISPLAY UNAVAILABLE');
   const expected=action==='open'?{action,targetUrl:'about:blank'}:{action};
-  const last=body.messages.at(-1),previous=body.messages.at(-2);
+  const end=body.messages.at(-1);
+  const afterReminder=end?.role==='user'&&body.messages.at(-2)?.role==='tool';
+  const last=afterReminder?body.messages.at(-2):end,previous=body.messages.at(afterReminder?-3:-2);
   if(!issued.has(action)){
     if(last?.role==='tool'||!body.tools?.some(t=>t.type==='function'&&t.function?.name==='browser'&&
        t.function.parameters?.properties?.action))return answer('SCHEMA UNAVAILABLE');
@@ -108,7 +110,17 @@ async function bootstrap(reply){
     let raw='';
     for await(const part of req){raw+=part;if(raw.length>1048576)return res.writeHead(413).end()}
     note('received');
-    const body=JSON.parse(raw),message=reply(body,issued,displayReady,true);
+    const body=JSON.parse(raw);
+    const taskResult=body.messages.findLast(m=>m.role==='tool');
+    if(taskResult){
+      const tail=body.messages.at(-1);
+      if(tail.role==='user'){
+        note('reminder');
+        if(/bootstrap/i.test(JSON.stringify(tail.content)))note('bootstrap');
+      }
+      if([...issued.values()].includes(taskResult.tool_call_id))note('linked');
+    }
+    const message=reply(body,issued,displayReady,true);
     if(message.tool_calls)note('issued');
     if(message.content==='NO FIXTURE MARKER')note('unmarked');
     if(body.messages.some(m=>m.role==='tool'))note('tool');
@@ -178,8 +190,8 @@ function reportFixture(){
     verify();
     const flags=docker(['exec',id,'cat','/tmp/fixture-events']).split(' ');
     const allowed=new Set(['received','issued','tool','continuity','clear','status','blank','timeout','unmarked',
-      'lookup','refused','network','policy','permission','provider']);
-    console.error('Fixture events',flags.filter(flag=>allowed.has(flag)).join(' '));
+      'lookup','refused','network','policy','permission','provider','reminder','bootstrap','linked']);
+    console.error('Fixture events',flags.filter(flag=>allowed.has(flag)).sort().join(' '));
   }catch{console.error('No fixture events available')}
 }
 function create(){
@@ -344,6 +356,7 @@ async function run(){
     assert.equal(await closeTaskTabs(key,tab),1);
   });
   else console.log('SKIP blank tab',process.argv[2]==='--core'?'core mode':'production policy unavailable');
+  if(!stopped)reportFixture();
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const stop=Promise.withResolvers(),cancel=()=>stop.reject(Error('Interrupted'));

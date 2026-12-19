@@ -161,6 +161,24 @@ test('search filters origins, never follows results, preserves evidence despite 
   const r=await research({query:'topic',domains:'a.org, b.org'},async()=>rows,{key:'fake',transport:async()=>{throw Error()}});
   assert.equal(r.items.length,2);assert.equal(r.items[0].text,'text');
 });
+test('Crossref fallback identifies different real publication hosts without fetching deposited links',async()=>{
+  const requested=[];
+  const fixtures=[
+    ['https://university.edu/research/one','https://doi.org/10.0000/one'],
+    ['https://library.gov/research/two','https://doi.org/10.0000/two'],
+    ['https://private:password@unsafe.org/item','https://doi.org/10.0000/three'],
+  ];
+  const r=await research({query:'Research preservation'},async()=>[],{key:'',transport:async url=>{
+    const endpoint=new URL(url);requested.push(endpoint.hostname);
+    if(endpoint.hostname!=='api.crossref.org')throw Error();
+    assert.ok(endpoint.searchParams.get('select').split(',').includes('resource'));
+    return Response.json({message:{items:fixtures.map(([primary,URL],i)=>({URL,title:['Study '+i],
+      publisher:'Independent publication '+i,resource:{primary:{URL:primary}}}))}});
+  }});
+  assert.equal(r.limited,true);
+  assert.deepEqual(r.items.map(x=>x.url),[fixtures[0][0],fixtures[1][0],fixtures[2][1]]);
+  assert.deepEqual(requested.sort(),['api.crossref.org','en.wikipedia.org']);
+});
 for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use state and original session, with encrypted credentials',async t=>{
   const f=fixture(t);
   const env={LORD_GOOGLE_ID:'a',LORD_GOOGLE_SECRET:'b',LORD_GITHUB_APP_ID:'c',LORD_GITHUB_APP_SECRET:'d',LORD_CONNECTION_KEY:'x'.repeat(40)};

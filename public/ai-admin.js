@@ -56,6 +56,15 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    link.href='/api/admin/'+path+'-setup';row.append(link);links.append(row);
  }
  links.append(el('small',tr('تفعيل الحساب واختبار الأذونات يتمان من أدوات العمل لكل مستخدم.','Link and verify each account from Work tools.')));
+ const creative=section(tr('المحادثة الصوتية وتوليد الصور والفيديو','Voice chat, images and video'));
+ creative.addEventListener('toggle',async()=>{
+   if(!creative.open||creative.dataset.loaded)return;
+   creative.dataset.loaded='1';
+   try{
+     const {creativeAdmin}=await import('./creative.js');
+     if(active()&&creative.isConnected)await creativeAdmin({root:creative,tr,request,notify,active});
+   }catch{delete creative.dataset.loaded;notify(tr('تعذر تحميل إعدادات الوسائط','Media settings unavailable'))}
+ });
  const engine=section(tr('محرك OpenClaw وصلاحيات الإيجنت','OpenClaw and agent permissions'));
  engine.addEventListener('toggle',async()=>{
    if(!engine.open||engine.dataset.started)return;

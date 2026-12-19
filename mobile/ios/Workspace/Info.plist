@@ -8,6 +8,8 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
 <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+<key>NSMicrophoneUsageDescription</key><string>Lord AI uses the microphone during a voice conversation you start.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Convert your speech into messages for your private Lord AI chat. Audio may be processed by Apple.</string>
 <key>UILaunchScreen</key><dict/>
 <key>GADIntegrationManager</key><string>webview</string>
 <!-- SKAdNetwork identifiers from Google's iOS Ad Manager setup guide. -->

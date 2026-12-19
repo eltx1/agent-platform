@@ -1,3 +1,4 @@
+import {generation} from './lib/generation.mjs';
 import {checkAllowance} from './lib/token-budget.mjs';
 import {release,serviceBuild,releaseBuild} from './lib/worker-release.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
@@ -80,7 +81,7 @@ const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const canReadReceipt=receiptAccess(origin,releaseReceiptPublicKey);
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['creative.js','creative.css','voice.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
@@ -298,6 +299,7 @@ async function chat(req,res,user,data) {
     }
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
+    if(data.voice===true&&!creative.voice(access.code))throw fail(403,'service_disabled');
     policy=ai.select(access.code,file?.images?'vision':'chat',user.id);
     if(!checkAllowance(access,'chat')&&access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
     outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
@@ -363,7 +365,7 @@ async function chat(req,res,user,data) {
           valid:()=>{
           if(principal(req)?.id!==user.id)return false;
           const e=product.entitlement(user.id,Date.now(),false);
-          return (!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
+          return (data.voice!==true||creative.voice(e.code))&&(!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
         }});
       }catch{
         setState('rejected');
@@ -448,6 +450,8 @@ async function chat(req,res,user,data) {
 // the reply is flushed. Leave time for the release controller's 90s deadline.
 let drainingChats=false;
 const inFlightChats=new Set();
+const creative=generation(db,{routing,product,ai,gateway,gatewayKey,active:inFlightChats});
+setInterval(()=>{try{creative.sweep()}catch{alerts.failure()}},3600000).unref();
 async function serveChat(req,res,user,data){
   if(drainingChats){
     res.setHeader('Retry-After','5');
@@ -458,10 +462,16 @@ async function serveChat(req,res,user,data){
   try{return await turn}finally{inFlightChats.delete(turn)}
 }
 async function api(req,res,path) {
+  if(req.method==='POST'&&path==='/_local/media-generation')return creative.relay(req,res);
   if(path===receiptPath){
     if(!canReadReceipt(req))throw fail(404,'not_found');
     const build=releaseBuild(db);
-    return json(res,200,{web:build?.web??null,worker:build?.worker??null,aligned:build?.aligned??null});
+    const reply={web:build?.web??null,worker:build?.worker??null,aligned:build?.aligned??null};
+    if(build?.aligned&&routing.live){
+      const {engine,selected}=await creative.status();
+      reply.creative={engine,image:!!selected.image,video:!!selected.video};
+    }
+    return json(res,200,reply);
   }
   if(req.method==='POST'&&path==='/_local/agent-policy')return json(res,200,await agentAccess.serve(req));
   if (req.method==='GET' && path==='/health'){
@@ -539,6 +549,15 @@ async function api(req,res,path) {
     if(!user)throw fail(401,'login');
     return codeCell(res);
   }
+  if((req.method==='GET'||req.method==='HEAD')&&path==='/api/creations/file'){
+    if(!user)throw fail(401,'login');
+    return creative.serve(user,req,res,new URL(req.url,origin));
+  }
+  if(req.method==='GET'&&(path==='/api/creations'||path==='/api/admin/creative')){
+    if(!user)throw fail(401,'login');
+    limit('creative-read:'+user.id,60,60000);
+    return json(res,200,await (path==='/api/creations'?creative.list(user):creative.admin(user)));
+  }
   if(req.method==='GET'&&path==='/api/admin/ai/routes'){
     if(!product.admin(user))throw fail(403,'forbidden');
     limit('read-routes:'+user.id,10,60000);
@@ -585,7 +604,7 @@ async function api(req,res,path) {
     return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
-       brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+       brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,voice:!!user&&chatEnabled&&creative.voice(product.entitlement(user.id).code),agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -782,6 +801,16 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  if(path==='/api/admin/creative'){
+    limit('operator:'+user.id,45,60000);
+    return json(res,200,await creative.save(user,data));
+  }
+  if(path==='/api/creations'){
+    limit('create:'+user.id,8,60000);
+    if(data.action==='remove')return json(res,200,creative.remove(user,data.id));
+    if(drainingChats)throw fail(503,'release_pending');
+    return json(res,202,await creative.start(user,data,()=>principal(req)?.id===user.id));
+  }
   if(path==='/api/prepare-workspace')return json(res,200,drainingChats?{ready:false}:await prepare(req,user,data));
   if(path==='/api/live'){
     limit('live:'+user.id,130,60000);

@@ -29,6 +29,7 @@ struct WorkspaceView: UIViewControllerRepresentable {
 final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
     private let origin: URL
     private var web: WKWebView!
+    private lazy var voice = VoiceSession(origin)
     private var ads: NativeAds?
     private var urlObserver: NSKeyValueObservation?
 
@@ -45,7 +46,9 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
         config.applicationNameForUserAgent = native ? "AgentPlatformIOS/2" : "AgentPlatformIOS/1"
         config.allowsInlineMediaPlayback = true
         if native { config.userContentController.add(self, name: "LordNativeAds") }
+        config.userContentController.addScriptMessageHandler(voice, contentWorld: .page, name: "LordSpeech")
         web = WKWebView(frame: .zero, configuration: config)
+        voice.web = web
         web.navigationDelegate = self
         web.allowsBackForwardNavigationGestures = true
         let rows = UIStackView(arrangedSubviews: [web])
@@ -82,6 +85,8 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
 
     func stop() {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "LordNativeAds")
+        voice.stop()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "LordSpeech", contentWorld: .page)
         web.navigationDelegate = nil
         web.stopLoading()
         urlObserver = nil
@@ -104,8 +109,8 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
         ads?.receive(message.body as? String)
     }
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { ads?.clear() }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { ads?.clear() }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { voice.stop(); ads?.clear() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { voice.stop(); ads?.clear() }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

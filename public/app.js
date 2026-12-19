@@ -1,3 +1,5 @@
+import {creativePanel} from './creative.js';
+import {voiceChat} from './voice.js';
 import {reportAnswer} from './report-answer.js';
 import {livePanel} from './live.js';
 import {taskStudio} from './studio.js';
@@ -450,9 +452,42 @@ async function prepareWorkspace(retried=false){
  });
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());
+const creativeUI=creativePanel({owner:()=>state.user?.handle,request,lang:()=>language,refresh:refreshUsage,explain:t});
+const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:t,
+  async turn(title,delta){
+    const owner=state.user?.handle,thread=currentThread;
+    if(!owner||!state.voice||mode!=='chat'||$('submit').disabled)throw Error('inference_pending');
+    const requestId=crypto.randomUUID();
+    const sent={title,thread,requestId,voice:true};
+    if(preparation?.owner===owner&&preparation.mode==='chat'&&preparation.thread===thread)sent.prepareId=preparation.prepareId;
+    preparation=null;preparationView();lastChat(owner,requestId);
+    $('submit').disabled=true;
+    try{
+      const result=await readChat(sent,delta,refreshUsage);
+      if(state.user?.handle!==owner)return;
+      if(lastChat(owner)===requestId)lastChat(owner,null);
+      if(currentThread===thread&&mode==='chat'&&!$('desk').hidden){
+        currentThread=result.thread;focusEntry=null;pendingChat=null;
+      }
+      await load();
+    }catch(e){
+      if(state.user?.handle===owner)noteChatDelivery(owner,requestId,e.message);
+      throw e;
+    }finally{$('submit').disabled=false;refreshUsage()}
+  }
+});
+$('voiceOpen').onclick=()=>{if(!$('submit').disabled){prepareWorkspace();voiceUI.open()}};
+$('imageOpen').onclick=()=>creativeUI.open('image');
+$('videoOpen').onclick=()=>creativeUI.open('video');
 function composer(){
  preparationView();
  const agent=mode==='agent',cmp=agent&&tool==='compare';
+ $('creativeTools').hidden=!state.user||!state.inference||(agent&&!!tool);
+ $('voiceOpen').hidden=agent||!state.voice;
+ if(agent||!state.voice)voiceUI.clear();
+ for(const [key,ar,en] of [['voice','صوت','Voice'],['image','صورة','Image'],['video','فيديو','Video']]){
+   $(key+'Open').querySelector('span').textContent=language==='ar'?ar:en;
+ }
  $('chatAttachment').hidden=agent;$('runsButton').hidden=!agent;
  $('desk').classList.toggle('conversation-mode',!agent);
  $('historyList').parentElement.hidden=!agent||!state.work.length;
@@ -599,7 +634,7 @@ function startExample(example){
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 function applyState(next){
- if(next.user?.handle!==state.user?.handle){preparation=null;chatDelivery=null;}
+ if(next.user?.handle!==state.user?.handle){preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
  state=next;
  language=resolveLanguage(state.user);
  if(!stateReady)$('authGo').disabled=false;

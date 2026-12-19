@@ -30,10 +30,14 @@ export async function checkRelease(expected,authorize,{transport=fetch}={}){
   if(!response.ok)throw Error('Receipt unavailable (HTTP '+response.status+')');
   if(!/^application\/json\b/i.test(response.headers.get('content-type')||'')||
       !/(?:^|,)\s*no-store\b/i.test(response.headers.get('cache-control')||''))throw Error('Missing receipt headers');
-  const {web,worker,aligned}=await response.json();
+  const {web,worker,aligned,creative}=await response.json();
   if((web!==null&&!revision(web))||(worker!==null&&!revision(worker))||
      (worker===null?aligned!==null:aligned!==(web===worker))||(web===null&&worker!==null))
     throw Error('Invalid release receipt');
+  if(aligned&&web===expected&&creative){
+    const flag=k=>creative[k]===true?'yes':'no';
+    console.log('Media readiness · OpenClaw '+flag('engine')+' · image route '+flag('image')+' · video route '+flag('video'));
+  }
   return {verified:aligned===true&&web===expected&&worker===expected,web,worker,aligned};
 }
 

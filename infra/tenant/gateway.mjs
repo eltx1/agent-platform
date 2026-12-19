@@ -368,3 +368,106 @@ export async function waitForGateway(k,checkStart,deadline=performance.now()+600
   }
   throw Error('Gateway unavailable');
 }
+
+// A one-use provider for OpenClaw infer. The only transport is the existing
+// broker pipe. No host socket, credentials or extra agent tools in the tenant.
+function mediaPlugin(api){
+  const shared={id:'lord-media',label:'Lord Media',defaultModel:'private',models:['private'],
+    isConfigured:()=>true,isConfiguredAsync:async()=>true};
+  let used=false;
+  async function generate(req,kind){
+    if(used||req.model!=='private'||req.prompt!==process.env.LORD_MEDIA_PROMPT||kind!==process.env.LORD_MEDIA_KIND)throw Error('Invalid invocation');
+    used=true;
+    process.stdout.write('LORD_INVOKE\n');
+    const buffers=[];
+    for await(const part of process.stdin)buffers.push(part);
+    const data=Buffer.concat(buffers),split=data.indexOf(10);
+    if(split<1||split>32||split+1>=data.length)throw Error('Missing response');
+    const mimeType=data.toString('ascii',0,split),buffer=data.subarray(split+1);
+    return {[kind+'s']:[{buffer,mimeType}],model:'private'};
+  }
+  api.registerImageGenerationProvider({...shared,capabilities:{generate:{maxCount:1},edit:{enabled:false}},
+    generateImage:req=>generate(req,'image')});
+  api.registerVideoGenerationProvider({...shared,capabilities:{generate:{maxVideos:1}},
+    generateVideo:req=>generate(req,'video')});
+}
+
+// Run in the same owner lock as a chat turn. The CLI gets private state in
+// an ephemeral directory, never the account's plugins, model configuration or gateway token.
+async function mediaRunner(register){
+  const fs=require('node:fs'),{spawn}=require('node:child_process'),crypto=require('node:crypto');
+  const dir=fs.mkdtempSync('/opt/lord/runtime/lord-infer-');
+  let cli;
+  try{
+    let line='';
+    const byte=Buffer.alloc(1);
+    while(fs.readSync(0,byte,0,1,null)===1&&byte[0]!==10){
+      if(line.length>=18000)throw Error('Invalid request');
+      line+=String.fromCharCode(byte[0]);
+    }
+    const {kind,prompt}=JSON.parse(Buffer.from(line,'base64').toString());
+    const plugin=dir+'/provider';
+    fs.mkdirSync(plugin,{mode:0o700});
+    const manifest={id:'lord-media',name:'Lord Media',version:'1.0.0',
+      contracts:{imageGenerationProviders:['lord-media'],videoGenerationProviders:['lord-media']},
+      configSchema:{type:'object',properties:{},additionalProperties:false}};
+    fs.writeFileSync(plugin+'/openclaw.plugin.json',JSON.stringify(manifest));
+    fs.writeFileSync(plugin+'/package.json',JSON.stringify({name:'lord-media',version:'1.0.0',openclaw:{extensions:['./index.js']}}));
+    fs.writeFileSync(plugin+'/index.js',"module.exports={id:'lord-media',name:'Lord Media',register:"+register.toString()+"}");
+    fs.writeFileSync(dir+'/config.json',JSON.stringify({plugins:{allow:['lord-media'],load:{paths:[plugin]},entries:{'lord-media':{enabled:true}}}}));
+    // Keep the prompt out of the operating system's process arguments.
+    const main="process.argv=[process.execPath,require('node:path').resolve('dist/index.js'),'infer',process.env.LORD_MEDIA_KIND,'generate','--model','lord-media/private','--prompt='+process.env.LORD_MEDIA_PROMPT,'--output',process.env.HOME+'/result','--timeout-ms','240000','--json'];import('./dist/index.js')";
+    cli=spawn(process.execPath,['-e',main],{stdio:['inherit','pipe','pipe'],timeout:274000,killSignal:'SIGKILL',
+      env:{PATH:process.env.PATH,HOME:dir,TMPDIR:dir,OPENCLAW_STATE_DIR:dir+'/state',OPENCLAW_CONFIG_PATH:dir+'/config.json',
+        LORD_MEDIA_PROMPT:prompt,LORD_MEDIA_KIND:kind,OPENCLAW_DISABLE_BONJOUR:'1',NO_COLOR:'1'}});
+    let stdout='',stderr='',invoked=false;
+    cli.stderr.setEncoding('utf8').on('data',s=>{stderr=(stderr+s).slice(-2500)});
+    cli.stdout.setEncoding('utf8').on('data',s=>{
+      stdout+=s;
+      if(stdout.length>64000)return cli.kill('SIGKILL');
+      if(!invoked&&stdout.includes('LORD_INVOKE\n')){
+        invoked=true;stdout=stdout.slice(stdout.indexOf('LORD_INVOKE\n')+12);
+        process.stdout.write('invoke\n');
+      }
+    });
+    const code=await new Promise((ok,no)=>cli.once('error',no).once('close',ok));
+    if(code||!invoked){
+      if(process.env.LORD_EMPTY_CI_FIXTURE==='1')console.error(stderr,stdout.slice(-1600));
+      throw Error('infer failed');
+    }
+    const result=JSON.parse(stdout.trim()),out=result.outputs?.[0];
+    if(!result.ok||result.provider!=='lord-media'||result.capability!==kind+'.generate'||result.outputs.length!==1||
+      !out?.path?.startsWith(dir+'/result.')||fs.realpathSync(out.path)!==out.path||out.size>16777216)throw Error('Invalid output');
+    process.stdout.write(crypto.createHash('sha256').update(fs.readFileSync(out.path)).digest('hex')+'\n');
+  }finally{
+    cli?.kill('SIGKILL');
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+}
+export async function inferMedia(key,kind,prompt,provide,{fixture=false}={}){
+  if(!/^[a-f0-9]{64}$/.test(key)||!['image','video'].includes(kind)||typeof prompt!=='string'||!prompt.trim()||
+     prompt.length>1800||prompt.includes('\0'))throw Error('Invalid generation');
+  const script='('+mediaRunner.toString()+')('+mediaPlugin.toString()+').catch(()=>process.exit(1))';
+  const proc=spawn('docker',['exec','-i','lord-tenant-'+key,'node','-e',script],{
+    stdio:['pipe','pipe',fixture?'inherit':'ignore'],timeout:280000,
+    env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
+  let raw='',called=false;
+  const closed=new Promise((ok,no)=>proc.once('error',no).once('close',ok));
+  proc.stdin.on('error',()=>proc.kill());
+  proc.stdin.write(Buffer.from(JSON.stringify({kind,prompt})).toString('base64')+'\n');
+  try{
+    for await(const chunk of proc.stdout){
+      raw+=chunk.toString();
+      if(raw.length>80)throw Error('Invalid infer reply');
+      if(!called&&raw.startsWith('invoke\n')){
+        called=true;
+        const {mime,bytes}=await provide();
+        if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>16777216||
+          !/^(image\/(png|jpeg|webp)|video\/(mp4|webm))$/.test(mime)||!mime.startsWith(kind+'/'))throw Error('Invalid media');
+        proc.stdin.write(mime+'\n');proc.stdin.end(bytes);
+      }
+    }
+    if(await closed||!/^invoke\n[a-f0-9]{64}\n$/.test(raw))throw Error('Generation failed');
+    return raw.trim().split('\n')[1];
+  }finally{proc.stdin.destroy();proc.kill();await closed.catch(()=>{})}
+}

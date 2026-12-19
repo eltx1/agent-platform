@@ -127,6 +127,8 @@ with tempfile.TemporaryDirectory() as tmp:
    state=page.request.get(origin+'/api/state').json()
    assert state['user']['membership']['chatUsed']==4,state
    print('PASS: real mobile-size Chromium signup, definitive 429 preserved composer, streamed first text before EOF, rendered length marker and continuation, reloaded pending turn recovered once without replay, two upstream turns and two local identity turns counted once each')
+   from creative_browser import check_creative
+   check_creative(browser,origin)
    browser.close()
  finally:
   release_reloaded_response.set()

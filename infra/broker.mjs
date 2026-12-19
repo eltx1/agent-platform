@@ -29,7 +29,7 @@ const server=createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm'].includes(req.url)))) return send(404, {});
+  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm','/generate'].includes(req.url)))) return send(404, {});
   if (!authorized(req)) return send(401, {});
   let dispatched=false;
   try {
@@ -42,7 +42,7 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1,dialog:1});
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1});
     if(!allowed(job?.workspaceId))return send(403,{});
     if(live&&req.url==='/warm'){
       const {workspaceId:id,scope}=job;
@@ -52,8 +52,28 @@ const server=createServer(async (req, res) => {
       warming.set(id,attempt);
       try{return send(200,{ready:await attempt})}finally{warming.delete(id)}
     }
-    if(live&&['/chat','/run','/native'].includes(req.url)&&warming.has(job.workspaceId))
+    if(live&&['/chat','/run','/native','/generate'].includes(req.url)&&warming.has(job.workspaceId))
       await warming.get(job.workspaceId);
+    if(live&&req.url==='/generate'){
+      const {workspaceId,kind,prompt,ticket}=job;
+      if(typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket))return send(400,{});
+      const {keyOf}=await import('./tenant/pool.mjs');
+      const {inferMedia}=await import('./tenant/gateway.mjs');
+      const owner=keyOf(workspaceId);
+      const digest=await runtime.run(workspaceId,()=>inferMedia(owner,kind,prompt,async()=>{
+        if(res.destroyed)throw Error('Disconnected');
+        const upstream=await fetch('http://127.0.0.1:24417/_local/media-generation',{
+          method:'POST',redirect:'error',signal:AbortSignal.timeout(225000),
+          headers:{'x-lord-owner':owner,Authorization:'Bearer '+ticket}
+        });
+        const size=Number(upstream.headers.get('content-length'));
+        if(!upstream.ok||!Number.isSafeInteger(size)||size<1||size>16777216){
+          await upstream.body?.cancel();throw Error('Media unavailable');
+        }
+        return {mime:upstream.headers.get('content-type'),bytes:Buffer.from(await upstream.arrayBuffer())};
+      }),[]);
+      return send(200,{digest});
+    }
     if(live&&req.url==='/chat'){
       const {workspaceId,request,scope,messages}=job;
       if(!/^[a-f0-9]{64}$/.test(scope)||!/^[a-f0-9-]{36}$/.test(request)||request!==req.headers['idempotency-key']||

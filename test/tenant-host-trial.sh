@@ -73,7 +73,18 @@ import {createServer} from 'node:http';
 createServer((q,r)=>r.writeHead(401).end()).listen(24190,'127.0.0.1');
 createServer(async(q,r)=>{
   let data='';for await(const chunk of q)data+=chunk;
-  if(q.headers.authorization!=='Bearer fixture-local-only'||q.url!=='/v1/chat/completions')return r.writeHead(401).end();
+  if(q.headers.authorization!=='Bearer fixture-local-only')return r.writeHead(401).end();
+  if(['/v1/images/generations','/v1/videos/generations'].includes(q.url)){
+    const kind=q.url.includes('images')?'image':'video',id='fixture/'+kind;
+    if(q.method==='GET')return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({data:[{id,type:kind}]}));
+    const p=JSON.parse(data);
+    if(p.model!==id||p.prompt!=='Private sunrise')return r.writeHead(422).end();
+    // Single-pixel PNG and one second of solid colour MP4 (64x64 H.264).
+    const b64_json=kind==='image'?'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=':
+      'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMrbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAlZ0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHObWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABeW1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAATlzdGJsAAAAuXN0c2QAAAAAAAAAAQAAAKlhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAAL2F2Y0MBQsAK/+EAF2dCwArZBCbARAAAAwAEAAADABA8SJkgAQAFaMuDyyAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAABcAAAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAIAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAACQAAAAKAAAAFHN0Y28AAAAAAAAAAQAAA1sAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYxLjcuMTAzAAAACGZyZWUAAAA2bWRhdAAAACBliIQFPEYoAApvxwABGOjgACnXJycnXXXXXXXXXXXXgAAAAAZBmjgJeEY=';
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({data:[{b64_json}],usage:{total_tokens:23}}));
+  }
+  if(q.url!=='/v1/chat/completions')return r.writeHead(401).end();
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
@@ -446,10 +457,32 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const coldKey=createHash('sha256').update('lord-runtime-v1:'+coldOwner).digest('hex');
   const coldStamp='/srv/agent-platform/agent-tenant/runtime/links/'+coldKey+'/dialog';
   const coldBoot=statSync(coldStamp,{bigint:true}).birthtimeNs;
-  const afterInspect=await c.call('chat',{title:'LORD_BUDGET_TRIAL_FRESH',requestId:randomUUID()},201);
+  const afterInspect=await c.call('chat',{voice:true,title:'LORD_BUDGET_TRIAL_FRESH',requestId:randomUUID()},201);
   assert.equal(statSync(coldStamp,{bigint:true}).birthtimeNs,coldBoot,'Chat must reuse the runtime started by native inspection');
   assert.equal((await c.call('conversation?id='+afterInspect.thread)).tokenUsage.tokens,40);
   assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+40);
+  assert.equal((await capacity()).generate,1);
+  for(const kind of ['image','video']){
+    const payload={kind,prompt:'Private sunrise',requestId:randomUUID()};
+    const job=await c.call('creations',payload,202);
+    assert.equal((await c.call('creations',payload,202)).id,job.id);
+    const end=Date.now()+80000;
+    for(;;){
+      const item=(await c.call('creations')).items.find(x=>x.id===job.id);
+      if(item.state==='ready'){
+        assert.equal(item.mime,kind==='image'?'image/png':'video/mp4');
+        assert.ok(item.size>50);
+        break;
+      }
+      assert.ok(item.state==='running'&&Date.now()<end,'OpenClaw '+kind+' generation '+item.state);
+      await wait(1500);
+    }
+    await b.call('creations/file?id='+job.id,null,404);
+    assert.equal((await c.call('creations',{action:'remove',id:job.id})).ok,true);
+    await c.call('creations/file?id='+job.id,null,404);
+  }
+  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+86);
+  console.log('PASS native voice text turn and private OpenClaw image/video through the web, broker and provider fixture');
   assert.equal((await c.browser('stop')).mode,'off');
   console.log('PASS cold native inspection to chat reuses the gateway and settles one token receipt');
   const otherBefore=(await b.call('usage')).membership.tokens.used;

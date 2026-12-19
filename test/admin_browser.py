@@ -1,5 +1,6 @@
 """Exercise operator controls against the disposable workflow database."""
 from hashlib import scrypt
+from time import time
 import os
 from pathlib import Path
 import re
@@ -121,8 +122,18 @@ with sync_playwright() as p:
     assert alert.value.ok and alert.value.json()['policy']['waitSeconds'] == 120
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path='artifacts/admin-alerts.png', full_page=True)
+    with sqlite3.connect(db_path) as db:
+        db.executemany('INSERT INTO ai_ledger VALUES(?,?,?,?,?,?,?,?,?,?)',[
+            ('cost-fixture-missing', 'browser-test-owner', 'starter', 'chat', 'Fixture', 'unpriced-fixture', 25, 8, None, int(time()*1000)),
+            ('cost-fixture-free', 'browser-test-owner', 'starter', 'agent', 'Fixture', 'free-fixture', 25, 8, 0, int(time()*1000))
+        ])
     section.get_by_role('button', name='AI & costs', exact=True).click()
     expect(section.get_by_text('Partial margin', exact=False).first).to_be_visible()
+    expect(section.get_by_text('Routes with unknown cost', exact=True)).to_be_visible()
+    expect(section.get_by_text('Fixture · unpriced-fixture · 1 unpriced · Route not listed in current settings', exact=True)).to_be_visible()
+    section.get_by_text('Usage breakdown', exact=True).click()
+    expect(section.get_by_text(re.compile(r'unpriced-fixture.*Cost unknown'))).to_be_visible()
+    expect(section.get_by_text(re.compile(r'free-fixture.*\$0\.00'))).to_be_visible()
     assert user.get('/api/admin/ai').status == 403
     assert user.post('/api/admin/ai',data={'action':'provider','name':'nope','enabled':True,'version':0}).status==403
     assert user.post('/api/chat',data={'model':'forbidden','title':'test'}).status==403

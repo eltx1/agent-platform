@@ -393,10 +393,10 @@ function mediaPlugin(api){
 }
 
 // Run in the same owner lock as a chat turn. The CLI gets private state in
-// tmpfs, never the account's plugins, model configuration or gateway token.
+// an ephemeral directory, never the account's plugins, model configuration or gateway token.
 async function mediaRunner(register){
   const fs=require('node:fs'),{spawn}=require('node:child_process'),crypto=require('node:crypto');
-  const dir=fs.mkdtempSync('/tmp/lord-infer-');
+  const dir=fs.mkdtempSync('/opt/lord/runtime/lord-infer-');
   let cli;
   try{
     let line='';
@@ -418,7 +418,7 @@ async function mediaRunner(register){
     // Keep the prompt out of the operating system's process arguments.
     const main="process.argv=[process.execPath,require('node:path').resolve('dist/index.js'),'infer',process.env.LORD_MEDIA_KIND,'generate','--model','lord-media/private','--prompt='+process.env.LORD_MEDIA_PROMPT,'--output',process.env.HOME+'/result','--timeout-ms','240000','--json'];import('./dist/index.js')";
     cli=spawn(process.execPath,['-e',main],{stdio:['inherit','pipe','pipe'],timeout:274000,killSignal:'SIGKILL',
-      env:{PATH:process.env.PATH,HOME:dir,OPENCLAW_STATE_DIR:dir+'/state',OPENCLAW_CONFIG_PATH:dir+'/config.json',
+      env:{PATH:process.env.PATH,HOME:dir,TMPDIR:dir,OPENCLAW_STATE_DIR:dir+'/state',OPENCLAW_CONFIG_PATH:dir+'/config.json',
         LORD_MEDIA_PROMPT:prompt,LORD_MEDIA_KIND:kind,OPENCLAW_DISABLE_BONJOUR:'1',NO_COLOR:'1'}});
     let stdout='',stderr='',invoked=false;
     cli.stderr.setEncoding('utf8').on('data',s=>{stderr=(stderr+s).slice(-2500)});

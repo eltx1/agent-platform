@@ -115,6 +115,14 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator('#notice')).to_contain_text('Browser verification needed')
    expect(page.locator('#prompt')).to_have_value('Preserve my attachment draft')
    expect(page.locator('.chat-reconnect')).to_have_attribute('target','_blank')
+   expect(page.locator('#chatDelivery')).to_contain_text('Browser verification needed')
+   expect(page.locator('#notice')).not_to_be_visible(timeout=8000)
+   expect(page.locator('#chatDelivery')).to_be_visible()
+   expect(page.locator('#prompt')).to_have_value('Preserve my attachment draft')
+   # Checking the existing ID must show the actual status, never replay the POST.
+   page.get_by_role('button',name='Check last send').click()
+   expect(page.locator('#chatDelivery')).to_contain_text('No recorded request was found')
+   expect(page.locator('#prompt')).to_have_value('Preserve my attachment draft')
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
    assert state['user']['membership']['chatUsed']==4,state

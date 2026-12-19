@@ -6,7 +6,7 @@ import {mkdtempSync,rmSync,writeFileSync,mkdirSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ensureOperations,workerHeartbeat} from '../lib/operations.mjs';
-import {releasePoll,recordWorker,serviceBuild} from '../lib/worker-release.mjs';
+import {releasePoll,recordWorker,serviceBuild,releaseBuild} from '../lib/worker-release.mjs';
 
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
 test('worker revision is independent of web and requires a recent heartbeat',t=>{
@@ -14,11 +14,15 @@ test('worker revision is independent of web and requires a recent heartbeat',t=>
   const web=a.slice(0,10);
   assert.deepEqual(serviceBuild(db,a),{web});
   recordWorker(db,b);assert.deepEqual(serviceBuild(db,a),{web});
+  assert.deepEqual(releaseBuild(db,a),{web:a});
   workerHeartbeat(db,{version:0},2);
   assert.deepEqual(serviceBuild(db,a),{web,worker:b.slice(0,10),aligned:false});
+  assert.deepEqual(releaseBuild(db,a),{web:a,worker:b,aligned:false});
   recordWorker(db,a);
   assert.deepEqual(serviceBuild(db,a),{web,worker:web,aligned:true});
+  assert.deepEqual(releaseBuild(db,a),{web:a,worker:a,aligned:true});
   assert.deepEqual(serviceBuild(db,a,Date.now()+16000),{web});
+  assert.deepEqual(releaseBuild(db,a,Date.now()+16000),{web:a});
   assert.equal(serviceBuild(db,'not-an-id'),undefined);
 });
 

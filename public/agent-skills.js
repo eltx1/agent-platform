@@ -175,8 +175,8 @@ export function skills({root,request,tr:t,active,access,compose,runSkill}){
     }finally{agent.disabled=load.disabled=false;results.setAttribute('aria-busy','false')}
   };
   panel.append(el('strong',t('دليل المهارات','Skill catalog')),
-    el('small',t('يعرض الدليل المهارات المضمّنة التي يبلّغ عنها الإيجنت دون خصم مهمة. تظهر المهارة كمؤهلة عندما يبلغ المحرك أنها متاحة للإيجنت. يظل التنفيذ مرتبطًا بالأدوات المسموحة والموافقات. يمكنك مراجعة المسودة قبل تشغيلها من حصتك.',
-      'Check the bundled skills reported by the agent without using a task credit. Eligible means the engine lists the skill for this agent. Tool permissions and approvals still apply. Review each draft before spending a task credit.')),
+    el('small',t('يعرض الدليل المهارات المضمّنة التي يبلّغ عنها الإيجنت دون خصم من رصيدك. تظهر المهارة كمؤهلة عندما يبلغ المحرك أنها متاحة للإيجنت. يظل التنفيذ مرتبطًا بالأدوات المسموحة والموافقات. يمكنك مراجعة المسودة قبل تشغيلها من حصتك.',
+      'Check the bundled skills reported by the agent without using your balance. Eligible means the engine lists the skill for this agent. Tool permissions and approvals still apply. Review each draft before running it.')),
     picker,status,results);
   root.append(panel);
 }

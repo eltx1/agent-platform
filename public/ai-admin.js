@@ -25,6 +25,8 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    const name=row.prepared===null?tr('كل الردود','All replies'):row.prepared?tr('جاهز قبل الإرسال','Prepared before send'):tr('بدون تأكيد الجاهزية','Unconfirmed preparation');
    const tile=el('div',name);
    tile.append(el('strong',seconds(row.median)),el('small','P95 · '+seconds(row.p95)+' · '+row.count+tr(' رد',' replies')));
+   if(row.paired)tile.append(el('small',tr('قبل حجز التوكنات ','Before reservation ')+seconds(row.beforeRelay)+
+     tr(' · بعد الحجز حتى أول نص ',' · Reservation to first text ')+seconds(row.afterRelay)+' · n='+row.paired));
    timings.append(tile);
  }
  timing.append(timings,el('small',tr('الوسيط والـ P95 لزمن أول نص من الخادم للردود المكتملة. لا يشمل زمن الشبكة لجهاز المستخدم.','Median and P95 for completed replies, measured to the first text on the server. Client network time is excluded.')));

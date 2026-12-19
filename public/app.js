@@ -81,7 +81,7 @@ function checkChatResponse(response){
    throw Error(challenge?'chat_verify':'chat_connection');
  }
 }
-async function readChat(payload,onUpdate){
+async function readChat(payload,onUpdate,onReserved){
  const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify(payload)});
  checkChatResponse(response);
  if(!response.ok||!response.headers.get('content-type')?.startsWith('application/x-ndjson')){
@@ -103,6 +103,7 @@ async function readChat(payload,onUpdate){
        const event=JSON.parse(line);
        if(event.type==='done')return event;
        if(event.type==='error')throw Error(event.code||'network');
+       if(event.type==='wait'&&event.stage==='reserved')onReserved?.();
        if(event.type==='delta')onUpdate(event.delta);
      }
    }
@@ -163,7 +164,7 @@ async function request(path,data){
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
  const adLookup=path.startsWith('/api/placement?');
  const nativeRequest=['/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
- const bounded=path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const bounded=path==='/api/usage'||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
@@ -390,12 +391,13 @@ function balanceView(){
  }
  link.parentElement.hidden=link.hidden&&$('prepareStatus').hidden;
 }
+let usageRefresh=0;
 async function refreshUsage(){
- const owner=state.user?.handle;
+ const owner=state.user?.handle,snapshot=state,ticket=++usageRefresh;
  if(!owner||!state.user.membership?.tokens?.enabled||document.hidden)return;
  try{
    const v=await request('/api/usage');
-   if(v.handle===owner&&state.user?.handle===owner){state.user.membership={...state.user.membership,...v.membership};balanceView()}
+   if(snapshot===state&&ticket===usageRefresh&&v.handle===owner&&state.user?.handle===owner){state.user.membership={...state.user.membership,...v.membership};balanceView()}
  }catch{}
 }
 document.addEventListener('visibilitychange',refreshUsage);
@@ -881,7 +883,8 @@ $('workForm').onsubmit=async e=>{
     preview=node('div','','chat-turns live-turn');preview.setAttribute('aria-live','off');
     const mine=node('div','','bubble mine'),reply=node('div','','bubble');
     mine.append(chatText(sent.title));
-    const live=chatText(t('chat_wait'));reply.append(node('small','Lord AI'),live);
+    const live=chatText(state.user?.membership?.tokens?.enabled?
+      (language==='ar'?'بنجهّز المحادثة الخاصة…':'Preparing your private conversation…'):t('chat_wait'));reply.append(node('small','Lord AI'),live);
     preview.append(mine,reply);
     $('messages').append(preview);$('messages').scrollTop=$('messages').scrollHeight;
     let answer='';
@@ -890,6 +893,10 @@ $('workForm').onsubmit=async e=>{
       if(!preview.isConnected||state.user?.handle!==owner||mode!=='chat'||currentThread!==targetThread)return;
       live.textContent=answer;
       const messages=$('messages');messages.scrollTop=messages.scrollHeight;
+    },()=>{
+      if(answer||!preview.isConnected||state.user?.handle!==owner||mode!=='chat'||currentThread!==targetThread)return;
+      live.textContent=t('chat_wait');
+      refreshUsage();
     });
     responseThread=response.thread;
     if(state.user?.handle===owner&&lastChat(owner)===sent.requestId)lastChat(owner,null);

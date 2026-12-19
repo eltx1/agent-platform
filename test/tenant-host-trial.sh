@@ -172,6 +172,19 @@ bash "$stage/infra/tenant/live/upgrade-shared.sh" "$rev"
 # Exercise the installed deployment helper with the real rootless daemon, model
 # socket, worker and broker. Force a post-start capability failure as well.
 echo '::group::Automatic engine deployment and rollback'
+# Exercise the actual systemd mount namespace, not just the shell upgrade path.
+uid=$(id -u agent-tenant)
+sock=/run/user/$uid/docker.sock
+bound=/run/lord-engine-sync-tenant-docker.sock
+test -S "$sock"
+systemd-run --quiet --wait --pipe --collect \
+  -p ProtectHome=yes -p PrivateTmp=yes -p "BindReadOnlyPaths=$sock:$bound" \
+  --setenv="LORD_TENANT_DOCKER_SOCKET=$bound" -- /usr/bin/bash -ec '
+  if runuser -u agent-tenant -- test -S "$1"; then echo "Unbound Docker path unexpectedly visible" >&2; exit 1; fi
+  runuser -u agent-tenant -- env -i PATH=/usr/bin:/bin DOCKER_HOST="unix://$2" \
+    /usr/bin/docker version --format "{{.Server.Version}}"
+' _ "$sock" "$bound"
+
 install -d -m 0700 /usr/local/lib/lord-engine-sync /var/lib/lord-engine-sync /opt/agent-platform/engines
 install -m 0600 infra/engine-sync/images.py infra/tenant/Dockerfile /usr/local/lib/lord-engine-sync/
 install -m 0600 infra/compose.yml /opt/agent-platform/engines/

@@ -51,7 +51,7 @@ test('a skill already dispatched still requires a native abort receipt',async()=
   assert.deepEqual(await held,{result:'delivered'});
 });
 
-for(const phase of ['guide','pre-model','plain-stop','already-admitted'])test('skill control during '+phase+' is attempt-bound and spends one credit',async t=>{
+for(const phase of ['guide','pre-model','plain-stop','already-admitted','old-worker','old-worker-admitted'])test('skill control during '+phase+' is attempt-bound and spends one credit',async t=>{
   const db=new DatabaseSync(':memory:'),owner=randomUUID();
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -64,7 +64,7 @@ for(const phase of ['guide','pre-model','plain-stop','already-admitted'])test('s
   t.mock.timers.enable({apis:['Date','setInterval'],now:1700000000000});
   const r=runRegistry(),guide=Promise.withResolvers(),tasks=[],sent=[];
   let select;
-  const confirmed=[];
+  const confirmed=[],oldWorker=phase.startsWith('old-worker'),already=phase.endsWith('admitted');
   t.mock.method(globalThis,'fetch',async(url,o)=>{
     if(String(url).endsWith('/capacity'))return Response.json({native:1,work:1,agents:0,privateSessions:0,starting:0,
       availableMiB:32768,canStartAgent:true,canStartPrivate:true,draining:false,shared:true});
@@ -75,10 +75,10 @@ for(const phase of ['guide','pre-model','plain-stop','already-admitted'])test('s
     }
     tasks.push(job);
     if(phase!=='guide'){
-      if(phase!=='already-admitted')await guide.promise;
+      if(!already)await guide.promise;
       const result=await select();
       confirmed.push(result.stopped===true);
-      if(phase==='already-admitted')await guide.promise;
+      if(already)await guide.promise;
       if(!result.stopped)sent.push(job.extra.direction);
       return Response.json({workspaceId,taskId,result:result.stopped?'old gateway refused':'delivered'});
     }
@@ -100,7 +100,7 @@ for(const phase of ['guide','pre-model','plain-stop','already-admitted'])test('s
   if(phase!=='guide'){
     db.exec('CREATE TABLE IF NOT EXISTS ai_tasks(job,owner); CREATE TABLE IF NOT EXISTS task_reviews(id TEXT PRIMARY KEY,owner,job,kind,detail,state,expires,created,decided)');
     db.prepare('INSERT INTO ai_tasks(job,owner) VALUES(?,?)').run(id,owner);
-    const access=agentPolicy(db,{live:true,key:'fixture',product:{entitlement:()=>({code:'test'})},ai:{select:()=>({route:'test'})}});
+    const access=agentPolicy(db,{blockedSkill:oldWorker?jobs.blockedSkill:null,live:true,key:'fixture',product:{entitlement:()=>({code:'test'})},ai:{select:()=>({route:'test'})}});
     select=()=>{
       const who=createHash('sha256').update('lord-runtime-v1:'+owner).digest('hex');
       const body=Buffer.from(JSON.stringify({owner:who,action:'select',nonce:randomUUID(),at:Date.now()}));
@@ -110,7 +110,8 @@ for(const phase of ['guide','pre-model','plain-stop','already-admitted'])test('s
   }
   await tick();
   const req={id,attempt:jobs.detail(owner,id).control.attempt,action:'steer',direction:'Change labels'};
-  if(phase==='already-admitted'){
+  if(oldWorker)db.prepare('DELETE FROM task_skill_gates WHERE job=?').run(id);
+  if(already){
     assert.deepEqual(confirmed,[false]);
     await assert.rejects(jobs.control(owner,req),/stop_unconfirmed/);
     assert.equal(jobs.detail(owner,id).control.stopping,undefined);
@@ -118,13 +119,13 @@ for(const phase of ['guide','pre-model','plain-stop','already-admitted'])test('s
     assert.equal(jobs.detail(owner,id).state,'complete');
     return;
   }
-  if(phase==='plain-stop')Object.assign(req,{action:'stop',direction:''});
+  if(phase==='plain-stop'||oldWorker)Object.assign(req,{action:'stop',direction:''});
   await jobs.control(owner,req);
   assert.equal(jobs.detail(owner,id).control.stopping,true);
   await assert.rejects(jobs.control(owner,req),/conflict/);
   assert.equal(jobs.detail(owner,id).state,'running');
   guide.resolve({guide:'ready'});await turn();
-  if(phase==='plain-stop'){
+  if(phase==='plain-stop'||oldWorker){
     assert.equal(jobs.detail(owner,id).state,'paused');
     assert.deepEqual(confirmed,[true]);
     assert.deepEqual(sent,[]);

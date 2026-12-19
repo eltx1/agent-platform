@@ -629,6 +629,8 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     const running=job.state==='running';
     input.rows=2;input.maxLength=1000;input.dir='auto';
     input.placeholder=tr('اكتب توجيه جديد…','Add a new direction…');input.setAttribute('aria-label',input.placeholder);
+    const feedback=element('small','');
+    feedback.setAttribute('role','status');
     const act=async action=>{
       if(!dialog.open||selected!==job.id||session!==owner()||!box.isConnected)return;
       if(action==='steer'&&!input.value.trim())return input.focus();
@@ -636,14 +638,23 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       const controls=box.querySelectorAll('button,textarea');
       controls.forEach(b=>b.disabled=true);
       let ok=false;
+      feedback.textContent=action==='resume'?tr('جارٍ الاستئناف…','Resuming…'):tr('جارٍ طلب الإيقاف…','Requesting stop…');
+      let problem;
       try{
         await request('/api/agent/control',{id:job.id,attempt:c.attempt,action,direction:input.value,reviewed:action==='resume'});
         ok=true;
-      }catch{}
+      }catch(e){problem=e.message}
       if(selected!==job.id||session!==owner())return;
       await refresh();
       if(selected!==job.id||session!==owner())return;
-      if(!ok)status.textContent=tr('تعذّر تأكيد الإجراء. راجع آخر حالة للمهمة.','Action unconfirmed. Check the latest task status.');
+      if(!ok&&detail?.control?.attempt===c.attempt&&detail.state===job.state&&!detail.control.stopping){
+        const notice=problem==='stop_unconfirmed'?tr('المحرّك ما أكّدش الإيقاف. المهمة ممكن تكمّل.','Stop was not confirmed by the engine. The task may continue.'):
+          problem==='conflict'?tr('اتغيّرت المحاولة أو فيه طلب إيقاف بالفعل.','The attempt changed or a stop is pending.'):
+          tr('تعذّر تأكيد الإجراء. راجع آخر حالة للمهمة.','Action unconfirmed. Check the latest task status.');
+        status.textContent=notice;
+        const target=content.querySelector('.work-controls [role="status"]');
+        if(target)target.textContent=notice;
+      }else feedback.textContent='';
       controls.forEach(b=>b.disabled=false);
     };
     if(running)box.append(button(tr('إيقاف المهمة','Stop task'),()=>act('stop'),'run-cancel'));
@@ -651,6 +662,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       box.append(element('small',tr('الاستئناف للتحليل فقط. التوجيه يوقف الدور الحالي ويكمل بعد تأكيد التوقف.','Resumes are analysis only. Redirect stops this turn and continues after confirmation.')),input,
         button(running?tr('إيقاف وتوجيه','Stop and redirect'):tr('استئناف المهمة','Resume task'),()=>act(running?'steer':'resume'),'primary'));
     }
+    box.append(feedback);
     answer.append(box);
   }
   function repositoryReview(job,answer){
@@ -786,9 +798,12 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         const sameTurn=detail?.id===data.id&&detail?.state===data.state&&detail?.control?.attempt===data.control?.attempt;
         const draft=changed&&sameTurn&&content.querySelector('.work-controls textarea');
         const editing=draft&&draft===document.activeElement;
+        const notice=changed&&sameTurn&&content.querySelector('.work-controls [role="status"]')?.textContent;
         detail=data;live(data);
         if(changed){
           drawDetail();
+          const feedback=notice&&content.querySelector('.work-controls [role="status"]');
+          if(feedback)feedback.textContent=notice;
           const input=draft&&content.querySelector('.work-controls textarea');
           if(input){
             input.value=draft.value;

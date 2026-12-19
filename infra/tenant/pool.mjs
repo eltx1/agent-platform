@@ -67,7 +67,7 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       lock(key,()=>stop(key)).catch(()=>{}); // failed stops are retried by sweep
     }, delay).unref();
   }
-  async function launch(key,mode,hosts){
+  async function launch(key,mode,hosts,speculative=false){
     const current=entries.get(key);
     if(mode==='agent'&&current?.mode==='agent'&&!expired(current)&&
        (hosts===undefined||current.scope===JSON.stringify(hosts))){
@@ -79,6 +79,7 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
     while(!draining){
       if(driver.cpuPressure?.())full();
       if((max===null||entries.size<max)&&(!driver.canFit||driver.canFit(mode)))break;
+      if(speculative)full(); // Never evict another tenant to prepare an idle composer.
       const available=[...entries].filter(([other,e])=>!locks.has(other)&&(e.mode==='agent'||expired(e)))
         .sort((a,b)=>a[1].touched-b[1].touched);
       if(!available.length)full();
@@ -120,6 +121,17 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
         shared:memory?.shared===true,cpuPressure,
         canStartAgent:!draining&&!cpuPressure&&memory?.canStartAgent===true,
         canStartPrivate:!draining&&!cpuPressure&&memory?.canStartPrivate===true,draining};
+    },
+    async warm(id,hosts){
+      const k=keyOf(id),entry=entries.get(k);
+      if(draining||locks.has(k)||driver.paused(k)||driver.cpuPressure?.())return false;
+      if(entry){
+        if(entry.mode!=='agent'||!entry.live)return false;
+        if(!expired(entry)&&entry.scope===JSON.stringify(hosts))return true;
+        // A speculative request cannot close a browser, task or repository.
+        if(!hosts?.chat||!JSON.parse(entry.scope).chat)return false;
+      }else if(max!==null&&entries.size>=max||driver.canFit&&!driver.canFit('agent'))return false;
+      return lock(k,async()=>{await launch(k,'agent',hosts,true);return true});
     },
     async run(id,fn,hosts){
       if(draining)busy();

@@ -19,6 +19,30 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  function section(title,open=false){
    const detail=el('details');detail.open=open;detail.append(el('summary',title));box.append(detail);return detail;
  }
+ const timing=section(tr('سرعة أول نص في الشات','Time to first chat text'),true);
+ const timings=el('div',null,'ai-stats'),seconds=x=>x==null?'—':(x/1000).toFixed(2)+(tr(' ث',' s'));
+ for(const row of d.performance||[]){
+   const name=row.prepared===null?tr('كل الردود','All replies'):row.prepared?tr('جاهز قبل الإرسال','Prepared before send'):tr('بدون تأكيد الجاهزية','Unconfirmed preparation');
+   const tile=el('div',name);
+   tile.append(el('strong',seconds(row.median)),el('small','P95 · '+seconds(row.p95)+' · '+row.count+tr(' رد',' replies')));
+   timings.append(tile);
+ }
+ timing.append(timings,el('small',tr('الوسيط والـ P95 لزمن أول نص من الخادم للردود المكتملة. لا يشمل زمن الشبكة لجهاز المستخدم.','Median and P95 for completed replies, measured to the first text on the server. Client network time is excluded.')));
+ const daily=section(tr('الاستهلاك والتكلفة اليومية','Daily usage and cost'),true);
+ daily.append(el('p',tr('استدعاءات بتقدير توكنات ','Calls with estimated usage ')+(d.estimates??0)+tr(' · حجوزات مفتوحة ',' · Open holds ')+(d.held??0),'muted'));
+ const table=el('table'),scroll=el('div',null,'cost-scroll');
+ const add=(cells,kind='td')=>{const row=el('tr');for(const value of cells)row.append(el(kind,value));table.append(row)};
+ add([tr('التاريخ','Date'),tr('استدعاءات','Calls'),tr('توكنات مقاسة','Measured tokens'),tr('غير مسعّرة','Unpriced'),tr('التكلفة','Cost'),tr('الهامش الجزئي','Partial margin')],'th');
+ for(const x of d.days||[])add([x.day,x.calls,x.tokens.toLocaleString(),x.unknown,money(x.cost/1e6),money(x.margin/1e6)]);
+ if(d.days?.length){scroll.append(table);daily.append(scroll)}else daily.append(el('p',tr('لا توجد عمليات مسجّلة في الشهر ده.','No activity recorded for this month.')));
+ const links=section(tr('إعداد الربط الخارجي','Integration setup'),true);
+ for(const [id,name] of [['gmail','Gmail'],['drive','Drive'],['github','GitHub']]){
+   const row=el('div',null,'source-health'),a=el('a',tr('إعداد','Configure'));
+   a.href='/api/admin/'+(id==='github'?'github':'google')+'-setup';
+   row.append(el('strong',name),el('span',d.connections?.[id]?tr('بيانات الربط موجودة','Credentials configured'):tr('الإعداد ناقص','Missing configuration')),a);
+   links.append(row);
+ }
+ links.append(el('small',tr('تفعيل الحساب واختبار الأذونات يتمان من أدوات العمل لكل مستخدم.','Link and verify each account from Work tools.')));
  const engine=section(tr('محرك OpenClaw وصلاحيات الإيجنت','OpenClaw and agent permissions'));
  engine.addEventListener('toggle',async()=>{
    if(!engine.open||engine.dataset.started)return;

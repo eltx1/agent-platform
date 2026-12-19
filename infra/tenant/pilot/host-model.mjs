@@ -235,11 +235,12 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(targetId)tabs.add(owner,pending.job,targetId);
   if(scope!==undefined&&!/^[0-9a-f]{64}$/.test(scope))throw Error('Invalid chat');
   const query=data=>policy({...data,owner,...(scope?{scope,action:'chat.'+data.action}:{})},key,signal);
-  const selected=await query({action:'select',bindBrowser:true,...(scope?{imageRelay:1}:{})});
+  const selected=await query({action:'select',bindBrowser:true,estimatedInput:Math.ceil(Buffer.byteLength(body.payload)/3)+64,...(scope?{imageRelay:1}:{})});
   let stream;
   const deliver=(message,reason)=>stream?stream.finish(message):emitTurn(body,res,message,reason);
   const respond=(en,ar)=>deliver({role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
   const stop=(reason=selected)=>reason.revoked?respond('Access to this task has changed. Processing stopped.','اتغيّرت صلاحيات المهمة، فتوقف التنفيذ.'):respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
+  if(selected.quota)throw Error('Token budget unavailable');
   if(selected.stopped)return stop();
   if(pending&&pending.job===selected.jobId&&selected.browserEnabled!==false&&!selected.page){
     if(now()>=pending.navigateUntil)return stop();
@@ -310,6 +311,8 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   const media=upstream.headers.get('content-type')?.split(';')[0];
   if(!upstream.ok||media!==json&&!(request.stream&&media===sse)){
     console.warn('lord-relay upstream '+upstream.status);
+    if(!selected.probe&&[400,401,403,404,413,422,429].includes(upstream.status))
+      await query({action:'rejected',call:selected.call}).catch(()=>{});
     await upstream.body?.cancel();throw Error('Upstream unavailable');
   }
   let raw;
@@ -323,7 +326,12 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(!reply||reply.function_call||raw.error)throw Error('Unexpected response');
   const message={role:'assistant',content:typeof reply.content==='string'?reply.content:null};
   let detail='',opening;
-  const usage={prompt_tokens:raw.usage?.prompt_tokens??raw.usage?.input_tokens,completion_tokens:raw.usage?.completion_tokens??raw.usage?.output_tokens};
+  const usage={...(Number.isSafeInteger(raw.usage?.total_tokens)?{total_tokens:raw.usage.total_tokens}:{}),prompt_tokens:raw.usage?.prompt_tokens??raw.usage?.input_tokens,completion_tokens:raw.usage?.completion_tokens??raw.usage?.output_tokens};
+  if(!usage.total_tokens&&!(Number.isSafeInteger(usage.prompt_tokens)&&Number.isSafeInteger(usage.completion_tokens)&&usage.prompt_tokens+usage.completion_tokens>0)){
+    // The signed fallback approximates sent text, without charging for base64 or unused output.
+    const text=JSON.stringify(request,(_k,v)=>typeof v==='string'&&v.startsWith('data:image/jpeg;base64,')?'':v);
+    usage.estimated_tokens=Math.ceil((Buffer.byteLength(text)+Buffer.byteLength(JSON.stringify(reply)))/3)+1200*(selected.images?.length||0);
+  }
   if(reply.tool_calls?.length){
     if(selected.probe)throw Error('Invalid probe tool request');
     try{

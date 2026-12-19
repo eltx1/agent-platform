@@ -1,3 +1,4 @@
+import {checkAllowance} from './lib/token-budget.mjs';
 import {release,serviceBuild} from './lib/worker-release.mjs';
 import {workTools} from './lib/work-tools.mjs';
 import {githubWorkspace} from './lib/github-workspace.mjs';
@@ -17,7 +18,7 @@ import {adSettings} from './lib/ad-settings.mjs';
 import {checkPage,probeStatus} from './lib/placement-health.mjs';
 import {placementFrame,publisherOrigin} from './lib/placement-frame.mjs';
 import {inventorySeed,publisherInventory} from './lib/publisher-inventory.mjs';
-import {liveOutput} from './lib/openclaw-live.mjs';
+import {liveOutput,chatScope} from './lib/openclaw-live.mjs';
 import {operations,brokerCapacity} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
 import {browserAccess} from './lib/browser-access.mjs';
@@ -190,7 +191,7 @@ const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
 const googleClientId=process.env.GOOGLE_CLIENT_ID?.trim()||'';
 const googleLogin=googleSignIn(db,googleClientId);
-const product=platform(db,turnCap,adOrigin);
+const product=platform(db,turnCap,adOrigin,{live:routing.live,active:false});
 const videos=socialVideo(db,{directory:dirname(dbPath)});
 const groups=communities(db);
 const extras=postExtras(db,videos,groups);
@@ -216,7 +217,7 @@ setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository});
-setInterval(()=>{try{tools.expire();output.clean()}catch{alerts.failure()}},60000).unref();
+setInterval(()=>{try{tools.expire();output.clean();product.budget.sweep()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
 const controlRoom=operations(db,{admin:product.admin,routing,browser});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
@@ -233,6 +234,31 @@ function chatStatus(user,id){
   const {archived,...value}=row;
   return {...value,thread:archived?null:value.thread};
 }
+// Prepare an isolated workspace during composition. Allocate the thread
+// server-side, never persist an empty conversation or send text to the model.
+const drafts=new Map();
+setInterval(()=>{for(const [id,x] of drafts)if(x.until<Date.now())drafts.delete(id)},60000).unref();
+async function prepare(req,user,d){
+  const skip={ready:false};
+  if(!routing.live||!['chat','agent'].includes(d.mode)||typeof d.prepareId!=='string'||!requestPattern.test(d.prepareId))return skip;
+  limit('prepare:'+user.id,4,60000);
+  const dest=routing.route(user.id),e=product.entitlement(user.id,Date.now(),false);
+  if(!dest?.isolated||!e[d.mode]||(!checkAllowance(e,d.mode)&&
+     (e[d.mode+'Used']>=e[d.mode]||d.mode==='agent'&&e.agentDaily!=null&&e.agentDailyUsed>=e.agentDaily)))return skip;
+  if(db.prepare("SELECT 1 FROM agent_jobs WHERE owner=? AND state IN ('queued','running')").get(user.id)||
+     db.prepare("SELECT 1 FROM inference_uses WHERE user=? AND state='reserved'").get(user.id))return skip;
+  ai.select(e.code,d.mode,user.id);
+  const thread=d.mode==='chat'&&d.thread?threads.get(user.id,d.thread).id:null;
+  const x={id:d.prepareId,session:hash(token(req)),mode:d.mode,thread,current:thread||randomUUID(),until:Date.now()+180000,ready:false};
+  drafts.set(user.id,x);
+  try{
+    const response=await fetch(new URL('/warm',dest.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),
+      headers:{Authorization:'Bearer '+dest.key,'Content-Type':'application/json'},
+      body:JSON.stringify({workspaceId:user.id,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
+    x.ready=response.ok&&(await response.json()).ready===true;
+    return {ready:x.ready};
+  }catch{return skip}
+}
 async function chat(req,res,user,data) {
   if (!chatEnabled) throw fail(503,'offline');
   const id=field(data.requestId,36).toLowerCase();
@@ -240,7 +266,8 @@ async function chat(req,res,user,data) {
   const prompt=field(data.title,2000);
   const file=files.parse(data.file,true);
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
-  let current,outputBudget,policy,nativeTurn;
+  const workId=randomUUID(),started=performance.now();
+  let current,outputBudget,policy,nativeTurn,first,prepared=false;
   db.exec('BEGIN IMMEDIATE');
   try{
     const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
@@ -261,14 +288,18 @@ async function chat(req,res,user,data) {
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
     policy=ai.select(access.code,file?.images?'vision':'chat',user.id);
-    if(access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
+    if(!checkAllowance(access,'chat')&&access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
     outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
     if(previous){
       db.prepare("UPDATE inference_uses SET state='reserved',period=? WHERE user=? AND request=?").run(day,user.id,id);
     }else{
       db.prepare("INSERT INTO inference_uses(user,request,period,prompt,state) VALUES (?,?,?,?,'reserved')").run(user.id,id,day,prompt);
       files.reserve(user.id,id,file);
-      current=thread||threads.create(user.id,prompt);
+      const x=drafts.get(user.id);
+      const match=x&&x.mode==='chat'&&x.thread===thread&&x.session===hash(token(req))&&x.id===data.prepareId&&x.until>Date.now();
+      prepared=!!(match&&x.ready);
+      drafts.delete(user.id);
+      current=thread||threads.create(user.id,prompt,match?x.current:undefined);
       db.prepare('INSERT INTO conversation_turns VALUES(?,?,?)').run(user.id,id,current);
     }
     db.exec('COMMIT');
@@ -309,10 +340,15 @@ async function chat(req,res,user,data) {
       const destination=routing.route(user.id);
       try{
         if(!destination?.isolated)throw Error('Private workspace unavailable');
-        nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,images:file?.images,valid:()=>{
+        nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,images:file?.images,
+          admit:estimate=>product.budget.hold(workId,user.id,policy,outputBudget,
+            (Number.isSafeInteger(estimate)?estimate:4096)+1200*(file?.images?.length||0)),
+          cancel:()=>product.budget.cancel(workId,user.id),
+          record:usage=>product.budget.settle(workId,user.id,usage,()=>ai.meter(workId,user.id,policy,usage)),
+          valid:()=>{
           if(principal(req)?.id!==user.id)return false;
           const e=product.entitlement(user.id,Date.now(),false);
-          return ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
+          return e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
         }});
       }catch{
         setState('rejected');
@@ -330,7 +366,7 @@ async function chat(req,res,user,data) {
       body:JSON.stringify({model:policy.route,messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
-      if(rejectedChat(response)){
+      if(rejectedChat(response)||native&&response.status===409){
         setState('rejected');
         throw fail(502,'provider_rejected');
       }
@@ -338,18 +374,19 @@ async function chat(req,res,user,data) {
     }
     const filter=answerFilter(db,prompt);
     let answer='';
-    const append=delta=>{if(delta){answer+=delta;send({type:'delta',delta})}};
+    const append=delta=>{if(delta){first??=performance.now();answer+=delta;send({type:'delta',delta})}};
     const read=await readChatAnswer(response,delta=>append(filter.push(delta)));
-    if(nativeTurn&&file?.images&&!nativeTurn.confirmed)throw Error('Unconfirmed vision turn');
+    if(nativeTurn&&!nativeTurn.confirmed)throw Error('Unconfirmed chat turn');
     const truncated=read.truncated||nativeTurn?.truncated===true,usage=nativeTurn?.usage??read.usage;
     append(filter.push('',true));
-    const workId=randomUUID();
     db.exec('BEGIN IMMEDIATE');
     try{
       db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
       if(nativeTurn)db.prepare('INSERT OR IGNORE INTO native_chat_threads VALUES(?)').run(current);
       else db.prepare('DELETE FROM native_chat_threads WHERE thread=?').run(current);
-      if(!localReply)ai.meter(workId,user.id,policy,usage);
+      if(!localReply&&!nativeTurn?.confirmed)ai.meter(workId,user.id,policy,usage);
+      if(nativeTurn&&first)db.prepare('INSERT INTO chat_latency VALUES(?,?,?,?,?)').run(workId,Date.now(),
+        Math.round(first-started),Math.round(performance.now()-started),Number(prepared));
       threads.attach(current,workId);files.save(workId,file);
       if(truncated)db.prepare('INSERT INTO chat_reply_details VALUES(?,1)').run(workId);
       db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);
@@ -358,6 +395,16 @@ async function chat(req,res,user,data) {
     if(!streamed)return json(res,201,{id:workId,thread:current});
     send({type:'done',id:workId,thread:current,truncated});
   }catch(error){
+    if(nativeTurn?.rejected){
+      setState('rejected');
+      if(!streamed)throw fail(502,'provider_rejected');
+      send({type:'error',code:'provider_rejected'});return;
+    }
+    if(nativeTurn?.denied){
+      setState('rejected');
+      if(!streamed)throw fail(429,'token_cap');
+      send({type:'error',code:'token_cap'});return;
+    }
     const code=error.code==='provider_rejected'?'provider_rejected':'provider_failed';
     if(code!=='provider_rejected')setState('uncertain');
     if(!streamed)throw fail(502,code);
@@ -451,7 +498,11 @@ async function api(req,res,path) {
     limit('read-routes:'+user.id,10,60000);
     return json(res,200,await gatewayCatalog(gateway,gatewayKey));
   }
-  if(req.method==='GET'&&path==='/api/admin/ai')return json(res,200,ai.read(user,new URL(req.url,origin).searchParams.get('month')));
+  if(req.method==='GET'&&path==='/api/admin/ai'){
+    const report=ai.read(user,new URL(req.url,origin).searchParams.get('month'));
+    const connections=Object.fromEntries(Object.entries(workAccounts.status(user.id)).map(([k,v])=>[k,!!v.configured]));
+    return json(res,200,{...report,connections});
+  }
   if(req.method==='GET'&&path==='/api/mobile/android')return json(res,200,android.get());
   if(req.method==='GET'&&path==='/api/account/deletion')return json(res,200,requests.status(user));
   if(req.method==='GET'&&path==='/api/admin/user-requests')return json(res,200,requests.queue(user));
@@ -461,6 +512,10 @@ async function api(req,res,path) {
   if(req.method==='GET'&&path==='/api/ads/delivery'){
     const surface=new URL(req.url,origin).searchParams.get('surface');
     return json(res,200,ads.delivery(user,surface));
+  }
+  if(req.method==='GET'&&path==='/api/usage'){
+    if(!user)throw fail(401,'login');
+    return json(res,200,{handle:user.handle,membership:product.entitlement(user.id,Date.now(),false)});
   }
   if(req.method==='GET' && path==='/api/state') {
     if(user)routing.remember(user.id);
@@ -594,7 +649,9 @@ async function api(req,res,path) {
     if(!user)throw fail(401,'login');
     const thread=threads.get(user.id,new URL(req.url,origin).searchParams.get('id'));
     const page=threads.page(user.id,thread.id,new URL(req.url,origin).searchParams.get('before'),new URL(req.url,origin).searchParams.get('focus'));
-    return json(res,200,{...thread,...page,entries:page.entries.map(item=>ai.clean(user,item))});
+    const billed=db.prepare("SELECT sum(c.charged) tokens,max(c.status='estimated') estimated FROM token_calls c JOIN conversation_entries e ON e.work=c.id WHERE e.thread=? AND c.owner=? AND c.billable=1").get(thread.id,user.id);
+    return json(res,200,{...thread,...page,...(billed.tokens!=null?{tokenUsage:billed}:{}),
+      entries:page.entries.map(item=>({...ai.clean(user,item),...product.budget.receipt(user.id,item.id)}))});
   }
   if(req.method==='GET'&&path==='/api/admin/operations')return json(res,200,await controlRoom.status(user));
   if(req.method==='GET'&&path==='/api/member-wallet'){
@@ -672,6 +729,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  if(path==='/api/prepare-workspace')return json(res,200,await prepare(req,user,data));
   if(path==='/api/live'){
     limit('live:'+user.id,130,60000);
     if(['create','join'].includes(data.action))limit('join:'+user.id,12,60000);
@@ -769,6 +827,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/agent/control'){
     limit('task-controls:'+user.id,15,60000);
+    if(data.action!=='stop')checkAllowance(product.entitlement(user.id,Date.now(),false),'agent');
     if(data.action!=='stop'&&(!engineLink.canUse(user.id,'resume')||!product.entitlement(user.id,Date.now(),false).agent))throw fail(403,'forbidden');
     if(data.action==='resume'&&!(await engineLink.status(user)).work)throw fail(503,'upgrade_pending');
     if(principal(req)?.id!==user.id)throw fail(403,'forbidden');

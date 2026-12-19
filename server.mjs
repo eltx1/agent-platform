@@ -420,6 +420,20 @@ async function chat(req,res,user,data) {
     if(streamed&&!res.destroyed)res.end();
   }
 }
+// A release may request SIGTERM while an isolated chat is still streaming.
+// Keep the callback listener alive until the last receipt is committed and
+// the reply is flushed. Leave time for the release controller's 90s deadline.
+let drainingChats=false;
+const inFlightChats=new Set();
+async function serveChat(req,res,user,data){
+  if(drainingChats){
+    res.setHeader('Retry-After','5');
+    throw fail(503,'release_pending');
+  }
+  const turn=chat(req,res,user,data);
+  inFlightChats.add(turn);
+  try{return await turn}finally{inFlightChats.delete(turn)}
+}
 async function api(req,res,path) {
   if(req.method==='POST'&&path==='/_local/agent-policy')return json(res,200,await agentAccess.serve(req));
   if (req.method==='GET' && path==='/health'){
@@ -516,6 +530,13 @@ async function api(req,res,path) {
   if(req.method==='GET'&&path==='/api/ads/delivery'){
     const surface=new URL(req.url,origin).searchParams.get('surface');
     return json(res,200,ads.delivery(user,surface));
+  }
+  if(req.method==='GET'&&path==='/api/usage/history'){
+    if(!user)throw fail(401,'login');
+    limit('usage-history:'+user.id,45,60000);
+    const days=Number(new URL(req.url,origin).searchParams.get('days'));
+    res.setHeader('Cache-Control','private, no-store');
+    return json(res,200,product.budget.history(user.id,days));
   }
   if(req.method==='GET'&&path==='/api/usage'){
     if(!user)throw fail(401,'login');
@@ -733,7 +754,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
-  if(path==='/api/prepare-workspace')return json(res,200,await prepare(req,user,data));
+  if(path==='/api/prepare-workspace')return json(res,200,drainingChats?{ready:false}:await prepare(req,user,data));
   if(path==='/api/live'){
     limit('live:'+user.id,130,60000);
     if(['create','join'].includes(data.action))limit('join:'+user.id,12,60000);
@@ -876,7 +897,7 @@ async function api(req,res,path) {
   if(path==='/api/wallet/send')return json(res,200,pilotWallet.send(user,data));
   const changed=rewards.write(path,user,data)??groups.write(path,user,data)??product.write(path,user,data);
   if(changed)return json(res,200,changed);
-  if(path==='/api/chat') return chat(req,res,user,data);
+  if(path==='/api/chat') return serveChat(req,res,user,data);
   if(path==='/api/work'){
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');
@@ -966,4 +987,15 @@ const server=http.createServer(async(req,res)=>{
   }
 });
 browser.install(server);
+if(routing.live)process.on('SIGTERM',()=>{
+  if(drainingChats)return;
+  drainingChats=true;
+  if(!inFlightChats.size)process.exit(0);
+  setTimeout(()=>process.exit(0),60000);
+  Promise.allSettled(inFlightChats).then(()=>{
+    server.close(()=>process.exit(0));
+    // A long-lived SSE subscriber must not hold a completed release open.
+    setTimeout(()=>process.exit(0),1500);
+  });
+});
 server.listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1');

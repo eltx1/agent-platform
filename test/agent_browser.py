@@ -363,7 +363,13 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    capture('owner-settings')
    tools.get_by_text('Usage and connections',exact=True).click()
    tools.get_by_label('Usage period').select_option('30')
-   pick('View my usage')
+   page.route('**/api/usage/history?days=30',lambda route:route.fulfill(json={
+       'days':30,'totals':dict(tokens=950,agent=750,chat=200,missing=0,held=0),
+       'daily':[dict(date='2026-12-18',tokens=950,agent=750,chat=200)]}))
+   pick('Token charges')
+   expect(tools.get_by_text('Receipts updated.',exact=True)).to_be_visible()
+   expect(tools.get_by_text('Chat 200 · Agent 750',exact=True)).to_be_visible()
+   pick('Engine report')
    tools.get_by_text('Tokens by day and category',exact=True).click()
    expect(tools.locator('meter')).to_have_attribute('value','700')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')

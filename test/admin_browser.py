@@ -278,6 +278,8 @@ with sync_playwright() as p:
         data.get('user', data)['membership']['tokens'] = dict(
             cap=1000, enabled=True, used=250, held=50, remaining=700, chat=150,
             agent=100, estimated=0, resetAt=2000000000000, period='day', version=2)
+        if 'user' not in data:
+            data['membership']['tokens'].update(used=260,remaining=690,agent=110)
         route.fulfill(response=reply, json=data)
     def metered_plans(route):
         reply = route.fetch()
@@ -300,7 +302,7 @@ with sync_playwright() as p:
         expect(demo.locator('html')).to_have_attribute('lang','en')
     balance.click()
     expect(demo.locator('.token-split .token-cell')).to_have_count(4)
-    assert [int(value) for value in demo.locator('.token-split .token-cell bdi').all_text_contents()] == [700,150,100,50]
+    assert [int(value) for value in demo.locator('.token-split .token-cell bdi').all_text_contents()] == [690,150,110,50]
     demo.locator('#adminNav').click()
     demo.locator('#center').get_by_role('button',name='Plans',exact=True).click()
     editor = demo.locator('#center .panel').filter(has_text='Plus')

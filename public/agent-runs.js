@@ -175,7 +175,7 @@ function documentView(text){
   return article;
 }
 
-export function agentRuns({review,request,lang,owner,enabled,reload,report,openSource,followUp,canFollowUp=()=>true}){
+export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
   const dialog=element('dialog',undefined,'agent-runs');
   const heading=element('h2');
   heading.id='agentRunHeading';heading.tabIndex=-1;
@@ -802,6 +802,8 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         const draft=changed&&sameTurn&&content.querySelector('.work-controls textarea');
         const editing=draft&&draft===document.activeElement;
         const notice=changed&&sameTurn&&content.querySelector('.work-controls [role="status"]')?.textContent;
+        if(detail?.tokenUsage?.tokens!==data.tokenUsage?.tokens||
+           (detail&&detail.state!==data.state&&!active(data.state)))void refreshUsage?.();
         detail=data;live(data);
         if(changed){
           drawDetail();

@@ -2,7 +2,7 @@ import {clearPlacements,showPlacements} from './placements.js';
 import {watchMonitor,renderMonitor} from './monitor.js';
 import {privateInbox} from './inbox.js';
 import {observeRewardCard,stopRewardObservers} from './creator-rewards.js';
-export function center({request,state,lang,reload,auth,report,notify,useInAgent}){
+export function center({request,refreshUsage,state,lang,reload,auth,report,notify,useInAgent}){
   const tr=(ar,en)=>lang()==='ar'?ar:en;
   function el(tag,value,cls){
     const n=document.createElement(tag);
@@ -338,7 +338,9 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     return pane;
   }
   async function plans(){
-    const seq=++sequence;const catalog=await request('/api/plans');if(seq!==sequence)return;
+    const seq=++sequence,handle=state().user?.handle;
+    const [catalog]=await Promise.all([request('/api/plans'),refreshUsage?.()]);
+    if(seq!==sequence||handle!==state().user?.handle||location.hash!=='#plans')return;
     const root=document.getElementById('center');const m=state().user?.membership;
     const native=['android','ios'].includes(surface());
     root.replaceChildren(el('h1',tr('اشتراكي','Membership')));

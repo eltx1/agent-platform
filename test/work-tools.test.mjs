@@ -185,6 +185,11 @@ for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use s
   const service=workSources(f.db,{origin:'https://lordai.net',env,transport:async(url,{headers})=>{
     if(url.endsWith('token'))return Response.json({access_token:'private-value',token_type:'bearer',scope:p==='github'?'':'https://www.googleapis.com/auth/'+p+'.readonly'});
     assert.equal(headers.Authorization,'Bearer private-value');
+    if(url==='https://api.github.com/user/installations?per_page=1')return Response.json({total_count:2,installations:[{id:1}]});
+    if(url==='https://api.github.com/user/installations?per_page=30&page=1')
+      return Response.json({total_count:2,installations:[{id:1,account:{login:'example'}},{id:2,account:{login:'hidden'},suspended_at:'today'}]});
+    if(url==='https://api.github.com/user/installations/1/repositories?per_page=30&page=1')
+      return Response.json({total_count:33,repositories:[{full_name:'example/project',owner:{email:'private'}}]});
     if(p==='drive')return url.includes('fields=')?Response.json({name:'Report',mimeType:'application/vnd.google-apps.document'}):new Response('content');
     if(p==='gmail')return Response.json({payload:{headers:[],mimeType:'text/plain',body:{data:Buffer.from('content').toString('base64url')}}});
     return Response.json({type:'file',encoding:'base64',path:'src/main.js',size:7,content:Buffer.from('content').toString('base64')});
@@ -199,6 +204,14 @@ for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use s
   assert.equal(service.status(f.b)[p].linked,false);
   assert.doesNotMatch(f.db.prepare('SELECT credential FROM work_accounts').get().credential,/private-value/);
   assert.equal((await act('read',{id:p==='github'?'src/main.js':'abc',repo:'org/repo'})).content,'content');
+  if(p==='github'){
+    assert.deepEqual(await act('verify'),{ok:true,installations:2});
+    assert.deepEqual(await act('list'),{items:[{installation:1,name:'example'}],installations:true,more:false});
+    assert.deepEqual(await act('list',{installation:1}),{items:[{id:'example/project',name:'example/project'}],more:true});
+    await assert.rejects(act('list',{installation:'1/example'}),/invalid/);
+    await assert.rejects(act('list',{page:0}),/invalid/);
+    await assert.rejects(service.action(f.b,'first',{action:'verify',provider:p}),/forbidden/);
+  }
   if(p==='github')await assert.rejects(act('read',{id:'../x',repo:'org/repo'}),/invalid/);
   await act('disconnect');assert.equal(service.status(f.a)[p].linked,false);
 });

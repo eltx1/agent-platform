@@ -178,6 +178,25 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       const call=data=>api({...data,provider});
       if(account.linked)box.append(button(t('فصل الحساب محليًا','Disconnect locally'),async()=>{await call({action:'disconnect'});await open('links')}));
       if(!rights[provider])continue;
+      if(account.linked&&account.configured){
+        const indicator=add('small');indicator.setAttribute('role','status');
+        const verify=button(t('اختبر الاتصال','Check connection'),async()=>{
+          indicator.textContent=t('جاري التحقق…','Checking…');
+          try{
+            const result=await call({action:'verify'});
+            if(!current())return;
+            indicator.textContent=provider==='github'?(result.installations?
+              t('الاتصال شغال. عدد التثبيتات المتاحة ','Connected. Available installations ')+result.installations:
+              t('الحساب متصل. اختار مستودعات للتطبيق عشان تبدأ.','Account connected. Install the app on selected repositories to get started.')):
+              (result.create?t('تم التحقق من الحساب. صلاحية الإنشاء مسجلة.','Account verified. Creation permission recorded.'):
+              t('اتصال القراءة شغال.','Read access verified.'));
+          }catch(e){
+            if(current())indicator.textContent=e.message==='reconnect'?t('أعد ربط الحساب لتجديد الصلاحيات.','Reconnect to renew access.'):
+              t('تعذر التحقق. راجع التفويض وتفعيل الخدمة.','Could not verify access. Check the grant and service configuration.');
+          }
+        });
+        box.append(row(verify,indicator));
+      }
       if(provider==='github'&&account.install){
         const install=add('a',t('اختيار مستودعات GitHub وصلاحياتها','Choose GitHub repositories and permissions'));
         install.href=account.install;install.target='_blank';install.rel='noopener noreferrer';
@@ -217,19 +236,26 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       }
       let seq=0;
       query.oninput=()=>{seq++;results.replaceChildren();preview.replaceChildren()};
-      async function load(action,id){
+      async function load(action,id,installation,page=1){
         const rev=++seq;
-        const r=await call({action,id,query:query.value,repo:query.value.trim()});
+        const r=await call({action,id,query:query.value,repo:query.value.trim(),...(action==='list'&&gh?{installation,page}:{})});
         if(rev!==seq)return;
         preview.replaceChildren();
         if(r.items){
           results.replaceChildren();
           if(gh&&action==='browse'&&id)results.append(button(t('رجوع للمجلد السابق','Parent directory'),()=>load('browse',id.split('/').slice(0,-1).join('/'))));
-          if(!r.items.length)results.append(add('small',t('مفيش نتائج','No results')));
+          if(r.installations)results.append(add('small',r.items.length?t('اختر حساب التثبيت','Select the installation account'):t('لم نجد تثبيتًا نشطًا هنا. راجع اختيار المستودعات.','No active installation here. Check your repository selection.')));
+          else if(!r.items.length)results.append(add('small',t('مفيش نتائج','No results')));
           for(const item of r.items)results.append(button((item.directory?'▸ ':'')+item.name,()=>{
+            if(gh&&r.installations)return load('list',undefined,item.installation);
             if(gh&&action==='list'){query.value=item.id;preview.replaceChildren();return load('browse')}
             return load(item.directory?'browse':'read',item.id);
           }));
+          if(gh&&action==='list'){
+            if(installation)results.append(button(t('رجوع للحسابات','Back to accounts'),()=>load('list')));
+            if(page>1)results.append(button(t('السابق','Previous'),()=>load('list',undefined,installation,page-1)));
+            if(r.more)results.append(button(t('التالي','Next'),()=>load('list',undefined,installation,page+1)));
+          }
           return;
         }
         preview.append(add('strong',r.name),add('pre',r.content,'work-preview'));

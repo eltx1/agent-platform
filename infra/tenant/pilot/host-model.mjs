@@ -73,14 +73,27 @@ async function consult(data,key,signal){
 // All executable tool calls are complete, bounded and reviewed before release.
 // A guided read uses only the URL from the owner's task. Browser results
 // cannot choose a new destination, ask for another tool or read another tab.
-function emitTurn(body,res,message,finish='stop'){
+// Give OpenClaw the same per-call numeric receipt used by Lord. Never
+// forward provider metadata, arbitrary fields or cumulative session context.
+export function openClawUsage(source){
+  const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000000;
+  const input=source?.prompt_tokens??source?.input_tokens,output=source?.completion_tokens??source?.output_tokens;
+  const total=source?.total_tokens,cache=source?.prompt_tokens_details?.cached_tokens;
+  if(!count(input)||!count(output)||input+output===0)return;
+  return {prompt_tokens:input,completion_tokens:output,total_tokens:count(total)&&total?total:input+output,
+    ...(count(cache)&&cache<=input?{prompt_tokens_details:{cached_tokens:cache}}:{})};
+}
+function usageFrame(base,usage){
+  return usage?'data: '+JSON.stringify({...base,object:'chat.completion.chunk',choices:[],usage})+'\n\n':'';
+}
+function emitTurn(body,res,message,finish='stop',usage){
   const base={model:'lord-pilot',id:'chatcmpl-'+randomUUID(),created:Math.floor(Date.now()/1000)};
   const finish_reason=message.tool_calls?'tool_calls':finish==='length'?'length':'stop';
   res.writeHead(200,{'Cache-Control':'no-store','Content-Type':body.stream?sse:json});
-  if(!body.stream)return res.end(JSON.stringify({...base,object:'chat.completion',choices:[{index:0,message,finish_reason}]}));
+  if(!body.stream)return res.end(JSON.stringify({...base,object:'chat.completion',usage,choices:[{index:0,message,finish_reason}]}));
   if(message.tool_calls)message.tool_calls.forEach((tool,index)=>tool.index=index);
   const frame=(delta,reason)=>'data: '+JSON.stringify({...base,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason:reason}]})+'\n\n';
-  res.end(frame(message,null)+frame({},finish_reason)+'data: [DONE]\n\n');
+  res.end(frame(message,null)+frame({},finish_reason)+usageFrame(base,usage)+'data: [DONE]\n\n');
 }
 // OpenClaw 2026.12.6 strips punctuation in strict OpenAI-compatible
 // transcripts. Issue canonical IDs so receipts still match byte for byte.
@@ -214,12 +227,12 @@ export async function liveCompletion(response,res){
   }
   if(!done)parse(buf+decoder.decode());
   if(!done||(!tools.length&&!length)||tools.length&&reason!=='tool_calls'||!tools.length&&reason&&!['stop','length','max_tokens'].includes(reason))throw Error('Interrupted response');
-  return {usage,choices:[{message:{content:null,...(tools.length?{tool_calls:tools}:{})},finish_reason:reason}],
-    finish(message){
+  return {usage,outputLength:length,choices:[{message:{content:null,...(tools.length?{tool_calls:tools}:{})},finish_reason:reason}],
+    finish(message,receipt){
       if(message.content)write({role:'assistant',content:message.content});
       if(message.tool_calls)write({role:'assistant',tool_calls:message.tool_calls.map((t,index)=>({...t,index}))});
       write({},message.tool_calls?'tool_calls':reason==='length'?'length':'stop');
-      res.end('data: [DONE]\n\n');
+      res.end(usageFrame(base,receipt)+'data: [DONE]\n\n');
     }};
 }
 async function protectedTurn({owner,scope,key,body,signal,transport,url,res,policy,opens,tabs,now}){
@@ -237,7 +250,8 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   const query=data=>policy({...data,owner,...(scope?{scope,action:'chat.'+data.action}:{})},key,signal);
   const selected=await query({action:'select',bindBrowser:true,estimatedInput:Math.ceil(Buffer.byteLength(body.payload)/3)+64,...(scope?{imageRelay:1}:{})});
   let stream;
-  const deliver=(message,reason)=>stream?stream.finish(message):emitTurn(body,res,message,reason);
+  let receipt;
+  const deliver=(message,reason)=>stream?stream.finish(message,receipt):emitTurn(body,res,message,reason,receipt);
   const respond=(en,ar)=>deliver({role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
   const stop=(reason=selected)=>reason.revoked?respond('Access to this task has changed. Processing stopped.','اتغيّرت صلاحيات المهمة، فتوقف التنفيذ.'):respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
   if(selected.quota)throw Error('Token budget unavailable');
@@ -326,11 +340,12 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(!reply||reply.function_call||raw.error)throw Error('Unexpected response');
   const message={role:'assistant',content:typeof reply.content==='string'?reply.content:null};
   let detail='',opening;
-  const usage={...(Number.isSafeInteger(raw.usage?.total_tokens)?{total_tokens:raw.usage.total_tokens}:{}),prompt_tokens:raw.usage?.prompt_tokens??raw.usage?.input_tokens,completion_tokens:raw.usage?.completion_tokens??raw.usage?.output_tokens};
+  receipt=openClawUsage(raw.usage);
+  const usage=receipt??{...(Number.isSafeInteger(raw.usage?.total_tokens)?{total_tokens:raw.usage.total_tokens}:{}),prompt_tokens:raw.usage?.prompt_tokens??raw.usage?.input_tokens,completion_tokens:raw.usage?.completion_tokens??raw.usage?.output_tokens};
   if(!usage.total_tokens&&!(Number.isSafeInteger(usage.prompt_tokens)&&Number.isSafeInteger(usage.completion_tokens)&&usage.prompt_tokens+usage.completion_tokens>0)){
     // The signed fallback approximates sent text, without charging for base64 or unused output.
     const text=JSON.stringify(request,(_k,v)=>typeof v==='string'&&v.startsWith('data:image/jpeg;base64,')?'':v);
-    usage.estimated_tokens=Math.ceil((Buffer.byteLength(text)+Buffer.byteLength(JSON.stringify(reply)))/3)+1200*(selected.images?.length||0);
+    usage.estimated_tokens=Math.ceil((Buffer.byteLength(text)+Buffer.byteLength(JSON.stringify(reply))+(stream?.outputLength||0))/3)+1200*(selected.images?.length||0);
   }
   if(reply.tool_calls?.length){
     if(selected.probe)throw Error('Invalid probe tool request');

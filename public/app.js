@@ -395,7 +395,7 @@ async function refreshUsage(){
  if(!owner||!state.user.membership?.tokens?.enabled||document.hidden)return;
  try{
    const v=await request('/api/usage');
-   if(v.handle===owner&&state.user?.handle===owner){state.user.membership=v.membership;balanceView()}
+   if(v.handle===owner&&state.user?.handle===owner){state.user.membership={...state.user.membership,...v.membership};balanceView()}
  }catch{}
 }
 document.addEventListener('visibilitychange',refreshUsage);

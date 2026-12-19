@@ -89,7 +89,7 @@ for(const file of ['user-requests.css','delete-account.js','report-answer.js'])
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
-  'center.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
+  'center.js':'text/javascript','workspace-preparation.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
   staticFiles.set('/'+file,[file,type]);
 // A single revision for the module graph keeps HTML, CSS, icons and nested imports in sync at the edge.
 const assetBodies = new Map();
@@ -264,8 +264,10 @@ async function prepare(req,user,d){
     const response=await fetch(new URL('/warm',dest.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),
       headers:{Authorization:'Bearer '+dest.key,'Content-Type':'application/json'},
       body:JSON.stringify({workspaceId:user.id,dialog:d.mode==='chat'&&chatRoute(x.current)?.dialog!==0,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
-    x.ready=response.ok&&(await response.json()).ready===true;
-    return {ready:x.ready};
+    if(!response.ok)return skip;
+    const result=await response.json();
+    x.ready=result?.ready===true;
+    return !x.ready&&result?.retry===true?{ready:false,retry:true}:{ready:x.ready};
   }catch{return skip}
 }
 async function chat(req,res,user,data) {

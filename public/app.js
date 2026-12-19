@@ -12,6 +12,7 @@ import {videoComposer} from './social-video.js';
 import {welcome} from './landing.js';
 import {languageCookie, preferredLanguage, supportedLanguage} from './language.js';
 import {center} from './center.js';
+import {retryPreparation} from './workspace-preparation.js';
 const $ = id => document.getElementById(id);
 function stored(key){
  try{return localStorage.getItem(key);}catch{return null;}
@@ -411,19 +412,28 @@ function preparationView(){
  label.textContent=label.hidden?'':x.ready?(ar?'بيئتك جاهزة':'Workspace ready'):(ar?'بنجهّز بيئتك الخاصة…':'Preparing private workspace…');
  balanceView();
 }
-async function prepareWorkspace(){
- if(!state.user||!state.privateBrowserLive||tool||document.hidden||$('submit').disabled)return;
+function mayPrepareWorkspace(){
+ return Boolean(state.user&&state.privateBrowserLive&&!tool&&!document.hidden&&!$('desk').hidden&&!$('submit').disabled);
+}
+async function prepareWorkspace(retried=false){
+ if(!mayPrepareWorkspace())return;
  const thread=mode==='chat'?currentThread:null,owner=state.user.handle;
  if(preparation?.owner===owner&&preparation.mode===mode&&preparation.thread===thread&&preparation.until>Date.now())return;
  const prepareId=crypto.randomUUID();
  const x=preparation={owner,mode,thread,prepareId,until:Date.now()+150000};
  preparationView();
  setTimeout(()=>{if(preparation===x){preparation=null;preparationView()}},150000);
- try{x.ready=(await request('/api/prepare-workspace',{mode,thread,prepareId})).ready===true}catch{}
- x.skip=!x.ready;
+ let result;
+ try{result=await request('/api/prepare-workspace',{mode,thread,prepareId})}catch{}
+ x.ready=result?.ready===true;x.skip=!x.ready;
  if(preparation===x)preparationView();
+ retryPreparation(result,{retried,
+   eligible:()=>preparation===x&&mode==='chat'&&x.mode===mode&&owner===state.user?.handle&&
+     thread===currentThread&&x.until>Date.now()&&mayPrepareWorkspace()&&document.activeElement===$('prompt'),
+   run:()=>{preparation=null;prepareWorkspace(true)}
+ });
 }
-$('prompt').addEventListener('focus',prepareWorkspace);
+$('prompt').addEventListener('focus',()=>prepareWorkspace());
 function composer(){
  preparationView();
  const agent=mode==='agent',cmp=agent&&tool==='compare';
@@ -573,6 +583,7 @@ function startExample(example){
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 function applyState(next){
+ if(next.user?.handle!==state.user?.handle)preparation=null;
  state=next;
  language=resolveLanguage(state.user);
  if(!stateReady)$('authGo').disabled=false;

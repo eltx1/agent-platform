@@ -197,6 +197,8 @@ Object.assign(labels.en,{daily_task_cap:'Daily task limit reached. Check Plans f
 function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
 Object.assign(labels.en,{chat_verify:'Browser verification needed. Keep this draft open and check your last send before retrying.',chat_connection:'Chat access interrupted. Keep this draft open and check your last send before retrying.'});
 Object.assign(labels.ar,{chat_verify:'الموقع طلب التحقق من المتصفح. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.',chat_connection:'تعذر الوصول للدردشة. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.'});
+Object.assign(labels.en,{token_cap:'Not enough tokens for this request. Try a shorter conversation or check Plans for the reset time.'});
+Object.assign(labels.ar,{token_cap:'رصيد التوكنات مش كافي للطلب ده. جرّب محادثة أقصر أو راجع موعد التجديد في الباقات.'});
 function report(error){
  notify(t(error.message));
  if(!['chat_verify','chat_connection'].includes(error.message))return;
@@ -319,6 +321,8 @@ async function threadView(){
    chatButton(ar?'تسمية':'Rename',async()=>{const title=prompt(ar?'اسم المحادثة':'Conversation name',data.title);if(title?.trim()){await request('/api/conversation/edit',{id,title});await load();}}),
    chatButton(ar?'أرشفة':'Archive',async()=>{if(confirm(ar?'أرشفة المحادثة؟':'Archive conversation?')){await request('/api/conversation/edit',{id,archive:true});currentThread=null;await load();}}));
  if(focusEntry)tools.append(chatButton(ar?'أحدث الرسائل':'Latest messages',()=>{focusEntry=null;return threadView();}));
+ const tokens=x=>(x.estimated?'≈ ':'')+x.tokens.toLocaleString(language)+(ar?' توكن':' tokens');
+ if(data.tokenUsage)tools.append(node('small',(ar?'إجمالي المحادثة · ':'Thread total · ')+tokens(data.tokenUsage),'usage-note'));
  messages.append(tools);
  const turns=node('div','','chat-turns');
  const older=chatButton(ar?'عرض الرسائل الأقدم':'Load earlier messages',async()=>{
@@ -334,6 +338,7 @@ async function threadView(){
    if(item.filename)msg.append(chatButton('📎 '+item.filename,async()=>{const f=await request('/api/chat-file?id='+encodeURIComponent(item.id));if(ticket===threadVersion){const preview=node('pre',f.content,'file-text');msg.replaceChildren(node('strong',f.name),preview);}}));
     if(item.result){
       const reply=node('div','','bubble');reply.append(node('small','Lord AI'),chatText(item.result));
+      if(item.tokenUsage)reply.append(node('small',tokens(item.tokenUsage),'usage-note'));
       if(item.truncated){
         reply.append(node('small',t('chat_truncated'),'muted'));
         if(item===data.entries.at(-1)&&!focusEntry)reply.append(chatButton(t('chat_continue'),()=>{
@@ -352,7 +357,7 @@ async function threadView(){
 function chatText(text){const paragraph=node('p',text);paragraph.dir='auto';return paragraph;}
 function selectThread(id){
  if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
- focusEntry=null;currentThread=id;pendingChat=null;$('chatFile').value='';$('prompt').value='';return threadView();
+ focusEntry=null;currentThread=id;pendingChat=null;preparationView();prepareWorkspace();$('chatFile').value='';$('prompt').value='';return threadView();
 }
 function changeTool(next,withFiles=false){
  if(!withFiles){
@@ -370,7 +375,53 @@ function startIdea(ar,en){
  const field=$('prompt'),text=language==='ar'?ar:en;
  field.value=text;composer();field.focus();field.setSelectionRange(text.indexOf('['),text.indexOf(']')+1);
 }
+let preparation;
+function balanceView(){
+ const link=$('tokenBalance'),b=state.user?.membership?.tokens,ar=language==='ar',n=x=>x.toLocaleString(language);
+ link.hidden=!b?.enabled;
+ link.replaceChildren();
+ if(!link.hidden){
+   const bar=node('progress','');bar.max=b.cap||1;bar.value=Math.min(b.cap,b.used+b.held);
+   bar.setAttribute('aria-label',ar?'التوكنات المستخدمة والمحجوزة':'Used and reserved tokens');
+   const note=node('span',n(b.remaining)+(ar?' توكن متاح':' tokens left'));
+   const reset=new Date(b.resetAt).toLocaleString(language,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+   link.append(note,bar,node('small',(ar?'التجديد ':'Resets ')+reset));
+   link.classList.toggle('low',b.remaining<=b.cap*.1);
+ }
+ link.parentElement.hidden=link.hidden&&$('prepareStatus').hidden;
+}
+async function refreshUsage(){
+ const owner=state.user?.handle;
+ if(!owner||!state.user.membership?.tokens?.enabled||document.hidden)return;
+ try{
+   const v=await request('/api/usage');
+   if(v.handle===owner&&state.user?.handle===owner){state.user.membership=v.membership;balanceView()}
+ }catch{}
+}
+document.addEventListener('visibilitychange',refreshUsage);
+setInterval(()=>{if(!$('desk').hidden&&state.user?.membership?.tokens?.enabled)refreshUsage()},30000);
+function preparationView(){
+ const label=$('prepareStatus'),ar=language==='ar';
+ const x=preparation;
+ label.hidden=!(x&&x.mode===mode&&x.owner===state.user?.handle&&x.thread===(mode==='chat'?currentThread:null)&&!tool&&x.until>Date.now()&&!x.skip);
+ label.textContent=label.hidden?'':x.ready?(ar?'بيئتك جاهزة':'Workspace ready'):(ar?'بنجهّز بيئتك الخاصة…':'Preparing private workspace…');
+ balanceView();
+}
+async function prepareWorkspace(){
+ if(!state.user||!state.privateBrowserLive||tool||document.hidden||$('submit').disabled)return;
+ const thread=mode==='chat'?currentThread:null,owner=state.user.handle;
+ if(preparation?.owner===owner&&preparation.mode===mode&&preparation.thread===thread&&preparation.until>Date.now())return;
+ const prepareId=crypto.randomUUID();
+ const x=preparation={owner,mode,thread,prepareId,until:Date.now()+150000};
+ preparationView();
+ setTimeout(()=>{if(preparation===x){preparation=null;preparationView()}},150000);
+ try{x.ready=(await request('/api/prepare-workspace',{mode,thread,prepareId})).ready===true}catch{}
+ x.skip=!x.ready;
+ if(preparation===x)preparationView();
+}
+$('prompt').addEventListener('focus',prepareWorkspace);
 function composer(){
+ preparationView();
  const agent=mode==='agent',cmp=agent&&tool==='compare';
  $('chatAttachment').hidden=agent;$('runsButton').hidden=!agent;
  $('desk').classList.toggle('conversation-mode',!agent);
@@ -754,7 +805,7 @@ $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dar
 function switchMode(next){
  if(next===mode)return;
  if((tool||task.hasFiles()||$('chatFile').files.length)&&!mayReplace())return;
- const carry=tool?'':$('prompt').value;resetForm();$('prompt').value=carry;mode=next;composer();
+ const carry=tool?'':$('prompt').value;resetForm();$('prompt').value=carry;mode=next;composer();prepareWorkspace();
 }
 $('agentMode').onclick=()=>switchMode('agent');
 $('chatMode').onclick=()=>switchMode('chat');
@@ -819,6 +870,8 @@ $('workForm').onsubmit=async e=>{
    const title=$('prompt').value;
    if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread||pendingChat.file?.name!==file?.name||pendingChat.file?.content!==file?.content||JSON.stringify(pendingChat.file?.images)!==JSON.stringify(file?.images))pendingChat={title,file,thread:currentThread,requestId:crypto.randomUUID()};
     const sent=pendingChat;
+    if(preparation?.owner===owner&&preparation.mode==='chat'&&preparation.thread===currentThread)sent.prepareId=preparation.prepareId;
+    preparation=null;preparationView();
     lastChat(owner,sent.requestId);
     const rail=$('threadRail');
     if(!rail.querySelector('.chat-check-send')){
@@ -853,7 +906,7 @@ $('workForm').onsubmit=async e=>{
  if(cmp)$('historyList').querySelector('details')?.setAttribute('open','');
  if(mode!=='chat'||!state.inference)notify(t('saved'));
   }catch(err){if(mode==='agent')task.error(err);else report(err);}
- finally{preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
+ finally{preparation=null;preparationView();refreshUsage();preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
 };
 $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value,...pages.socialPostExtras()};
  const lines=$('choices').value.trim();if(lines)payload.choices=lines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);

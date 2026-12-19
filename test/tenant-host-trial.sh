@@ -77,6 +77,12 @@ createServer(async(q,r)=>{
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
+  if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content??'').includes('LORD_BUDGET_TRIAL'))){
+    const message={role:'assistant',content:'BUDGET RECEIPT'};
+    const usage={prompt_tokens:37,completion_tokens:3,total_tokens:40};
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',usage,
+      choices:[{index:0,message,finish_reason:'stop'}]}));
+  }
   // Only the model is simulated. Require a real, directly advertised browser
   // schema and a second model turn containing OpenClaw's own status reply.
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content??'').includes('LORD_BROWSER_SCHEMA'))){
@@ -423,5 +429,40 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   }
   assert.equal((await c.browser('stop')).mode,'off');
   console.log('PASS real OpenClaw open and target-bound snapshot after a single owner approval');
+}
+// Exercise the production entry points through a real gateway on this
+// disposable runner only. The model above emits fixed usage, no credentials.
+{
+  const db=new DatabaseSync('/srv/agent-platform/web-data/workspace.sqlite',{timeout:5000});
+  db.prepare("UPDATE token_plans SET cap=500000,enabled=1 WHERE plan='Starter'").run();
+  const prepareId=randomUUID(),before=Date.now();
+  const ready=await a.call('prepare-workspace',{mode:'chat',prepareId});
+  assert.equal(ready.ready,true,'Idle workspace preparation');
+  const sent=Date.now();
+  const request={title:'LORD_BUDGET_TRIAL',requestId:randomUUID(),prepareId};
+  const first=await a.call('chat',request,201);
+  const latency=db.prepare('SELECT prepared,first_ms FROM chat_latency WHERE work=?').get(first.id);
+  assert.equal(latency?.prepared,1);
+  assert.equal((await a.call('chat',request)).id,first.id);
+  const second=await a.call('chat',{title:request.title,thread:first.thread,requestId:randomUUID()},201);
+  assert.notEqual(first.id,second.id);
+  assert.equal((await a.call('conversation?id='+first.thread)).tokenUsage.tokens,80);
+  await b.call('conversation?id='+first.thread,null,404);
+  const {id}=await a.call('work',{mode:'agent',title:request.title,requestId:randomUUID(),run:true},201);
+  const until=Date.now()+180000;
+  for(;;){
+    const job=await a.call('agent/run?id='+id);
+    if(job.state==='complete'){assert.equal(job.tokenUsage.tokens,40);break}
+    assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Shared token task '+job.state);
+    await wait(900);
+  }
+  const balance=(await a.call('usage')).membership.tokens;
+  assert.equal(balance.chat,80);assert.equal(balance.agent,40);assert.equal(balance.held,0);
+  assert.equal((await b.call('usage')).membership.tokens.used,0);
+  db.prepare("UPDATE token_plans SET cap=120 WHERE plan='Starter'").run();
+  await a.call('chat',{title:request.title,requestId:randomUUID()},429);
+  await a.call('work',{mode:'agent',title:request.title,requestId:randomUUID(),run:true},429);
+  db.close();
+  console.log('PASS real prepared OpenClaw chat and task share one allowance. Fixture startup ms',sent-before,'first text ms',latency.first_ms);
 }
 JS

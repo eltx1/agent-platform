@@ -17,6 +17,7 @@ const taskHosts=live?(await import('./tenant/live/network.mjs')).taskHosts:null;
 const withTaskTabs=live?(await import('./tenant/native-tabs.mjs')).withTaskTabs:null;
 const work=live?await import('./tenant/native-work.mjs'):null;
 const running=work?.runRegistry();
+const warming=new Map();
 const native=live?await import('./tenant/native.mjs'):null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
 const digest = value => createHash('sha256').update(value).digest();
@@ -28,7 +29,7 @@ const server=createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat'].includes(req.url)))) return send(404, {});
+  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm'].includes(req.url)))) return send(404, {});
   if (!authorized(req)) return send(401, {});
   let dispatched=false;
   try {
@@ -43,6 +44,16 @@ const server=createServer(async (req, res) => {
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
     if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1});
     if(!allowed(job?.workspaceId))return send(403,{});
+    if(live&&req.url==='/warm'){
+      const {workspaceId:id,scope}=job;
+      if(scope!==null&&(typeof scope!=='string'||!/^[a-f0-9]{64}$/.test(scope)))return send(400,{});
+      if(warming.size||runtime.capacity().starting)return send(200,{ready:false});
+      const attempt=runtime.warm(id,scope?{chat:scope}:[]).catch(()=>false);
+      warming.set(id,attempt);
+      try{return send(200,{ready:await attempt})}finally{warming.delete(id)}
+    }
+    if(live&&['/chat','/run','/native'].includes(req.url)&&warming.has(job.workspaceId))
+      await warming.get(job.workspaceId);
     if(live&&req.url==='/chat'){
       const {workspaceId,request,scope,messages}=job;
       if(!/^[a-f0-9]{64}$/.test(scope)||!/^[a-f0-9-]{36}$/.test(request)||request!==req.headers['idempotency-key']||

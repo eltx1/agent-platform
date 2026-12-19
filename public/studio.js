@@ -326,7 +326,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      work.connections();
      if(d.reader){
        content.append(add('strong',tr('قراءة صفحة بالمتصفح','Read a webpage')),
-         add('small',tr('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات. القراءة بتستخدم مهمة واحدة. وافق على الرابط خلال ٤٥ ثانية من ظهور الطلب.','Use a public HTTPS link without credentials or query parameters. This uses one task. Confirm the address within 45 seconds of the prompt.')),
+         add('small',tr('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات. القراءة بتستهلك من رصيد الباقة. وافق على الرابط خلال ٤٥ ثانية من ظهور الطلب.','Use a public HTTPS link without credentials or query parameters. Reading uses your plan allowance. Confirm the address within 45 seconds of the prompt.')),
          add('small',tr('بنقرأ النص في نافذة مؤقتة بدون تسجيل دخول أو سكربتات أو تحويل لرابط تاني. بعض الصفحات محتواها مش هيظهر بالكامل.','The temporary browser reads text without sign-in, page scripts or redirects. Some sites may show only part of their content.')));
        const address=field(content,tr('رابط الصفحة','Page URL'),'','url',700);address.dir='ltr';address.placeholder='https://example.com/';
        const question=field(content,tr('مطلوب من الصفحة','Question about the page'),tr('لخص الصفحة واذكر العنوان.','Give the title and summarize the page.'),'area',1200);

@@ -22,6 +22,7 @@ const labels={
   reference:['معرّف المهمة','Task ID'],referenceMessage:['الرسالة المحددة مرفقة كمرجع','Selected message included as reference'],
   files:['ملفّا المقارنة','Source files'],attachment:['الملف المرجعي','Reference attachment'],restored:['أُعيدت حصة هذه المهمة إلى رصيد فترة الحجز.','The reserved task was returned to its original quota period.'],
   daily_task_cap:['استهلكت حصة المهام اليوم. راجع موعد التجديد في الباقات.','Daily task limit reached. Check Plans for the reset time.'],
+  token_cap:['التوكنات مش كافية. راجع الباقات وكمّل لما يتوفر رصيد.','Not enough tokens. Check Plans and resume when more are available.'],
   monthly_cap:['استهلكت حصة المهام لهذا الشهر.','Monthly task limit reached.'],
   cannot_cancel:['بدأ التنفيذ بالفعل.','This task has already started.'],actionError:['تعذّر تأكيد الإجراء. حدّث حالة المهمة.','Could not confirm this action. Refresh the task status.'],
   print:['طباعة أو حفظ PDF','Print / Save PDF'],
@@ -29,7 +30,7 @@ const labels={
   copyError:['تعذّر النسخ. حدّد النص وانسخه يدويًا.','Could not copy. Select the text and copy it manually.'],
   followUp:['افتح المحرر الكامل لإضافة ملف أو تغيير الصيغة','Open full composer to attach files or change format'],
   reply:['اكتب متابعة للرد…','Ask a follow-up…'],send:['إرسال المتابعة','Send follow-up'],
-  sending:['جارٍ إرسال المتابعة…','Sending follow-up…'],quota:['كل متابعة بتتحسب مهمة جديدة.','Each follow-up uses one task.'],
+  sending:['جارٍ إرسال المتابعة…','Sending follow-up…'],quota:['المتابعة بتستهلك من رصيد الباقة.','Follow-ups use your plan allowance.'],
   sendError:['تعذّر تأكيد الإرسال. راجع «مهامي» قبل تعديل الطلب.','Couldn’t confirm delivery. Check My tasks before editing the request.'],
   too_large:['الرد كبير على المتابعة. ابدأ مهمة جديدة بالجزء المطلوب.','This reply is too long to include. Start a new task with the relevant section.'],
   not_found:['المهمة السابقة لم تعد متاحة.','The previous task is no longer available.'],
@@ -327,7 +328,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     await refresh();
     if(session!==user||owner()!==user)return;
     if(failure&&selected===id){
-      status.textContent=t(['monthly_cap','daily_task_cap','offline','cannot_cancel'].includes(failure.message)?failure.message:'actionError');
+      status.textContent=t(['token_cap','monthly_cap','daily_task_cap','offline','cannot_cancel'].includes(failure.message)?failure.message:'actionError');
     }
     await reload();
   }
@@ -582,7 +583,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         if(!result?.id)throw Error('unexpected_reply');
       }catch(e){
         draft.busy=false;
-        draft.error=['monthly_cap','daily_task_cap','too_large','not_found'].includes(e.message)?e.message:'sendError';
+        draft.error=['token_cap','monthly_cap','daily_task_cap','too_large','not_found'].includes(e.message)?e.message:'sendError';
         if(!selectedJob())return;
         if(e.message==='login'){dialog.close();return;}
         if(form.isConnected){paint();input.focus();}else drawReply(detail);
@@ -721,6 +722,8 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
     if(active(job.state))author.append(element('span',undefined,'run-pulse'));
     else if(job.state!=='complete')author.append(badge(job.state));
     answer.append(author,element('p',undefined,'run-live-step'));
+    if(job.tokenUsage)answer.append(element('small',(job.tokenUsage.estimated?'≈ ':'')+job.tokenUsage.tokens.toLocaleString(lang())+(lang()==='ar'?' توكن للمهمة':' tokens for this task'),'usage-note'));
+    if(job.tokenPaused)answer.append(element('p',t('token_cap'),'attention'));
     if(job.state==='draft'){
       if(enabled())answer.append(button(t('start'),()=>action('/api/agent/submit',job.id),'primary'));
       else answer.append(element('p',t('offline'),'muted'));
@@ -759,7 +762,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       },'run-browser'));
     }
     if(job.state==='queued')answer.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
-    if(job.state==='cancelled'&&!job.control?.resumes)answer.append(element('p',t('restored'),'muted'));
+    if(job.state==='cancelled'&&!job.control?.resumes)answer.append(element('p',t('cancelled'),'muted'));
     if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
     if(job.state==='complete'){answer.append(resultView(job));repositoryReview(job,answer)}
     taskOptions(job,answer);

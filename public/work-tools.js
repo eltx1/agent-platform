@@ -65,7 +65,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     if(ready&&rights.team&&roles.length>1){
       const box=panel();root.append(box);
       box.append(add('h3',t('فريق لمهمة واحدة','One task, multiple specialists')),
-        add('small',t('كل متخصص يراجع الطلب بشكل مستقل، والقائد يجمع النتيجة. تُحسب مهمة واحدة.','Each specialist reviews the brief independently. The lead combines their findings. Uses one task credit.')));
+        add('small',t('كل متخصص يراجع الطلب بشكل مستقل، والقائد يجمع النتيجة. كل استدعاء بيستهلك من رصيد الباقة.','Each specialist reviews the brief independently. The lead combines their findings. Each call uses the plan allowance.')));
       const lead=field(box,t('قائد المهمة','Lead specialist'),roles[0][0],roles),others=panel();
       box.append(others);
       const boxes=roles.map(([key,label])=>[key,choice(others,label)]);

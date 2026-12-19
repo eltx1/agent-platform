@@ -305,7 +305,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     $('visibility').hidden=agent;
     $('agentFoot').hidden=!agent;
     const m=user?.membership;
-    $('taskMeter').textContent=m?((m.agentPeriod==='day'?tr('متاح اليوم ','Tasks left today '):tr('المتبقي هذا الشهر ','Tasks left this month '))+
+    $('taskMeter').textContent=m&&!m.tokens?.enabled?((m.agentPeriod==='day'?tr('متاح اليوم ','Tasks left today '):tr('المتبقي هذا الشهر ','Tasks left this month '))+
       new Intl.NumberFormat(lang()).format(Math.max(0,m.agent-m.agentUsed))+
       (m.agentDaily==null?'':tr(' · متاح اليوم ',' · Left today ')+Math.max(0,Math.min(m.agent-m.agentUsed,m.agentDaily-m.agentDailyUsed)))):'';
     if(agent){

@@ -54,10 +54,14 @@ export function runRegistry(){
         run.cancelled=true;
         return true;
       }
-      run.pending??=Promise.resolve().then(run.abort).catch(()=>false);
-      return await run.pending===true;
+      const pending=run.pending??=Promise.resolve().then(run.abort).catch(()=>false);
+      const stopped=await pending===true;
+      // A cold gateway can report no active run before registration. A
+      // later explicit request may retry, but concurrent ones share one RPC.
+      if(!stopped&&run.pending===pending&&!run.closed)run.pending=null;
+      return stopped;
     },
-    async prepareSkill(owner,id,attempt,{launch,read,dispatch,checkpoint=[]}){
+    async prepare(owner,id,attempt,{launch,read,dispatch,checkpoint=[]}){
       if(active.has(owner))throw Error('Busy');
       const run={id,attempt,preparing:true};
       active.set(owner,run);
@@ -65,7 +69,7 @@ export function runRegistry(){
       try{
         return await launch(async target=>{
           if(run.cancelled)return paused;
-          const guide=await read();
+          const guide=read?await read():undefined;
           if(run.cancelled)return paused;
           // No await between releasing this gate and during() registering
           // the first turn. From then on, require a native abort receipt.

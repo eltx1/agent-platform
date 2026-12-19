@@ -1,3 +1,4 @@
+import {release,serviceBuild} from './lib/worker-release.mjs';
 import {workTools} from './lib/work-tools.mjs';
 import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
@@ -209,7 +210,7 @@ const registration=githubSetup(db,{origin});
 const googleRegistration=googleSetup(db,{origin});
 const workAccounts=workSources(db,{origin,registered:registration.client,googleRegistered:googleRegistration.client});
 const repository=githubWorkspace(db,workAccounts.repository);
-const agentAccess=agentPolicy(db,{output,repository,blockedSkill:jobs.blockedSkill,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
+const agentAccess=agentPolicy(db,{output,repository,blockedTurn:jobs.blockedTurn,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
@@ -361,7 +362,11 @@ async function chat(req,res,user,data) {
 }
 async function api(req,res,path) {
   if(req.method==='POST'&&path==='/_local/agent-policy')return json(res,200,await agentAccess.serve(req));
-  if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok'});
+  if (req.method==='GET' && path==='/health'){
+    if(release&&req.socket.remoteAddress==='127.0.0.1'&&req.headers.host==='127.0.0.1:24417'&&!req.headers['x-forwarded-for'])
+      res.setHeader('X-Lord-Release',release);
+    return json(res,200,{status:'ok'});
+  }
   if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
   const user=principal(req);
   if((req.method==='GET'||req.method==='HEAD')&&['/ads.txt','/app-ads.txt'].includes(path)){
@@ -421,7 +426,7 @@ async function api(req,res,path) {
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    return json(res,200,{...tools,engine,build:serviceBuild(db),accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');

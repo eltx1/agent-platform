@@ -467,6 +467,9 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const first=await a.call('chat',request,201);
   const latency=db.prepare('SELECT prepared,first_ms FROM chat_latency WHERE work=?').get(first.id);
   assert.equal(latency?.prepared,1);
+  const ingress=db.prepare('SELECT gateway_first_ms FROM chat_latency_ingress WHERE work=?').get(first.id);
+  assert.ok(ingress && ingress.gateway_first_ms>=0 && ingress.gateway_first_ms<=latency.first_ms,
+    'First engine text is measured before first nonblank web output');
   assert.equal((await a.call('chat',request)).id,first.id);
   const second=await a.call('chat',{title:request.title,thread:first.thread,requestId:randomUUID()},201);
   assert.notEqual(first.id,second.id);

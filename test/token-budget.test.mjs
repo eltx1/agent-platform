@@ -154,7 +154,14 @@ test('signed OpenClaw chat and multiple task calls share a limit, pause safely a
   for(const ms of [100,200,300,800,6000])add.run(String(ms),Date.now(),ms,ms+100,Number(ms<300));
   const at=db.prepare("SELECT created FROM token_calls WHERE id='one'").get().created;
   db.prepare("UPDATE chat_latency SET work='one',created=? WHERE work='300'").run(at+300);
+  const ingress=db.prepare('INSERT INTO chat_latency_ingress VALUES(?,?)');
+  ingress.run('100',70);ingress.run('one',250);ingress.run('800',900);
   const report=ai.read(admin);
+  assert.equal(report.performance[0].ingressCount,2);
+  assert.equal(report.performance[0].firstGatewayText,70);
+  assert.equal(report.performance[1].gatewayToServerOutput,50);
+  assert.equal(report.performance[2].ingressCount,1);
+  assert.equal(report.performance[2].gatewayToServerOutput,30);
   assert.equal(report.performance[0].paired,1);
   assert.equal(report.performance[0].beforeRelay,100);
   assert.equal(report.performance[0].afterRelay,200);

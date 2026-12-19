@@ -224,6 +224,14 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
      if(!current())return;
      workspacePanel({runSkill:work.skill,root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
        compose:(id,text)=>{if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}}});
+     if(d.build){
+       const panel=add('details','','work-source');
+       panel.append(add('summary',tr('إصدار مساحة العمل','Workspace version')),
+         add('div',tr('الموقع · ','Web · ')+d.build.web),
+         add('div',tr('خدمة المهام · ','Task service · ')+(d.build.worker||tr('غير مؤكد','Unconfirmed'))));
+       if(d.build.aligned===false)panel.append(add('small',tr('جارٍ تحديث خدمة المهام. لا تعِد إرسال طلبك.','The task service is updating. Do not resubmit your task.')));
+       content.append(panel);
+     }
    }
    if(tab==='start'&&!allowedAgents.length)content.append(add('p',tr('الباقة الحالية لا تشمل متخصصين.','This plan has no active specialists.')));
    if(tab==='start'&&allowedAgents.length){

@@ -169,11 +169,11 @@ const server=createServer(async (req, res) => {
     const launch=fn=>runtime.run(workspaceId,fn,repository?{repository:{job:taskId,attempt:job.attempt}}:taskHosts?.(prompt));
     let result;
     if(!runtime)result=await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
-    else if(live&&job.attempt&&!reader&&extra?.skill){
-      result=await running.prepareSkill(workspaceId,taskId,job.attempt,{
-        launch,dispatch:infer,checkpoint:extra.checkpoint,
-        read:()=>native.taskOperation({action:'run.guide',workspaceId,role:lead,skill:extra.skill})
-          .catch(()=>{throw Object.assign(Error(),{status:409})})
+    else if(live&&job.attempt&&!reader){
+      result=await running.prepare(workspaceId,taskId,job.attempt,{
+        launch,dispatch:infer,checkpoint:extra?.checkpoint,
+        read:extra?.skill?()=>native.taskOperation({action:'run.guide',workspaceId,role:lead,skill:extra.skill})
+          .catch(()=>{throw Object.assign(Error(),{status:409})}):null
       });
     }else result=await launch(infer);
     if(!result?.paused)liveText?.end();

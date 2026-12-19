@@ -225,6 +225,7 @@ export async function liveCompletion(response,res){
 async function protectedTurn({owner,scope,key,body,signal,transport,url,res,policy,opens,tabs,now}){
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
   const request=JSON.parse(body.payload);
+  const currentMessage=request.messages.at(-1);
   for(const [k,entry] of opens)if(entry.until<=now())opens.delete(k);
   const pending=opens.get(owner);
   opens.delete(owner);
@@ -234,7 +235,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(targetId)tabs.add(owner,pending.job,targetId);
   if(scope!==undefined&&!/^[0-9a-f]{64}$/.test(scope))throw Error('Invalid chat');
   const query=data=>policy({...data,owner,...(scope?{scope,action:'chat.'+data.action}:{})},key,signal);
-  const selected=await query({action:'select',bindBrowser:true});
+  const selected=await query({action:'select',bindBrowser:true,...(scope?{imageRelay:1}:{})});
   let stream;
   const deliver=(message,reason)=>stream?stream.finish(message):emitTurn(body,res,message,reason);
   const respond=(en,ar)=>deliver({role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
@@ -276,6 +277,17 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
       if(Array.isArray(field?.enum))field.enum=field.enum.filter(action=>permitted.has(action));
     }
     if(!request.tools.length){delete request.tools;delete request.tool_choice}
+  }
+  if(selected.images!==undefined){
+    // The signed web policy is the only source of pixels. Attach once at
+    // the outbound model boundary so OpenClaw never saves the image bytes.
+    const last=request.messages.at(-1),images=selected.images;
+    if(!scope||selected.browserEnabled!==false||selected.repository||selected.page||selected.probe||
+       !Array.isArray(images)||!images.length||images.length>3||images.some(v=>typeof v!=='string'||!v.startsWith('data:image/jpeg;base64,/9j/'))||
+       last?.role!=='user'||last!==currentMessage)throw Error('Invalid vision turn');
+    const text=typeof last.content==='string'?[{type:'text',text:last.content}]:last.content;
+    if(!Array.isArray(text)||!text.length||text.some(p=>p?.type!=='text'||typeof p.text!=='string'))throw Error('Missing vision prompt');
+    last.content=[...text,...images.map(url=>({type:'image_url',image_url:{url}}))];
   }
   const decide=async data=>{
     let result=await query({action:'result',call:selected.call,...data});

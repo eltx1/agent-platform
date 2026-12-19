@@ -295,29 +295,37 @@ async function chat(req,res,user,data) {
       length+=userText.length+item.result.length;if(length>32000)break;
       context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
     }
-    const content=file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
-    // A runtime without a negotiated streaming protocol stays compatible
-    // during a rolling upgrade. Never fall back after sending a turn.
+    // Isolated accounts never bypass OpenClaw during a rolling upgrade.
+    // Reject before dispatch so the same request can safely be retried.
     const capacity=routing.live?await brokerCapacity(routing):null;
-    if(routing.live&&!capacity)throw Error('Runtime unavailable');
-    const native=capacity?.realtime===1&&!file?.images;
+    if(routing.live&&(capacity?.realtime!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
+      setState('rejected');
+      throw fail(502,'provider_rejected');
+    }
+    const native=routing.live;
     const localReply=!native&&!file&&identityReply(prompt);
     let nativeResponse;
     if(native){
       const destination=routing.route(user.id);
-      if(!destination?.isolated||capacity.draining)throw Error('Private workspace unavailable');
-      nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,valid:()=>{
-        if(principal(req)?.id!==user.id)return false;
-        const e=product.entitlement(user.id,Date.now(),false);
-        return ai.select(e.code,'chat',user.id).route===policy.route;
-      }});
+      try{
+        if(!destination?.isolated)throw Error('Private workspace unavailable');
+        nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,images:file?.images,valid:()=>{
+          if(principal(req)?.id!==user.id)return false;
+          const e=product.entitlement(user.id,Date.now(),false);
+          return ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
+        }});
+      }catch{
+        setState('rejected');
+        throw fail(502,'provider_rejected');
+      }
       const prior=db.prepare('SELECT 1 FROM native_chat_threads WHERE thread=?').get(current);
       nativeResponse=await fetch(new URL('/chat',destination.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(270000),
         headers:{Authorization:'Bearer '+destination.key,'Content-Type':'application/json','Idempotency-Key':id},
         body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,
           messages:[identity,...(prior?[]:context),{role:'user',content:userMessage}]})});
     }
-    const response=nativeResponse??(localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
+    const content=!native&&file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
+    const response=native?nativeResponse:(localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
       body:JSON.stringify({model:policy.route,messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
     if(!response.ok){
@@ -332,6 +340,7 @@ async function chat(req,res,user,data) {
     let answer='';
     const append=delta=>{if(delta){answer+=delta;send({type:'delta',delta})}};
     const read=await readChatAnswer(response,delta=>append(filter.push(delta)));
+    if(nativeTurn&&file?.images&&!nativeTurn.confirmed)throw Error('Unconfirmed vision turn');
     const truncated=read.truncated||nativeTurn?.truncated===true,usage=nativeTurn?.usage??read.usage;
     append(filter.push('',true));
     const workId=randomUUID();

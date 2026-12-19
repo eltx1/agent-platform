@@ -41,7 +41,7 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1});
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1});
     if(!allowed(job?.workspaceId))return send(403,{});
     if(live&&req.url==='/chat'){
       const {workspaceId,request,scope,messages}=job;

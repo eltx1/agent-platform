@@ -42,13 +42,13 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1});
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1,dialog:1});
     if(!allowed(job?.workspaceId))return send(403,{});
     if(live&&req.url==='/warm'){
       const {workspaceId:id,scope}=job;
       if(scope!==null&&(typeof scope!=='string'||!/^[a-f0-9]{64}$/.test(scope)))return send(400,{});
       if(warming.size||runtime.capacity().starting)return send(200,{ready:false});
-      const attempt=runtime.warm(id,scope?{chat:scope}:[]).catch(()=>false);
+      const attempt=runtime.warm(id,scope&&job.dialog!==true?{chat:scope}:[]).catch(()=>false);
       warming.set(id,attempt);
       try{return send(200,{ready:await attempt})}finally{warming.delete(id)}
     }
@@ -65,11 +65,16 @@ const server=createServer(async (req, res) => {
         if(!res.headersSent)res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
         res.write('data: '+JSON.stringify(data)+'\n\n');
       };
-      await runtime.run(workspaceId,async({complete})=>{
-        dispatched=true;
-        await complete({model:'openclaw/platform',user:scope,messages},null,
-          content=>frame({choices:[{delta:{content}}]}));
-      },{chat:scope});
+      const quick=job.dialog===true;
+      await runtime.run(workspaceId,async({complete,dialog})=>{
+        const start=()=>{
+          dispatched=true;
+          return complete({model:quick?'openclaw/dialog':'openclaw/platform',user:scope,messages},null,
+            content=>frame({choices:[{delta:{content}}]}));
+        };
+        if(quick)return dialog(scope,start);
+        return start();
+      },quick?[]:{chat:scope});
       frame({choices:[{delta:{},finish_reason:'stop'}]});
       return res.end('data: [DONE]\n\n');
     }

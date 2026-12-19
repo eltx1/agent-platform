@@ -230,7 +230,9 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
-      return waitForGateway(k,recover,deadline);
+      const target=await waitForGateway(k,recover,deadline);
+      if(link?.dialog)target.dialog=link.dialog;
+      return target;
     }
   };
   const runtime=live?pool(withMemoryReservations(driver),{max:null}):pool(driver);

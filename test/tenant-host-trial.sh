@@ -78,6 +78,9 @@ createServer(async(q,r)=>{
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content??'').includes('LORD_BUDGET_TRIAL'))){
+    if(JSON.stringify(payload.messages).includes('LORD_BUDGET_TRIAL_FRESH')&&
+       (payload.tools?.length||JSON.stringify(payload.messages).includes('BUDGET RECEIPT')||
+       JSON.stringify(payload.messages).includes('LORD_BUDGET_TRIAL_PRIOR')))return r.writeHead(422).end();
     const message={role:'assistant',content:'BUDGET RECEIPT'};
     const usage={prompt_tokens:37,completion_tokens:3,total_tokens:40};
     return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',usage,
@@ -224,7 +227,8 @@ import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
 import {parseEnv} from 'node:util';
-import {readFileSync} from 'node:fs';
+import {readFileSync,statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 const base='http://127.0.0.1:24417/api/';
 // Exercise private gateway capabilities against the existing disposable
@@ -440,7 +444,13 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const ready=await a.call('prepare-workspace',{mode:'chat',prepareId});
   assert.equal(ready.ready,true,'Idle workspace preparation');
   const sent=Date.now();
-  const request={title:'LORD_BUDGET_TRIAL',requestId:randomUUID(),prepareId};
+  assert.equal((await capacity()).dialog,1);
+  const owner=db.prepare("SELECT id FROM users WHERE handle='first.live'").get().id;
+  const k=createHash('sha256').update('lord-runtime-v1:'+owner).digest('hex');
+  const stamp='/srv/agent-platform/agent-tenant/runtime/links/'+k+'/dialog';
+  const birth=()=>statSync(stamp,{bigint:true}).birthtimeNs;
+  const boot=birth();
+  const request={title:'LORD_BUDGET_TRIAL_PRIOR',requestId:randomUUID(),prepareId};
   const first=await a.call('chat',request,201);
   const latency=db.prepare('SELECT prepared,first_ms FROM chat_latency WHERE work=?').get(first.id);
   assert.equal(latency?.prepared,1);
@@ -457,10 +467,20 @@ console.log('PASS two new registrations, private handoff, selective reset and an
     assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Shared token task '+job.state);
     await wait(900);
   }
+  assert.equal(birth(),boot,'Chat to agent retains the same runtime');
+  const switched=Date.now();
+  const fresh=await a.call('chat',{title:'LORD_BUDGET_TRIAL_FRESH',requestId:randomUUID()},201);
+  assert.notEqual(fresh.thread,first.thread);
+  assert.equal(birth(),boot,'Agent to new chat retains the same runtime');
+  assert.ok(db.prepare('SELECT 1 FROM dialog_threads WHERE thread=?').get(fresh.thread));
+  assert.equal(readFileSync(stamp,'utf8'),'-'.repeat(97));
+  assert.equal((await a.call('conversation?id='+fresh.thread)).tokenUsage.tokens,40);
+  assert.equal((await a.call('conversation?id='+first.thread)).tokenUsage.tokens,80);
+  console.log('PASS fresh chat after agent with no restart, no tools and no prior context, ms',Date.now()-switched);
   const balance=(await a.call('usage')).membership.tokens;
-  assert.equal(balance.chat,80);assert.equal(balance.agent,40);assert.equal(balance.held,0);
+  assert.equal(balance.chat,120);assert.equal(balance.agent,40);assert.equal(balance.held,0);
   assert.equal((await b.call('usage')).membership.tokens.used,otherBefore);
-  db.prepare("UPDATE token_plans SET cap=120 WHERE plan='Starter'").run();
+  db.prepare("UPDATE token_plans SET cap=160 WHERE plan='Starter'").run();
   await a.call('chat',{title:request.title,requestId:randomUUID()},429);
   await a.call('work',{mode:'agent',title:request.title,requestId:randomUUID(),run:true},429);
   db.close();

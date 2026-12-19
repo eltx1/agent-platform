@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {randomUUID} from 'node:crypto';
+import {agentPolicy} from '../lib/agent-policy.mjs';
+import {randomUUID,createHash,createHmac} from 'node:crypto';
 import {setImmediate as turn} from 'node:timers/promises';
 import {agentJobs} from '../lib/agent-jobs.mjs';
 import {tenantRouting} from '../lib/tenant-routing.mjs';
@@ -50,7 +51,7 @@ test('a skill already dispatched still requires a native abort receipt',async()=
   assert.deepEqual(await held,{result:'delivered'});
 });
 
-test('steering while a guide loads only dispatches the redirected turn and spends one credit',async t=>{
+for(const phase of ['guide','pre-model','plain-stop','already-admitted'])test('skill control during '+phase+' is attempt-bound and spends one credit',async t=>{
   const db=new DatabaseSync(':memory:'),owner=randomUUID();
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -62,12 +63,25 @@ test('steering while a guide loads only dispatches the redirected turn and spend
   const routing=tenantRouting(db,{LORD_PRIVATE_BROWSER:'1',LORD_TENANT_LIVE:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:'test-fixture-'.repeat(4)});
   t.mock.timers.enable({apis:['Date','setInterval'],now:1700000000000});
   const r=runRegistry(),guide=Promise.withResolvers(),tasks=[],sent=[];
+  let select;
+  const confirmed=[];
   t.mock.method(globalThis,'fetch',async(url,o)=>{
     if(String(url).endsWith('/capacity'))return Response.json({native:1,work:1,agents:0,privateSessions:0,starting:0,
       availableMiB:32768,canStartAgent:true,canStartPrivate:true,draining:false,shared:true});
     const job=JSON.parse(o.body),{workspaceId,taskId,attempt}=job;
-    if(String(url).endsWith('/stop'))return Response.json({stopped:await r.stop(workspaceId,taskId,attempt)});
+    if(String(url).endsWith('/stop')){
+      if(phase!=='guide')return Response.json({stopped:false},{status:409});
+      return Response.json({stopped:await r.stop(workspaceId,taskId,attempt)});
+    }
     tasks.push(job);
+    if(phase!=='guide'){
+      if(phase!=='already-admitted')await guide.promise;
+      const result=await select();
+      confirmed.push(result.stopped===true);
+      if(phase==='already-admitted')await guide.promise;
+      if(!result.stopped)sent.push(job.extra.direction);
+      return Response.json({workspaceId,taskId,result:result.stopped?'old gateway refused':'delivered'});
+    }
     const out=await r.prepareSkill(workspaceId,taskId,attempt,{
       launch:fn=>fn({}),read:()=>guide.promise,
       dispatch:()=>r.during(workspaceId,taskId,attempt,()=>false,()=>{
@@ -83,17 +97,46 @@ test('steering while a guide loads only dispatches the redirected turn and spend
   });
   const tick=async()=>{t.mock.timers.tick(1000);await turn()};
   const {id}=jobs.draft(owner,'Draw a diagram',null,{run:true,requestId:'first',plan:{skill:'diagram-maker'}});
+  if(phase!=='guide'){
+    db.exec('CREATE TABLE IF NOT EXISTS ai_tasks(job,owner); CREATE TABLE IF NOT EXISTS task_reviews(id TEXT PRIMARY KEY,owner,job,kind,detail,state,expires,created,decided)');
+    db.prepare('INSERT INTO ai_tasks(job,owner) VALUES(?,?)').run(id,owner);
+    const access=agentPolicy(db,{live:true,key:'fixture',product:{entitlement:()=>({code:'test'})},ai:{select:()=>({route:'test'})}});
+    select=()=>{
+      const who=createHash('sha256').update('lord-runtime-v1:'+owner).digest('hex');
+      const body=Buffer.from(JSON.stringify({owner:who,action:'select',nonce:randomUUID(),at:Date.now()}));
+      const mac=createHmac('sha256','fixture').update('lord-ai-relay/1\n').update(body).digest('hex');
+      return access.serve(Object.assign([body],{socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:24417','x-lord-signature':mac}}));
+    };
+  }
   await tick();
   const req={id,attempt:jobs.detail(owner,id).control.attempt,action:'steer',direction:'Change labels'};
+  if(phase==='already-admitted'){
+    assert.deepEqual(confirmed,[false]);
+    await assert.rejects(jobs.control(owner,req),/stop_unconfirmed/);
+    assert.equal(jobs.detail(owner,id).control.stopping,undefined);
+    guide.resolve();await turn();
+    assert.equal(jobs.detail(owner,id).state,'complete');
+    return;
+  }
+  if(phase==='plain-stop')Object.assign(req,{action:'stop',direction:''});
   await jobs.control(owner,req);
+  assert.equal(jobs.detail(owner,id).control.stopping,true);
   await assert.rejects(jobs.control(owner,req),/conflict/);
   assert.equal(jobs.detail(owner,id).state,'running');
   guide.resolve({guide:'ready'});await turn();
+  if(phase==='plain-stop'){
+    assert.equal(jobs.detail(owner,id).state,'paused');
+    assert.deepEqual(confirmed,[true]);
+    assert.deepEqual(sent,[]);
+    assert.equal(jobs.detail(owner,id).control.stopping,undefined);
+    await jobs.control(owner,{...req,action:'resume',direction:'Change labels',reviewed:true});
+  }
   assert.equal(jobs.detail(owner,id).state,'queued');
   assert.deepEqual(sent,[]);
   await tick();
   assert.equal(jobs.detail(owner,id).state,'complete');
   assert.deepEqual(sent,['Change labels']);
+  if(phase==='pre-model')assert.deepEqual(confirmed,[true,false]);
   assert.equal(tasks[1].taskId,id);
   assert.equal(tasks[1].extra.skill,'diagram-maker');
   assert.notEqual(tasks[1].attempt,req.attempt);

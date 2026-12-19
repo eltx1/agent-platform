@@ -8,7 +8,7 @@ The platform, PWA and mobile display names are Lord AI. The launcher artwork use
 
 GitHub Actions runs the Node suite, browser journeys and private engine checks. A passing main revision advances release/staging, which the OVH release timer fetches and activates. Mobile changes also trigger Android and iOS build checks. These checks do not publish to app stores.
 
-The domain migration is tracked in [the cutover record](docs/lordai-cutover.md).
+The domain migration is tracked in [the cutover record](docs/lordai-cutover.md). See [how to verify the web and task-worker versions](docs/release-receipt.md) without opening the server console.
 
 ## Deployment history
 

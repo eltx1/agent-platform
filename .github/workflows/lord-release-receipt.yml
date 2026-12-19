@@ -1,0 +1,55 @@
+name: Lord AI release verification
+on:
+  workflow_run:
+    workflows: ['Workspace checks']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lord-release-verification
+  cancel-in-progress: true
+jobs:
+  verify:
+    name: Verify running web and worker
+    if: >-
+      github.repository == 'eltx1/agent-platform' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == 'eltx1/agent-platform'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    environment:
+      name: lord-release-monitor
+      deployment: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compare the promoted revision with both running services
+        env:
+          RELEASE_RECEIPT_SIGNING_KEY: ${{ secrets.LORD_RELEASE_RECEIPT_SIGNING_KEY }}
+          REPO_READ_TOKEN: ${{ github.token }}
+          TRIGGER_REVISION: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import {confirmPromotedRelease,receiptSigner} from './infra/check-release-receipt.mjs';
+          try{
+            const {RELEASE_RECEIPT_SIGNING_KEY:key,REPO_READ_TOKEN:gitToken,TRIGGER_REVISION:trigger}=process.env;
+            await confirmPromotedRelease({gitToken,trigger,authorize:receiptSigner(key)});
+            console.log('Production verified: both services are running the promoted revision.');
+          }catch(error){
+            const safe=new Set([
+              'This run no longer matches the promoted revision.',
+              'The promoted revision changed during this check.',
+              'The promoted revision is not yet confirmed on both running services.',
+            ]);
+            const message=error.message==='Receipt blocked by Cloudflare challenge'?
+              'Cloudflare challenged the monitor. Production verification is unavailable.':
+              safe.has(error.message)?error.message:'The private production receipt is unavailable.';
+            console.error('::error::'+message);
+            process.exitCode=1;
+          }
+          JS

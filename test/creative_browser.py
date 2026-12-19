@@ -8,7 +8,7 @@ def check_creative(browser,origin):
      const msg=JSON.parse(input);
      if(msg.action==='stop')return;
      if(msg.action==='speak')window.recorded.push(msg.text);
-     else if(++window.listenCount>1)return;
+     else if(++window.listenCount>1){document.body.dataset.relistening='yes';return;}
      setTimeout(()=>this.onmessage?.({data:JSON.stringify({id:msg.id,event:'done',text:msg.action==='listen'?'Hello voice fixture':''})}),50);
    }};""")
  page.goto(origin)
@@ -24,7 +24,8 @@ def check_creative(browser,origin):
   page.locator('#startVoice').click()
  assert sent.value.post_data_json['voice'] is True
  assert sent.value.post_data_json['title']=='Hello voice fixture'
- page.wait_for_function('listenCount === 2')
+ expect(page.locator('body')).to_have_attribute('data-relistening','yes',timeout=15000)
+ assert page.evaluate('listenCount')==2
  expect(page.locator('#voiceStatus')).to_have_text('Listening…')
  assert 'Recovered after reload successfully' in page.evaluate("recorded.join(' ')")
  page.locator('#pauseVoice').click()

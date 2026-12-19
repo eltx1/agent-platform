@@ -133,3 +133,14 @@ test('generation does not expose credentials, accept redirects, active documents
   assert.throws(()=>detectMedia('image',Buffer.from('<svg onload="alert(0)"></svg>'.repeat(3))));
   await assert.rejects(mediaProvider('https://other.test','private-key',transport).catalog('image'));
 });
+
+test('parallel generation allows separate owners but limits videos and duplicate work',async t=>{
+  const {media,start,finish}=fixture(t);
+  await start(data('video'));
+  await assert.rejects(start(data()),{code:'media_busy'});
+  await assert.rejects(media.start(b,data('video'),()=>true),{code:'media_busy'});
+  assert.equal((await media.start(b,data(),()=>true)).state,'running');
+  assert.equal((await media.list(a)).items.length,1);
+  assert.equal((await media.list(b)).items.length,1);
+  await finish();
+});

@@ -132,16 +132,17 @@ export async function creativeAdmin({root,tr,request,notify,active}){
       }catch{button.disabled=false;notify(tr('تعذر الحفظ. أعد فتح الإعدادات.','Could not save. Reopen settings.'))}
     };
   }
+  const labels={ready:tr('جاهز','Ready'),failed:tr('تعذّر','Failed'),running:tr('جاري','Running'),deleted:tr('محذوف','Deleted')};
   for(const {kind,version,route} of d.routes){
     const form=el('form'),select=field(form,kind==='image'?tr('مسار الصور','Image route'):tr('مسار الفيديو','Video route'),el('select'));
     select.add(new Option(tr('متوقف','Off'),'off'));
-    select.add(new Option(tr('تلقائي','Automatic')+' · '+(d.selected[kind]||'—'),'auto'));
+    select.add(new Option(tr('تلقائي','Automatic')+(route==='auto'?' · '+(d.selected[kind]||'—'):''),'auto'));
     for(const id of d.models[kind]||[])select.add(new Option(id,id));
     if(![...select.options].some(x=>x.value===route))select.add(new Option(route+' · '+tr('غير متاح','unavailable'),route));
     select.value=route;
     save(form,()=>({kind,version,route:select.value}));
     area.append(el('small',(d.models[kind]===null?tr('فشل تحميل الدليل','Catalog failed'):d.models[kind].length+tr(' مسار',' routes'))+
-      ' · '+d.counts.filter(x=>x.kind===kind).map(x=>x.state+' '+x.n).join(' · ')));
+      ' · '+d.counts.filter(x=>x.kind===kind).map(x=>labels[x.state]+' '+x.n).join(' · ')));
   }
   for(const p of d.plans){
     const form=el('form');form.append(el('strong',p.plan));

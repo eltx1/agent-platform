@@ -289,7 +289,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
       const main=meter(sharedLabel(m),b.used+b.held,b.cap,b.resetAt);
       if(!m.chat||!m.agent)main.append(el('small',m.chat?tr('الشات فقط','Chat only'):m.agent?tr('الإيجنت فقط','Agent only'):tr('الاستخدام متوقف','Access disabled')));
       const breakdown=group('token-split');
-      for(const [label,value] of [[tr('متاح','Available'),b.remaining],[tr('الشات والصور','Chat & images'),b.chat],
+      for(const [label,value] of [[tr('متاح','Available'),b.remaining],[tr('الشات والوسائط','Chat & media'),b.chat],
         [tr('الإيجنت','Agent'),b.agent],[tr('محجوز مؤقتًا','Reserved'),b.held]])
         breakdown.append(group('token-cell',el('small',label),el('bdi',number(value))));
       const body=group('token-usage',main,breakdown);

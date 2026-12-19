@@ -37,10 +37,13 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  if(d.days?.length){scroll.append(table);daily.append(scroll)}else daily.append(el('p',tr('لا توجد عمليات مسجّلة في الشهر ده.','No activity recorded for this month.')));
  const links=section(tr('إعداد الربط الخارجي','Integration setup'),true);
  for(const [id,name] of [['gmail','Gmail'],['drive','Drive'],['github','GitHub']]){
-   const row=el('div',null,'source-health'),a=el('a',tr('إعداد','Configure'));
-   a.href='/api/admin/'+(id==='github'?'github':'google')+'-setup';
-   row.append(el('strong',name),el('span',d.connections?.[id]?tr('بيانات الربط موجودة','Credentials configured'):tr('الإعداد ناقص','Missing configuration')),a);
+   const row=el('div',null,'source-health');
+   row.append(el('strong',name),el('span',d.connections?.[id]?tr('بيانات الربط موجودة','Credentials configured'):tr('الإعداد ناقص','Missing configuration')));
    links.append(row);
+ }
+ for(const [path,label] of [['google',tr('إعداد Gmail وDrive للمنصة','Set up Gmail and Drive for Lord AI')],['github',tr('إعداد ربط GitHub للمنصة','Set up GitHub for Lord AI')]]){
+   const row=el('div',null,'source-health'),link=el('a',label);
+   link.href='/api/admin/'+path+'-setup';row.append(link);links.append(row);
  }
  links.append(el('small',tr('تفعيل الحساب واختبار الأذونات يتمان من أدوات العمل لكل مستخدم.','Link and verify each account from Work tools.')));
  const engine=section(tr('محرك OpenClaw وصلاحيات الإيجنت','OpenClaw and agent permissions'));

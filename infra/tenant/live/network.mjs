@@ -38,7 +38,7 @@ export function taskHosts(prompt){
   }
   return [...hosts].sort();
 }
-export function configFor(token,hosts=[],repo,search=false){
+export function configFor(token,hosts=[],repo,search=false,chat=false){
   ensure(/^[a-f0-9]{64}$/.test(token));
   const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
   ensure(Array.isArray(hosts)&&hosts.length<=8&&hosts.every(publicHost));
@@ -50,6 +50,14 @@ export function configFor(token,hosts=[],repo,search=false){
   const entries={platform:{default:true,workspace:'/home/node/.openclaw/workspace'}};
   for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
   config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},entries};
+  if(chat){
+    ensure(!repo&&!search&&!hosts.length);
+    // Chat only needs the platform session. Keep the allowed tool list
+    // explicit, even though the relay strips all tools for chat requests.
+    config.browser.enabled=false;
+    config.tools.allow=['session_status'];
+    config.agents.entries={platform:entries.platform};
+  }
   if(search){
     ensure(!repo&&!hosts.length);
     config.tools.allow=['web_search'];
@@ -115,7 +123,7 @@ export function networkManager(docker,root,image){
     if(chat){ensure(role==='agent'&&/^[a-f0-9]{64}$/.test(chat));hosts=[]}
     const token=randomBytes(32).toString('hex');
     write('policies.json',policies);
-    if(agent){write('model.token',token);write('config.json',configFor(token,hosts,repo,search))}
+    if(agent){write('model.token',token);write('config.json',configFor(token,hosts,repo,search,Boolean(chat)))}
     await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,
       '--opt',isolation+'=isolated',bridge(k)]);
     await docker(['run','-d','--name',peer(k),'--label',tag+'='+k,'--pull=never','--no-healthcheck',

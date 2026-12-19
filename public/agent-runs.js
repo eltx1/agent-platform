@@ -59,6 +59,10 @@ const milestones={
   'browser-review':['طلب موافقة على خطوة بالمتصفح','Browser step submitted for approval'],
   'browser-released':['أُرسلت الخطوة المعتمدة للإيجنت','Approved step sent back to the agent'],
   'browser-blocked':['توقفت الخطوة بسبب صلاحيات المتصفح','Browser permissions blocked the step'],
+  'repository-list':['استعرض الإيجنت ملفات المستودع','Agent listed repository files'],
+  'repository-read':['قرأ الإيجنت ملف من المستودع','Agent read a repository file'],
+  'repository-stage':['جهّز الإيجنت تعديل للمراجعة','Agent staged an edit for review'],
+  'repository-restore':['تراجع الإيجنت عن تعديل مقترح','Agent discarded a proposed edit'],
   approved:['وافقت على الطلب','You approved the request'],
   declined:['رفضت الطلب','You declined the request'],
   expired:['انتهت مهلة الموافقة','Approval window closed']
@@ -216,6 +220,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
   function stop(){clearTimeout(timer);timer=null;}
   let feed;
   function disconnect(){
+    clearTimeout(feed?.activityTimer);
     feed?.source.close();
     feed=null;
   }
@@ -229,17 +234,41 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
   }
   function live(job){
     const attempt=job.control?.attempt;
-    if(!window.EventSource||document.hidden||job.state!=='running'||!attempt||
-       job.format&&job.format!=='txt'){disconnect();return}
+    if(!window.EventSource||document.hidden||job.state!=='running'||!attempt){disconnect();return}
     if(feed?.id===job.id&&feed.attempt===attempt)return;
     disconnect();
-    const source=new EventSource('/api/agent/stream?id='+encodeURIComponent(job.id));
+    const activityOnly=job.format&&job.format!=='txt';
+    const source=new EventSource('/api/agent/stream?id='+encodeURIComponent(job.id)+
+      '&attempt='+attempt+(activityOnly?'&activityOnly=1':''));
     const entry=feed={id:job.id,attempt,source,text:''};
+    const visible=()=>feed===entry&&owner()===session&&dialog.open&&!document.hidden&&selected===job.id;
+    // Coalesce bursts, including updates received while fetching the actual
+    // review. No event payload can add an approval button or set its target.
+    function syncActivity(){
+      if(!visible()||entry.activityTimer)return;
+      if(entry.updating){entry.pending=true;return}
+      entry.activityTimer=setTimeout(async()=>{
+        entry.activityTimer=null;
+        if(!visible())return;
+        entry.updating=true;
+        try{await refresh()}finally{
+          entry.updating=false;
+          if(entry.pending){entry.pending=false;syncActivity()}
+        }
+      },60);
+    }
+    source.onopen=syncActivity;
+    source.addEventListener('activity',e=>{
+      if(!visible())return;
+      let data;
+      try{data=JSON.parse(e.data)}catch{return}
+      if(data?.attempt===attempt)syncActivity();
+    });
     source.onmessage=e=>{
-      if(feed!==entry||owner()!==session||!dialog.open||selected!==job.id)return source.close();
+      if(!visible())return source.close();
       const packet=JSON.parse(e.data);
       if(packet.type==='close'){disconnect();void refresh();return}
-      if(packet.type!=='text'||packet.at!==entry.text.length||typeof packet.delta!=='string')return disconnect();
+      if(activityOnly||packet.type!=='text'||packet.at!==entry.text.length||typeof packet.delta!=='string')return disconnect();
       entry.text+=packet.delta;
       paintPreview();
     };
@@ -750,8 +779,22 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         const changed=detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
+        const sameTurn=detail?.id===data.id&&detail?.state===data.state&&detail?.control?.attempt===data.control?.attempt;
+        const draft=changed&&sameTurn&&content.querySelector('.work-controls textarea');
+        const editing=draft&&draft===document.activeElement;
         detail=data;live(data);
-        if(changed)drawDetail();
+        if(changed){
+          drawDetail();
+          const input=draft&&content.querySelector('.work-controls textarea');
+          if(input){
+            input.value=draft.value;
+            if(editing){
+              input.focus({preventScroll:true});
+              input.setSelectionRange(draft.selectionStart,draft.selectionEnd);
+            }
+          }
+          if(data.review&&!editing)content.querySelector('.run-approval')?.scrollIntoView({block:'nearest'});
+        }
         else if(progress)paintActivity(data);
       }else{
         const cursor=append?next:null;

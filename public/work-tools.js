@@ -32,18 +32,20 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       const q=field(box,t('موضوع البحث','Research question'),'','text',250);
       const domains=field(box,t('نطاقات اختيارية، حتى ٥','Optional domains, up to 5'),'','text',500);
       domains.placeholder='who.int, un.org';
+      const parallel=choice(box,t('وسّع البحث عبر Parallel لو نتائج الويب قليلة. هنبعت عبارة البحث والنطاقات فقط.','Include Parallel if web results are sparse. Only the query and domains are shared.'));
       let serial=0;
-      q.oninput=domains.oninput=()=>{serial++;result.replaceChildren()};
+      parallel.onchange=q.oninput=domains.oninput=()=>{serial++;result.replaceChildren()};
       box.append(button(t('ابحث عن مصادر','Find sources'),async()=>{
         if(!q.value.trim())return q.focus();
         const rev=++serial;
         result.replaceChildren(add('p',t('بجمع المصادر…','Finding sources…')));
         let r;
-        try{r=await api({action:'research',query:q.value,domains:domains.value})}
+        try{r=await api({action:'research',query:q.value,domains:domains.value,parallel:parallel.checked})}
         catch{if(rev===serial)result.textContent=t('تعذّر جلب المصادر. جرّب عبارة تانية أو احذف النطاقات.','No sources returned. Change the query or remove domain filters.');return}
         if(rev!==serial)return;
         result.replaceChildren(add('small',t('تاريخ البحث','Retrieved')+' · '+r.checked));
         if(r.limited)result.append(add('small',t('البحث العام غير متاح. النتائج المتاحة من الموسوعات والفهارس البحثية.','General web search unavailable. Showing encyclopedia and publication indexes.')));
+        else result.append(add('small',r.parallelUsed?t('النتائج تشمل بحث الويب عبر Parallel.','Includes web results from Parallel.'):t('النتائج تشمل بحث الويب.','Includes web search results.')));
         const boxes=r.items.map(item=>{
           const card=add('div','','work-source'),link=add('a',new URL(item.url).hostname);
           link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
@@ -103,6 +105,69 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     const title=field(box,t('طلبك للمهارة','Skill instructions'),'','area');
     runButton(box,()=>title.value.trim()?{title:title.value,role,skill:id}:title.focus());
   }
+  function googleCreate(box,call,mail){
+    const editor=add('details','','work-source'),form=panel(),review=panel();
+    editor.append(add('summary',mail?t('مسودة Gmail جديدة','New Gmail draft'):t('ملف نصي جديد في Drive','New Drive text file')),form,review);
+    box.append(editor);
+    const name=field(form,mail?t('موضوع المسودة','Draft subject'):t('اسم الملف الجديد','New file name'),'','text',150);
+    const body=field(form,t('النص أو نتيجة المهمة','Text or task result'),'','area',12000);
+    let version=0;
+    name.oninput=body.oninput=()=>{version++;review.replaceChildren()};
+    const picker=panel();
+    async function tasks(cursor){
+      const rev=++version;
+      review.replaceChildren();
+      const page=await request('/api/agent/runs'+(cursor?'?before='+encodeURIComponent(cursor):''));
+      if(!current()||version!==rev)return;
+      picker.replaceChildren();
+      for(const item of page.items.filter(x=>x.state==='complete')){
+        picker.append(button(item.title.slice(0,100),async()=>{
+          if(body.value&&!confirm(t('استبدال النص بنتيجة المهمة؟','Replace the text with this result?')))return;
+          const stamp=++version;
+          review.replaceChildren();
+          const job=await request('/api/agent/run?id='+encodeURIComponent(item.id));
+          if(!current()||version!==stamp)return;
+          if(job.id!==item.id||job.state!=='complete'||typeof job.result!=='string'||!job.result.trim())throw Error('stale');
+          body.value=job.result;
+          picker.replaceChildren();
+          body.focus();
+        }));
+      }
+      if(!picker.childElementCount)picker.append(add('small',t('مفيش مهام مكتملة في الصفحة دي.','No completed tasks on this page.')));
+      if(page.next)picker.append(button(t('مهام أقدم','Older tasks'),()=>tasks(page.next)));
+    }
+    form.append(button(t('اختيار نتيجة مهمة مكتملة','Use a completed task result'),()=>tasks()),picker);
+    form.append(button(t('معاينة قبل الحفظ','Preview before saving'),async()=>{
+      if(!name.value.trim())return name.focus();
+      if(!body.value.trim())return body.focus();
+      if(body.value.length>12000||new TextEncoder().encode(body.value).length>24000){
+        review.replaceChildren(add('small',t('النص طويل. اختصره قبل الحفظ، بحد ١٢ ألف حرف و٢٤ ألف بايت.','Shorten the text before saving. Limit 12,000 characters and 24,000 bytes.')));
+        return;
+      }
+      const serial=++version;
+      review.replaceChildren();
+      const r=await call({action:'previewCreate',title:name.value,body:body.value});
+      if(serial!==version)return;
+      const confirm=button(mail?t('حفظ مسودة دون إرسال','Save unsent draft'):t('إنشاء ملف خاص','Create private file'),async()=>{
+        if(serial!==version)return;
+        version++;
+        form.hidden=true;
+        review.replaceChildren(add('small',t('جارٍ الحفظ…','Saving…')));
+        try{
+          await call({action:'confirmCreate',approved:true,ticket:r.ticket});
+          name.value='';body.value='';
+          review.replaceChildren(add('strong',mail?t('حُفظت المسودة في Gmail ولم تُرسل.','Saved to Gmail drafts. No email sent.'):
+            t('تم إنشاء الملف في Drive.','File created in Drive.')));
+        }catch{
+          review.replaceChildren(add('small',t('تعذر تأكيد الحفظ. راجع حسابك في Google قبل المحاولة مجددًا.','Save unconfirmed. Check Google before trying again.')));
+        }finally{form.hidden=false}
+      },'primary');
+      review.replaceChildren(add('strong',r.email),add('strong',r.title),add('pre',r.body,'work-preview'),
+        add('small',mail?t('مسودة بدون مستلمين. المعاينة صالحة لخمس دقائق.','No recipients. Preview expires in five minutes.'):
+          t('ملف نصي جديد في ملفاتي. المعاينة صالحة لخمس دقائق.','New text file in My Drive. Preview expires in five minutes.')),
+        row(confirm,button(t('إلغاء','Cancel'),()=>{version++;review.replaceChildren()})));
+    }));
+  }
   function connections(){
     for(const [provider,name] of [['drive','Google Drive'],['gmail','Gmail'],['github','GitHub']]){
       const account=d.accounts?.[provider];
@@ -118,11 +183,14 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
         install.href=account.install;install.target='_blank';install.rel='noopener noreferrer';
         box.append(install);
       }
-      if(account.configured&&!account.linked){
+      const upgrade=provider!=='github'&&account.linked&&!account.create,mail=provider==='gmail';
+      if(account.configured&&(!account.linked||upgrade)){
         const connect=panel();
-        box.append(add('small',provider==='github'?t('راجع صلاحيات GitHub، وبعد الموافقة اكتب كود الربط هنا. نشر التعديلات يحتاج موافقتك لكل مهمة.','Review GitHub permissions and enter the link code here. Publishing changes requires your approval for each task.'):t('للقراءة فقط. بعد الموافقة في المتصفح ارجع هنا واكتب كود الربط.','Read only. Approve in the browser and enter the code here.')),
-          button(t('بدء الربط','Start linking'),async()=>{
-            const {url}=await call({action:'connect'});
+        const guidance=mail?t('اختياري. اختار نفس الحساب. تفويض Google يشمل إدارة المسودات والإرسال. لورد يحفظ مسودة فقط بعد موافقتك.','Optional. Choose the same account. Google allows managing drafts and sending email. Lord AI only saves a draft after confirmation.'):
+          t('اختياري. اختار نفس الحساب للسماح بإنشاء ملفات وإدارة الملفات المرتبطة بالتطبيق.','Optional. Choose the same account to create files and manage files shared with the app.');
+        box.append(add('small',upgrade?guidance:provider==='github'?t('راجع صلاحيات GitHub، وبعد الموافقة اكتب كود الربط هنا. نشر التعديلات يحتاج موافقتك لكل مهمة.','Review GitHub permissions and enter the link code here. Publishing changes requires your approval for each task.'):t('للقراءة فقط. بعد الموافقة في المتصفح ارجع هنا واكتب كود الربط.','Read only. Approve in the browser and enter the code here.')),
+          button(upgrade?mail?t('تفعيل حفظ المسودات','Enable draft creation'):t('تفعيل إنشاء الملفات','Enable file creation'):t('بدء الربط','Start linking'),async()=>{
+            const {url}=await call({action:'connect',...(upgrade?{create:true}:{})});
             const a=add('a',t('افتح صفحة التفويض','Open authorization page'));
             a.href=url;a.target='_blank';a.rel='noopener noreferrer';
             connect.replaceChildren(a);
@@ -130,6 +198,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
             connect.append(button(t('تأكيد الربط','Confirm link'),async()=>{await call({action:'confirm',receipt:code.value});await open('links')}));
           }),connect);
       }else if(!account.configured)box.append(add('small',t('ربط الحساب يحتاج إعداد التفويض على الخادم.','Account linking needs server configuration.')));
+      if(account.linked&&account.configured&&account.create&&provider!=='github')googleCreate(box,call,mail);
       if(!account.linked&&provider!=='github')continue;
       const gh=provider==='github';
       const query=field(box,gh?t('المستودع','Repository'):provider==='drive'?t('اسم الملف','File name'):t('بحث البريد','Search mail'),'','text',180);

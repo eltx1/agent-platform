@@ -1,0 +1,101 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {randomUUID} from 'node:crypto';
+import {setImmediate as turn} from 'node:timers/promises';
+import {agentJobs} from '../lib/agent-jobs.mjs';
+import {tenantRouting} from '../lib/tenant-routing.mjs';
+import {runRegistry} from '../infra/tenant/native-work.mjs';
+
+test('stopping skill startup is scoped and preserves any completed team roles',async()=>{
+  const r=runRegistry(),start=Promise.withResolvers(),checkpoint=[{role:'coding',text:'done'}];
+  const calls=[];
+  const held=r.prepareSkill('owner','task',42,{
+    checkpoint,launch:async fn=>{await start.promise;return fn({})},
+    read:()=>calls.push('guide'),dispatch:()=>calls.push('turn')
+  });
+  assert.equal(await r.stop('other','task',42),false);
+  assert.equal(await r.stop('owner','different',42),false);
+  assert.equal(await r.stop('owner','task',41),false);
+  assert.equal(await r.stop('owner','task',42),true);
+  await assert.rejects(r.during('owner','next',43,()=>true,()=>1),/Busy/);
+  start.resolve();
+  assert.deepEqual(await held,{paused:true,checkpoint});
+  assert.deepEqual(calls,[]);
+  assert.equal(await r.stop('owner','task',42),false);
+});
+
+test('a failed guide lookup only becomes a pause after a confirmed preparation stop',async()=>{
+  const r=runRegistry(),guide=Promise.withResolvers();
+  const options={launch:fn=>fn({}),read:()=>guide.promise,dispatch:()=>assert.fail('unexpected turn')};
+  const held=r.prepareSkill('owner','task',1,options);
+  assert.equal(await r.stop('owner','task',1),true);
+  guide.reject(Error('guide unavailable'));
+  assert.deepEqual(await held,{paused:true,checkpoint:[]});
+  await assert.rejects(r.prepareSkill('owner','task',2,options),/guide unavailable/);
+  assert.equal(await r.stop('owner','task',2),false);
+});
+
+test('a skill already dispatched still requires a native abort receipt',async()=>{
+  const r=runRegistry(),done=Promise.withResolvers();
+  let aborts=0;
+  const held=r.prepareSkill('owner','task',1,{
+    launch:fn=>fn({}),read:()=>({guide:'ready'}),
+    dispatch:()=>r.during('owner','task',1,()=>{aborts++;return false},()=>done.promise)
+  });
+  await turn();
+  assert.equal(await r.stop('owner','task',1),false);
+  assert.equal(aborts,1);
+  done.resolve('delivered');
+  assert.deepEqual(await held,{result:'delivered'});
+});
+
+test('steering while a guide loads only dispatches the redirected turn and spends one credit',async t=>{
+  const db=new DatabaseSync(':memory:'),owner=randomUUID();
+  db.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE users(id TEXT PRIMARY KEY);
+    CREATE TABLE work(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),mode TEXT,title TEXT,result TEXT,created INTEGER);
+    CREATE TABLE usage_agent(user TEXT,request TEXT,work TEXT,month TEXT)`);
+  db.prepare('INSERT INTO users VALUES(?)').run(owner);
+  const old=process.env.AGENT_EXTENDED_PROTOCOL;
+  process.env.AGENT_EXTENDED_PROTOCOL='1';
+  const routing=tenantRouting(db,{LORD_PRIVATE_BROWSER:'1',LORD_TENANT_LIVE:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:'test-fixture-'.repeat(4)});
+  t.mock.timers.enable({apis:['Date','setInterval'],now:1700000000000});
+  const r=runRegistry(),guide=Promise.withResolvers(),tasks=[],sent=[];
+  t.mock.method(globalThis,'fetch',async(url,o)=>{
+    if(String(url).endsWith('/capacity'))return Response.json({native:1,work:1,agents:0,privateSessions:0,starting:0,
+      availableMiB:32768,canStartAgent:true,canStartPrivate:true,draining:false,shared:true});
+    const job=JSON.parse(o.body),{workspaceId,taskId,attempt}=job;
+    if(String(url).endsWith('/stop'))return Response.json({stopped:await r.stop(workspaceId,taskId,attempt)});
+    tasks.push(job);
+    const out=await r.prepareSkill(workspaceId,taskId,attempt,{
+      launch:fn=>fn({}),read:()=>guide.promise,
+      dispatch:()=>r.during(workspaceId,taskId,attempt,()=>false,()=>{
+        sent.push(job.extra.direction);return 'delivered';
+      })
+    });
+    return Response.json({workspaceId,taskId,...out});
+  });
+  const jobs=agentJobs(db,{entitlement:()=>({agent:100,agentUsed:0})},{routing,mode:'worker'});
+  t.after(async()=>{
+    guide.resolve({guide:'ready'});await jobs.stop();db.close();
+    if(old===undefined)delete process.env.AGENT_EXTENDED_PROTOCOL;else process.env.AGENT_EXTENDED_PROTOCOL=old;
+  });
+  const tick=async()=>{t.mock.timers.tick(1000);await turn()};
+  const {id}=jobs.draft(owner,'Draw a diagram',null,{run:true,requestId:'first',plan:{skill:'diagram-maker'}});
+  await tick();
+  const req={id,attempt:jobs.detail(owner,id).control.attempt,action:'steer',direction:'Change labels'};
+  await jobs.control(owner,req);
+  await assert.rejects(jobs.control(owner,req),/conflict/);
+  assert.equal(jobs.detail(owner,id).state,'running');
+  guide.resolve({guide:'ready'});await turn();
+  assert.equal(jobs.detail(owner,id).state,'queued');
+  assert.deepEqual(sent,[]);
+  await tick();
+  assert.equal(jobs.detail(owner,id).state,'complete');
+  assert.deepEqual(sent,['Change labels']);
+  assert.equal(tasks[1].taskId,id);
+  assert.equal(tasks[1].extra.skill,'diagram-maker');
+  assert.notEqual(tasks[1].attempt,req.attempt);
+  assert.equal(db.prepare('SELECT count(*) n FROM usage_agent').get().n,1);
+});

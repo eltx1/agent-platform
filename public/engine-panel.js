@@ -99,7 +99,9 @@ export async function engineAdmin({root,request,tr:t,active}){
     if(d.state)panel.append(stats([[t('بيئات نشطة','Active runtimes'),d.state.agents],[t('جلسات خاصة','Private sessions'),d.state.privateSessions],[t('قيد التشغيل','Starting'),d.state.starting]]));
     const setup=node('a',t('إعداد ربط GitHub للمنصة','Set up GitHub for Lord AI'));
     setup.href='/api/admin/github-setup';
-    panel.append(setup);
+    const google=node('a',t('إعداد Gmail وDrive للمنصة','Set up Gmail and Drive for Lord AI'));
+    google.href='/api/admin/google-setup';
+    panel.append(setup,google);
     const names=labels(t),picker=node('select'),wrap=node('label',t('باقة الإيجنت','Agent plan')),rules=node('div','','engine-rules');
     const saveNote=node('small');saveNote.setAttribute('role','status');
     const history=node('details');

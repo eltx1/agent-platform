@@ -241,7 +241,7 @@ export async function queryNative(runtime,job,invoke=execute){
   // diagnostic must not tear down a healthy warm browser.
   const result=await runtime.run(job.workspaceId,async()=>{
     try{return await invoke(keyOf(job.workspaceId),job)}catch{return null}
-  });
+  },job.action==='research.search'?{webSearch:true}:undefined);
   if(!result)throw Error('Gateway unavailable');
   if(job.action==='research.search'){
     if(!Array.isArray(result.items)||result.items.length>10)throw Error();

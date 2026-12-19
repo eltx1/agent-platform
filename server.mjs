@@ -1,6 +1,7 @@
 import {workTools} from './lib/work-tools.mjs';
 import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
+import {googleSetup} from './lib/google-setup.mjs';
 import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
 import {androidSettings} from './lib/android-settings.mjs';
@@ -205,7 +206,8 @@ const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e,local)=
 const engineLink=engine(db,{product,ai,routing});
 const output=liveOutput(db);
 const registration=githubSetup(db,{origin});
-const workAccounts=workSources(db,{origin,registered:registration.client});
+const googleRegistration=googleSetup(db,{origin});
+const workAccounts=workSources(db,{origin,registered:registration.client,googleRegistered:googleRegistration.client});
 const repository=githubWorkspace(db,workAccounts.repository);
 const agentAccess=agentPolicy(db,{output,repository,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
@@ -368,6 +370,24 @@ async function api(req,res,path) {
     res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'public, max-age=60, must-revalidate',
       'Content-Length':Buffer.byteLength(contents)});
     return res.end(req.method==='GET'?contents:undefined);
+  }
+  if(path==='/api/admin/google-setup'){
+    if(!product.admin(user))throw fail(403,'forbidden');
+    limit('google-setup:'+user.id,15,60000);
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('Referrer-Policy','no-referrer');
+    if(req.method==='POST'){
+      const input=await readBody(req,2048);
+      const current=principal(req);
+      if(current?.id!==user.id||!product.admin(current))throw fail(403,'forbidden');
+      googleRegistration.finish(user.id,token(req),input);
+      return json(res,200,{ok:true});
+    }
+    if(req.method!=='GET')throw fail(405,'method');
+    const {body,nonce}=googleRegistration.start(user.id,token(req));
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8',
+      'Content-Security-Policy':"default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
+    return res.end(body);
   }
   if(req.method==='GET'&&['/api/admin/github-setup','/api/admin/github-setup/return'].includes(path)){
     if(!product.admin(user))throw fail(403,'forbidden');

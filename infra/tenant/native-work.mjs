@@ -48,8 +48,38 @@ export function runRegistry(){
     async stop(owner,id,attempt){
       const run=active.get(owner);
       if(!run||run.id!==id||run.attempt!==attempt||run.closed)return false;
+      // The preparation gate owns this attempt until the first turn. No
+      // OpenClaw run exists yet, so never abort an older session here.
+      if(run.preparing){
+        run.cancelled=true;
+        return true;
+      }
       run.pending??=Promise.resolve().then(run.abort).catch(()=>false);
       return await run.pending===true;
+    },
+    async prepareSkill(owner,id,attempt,{launch,read,dispatch,checkpoint=[]}){
+      if(active.has(owner))throw Error('Busy');
+      const run={id,attempt,preparing:true};
+      active.set(owner,run);
+      const paused={paused:true,checkpoint};
+      try{
+        return await launch(async target=>{
+          if(run.cancelled)return paused;
+          const guide=await read();
+          if(run.cancelled)return paused;
+          // No await between releasing this gate and during() registering
+          // the first turn. From then on, require a native abort receipt.
+          active.delete(owner);
+          return dispatch(target,guide);
+        });
+      }catch(error){
+        // Startup or the read-only guide lookup may fail after a stop.
+        // Only the closed pre-dispatch gate proves no action was started.
+        if(run.cancelled)return paused;
+        throw error;
+      }finally{
+        if(active.get(owner)===run)active.delete(owner);
+      }
     },
     async during(owner,id,attempt,abort,call){
       if(active.has(owner))throw Error('Busy');

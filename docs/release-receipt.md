@@ -1,49 +1,48 @@
 # Confirming production without OVH
 
-**Manual, already available:** Sign in to Lord AI with your normal account.
-Open **Work tools → Workspace → Workspace version** (**أدوات العمل ← مساحة الإيجنت ← إصدار مساحة العمل**).
-Compare the displayed Web and Task service prefixes with the expected promoted
-commit. "Unconfirmed" means there is no fresh independent worker receipt.
-This check does not give the viewer any admin permissions.
+**Manual:** Sign in to Lord AI with your normal account. Open **Work tools →
+Workspace → Workspace version** (**أدوات العمل ← مساحة الإيجنت ← إصدار
+مساحة العمل**). Compare the Web and Task service prefixes with the promoted
+commit. "Unconfirmed" means there is no fresh task worker receipt. No admin
+permissions are needed.
 
-**Optional machine check:** This code does not turn on monitoring or issue a
-credential. The GitHub repository is public: do not publish production
-deployment receipts to it. With separate operator approval, an authorized
-monitor with a suitable private secret store can read
-`https://lordai.net/api/ops/release-receipt` using a dedicated bearer
-credential. This is not a GitHub, Lord AI, or OVH login, and it cannot read
-accounts, jobs or logs or perform any action.
+**Optional machine check:** The API is disabled until a reviewed Ed25519
+public verification key is pinned in `lib/release-receipt-pin.mjs`. This
+file accepts only the 32-byte public JWK `x` value, encoded as canonical
+base64url. No OVH sign-in, environment file, firewall, remote key retrieval,
+or host credential is required. Changing/removing this public pin through
+ordinary reviewed release or rollback revokes the old key once the new
+code runs. Removing the monitor's secret immediately stops new signatures
+by that monitor, but does not invalidate already-issued proofs before they
+expire or revoke a compromised signer before the public pin is removed.
 
-- Keep the endpoint disabled unless a private monitor is available. To
-  enable it, generate a unique random 32-byte base64url token in the
-  approved secret store. The protected web environment receives **only**
-  its lowercase SHA-256 digest, computed over the exact textual token
-  without a newline, as `LORD_RELEASE_RECEIPT_TOKEN_SHA256`. Do not enter
-  the token in chat, a URL, a command-line argument, an issue, or a log.
-  Provisioning/rotation/removal and any web restart must be reviewed separately.
-- Keep the existing TLS reverse proxy, loopback application listener, standard
-  Host and X-Forwarded-Proto settings, and edge security settings. The
-  receipt route requires the configured HTTPS vhost via the local reverse
-  proxy. If the monitor receives an edge challenge or denial, stop and report
-  it; do not attempt a bypass or add a public health-header exception.
-  Verify the route remains uncached and never log Authorization headers.
-- Send a valid bearer only to the exact Lord AI HTTPS receipt endpoint; do not
-  forward credentials across redirects. Where approved, feed it to
-  `node infra/check-release-receipt.mjs EXPECTED_40_CHARACTER_SHA` via
-  private stdin injection from the monitor's secret store. This repository
-  does not make any assumptions about Dot's secret storage or network path.
-  Exit 0 means both exact process revisions match the expected SHA, exit 1
-  means a response was received but confirmation is pending, and exit 2 means
-  the receipt is unavailable/invalid.
-- A disabled route, missing/wrong credential, non-GET request or query string
-  returns 404 without release data. Success returns only `web`, `worker`, and
-  `aligned`, with `Cache-Control: no-store`. Null means unconfirmed. A stale
-  worker heartbeat suppresses its revision. Pick the expected SHA from the
-  successful, promoted GitHub workflow and match both exact revisions;
-  web/worker alignment alone could describe an older release.
-- This records the web and task worker builds, not OpenClaw or OmniRoute
-  container versions or feature test results. It is not a reason to restart a
-  worker with work in flight. If automation cannot confirm and someone
-  already has authorized host access, compare the release symlink and both
-  services' actual process working directories. Otherwise report exactly
-  which evidence remains missing.
+- Generate a dedicated key in approved secret custody. Store only the
+  Ed25519 private key (PKCS#8 DER, base64url) in the monitor's secret store.
+  For the approved GitHub `lord-release-monitor` environment, the secret is
+  `LORD_RELEASE_RECEIPT_SIGNING_KEY`. Keep environment deployment protection
+  restricted to trusted `main`; never supply credentials to pull-request
+  workflows, or put any private material in chat, logs, URLs or the repo.
+  Public GitHub checks show only status, never any received payload.
+- Signed requests are limited to `GET https://lordai.net/api/ops/release-receipt`
+  through the configured TLS reverse proxy. The signature covers a protocol
+  tag, method, origin, path, issued Unix second and single-use 16-byte nonce.
+  Use the shipped signer rather than hand-building a credential. Keep hosts'
+  clocks synchronized. The proof expires after 30 seconds; in-process nonce
+  tracking prevents replay within that window, but does not persist across
+  process restarts. Never log an Authorization header.
+- Keep the TLS reverse proxy, loopback listener, and edge policy unchanged.
+  If the monitor receives a Cloudflare challenge or denial, report it. Do not
+  bypass it, add a public revision header, or weaken cache protections.
+  Disabled configuration, bad proofs and wrong methods return 404. A successful
+  response is uncached and contains only web revision, fresh worker revision,
+  and alignment. It never returns accounts, tasks, or logs.
+- Monitor source is the trusted workflow commit only; no workflow-run artifacts
+  or triggering branch code is executed. The workflow compares authenticated
+  web and worker revision against the exact promoted ref, then re-reads the
+  ref before declaring success. Aligned but older releases do not count.
+  It polls at most 16 times; a worker may still be draining work.
+- Outside GitHub, use `node infra/check-release-receipt.mjs EXPECTED_40_CHARACTER_SHA`
+  with private signing key delivered via stdin by an approved secret provider.
+  Exit 0 means both versions matched, exit 1 means not yet confirmed, and exit 2
+  means invalid/unavailable. Redirects are refused. This verifies the web and
+  task worker builds, not the engine images or functional task results.

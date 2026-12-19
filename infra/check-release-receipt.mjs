@@ -1,16 +1,35 @@
-// Optional monitor client. No credentials are stored here; inject the token
-// from an approved secret store on stdin. Never put it in an URL or argument.
+// Optional monitor client. Inject the private signing key from an approved
+// secret store on stdin. Never put it in an URL, repository or argument.
 import {readFileSync} from 'node:fs';
+import {createPrivateKey,randomBytes,sign} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+import {liveReceiptOrigin,receiptPath,receiptMessage} from '../lib/release-receipt.mjs';
 
-const endpoint='https://lordai.net/api/ops/release-receipt';
+const endpoint=liveReceiptOrigin+receiptPath;
 const revision=s=>typeof s==='string'&&s.length===40&&/^[a-f0-9]+$/.test(s);
-export async function checkRelease(expected,token,{transport=fetch}={}){
-  if(!revision(expected)||!/^[A-Za-z0-9_-]{43}$/.test(token)||token.length!==43||
-     Buffer.from(token,'base64url').toString('base64url')!==token)throw Error('Invalid expected SHA or receipt token');
-  const response=await transport(endpoint,{headers:{Authorization:'Bearer '+token,Accept:'application/json'},
-    redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+
+export function receiptSigner(encoded){
+  if(typeof encoded!=='string'||encoded.length>200||!/^[A-Za-z0-9_-]+$/.test(encoded))throw Error('Invalid receipt signing key');
+  const der=Buffer.from(encoded,'base64url');
+  if(der.toString('base64url')!==encoded)throw Error('Invalid receipt signing key');
+  const key=createPrivateKey({key:der,type:'pkcs8',format:'der'});
+  if(key.asymmetricKeyType!=='ed25519')throw Error('Invalid receipt signing key');
+  return ()=>{
+    const issued=Math.floor(Date.now()/1000).toString();
+    const nonce=randomBytes(16).toString('base64url');
+    const signature=sign(null,receiptMessage(liveReceiptOrigin,issued,nonce),key).toString('base64url');
+    return 'LordReceipt '+[issued,nonce,signature].join('.');
+  };
+}
+export async function checkRelease(expected,authorize,{transport=fetch}={}){
+  if(!revision(expected)||typeof authorize!=='function')throw Error('Invalid expected SHA or receipt signer');
+  const response=await transport(endpoint,{headers:{Authorization:authorize(),Accept:'application/json'},
+    redirect:'error',cache:'no-store',signal:AbortSignal.timeout(9000)});
+  if(response.headers.get('cf-mitigated')==='challenge')throw Error('Receipt blocked by Cloudflare challenge');
   if(!response.ok)throw Error('Receipt unavailable (HTTP '+response.status+')');
+  if(!/^application\/json\b/i.test(response.headers.get('content-type')||'')||
+      !/(?:^|,)\s*no-store\b/i.test(response.headers.get('cache-control')||''))throw Error('Missing receipt headers');
   const {web,worker,aligned}=await response.json();
   if((web!==null&&!revision(web))||(worker!==null&&!revision(worker))||
      (worker===null?aligned!==null:aligned!==(web===worker))||(web===null&&worker!==null))
@@ -18,10 +37,38 @@ export async function checkRelease(expected,token,{transport=fetch}={}){
   return {verified:aligned===true&&web===expected&&worker===expected,web,worker,aligned};
 }
 
+// Only CI calls this. Read the trusted ref before and after the receipt, and
+// never turn a receipt for one release into success for a superseding release.
+export async function confirmPromotedRelease({gitToken,trigger='',authorize,transport=fetch,pause=delay}){
+  if(!gitToken||typeof authorize!=='function')throw Error('Monitoring credential is unavailable.');
+  if(trigger&&!revision(trigger))throw Error('Invalid triggering revision.');
+  async function staging(){
+    const r=await transport('https://api.github.com/repos/eltx1/agent-platform/git/ref/heads/release/staging',{
+      headers:{Authorization:'Bearer '+gitToken,Accept:'application/json'},redirect:'error',
+      cache:'no-store',signal:AbortSignal.timeout(9000)
+    });
+    if(!r.ok)throw Error('The GitHub staging ref is unavailable.');
+    const expected=(await r.json())?.object?.sha;
+    if(!revision(expected))throw Error('The GitHub staging ref is unavailable.');
+    return expected;
+  }
+  const expected=await staging();
+  if(trigger&&trigger!==expected)throw Error('This run no longer matches the promoted revision.');
+  for(let i=0;i<16;i++){
+    const build=await checkRelease(expected,authorize,{transport});
+    if(build.verified){
+      if(await staging()!==expected)throw Error('The promoted revision changed during this check.');
+      return;
+    }
+    if(i<15)await pause(15000);
+  }
+  throw Error('The promoted revision is not yet confirmed on both running services.');
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
-    const token=readFileSync(0,'utf8').trim();
-    const result=await checkRelease(process.argv[2],token);
+    const authorize=receiptSigner(readFileSync(0,'utf8').trim());
+    const result=await checkRelease(process.argv[2],authorize);
     console.log(JSON.stringify(result));
     process.exitCode=result.verified?0:1;
   }catch{

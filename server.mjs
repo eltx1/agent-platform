@@ -1,6 +1,7 @@
 import {checkAllowance} from './lib/token-budget.mjs';
 import {release,serviceBuild,releaseBuild} from './lib/worker-release.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
+import {releaseReceiptPublicKey} from './lib/release-receipt-pin.mjs';
 import {workTools} from './lib/work-tools.mjs';
 import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
@@ -77,7 +78,7 @@ db.exec("UPDATE inference_uses SET state='uncertain' WHERE state='reserved'");
 const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin;
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
-const canReadReceipt=receiptAccess(origin,process.env.LORD_RELEASE_RECEIPT_TOKEN_SHA256);
+const canReadReceipt=receiptAccess(origin,releaseReceiptPublicKey);
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
 for (const file of ['work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);

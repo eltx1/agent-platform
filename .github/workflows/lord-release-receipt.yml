@@ -24,48 +24,32 @@ jobs:
       name: lord-release-monitor
       deployment: false
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Compare the promoted revision with both running services
         env:
-          RELEASE_RECEIPT_TOKEN: ${{ secrets.LORD_RELEASE_RECEIPT_TOKEN }}
+          RELEASE_RECEIPT_SIGNING_KEY: ${{ secrets.LORD_RELEASE_RECEIPT_SIGNING_KEY }}
           REPO_READ_TOKEN: ${{ github.token }}
           TRIGGER_REVISION: ${{ github.event.workflow_run.head_sha }}
         run: |
           node --input-type=module <<'JS'
-          import {setTimeout as delay} from 'node:timers/promises';
-          const repo='https://api.github.com/repos/eltx1/agent-platform/git/ref/heads/release/staging';
-          const receipt='https://lordai.net/api/ops/release-receipt';
-          const {RELEASE_RECEIPT_TOKEN:key,REPO_READ_TOKEN:github,TRIGGER_REVISION:trigger}=process.env;
-          const digest=s=>typeof s==='string'&&/^[a-f0-9]{40}$/.test(s);
-          const stop=message=>{console.error('::error::'+message);process.exitCode=1;};
-          function request(url,token){
-            return fetch(url,{redirect:'error',signal:AbortSignal.timeout(9000),cache:'no-store',
-              headers:{Accept:'application/json',Authorization:'Bearer '+token}});
+          import {confirmPromotedRelease,receiptSigner} from './infra/check-release-receipt.mjs';
+          try{
+            const {RELEASE_RECEIPT_SIGNING_KEY:key,REPO_READ_TOKEN:gitToken,TRIGGER_REVISION:trigger}=process.env;
+            await confirmPromotedRelease({gitToken,trigger,authorize:receiptSigner(key)});
+            console.log('Production verified: both services are running the promoted revision.');
+          }catch(error){
+            const safe=new Set([
+              'This run no longer matches the promoted revision.',
+              'The promoted revision changed during this check.',
+              'The promoted revision is not yet confirmed on both running services.',
+            ]);
+            const message=error.message==='Receipt blocked by Cloudflare challenge'?
+              'Cloudflare challenged the monitor. Production verification is unavailable.':
+              safe.has(error.message)?error.message:'The private production receipt is unavailable.';
+            console.error('::error::'+message);
+            process.exitCode=1;
           }
-          async function staging(){
-            const r=await request(repo,github);
-            if(!r.ok)throw Error('ref');
-            const v=(await r.json())?.object?.sha;
-            if(!digest(v))throw Error('ref');
-            return v;
-          }
-          async function main(){
-            if(!/^[A-Za-z0-9_-]{43}$/.test(key??'')||!github)return stop('Monitoring credential is unavailable.');
-            const expected=await staging();
-            if(trigger&&(!digest(trigger)||trigger!==expected))return stop('This run no longer matches the promoted revision.');
-            for(let i=0;i<16;i++){
-              const r=await request(receipt,key);
-              if(r.headers.get('cf-mitigated')==='challenge')return stop('Cloudflare challenged the monitor. Production verification is unavailable.');
-              if(!r.ok||!/^application\/json\b/i.test(r.headers.get('content-type')||'')||!/(?:^|,)\s*no-store\b/i.test(r.headers.get('cache-control')||''))
-                return stop('The private production receipt is unavailable.');
-              const b=await r.json();
-              if(b?.aligned===true&&b.web===expected&&b.worker===expected){
-                if(await staging()!==expected)return stop('The promoted revision changed during this check.');
-                console.log('Production verified: both services are running the promoted revision.');
-                return;
-              }
-              if(i<15)await delay(15000);
-            }
-            return stop('The promoted revision is not yet confirmed on both running services.');
-          }
-          try{await main();}catch{stop('The production check could not complete.');}
           JS

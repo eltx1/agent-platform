@@ -87,6 +87,21 @@ class Deployment(unittest.TestCase):
         for path in ('.github/workflows/tenant-check.yml','infra/tenant/host/stage.sh'):
             self.assertIn(pin,Path(path).read_text())
 
+    def test_tenant_docker_socket_is_narrow_and_unprivileged(self):
+        from types import SimpleNamespace
+        user = SimpleNamespace(pw_uid=1008, pw_dir='/srv/agent-platform/agent-tenant')
+        with patch.object(images.pwd, 'getpwnam', return_value=user), patch.object(images, 'cmd') as cmd:
+            with patch.dict(os.environ, {'LORD_TENANT_DOCKER_SOCKET': images.TENANT_DOCKER_BIND}):
+                images.tenant('version')
+                self.assertEqual(cmd.call_args.args[:4], ('runuser', '-u', 'agent-tenant', '--'))
+                self.assertIn('DOCKER_HOST=unix://' + images.TENANT_DOCKER_BIND, cmd.call_args.args)
+            with patch.dict(os.environ, {'LORD_TENANT_DOCKER_SOCKET': '/var/run/docker.sock'}):
+                with self.assertRaisesRegex(RuntimeError, 'Unexpected tenant Docker socket'):
+                    images.tenant('version')
+            with patch.dict(os.environ, {}, clear=True):
+                images.tenant('version')
+                self.assertIn('DOCKER_HOST=unix:///run/user/1008/docker.sock', cmd.call_args.args)
+
     def test_recover_router_data_and_tag(self):
         volume = self.tmp/'data'
         backup = self.tmp/'backup'

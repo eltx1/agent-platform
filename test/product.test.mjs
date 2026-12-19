@@ -71,7 +71,9 @@ test('subscription adapter enforces HMAC, owner binding, expiry and monotonic re
   }
   await assert.rejects(send(event,'bad'),{status:403});
   event.settlement={kind:'income',currency:'USD',cents:1200,id:'receipt1',occurred:Date.now()};
+  product.write('/api/subscription',{id:'a'},{plan:'Plus'});
   await send(event);await send(event);
+  assert.equal(product.entitlement('a').requested,null);
   assert.equal(db.prepare('SELECT sum(cents) AS n FROM ai_cash').get().n,1200);
   assert.equal(db.prepare('SELECT plan FROM ai_allocations').get().plan,'Plus');
   await assert.rejects(send({...event,settlement:{...event.settlement,cents:300}}),{status:409});
@@ -80,6 +82,32 @@ test('subscription adapter enforces HMAC, owner binding, expiry and monotonic re
   await assert.rejects(send({...event,user:'b'}),{status:409});
   await send({...event,revision:2,until:0});await send(event);
   assert.equal(product.entitlement('a').code,'Starter');
+  const own=()=>product.get('/api/subscriptions',{id:'a'});
+  assert.deepEqual(own().active,[]);
+  assert.equal(own().payments.length,1);
+  assert.equal(own().payments[0].cents,1200);
+  assert.deepEqual(product.get('/api/subscriptions',{id:'b'},new URLSearchParams('user=a')),{active:[],payments:[]});
+  assert.throws(()=>product.get('/api/subscriptions',null),{status:401});
+  process.env.PLATFORM_ADMIN_ID='c';
+  const summary=()=>product.get('/api/admin',{id:'c'},new URLSearchParams()).subscriptions;
+  const refund={...event,revision:3,until:0,settlement:{...event.settlement,kind:'refund',id:'r2',cents:500}};
+  await send(refund);await send(refund);
+  assert.equal(summary().subscribers,0);
+  const channel=summary().channels.find(x=>x.provider==='apple');
+  assert.equal(channel.refunded,500);
+  assert.equal(channel.sales,1200);
+  assert.equal(own().payments.length,2);
+  assert.ok(!JSON.stringify(own()).includes('receipt1'));
+  await send({...event,revision:4,settlement:null});
+  await send({...event,provider:'google',settlement:null});
+  product.write('/api/admin/member',{id:'c'},{handle:'salma',plan:'Studio',days:2});
+  const stats=summary();
+  assert.equal(stats.subscribers,1);
+  assert.equal(stats.endingSoon,1);
+  assert.equal(stats.overlaps,1);
+  assert.equal(stats.overridden,1);
+  assert.equal(own().active.length,2);
+  assert.equal(own().payments.length,2);
 });
 
 test('demo transfers deduplicate and cannot overdraw',()=>{

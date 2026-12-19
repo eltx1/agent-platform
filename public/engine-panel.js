@@ -60,7 +60,7 @@ function inspector({root,request,tr:t,active,admin=false,access,show}){
       t('تعذّر تأكيد حالة المساحة. راجع صلاحياتك أو أعد المحاولة لاحقًا.','Unable to verify the workspace. Check permissions or try later.');
     }
   },'primary');
-  panel.append(node('small',t('يوقظ الفحص بيئتك الخاصة دون إرسال مهمة أو استهلاك حصتها.','This wakes your own environment without using a task credit.')),run,notice,result);
+  panel.append(node('small',t('الفحص يشغّل بيئتك الخاصة دون خصم من رصيدك.','This wakes your private workspace without using your balance.')),run,notice,result);
   root.append(panel);
 }
 export function workspacePanel(opts){

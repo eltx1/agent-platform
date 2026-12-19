@@ -287,6 +287,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const b=m.tokens;
     if(b?.enabled){
       const main=meter(sharedLabel(m),b.used+b.held,b.cap,b.resetAt);
+      if(!m.chat||!m.agent)main.append(el('small',m.chat?tr('الشات فقط','Chat only'):m.agent?tr('الإيجنت فقط','Agent only'):tr('الاستخدام متوقف','Access disabled')));
       const breakdown=group('token-split');
       for(const [label,value] of [[tr('متاح','Available'),b.remaining],[tr('الشات والصور','Chat & images'),b.chat],
         [tr('الإيجنت','Agent'),b.agent],[tr('محجوز مؤقتًا','Reserved'),b.held]])
@@ -300,18 +301,60 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     if(m.agentDaily!=null)meters.append(meter(tr('سقف المهام اليومي','Daily task ceiling'),m.agentDailyUsed,m.agentDaily,m.agentDailyResetAt));
     return meters;
   }
+  const usd=cents=>new Intl.NumberFormat(lang(),{style:'currency',currency:'USD'}).format(cents/100);
+  const storeName=key=>({google:'Google Play',apple:'App Store',web:tr('الويب','Web')})[key];
+  function historyPanel(root,seq,handle){
+    const pane=section(tr('تفاصيل الاشتراكات والمدفوعات','Subscriptions and payments'));
+    pane.append(el('small',tr('جارٍ التحديث…','Refreshing…')));
+    root.append(pane);
+    request('/api/subscriptions').then(({active,payments})=>{
+      if(sequence!==seq||state().user?.handle!==handle||!pane.isConnected)return;
+      pane.lastChild.remove();
+      if(!active.length&&!payments.length){pane.remove();return}
+      for(const a of active)pane.append(group('admin-line',el('bdi',storeName(a.provider)+' · '+a.plan),
+        el('small',tr('فعال حتى ','Active through ')+when(a.until))));
+      if(payments.length)pane.append(el('small',tr('أحدث المدفوعات والمبالغ المستردة بالدولار','Latest payments and refunds in USD')));
+      for(const x of payments)pane.append(group('admin-line',
+        el('bdi',[storeName(x.provider),x.plan,when(x.created)].filter(Boolean).join(' · ')),
+        el('strong',(x.kind==='refund'?tr('استرداد ','Refund '):tr('دفعة ','Payment '))+usd(x.cents))));
+    }).catch(()=>{if(pane.isConnected)pane.lastChild.textContent=tr('تعذّر تحميل سجل المدفوعات.','Could not load payment history.')});
+  }
+  function salesPanel(data){
+    const s=data.subscriptions,net=s.channels.reduce((sum,c)=>sum+c.sales-c.refunded,0);
+    const pane=section(tr('الاشتراكات والتحصيل','Subscriptions and collections'),
+      group('admin-metrics',metric(tr('حسابات باشتراك خارجي','Provider subscribers'),number(s.subscribers)),
+        metric(tr('تنتهي خلال ٧ أيام','Ending within 7 days'),number(s.endingSoon)),
+        metric(tr('اشتراكات متداخلة','Overlapping accounts'),number(s.overlaps)),
+        metric(tr('تفعيل يدوي له الأولوية','Manual overrides'),number(s.overridden))),
+      group('admin-line',el('strong',tr('صافي التحصيل منذ ','Net collections since ')+when(s.start)),el('bdi',usd(net))),
+      el('small',tr('مدفوعات مؤكدة ناقص الاستردادات قبل التكاليف. الحساب الواحد قد يشترك على أكثر من متجر.','Verified payments less refunds, before costs. One account can appear in multiple stores.')));
+    for(const c of s.channels)pane.append(group('admin-line',el('bdi',storeName(c.provider)+' · '+number(c.active)),
+      el('small',tr('مدفوعات ','Payments ')+usd(c.sales)+' · '+tr('استرداد ','Refunds ')+usd(c.refunded))));
+    pane.append(el('small',s.adapterKeyConfigured?
+      tr('مفتاح استقبال الاشتراكات موجود. يلزم التحقق من بوابة الدفع بشكل منفصل.','Adapter key present. Checkout requires separate verification.'):
+      tr('استقبال الاشتراكات الخارجية غير مفعّل.','External billing adapter is disabled.'),s.adapterKeyConfigured?'muted':'attention'));
+    const missing=data.plans.filter(p=>p.code!=='Starter'&&!p.monthly_cents).length;
+    if(missing)pane.append(el('small',tr('باقات بدون سعر شهري · ','Plans without a monthly price · ')+number(missing),'attention'));
+    return pane;
+  }
   async function plans(){
     const seq=++sequence;const catalog=await request('/api/plans');if(seq!==sequence)return;
     const root=document.getElementById('center');const m=state().user?.membership;
+    const native=['android','ios'].includes(surface());
     root.replaceChildren(el('h1',tr('اشتراكي','Membership')));
     if(m){
       const details=section(freeTitle(m),usage(m));
       if(m.outputTokens)details.append(el('small',tokenLabel()+' · '+number(m.outputTokens)));
       if(m.until)details.append(el('small',tr('ينتهي الاشتراك في ','Membership ends ')+when(m.until)));
       root.append(details);
+      historyPanel(root,seq,state().user.handle);
     }
     if(m?.blocked?.length)root.append(section(tr('حسابات محظورة','Blocked accounts'),...m.blocked.map(handle=>button(tr('إلغاء الحظر ','Unblock ')+'@'+handle,async()=>{await request('/api/block',{handle,on:false});await reload();}))));
     if(m?.requested)root.append(button(tr('إلغاء طلب الباقة','Withdraw plan request'),async()=>{await request('/api/subscription/cancel',{});await reload();}));
+    if(native){
+      root.append(el('p',tr('تعرض هذه النسخة الاشتراك الحالي فقط. مواعيد التجديد بتوقيت جهازك.','This version displays your current access only. Reset times use your device time zone.'),'muted'));
+      return;
+    }
     const grid=group('plan-grid');
     for(const p of catalog){
       const current=p.code===m?.code,pending=p.code===m?.requested;
@@ -319,7 +362,9 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       action.disabled=current||pending;
       const features=el('ul',null,'plan-features');
       if(p.tokens?.enabled){
-        features.append(el('li',number(p.tokens.cap)+' · '+sharedLabel(p)),el('li',tr('رصيد واحد للشات والإيجنت','One balance for Chat and Agent')));
+        features.append(el('li',number(p.tokens.cap)+' · '+sharedLabel(p)),el('li',
+          p.chat&&p.agent?tr('رصيد واحد للشات والإيجنت','One balance for Chat and Agent'):
+          p.chat?tr('الشات فقط','Chat only'):p.agent?tr('الإيجنت فقط','Agent only'):tr('الاستخدام متوقف','Access disabled')));
       }else features.append(el('li',number(p.chat)+tr(' رسالة ',' chats ')+period(p.chatPeriod)),
         el('li',number(p.agent)+tr(' مهمة إيجنت ',' agent tasks ')+period(p.agentPeriod)));
       if(!p.tokens?.enabled&&p.agentDaily!=null)features.append(el('li',tr('منها يوميًا حتى ','Up to ')+number(p.agentDaily)+tr(' مهمة',' tasks per day')));
@@ -630,6 +675,27 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
     const countInput=value=>{const field=input(value,'number');field.max='1000000';return field};
     const capInput=value=>{const n=input(value,'number');n.max='10000000000';return n};
     const tokenInput=value=>{const n=input(value,'number');n.min='128';n.max='32768';n.placeholder=tr('تلقائي','Automatic');return n};
+    // In token mode, a positive legacy value only means the channel is
+    // enabled. Preserve it on edits, including toggling off and back on.
+    function accessFields(chat,agent,member=false){
+      const row=group('fields');
+      for(const [field,label] of [[chat,tr('إتاحة الشات','Chat access')],[agent,tr('إتاحة الإيجنت','Agent access')]]){
+        const options=member?['inherit','yes','no']:['yes','no'];
+        const control=select(options,'yes');
+        const names={inherit:tr('حسب الباقة','Use plan setting'),yes:tr('متاح','Allowed'),no:tr('موقوف','Blocked')};
+        for(const option of control.options)option.textContent=names[option.value];
+        let previous=Number(field.value)||1;
+        const sync=()=>{
+          if(Number(field.value)>0)previous=Number(field.value);
+          control.value=member&&field.value===''?'inherit':Number(field.value)>0?'yes':'no';
+        };
+        control.addEventListener('change',()=>{field.value=control.value==='inherit'?'':control.value==='no'?0:previous});
+        field.addEventListener('input',sync);
+        sync();
+        row.append(linkField(label,control));
+      }
+      return row;
+    }
     const valid=(...fields)=>fields.every(field=>field.reportValidity());
     if(tab==='audit'){
       const actions={'erasure-start':tr('بدء مراجعة طلب حذف','Deletion review started'),'flag-read':tr('عرض رد مُبلّغ عنه','Reported answer opened'),'flag-review':tr('مراجعة بلاغ رد','Answer reviewed'),android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
@@ -684,6 +750,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         const capField=linkField(tr('توكنات الحساب','Account tokens'),cap);
         const overrides=()=>({handle:m.handle,...(m.tokens?{tokenCap:optional(cap)}:{}),chat:optional(chat),agent:optional(agent),outputTokens:optional(tokens)});
         const explain=el('small'),chatField=linkField(chatLabel(m),chat),taskField=linkField(taskLabel(m),agent);
+        const access=accessFields(chat,agent,true);
         function updateHints(){
           const p=data.plans.find(x=>x.code===choice.value);
           capField.hidden=!p.tokens;
@@ -691,6 +758,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
           cap.placeholder=p.tokens?.cap??'';
           if(p.tokens)capField.firstChild.textContent=sharedLabel(p);
           chatField.hidden=taskField.hidden=!!p.tokens?.enabled;
+          access.hidden=!chatField.hidden;
           chatField.firstChild.textContent=chatLabel(p);
           taskField.firstChild.textContent=taskLabel(p);
           chat.placeholder=p.chat;agent.placeholder=p.agent;tokens.placeholder=p.outputTokens??tr('تلقائي','Automatic');
@@ -704,7 +772,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         row.append(usage(m));
         if(m.until)row.append(el('small',tr('ينتهي التفعيل في ','Active until ')+when(m.until)));
         row.append(group('fields',linkField(tr('الباقة','Plan'),choice),linkField(tr('أيام التفعيل من اليوم','Activation days from today'),days)),
-          group('fields',chatField,taskField,linkField(tokenLabel(),tokens),capField),explain);
+          group('fields',chatField,taskField,linkField(tokenLabel(),tokens),capField),access,explain);
         const assign=button(m.requested?tr('موافقة وتفعيل','Approve and activate'):tr('تفعيل الباقة','Activate plan'),()=>{
           if(valid(days,chat,agent,tokens,cap))return save('member',{...overrides(),plan:choice.value,days:Number(days.value),requested:m.requested||undefined});
         },'primary');
@@ -723,6 +791,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       if(data.next)nav.append(button(tr('التالي','Next'),()=>{cursors.push(data.next);return admin()}));
       root.append(nav);
     }
+    if(tab==='plans'&&data.subscriptions)root.append(salesPanel(data));
     if(tab==='plans')for(const p of data.plans){
       const free=p.code==='Starter',chat=countInput(p.chat),agent=countInput(p.agent),adfree=input('','checkbox');adfree.checked=Boolean(p.adfree);
       chat.required=agent.required=true;
@@ -735,12 +804,14 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       const cap=capInput(p.tokens?.cap),enable=input('','checkbox'),reset=cycle(p.tokens?.period??'month');
       const capField=linkField(p.tokens?sharedLabel(p):'',cap);
       enable.checked=!!p.tokens?.enabled;cap.required=Boolean(p.tokens);
+      const access=accessFields(chat,agent);
       const oldChat=group('fields',linkField(tr('رسائل الشات','Chat messages'),chat),linkField(tr('دورة الرسائل','Chat cycle'),chats));
       const oldAgent=group('fields',linkField(tr('مهام الإيجنت','Agent tasks'),agent),linkField(tr('دورة المهام','Task cycle'),tasks),extra);
       const preview=el('p',null,'admin-plan-preview');
       const updatePreview=()=>{
         const displayPrice=price.value===''?null:Math.round(Number(price.value)*100);
         oldChat.hidden=oldAgent.hidden=enable.checked;
+        access.hidden=!enable.checked;
         if(enable.checked){
           capField.firstChild.textContent=sharedLabel({tokens:{period:reset.value}});
           preview.textContent=[priceLabel({...p,monthly_cents:displayPrice}),number(Number(cap.value)),capField.firstChild.textContent,
@@ -756,7 +827,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         group('fields',linkField(tr('السعر الشهري بالدولار','Monthly price (USD)'),price),linkField(tokenLabel(),tokens),linkField(tr('بدون إعلانات','Ad-free'),adfree)),
         ...(p.tokens?[group('fields token-settings',linkField(tr('استخدم رصيد توكنات بدل عدّ الرسائل والمهام','Use shared tokens instead of message and task counts'),enable),capField,linkField(tr('دورة تجديد التوكنات','Token reset cycle'),reset)),
           el('small',tr('الصفر يمنع الاستخدام. القناة المتوقفة تظل مقفولة.','Zero blocks usage. Disabled channels stay disabled.'))]:[]),
-        oldChat,oldAgent,
+        access,oldChat,oldAgent,
         el('small',tr('تُطبق التغييرات على الطلبات الجديدة. طول الرد يخضع أيضًا لحد النموذج.','Changes apply to new requests. Model limits can also shorten replies.')),
         saveBtn(()=>{
           if(!valid(chat,agent,tokens,price,daily,cap))return;

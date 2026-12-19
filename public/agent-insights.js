@@ -88,8 +88,8 @@ export function insights({root,tr:t,request,active}){
         t('تعذّر التحقق من التقرير. حاول لاحقًا.','Could not verify the report. Try again later.');
     }finally{select.disabled=read.disabled=false;result.setAttribute('aria-busy','false')}
   };
-  panel.append(node('small',t('التقرير يخص إيجنتات حسابك فقط. فحص الاستخدام لا يخصم مهمة. راجع الباقة لمعرفة حصتك المتبقية.',
-    'The report covers only the agents in your account. Viewing it uses no task credit. See your plan for remaining quotas.')),
+  panel.append(node('small',t('يعرض التقرير نشاط الإيجنتات خلال الفترة المختارة. فتحه مجاني. راجع الباقات لرصيد الشات والإيجنت في دورة التجديد الحالية.',
+    'This report shows agent activity for the selected dates. Viewing is free. See Plans for your Chat and Agent balance in the current cycle.')),
     controls,note,result);
   root.append(panel);
 }

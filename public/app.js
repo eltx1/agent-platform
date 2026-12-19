@@ -66,7 +66,7 @@ Object.assign(labels.en,{
   csv_limit:'Reduce the size of the reports or compare them in batches.',file_count:'Attach one file, or compare two CSVs in a separate task.',
   file_pair:'Choose both CSV files first.',file_wait:'Wait for the attachment to finish loading.',request_conflict:'This request was already saved with different details. Check My tasks.'
 });
-let pendingChat,pendingCompare,currentThread=null,threadVersion=0;
+let pendingChat,pendingCompare,currentThread=null,threadVersion=0,chatDelivery;
 const chatStorageKey=owner=>'lordai.chat.request.'+owner;
 function lastChat(owner,id){
  try{
@@ -110,10 +110,23 @@ async function readChat(payload,onUpdate,onReserved){
    }
  }finally{reader.cancel().catch(()=>{});}
 }
+function showChatDelivery(){
+ const panel=$('chatDelivery'),active=mode==='chat'&&state.user&&state.user.handle===chatDelivery?.owner;
+ panel.hidden=!active;
+ panel.textContent=active?t(chatDelivery.code):'';
+}
+function noteChatDelivery(owner,id,code){
+ if(state.user?.handle!==owner||lastChat(owner)!==id)return;
+ chatDelivery=code?{owner,id,code}:null;
+ showChatDelivery();
+}
 async function checkChat(owner,id){
- const status=await request('/api/chat/status?id='+encodeURIComponent(id));
+ let status;
+ try{status=await request('/api/chat/status?id='+encodeURIComponent(id));}
+ catch(error){noteChatDelivery(owner,id,error.message);throw error;}
  if(state.user?.handle!==owner||lastChat(owner)!==id)return;
  if(status.state==='complete'){
+   noteChatDelivery(owner,id,null);
    lastChat(owner,null);
    if(pendingChat?.requestId===id&&$('prompt').value===pendingChat.title&&!$('chatFile').files.length)$('prompt').value='';
    if(pendingChat?.requestId===id)pendingChat=null;
@@ -129,13 +142,15 @@ async function checkChat(owner,id){
      if(!confirm(t('chat_confirm_retry')))return;
      if(state.user?.handle!==owner||lastChat(owner)!==id)return;
      if(pendingChat?.requestId===id)pendingChat=null;
-     lastChat(owner,null);return threadView();
+     noteChatDelivery(owner,id,null);lastChat(owner,null);return threadView();
    });
    const rail=$('threadRail');
    rail.querySelector('.chat-new-attempt')?.remove();
    button.className='chat-new-attempt';rail.append(button);
  }
- notify(t(({reserved:'inference_pending',rejected:'provider_rejected',uncertain:'inference_uncertain'})[status.state]||'chat_missing'));
+ const code=({reserved:'inference_pending',rejected:'provider_rejected',uncertain:'inference_uncertain'})[status.state]||'chat_missing';
+ noteChatDelivery(owner,id,code);
+ notify(t(code));
 }
 Object.assign(labels.en,{service_disabled:'This service is disabled for your plan.',document_long:'Split the document into smaller parts. Up to 12 MB, 24 KB of text and 3 scanned pages.',invalid_file:'Choose a readable PDF, DOCX, XLSX, TXT, CSV, MD or image.',vision_unavailable:'Image analysis needs a vision route enabled by the administrator. Please try a text document.'});
 Object.assign(labels.ar,{service_disabled:'الخدمة غير مفعلة لباقتك.',document_long:'قسّم الملف لأجزاء أصغر. الحد ١٢ ميجا و٢٤ كيلوبايت نص و٣ صفحات ممسوحة.',invalid_file:'اختار ملف سليم بصيغة PDF أو DOCX أو XLSX أو TXT أو CSV أو MD أو صورة.',vision_unavailable:'تحليل الصور محتاج تفعيل من الإدارة. تقدر تستخدم ملف نصّي.'});
@@ -284,6 +299,7 @@ async function threadView(){
  const ar=language==='ar',ticket=++threadVersion;
  const rail=$('threadRail'),messages=$('messages');rail.hidden=messages.hidden=mode!=='chat';
  $('chatLayout').classList.toggle('thread-layout',mode==='chat');
+ showChatDelivery();
  if(mode!=='chat'){messages.replaceChildren();return;}
  rail.replaceChildren(node('h2',ar?'محادثاتي':'My chats'),chatButton(ar?'＋ محادثة جديدة':'＋ New chat',()=>selectThread(null)));
  if(state.user){
@@ -583,7 +599,7 @@ function startExample(example){
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 function applyState(next){
- if(next.user?.handle!==state.user?.handle)preparation=null;
+ if(next.user?.handle!==state.user?.handle){preparation=null;chatDelivery=null;}
  state=next;
  language=resolveLanguage(state.user);
  if(!stateReady)$('authGo').disabled=false;
@@ -856,7 +872,7 @@ $('workForm').onsubmit=async e=>{
  e.preventDefault();if(!state.user)return auth();if($('submit').disabled)return;
  $('submit').disabled=$('saveTask').disabled=true;
  $('agentError').hidden=true;
- let preview;
+ let preview,chatAttempt;
  try{
  const cmp=mode==='agent'&&tool==='compare';
  const owner=state.user.handle,targetThread=currentThread,submittedMode=mode,submittedText=$('prompt').value;
@@ -888,6 +904,7 @@ $('workForm').onsubmit=async e=>{
     if(preparation?.owner===owner&&preparation.mode==='chat'&&preparation.thread===currentThread)sent.prepareId=preparation.prepareId;
     preparation=null;preparationView();
     lastChat(owner,sent.requestId);
+    chatAttempt={owner,id:sent.requestId};noteChatDelivery(owner,sent.requestId,null);
     const rail=$('threadRail');
     if(!rail.querySelector('.chat-check-send')){
       const check=chatButton(t('chat_check'),()=>lastChat(owner)&&checkChat(owner,lastChat(owner)));
@@ -912,7 +929,7 @@ $('workForm').onsubmit=async e=>{
       refreshUsage();
     });
     responseThread=response.thread;
-    if(state.user?.handle===owner&&lastChat(owner)===sent.requestId)lastChat(owner,null);
+    if(state.user?.handle===owner&&lastChat(owner)===sent.requestId){noteChatDelivery(owner,sent.requestId,null);lastChat(owner,null);}
     if(pendingChat===sent)pendingChat=null;
  }else {
    const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
@@ -925,7 +942,10 @@ $('workForm').onsubmit=async e=>{
  await load();
  if(cmp)$('historyList').querySelector('details')?.setAttribute('open','');
  if(mode!=='chat'||!state.inference)notify(t('saved'));
-  }catch(err){if(mode==='agent')task.error(err);else report(err);}
+  }catch(err){
+   if(chatAttempt){noteChatDelivery(chatAttempt.owner,chatAttempt.id,err.message);if(mode==='chat')report(err);}
+   else if(mode==='agent')task.error(err);else report(err);
+ }
  finally{preparation=null;preparationView();refreshUsage();preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
 };
 $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value,...pages.socialPostExtras()};

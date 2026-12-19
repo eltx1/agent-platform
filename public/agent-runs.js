@@ -621,6 +621,10 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
       answer.append(element('strong',tr('مصادر البحث','Search sources')),list);
     }
     if(!c.attempt||!['running','paused','uncertain'].includes(job.state))return;
+    if(job.state==='running'&&c.stopping){
+      answer.append(element('p',tr('طلب الإيقاف وصل. في انتظار تأكيد توقف المهمة…','Stop requested. Waiting for confirmation…')));
+      return;
+    }
     const box=element('div',undefined,'work-controls'),input=element('textarea');
     const running=job.state==='running';
     input.rows=2;input.maxLength=1000;input.dir='auto';
@@ -776,7 +780,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,report,openS
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
         if(data.id!==selected)throw Error('not_found');
-        const changed=detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
+        const changed=detail?.control?.stopping!==data.control?.stopping||detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
         const sameTurn=detail?.id===data.id&&detail?.state===data.state&&detail?.control?.attempt===data.control?.attempt;

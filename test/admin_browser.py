@@ -2,6 +2,7 @@
 from hashlib import scrypt
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 
@@ -264,5 +265,52 @@ with sync_playwright() as p:
     expect(section.get_by_text('حسابات معزولة')).to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path='artifacts/admin-arabic.png', full_page=True)
+    # The web-only runner has no model relay. Exercise the isolated-mode
+    # controls using response fixtures, without enabling real subscriptions.
+    demo_context = browser.new_context(locale='en-US', storage_state=page.context.storage_state())
+    demo = demo_context.new_page()
+    demo.set_viewport_size({'width': 390, 'height': 844})
+    def metered_state(route):
+        reply = route.fetch()
+        data = reply.json()
+        data.get('user', data)['membership']['tokens'] = dict(
+            cap=1000, enabled=True, used=250, held=50, remaining=700, chat=150,
+            agent=100, estimated=0, resetAt=2000000000000, period='day', version=2)
+        route.fulfill(response=reply, json=data)
+    def metered_plans(route):
+        reply = route.fetch()
+        data = reply.json()
+        for plan in data['plans'] if isinstance(data,dict) else data:
+            plan['tokens'] = dict(cap=1000, enabled=True, version=2,
+                                  period='day' if plan['code']=='Starter' else 'month')
+        route.fulfill(response=reply, json=data)
+    demo.route('**/api/state', metered_state)
+    demo.route('**/api/usage', metered_state)
+    demo.route('**/api/plans', metered_plans)
+    demo.route(re.compile(r'/api/admin(?:\?.*)?$'), metered_plans)
+    demo.goto(origin+'/#agent')
+    balance = demo.locator('#tokenBalance')
+    expect(balance).to_be_visible()
+    expect(balance.locator('progress')).to_have_js_property('value',300)
+    assert demo.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    if demo.locator('html').get_attribute('lang')=='ar':
+        demo.locator('#lang').click()
+        expect(demo.locator('html')).to_have_attribute('lang','en')
+    balance.click()
+    expect(demo.locator('.token-split .token-cell')).to_have_count(4)
+    assert [int(value) for value in demo.locator('.token-split .token-cell bdi').all_text_contents()] == [700,150,100,50]
+    demo.locator('#adminNav').click()
+    demo.locator('#center').get_by_role('button',name='Plans',exact=True).click()
+    editor = demo.locator('#center .panel').filter(has_text='Plus')
+    shared = editor.get_by_label('Monthly shared tokens',exact=True)
+    expect(shared).to_have_value('1000')
+    expect(editor.get_by_label('Chat messages',exact=True)).to_be_hidden()
+    toggle=editor.get_by_role('checkbox',name='Use shared tokens instead of message and task counts')
+    toggle.uncheck()
+    expect(editor.get_by_label('Chat messages',exact=True)).to_be_visible()
+    toggle.check()
+    shared.fill('1200000')
+    assert demo.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    demo_context.close()
     user.dispose()
     browser.close()

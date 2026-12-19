@@ -56,6 +56,8 @@ for(const p of ['gmail','drive']){
     await assert.rejects(f.link(true),/forbidden/);
     await f.link();
     assert.equal(f.status().create,false);
+    assert.deepEqual(await f.run({action:'verify'}),{ok:true,create:false});
+    await assert.rejects(f.run({action:'verify'},'two'),/forbidden/);
     await assert.rejects(f.run(proposal),/forbidden/);
     f.mismatch=true;
     await assert.rejects(f.link(true),/identity/);

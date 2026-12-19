@@ -7,12 +7,17 @@ import {agentPolicy} from '../lib/agent-policy.mjs';
 import {liveOutput} from '../lib/openclaw-live.mjs';
 import {previewStream} from '../infra/tenant/native-work.mjs';
 import {readNative,nativeFrames} from '../infra/tenant/gateway.mjs';
-import {modelBridge,liveCompletion} from '../infra/tenant/pilot/host-model.mjs';
+import {modelBridge,liveCompletion,openClawUsage} from '../infra/tenant/pilot/host-model.mjs';
 
 const frame=(delta,finish_reason=null)=>'data: '+JSON.stringify({choices:[{index:0,delta,finish_reason}]})+'\r\n\r\n';
 const end='data: [DONE]\r\n\r\n';
 const token=id=>createHash('sha256').update('lord-runtime-v1:'+id).digest('hex');
 const mock=()=>Object.assign(new EventEmitter(),{text:'',writeHead(){this.headersSent=true},write(s){this.text+=s;return true},end(s){this.finished=true;if(s)this.write(s)}});
+test('native receipts retain provider totals and cached input without leaking private metadata',()=>{
+  assert.deepEqual(openClawUsage({input_tokens:12,output_tokens:8,total_tokens:23,provider:'hidden',prompt_tokens_details:{cached_tokens:5,secret:'hidden'}}),
+    {prompt_tokens:12,completion_tokens:8,total_tokens:23,prompt_tokens_details:{cached_tokens:5}});
+  assert.equal(openClawUsage({input_tokens:-1,output_tokens:0}),undefined);
+});
 test('native output arrives before completion across split Arabic bytes, excludes reasoning and rejects interruption',async()=>{
   let input;
   const data=new ReadableStream({start(c){input=c}});
@@ -66,7 +71,7 @@ test('chat admission is scoped and private. First relay delta is visible before 
   assert.match(first,/First/);assert.doesNotMatch(first,/secret|DONE/);
   control.enqueue(Buffer.from(frame({content:' two'},'stop')+'data: {"usage":{"prompt_tokens":11,"completion_tokens":2}}\n\n'+end));control.close();
   let tail='';for(;;){const {done,value}=await reader.read();if(done)break;tail+=Buffer.from(value).toString()}
-  assert.match(tail,/DONE/);assert.equal(turn.usage.prompt_tokens,11);
+  assert.match(tail,/DONE/);assert.match(tail,/"total_tokens":13/);assert.equal(turn.usage.prompt_tokens,11);
   assert.throws(()=>out.chatPolicy({action:'chat.select',scope,owner:token('a')}));
   turn.release();assert.equal(out.reserve(args).scope,scope);
 });

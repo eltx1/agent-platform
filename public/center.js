@@ -292,7 +292,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         [tr('الإيجنت','Agent'),b.agent],[tr('محجوز مؤقتًا','Reserved'),b.held]])
         breakdown.append(group('token-cell',el('small',label),el('bdi',number(value))));
       const body=group('token-usage',main,breakdown);
-      if(b.estimated)body.append(el('small',tr('يشمل الاستهلاك تقديرًا قدره ','Usage includes an estimate of ')+number(b.estimated)+tr(' توكن لطلبات بدون تقرير نهائي.',' tokens for calls without final usage.')));
+      if(b.estimated)body.append(el('small',tr('استهلاك تقديري غير مخصوم من الرصيد · ','Estimated usage excluded from the balance · ')+number(b.estimated)+tr(' توكن لطلبات بدون تقرير نهائي.',' tokens for calls without final usage.')));
       body.append(el('small',tr('كل استدعاء بيحسب المدخلات والمخرجات، بما فيها سياق المحادثة وخطوات المهمة.','Each call includes input and output, including conversation context and task steps.')));
       return body;
     }
@@ -732,7 +732,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       const chats=cycle(p.chatPeriod),tasks=cycle(p.agentPeriod);chats.disabled=free;
       const extra=linkField(tr('حد مهام يومي إضافي اختياري','Optional daily task limit'),daily);
       tasks.onchange=()=>{extra.hidden=tasks.value!=='month';daily.disabled=extra.hidden};tasks.onchange();
-      const cap=capInput(p.tokens?.cap),enable=input('','checkbox');
+      const cap=capInput(p.tokens?.cap),enable=input('','checkbox'),reset=cycle(p.tokens?.period??'month');
+      const capField=linkField(p.tokens?sharedLabel(p):'',cap);
       enable.checked=!!p.tokens?.enabled;cap.required=Boolean(p.tokens);
       const oldChat=group('fields',linkField(tr('رسائل الشات','Chat messages'),chat),linkField(tr('دورة الرسائل','Chat cycle'),chats));
       const oldAgent=group('fields',linkField(tr('مهام الإيجنت','Agent tasks'),agent),linkField(tr('دورة المهام','Task cycle'),tasks),extra);
@@ -741,7 +742,8 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
         const displayPrice=price.value===''?null:Math.round(Number(price.value)*100);
         oldChat.hidden=oldAgent.hidden=enable.checked;
         if(enable.checked){
-          preview.textContent=[priceLabel({...p,monthly_cents:displayPrice}),number(Number(cap.value)),sharedLabel(p),
+          capField.firstChild.textContent=sharedLabel({tokens:{period:reset.value}});
+          preview.textContent=[priceLabel({...p,monthly_cents:displayPrice}),number(Number(cap.value)),capField.firstChild.textContent,
             tr('تجديد بتوقيت UTC','UTC reset'),...(+chat.value===0?['Chat ×']:[]),...(+agent.value===0?['Agent ×']:[])].join(' · ');
           return;
         }
@@ -752,13 +754,13 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       };
       const editor=section(freeTitle(p),preview,
         group('fields',linkField(tr('السعر الشهري بالدولار','Monthly price (USD)'),price),linkField(tokenLabel(),tokens),linkField(tr('بدون إعلانات','Ad-free'),adfree)),
-        ...(p.tokens?[group('fields token-settings',linkField(tr('استخدم رصيد توكنات بدل عدّ الرسائل والمهام','Use shared tokens instead of message and task counts'),enable),linkField(sharedLabel(p),cap)),
+        ...(p.tokens?[group('fields token-settings',linkField(tr('استخدم رصيد توكنات بدل عدّ الرسائل والمهام','Use shared tokens instead of message and task counts'),enable),capField,linkField(tr('دورة تجديد التوكنات','Token reset cycle'),reset)),
           el('small',tr('الصفر يمنع الاستخدام. القناة المتوقفة تظل مقفولة.','Zero blocks usage. Disabled channels stay disabled.'))]:[]),
         oldChat,oldAgent,
         el('small',tr('تُطبق التغييرات على الطلبات الجديدة. طول الرد يخضع أيضًا لحد النموذج.','Changes apply to new requests. Model limits can also shorten replies.')),
         saveBtn(()=>{
           if(!valid(chat,agent,tokens,price,daily,cap))return;
-          return save('plan',{plan:p.code,...(p.tokens?{tokens:{cap:Number(cap.value),enabled:enable.checked,version:p.tokens.version}}:{}),chat:Number(chat.value),agent:Number(agent.value),chatPeriod:chats.value,agentPeriod:tasks.value,
+          return save('plan',{plan:p.code,...(p.tokens?{tokens:{cap:Number(cap.value),enabled:enable.checked,period:reset.value,version:p.tokens.version}}:{}),chat:Number(chat.value),agent:Number(agent.value),chatPeriod:chats.value,agentPeriod:tasks.value,
             agentDaily:daily.disabled?null:optional(daily),outputTokens:optional(tokens),adfree:adfree.checked,monthly_cents:free?0:price.value===''?null:Math.round(Number(price.value)*100)});
         }));
       editor.addEventListener('input',updatePreview);

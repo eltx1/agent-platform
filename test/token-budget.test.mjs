@@ -67,7 +67,7 @@ test('one owner balance spans agent steps, chat, images and reservations with id
   assert.throws(()=>b.hold('j/2','a',agent,10,1),/token_cap/);
   assert.equal(balance('b').held,0);
   assert.equal(b.settle('j/1','b',{total_tokens:2},()=>assert.fail()),false);
-  const usage={prompt_tokens:180,completion_tokens:30,total_tokens:100000};
+  const usage={prompt_tokens:180,completion_tokens:30,total_tokens:210};
   assert.throws(()=>b.settle('j/1','a',usage,()=>{throw Error('rollback')}));
   assert.equal(balance().held,1000);
   let calls=0;
@@ -79,6 +79,15 @@ test('one owner balance spans agent steps, chat, images and reservations with id
   const x=balance();
   assert.equal(x.remaining,318);assert.equal(x.used,682);assert.equal(x.chat,250);assert.equal(x.agent,432);
   assert.equal(b.receipt('a','j').tokenUsage.tokens,432);assert.deepEqual(b.receipt('b','j'),{});
+});
+test('activating deployed plans skips manually disabled plans and preserves administrator reset cycles',t=>{
+  const {db,b,product}=fixture(t,false);
+  product.write('/api/admin/plan',admin,{plan:'Plus',chat:50,agent:100,adfree:true,tokens:{cap:9000,period:'day',enabled:false,version:1}});
+  const next=platform(db,5,null,{live:true,active:true});
+  assert.ok(next.budget.config('Starter').enabled);
+  assert.equal(next.budget.config('Plus').enabled,false);
+  assert.equal(next.budget.config('Plus').period,'day');
+  assert.throws(()=>b.savePlan('Plus',{cap:500,period:'week',enabled:true,version:2}),/invalid/);
 });
 test('UTC day and month boundaries and late settlement stay with admission time',t=>{
   const {b,balance}=fixture(t);
@@ -95,9 +104,9 @@ test('release explicit cancellations and label missing receipts. Overshoot is ne
   b.hold('never','a',chat,100,50);b.cancel('never','a');
   assert.equal(balance().held,0);
   b.hold('stale','a',chat,100,50);b.sweep(Date.now()+600001);
-  b.hold('missing','a',chat,100,50);b.settle('missing','a',{},()=>{});
-  assert.equal(balance().estimated,300);
-  b.hold('exact','a',chat,100,50);b.settle('exact','a',{total_tokens:300},()=>{});
+  b.hold('missing','a',chat,100,50);b.settle('missing','a',{estimated_tokens:75},()=>{});
+  assert.equal(balance().estimated,75);assert.equal(balance().used,0);assert.equal(balance().held,0);
+  b.hold('exact','a',chat,100,50);b.settle('exact','a',{prompt_tokens:490,completion_tokens:10,total_tokens:600},()=>{});
   assert.equal(balance().used,600);assert.equal(balance().remaining,0);
   assert.throws(()=>b.hold('last','a',agent,10,1),/token_cap/);
 });

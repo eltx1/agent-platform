@@ -435,6 +435,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
 {
   const db=new DatabaseSync('/srv/agent-platform/web-data/workspace.sqlite',{timeout:5000});
   db.prepare("UPDATE token_plans SET cap=500000,enabled=1 WHERE plan='Starter'").run();
+  const otherBefore=(await b.call('usage')).membership.tokens.used;
   const prepareId=randomUUID(),before=Date.now();
   const ready=await a.call('prepare-workspace',{mode:'chat',prepareId});
   assert.equal(ready.ready,true,'Idle workspace preparation');
@@ -458,7 +459,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   }
   const balance=(await a.call('usage')).membership.tokens;
   assert.equal(balance.chat,80);assert.equal(balance.agent,40);assert.equal(balance.held,0);
-  assert.equal((await b.call('usage')).membership.tokens.used,0);
+  assert.equal((await b.call('usage')).membership.tokens.used,otherBefore);
   db.prepare("UPDATE token_plans SET cap=120 WHERE plan='Starter'").run();
   await a.call('chat',{title:request.title,requestId:randomUUID()},429);
   await a.call('work',{mode:'agent',title:request.title,requestId:randomUUID(),run:true},429);

@@ -191,7 +191,7 @@ const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
 const googleClientId=process.env.GOOGLE_CLIENT_ID?.trim()||'';
 const googleLogin=googleSignIn(db,googleClientId);
-const product=platform(db,turnCap,adOrigin,{live:routing.live,active:false});
+const product=platform(db,turnCap,adOrigin,{live:routing.live,active:true});
 const videos=socialVideo(db,{directory:dirname(dbPath)});
 const groups=communities(db);
 const extras=postExtras(db,videos,groups);

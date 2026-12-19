@@ -29,7 +29,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  }
  timing.append(timings,el('small',tr('الوسيط والـ P95 لزمن أول نص من الخادم للردود المكتملة. لا يشمل زمن الشبكة لجهاز المستخدم.','Median and P95 for completed replies, measured to the first text on the server. Client network time is excluded.')));
  const daily=section(tr('الاستهلاك والتكلفة اليومية','Daily usage and cost'),true);
- daily.append(el('p',tr('استدعاءات بتقدير توكنات ','Calls with estimated usage ')+(d.estimates??0)+tr(' · حجوزات مفتوحة ',' · Open holds ')+(d.held??0),'muted'));
+ daily.append(el('p',tr('استدعاءات تقديرية بدون خصم ','Estimated calls excluded from billing ')+(d.estimates??0)+tr(' · حجوزات مفتوحة ',' · Open holds ')+(d.held??0)+tr(' · بدون إيصال نهائي ',' · Missing receipts ')+(d.unconfirmed??0),'muted'));
  const table=el('table'),scroll=el('div',null,'cost-scroll');
  const add=(cells,kind='td')=>{const row=el('tr');for(const value of cells)row.append(el(kind,value));table.append(row)};
  add([tr('التاريخ','Date'),tr('استدعاءات','Calls'),tr('توكنات مقاسة','Measured tokens'),tr('غير مسعّرة','Unpriced'),tr('التكلفة','Cost'),tr('الهامش الجزئي','Partial margin')],'th');

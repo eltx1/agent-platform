@@ -10,6 +10,9 @@ StateDirectoryMode=0700
 UMask=0077
 PrivateTmp=yes
 ProtectHome=yes
+# Installer resolves the dedicated rootless daemon UID without exposing /run/user.
+BindReadOnlyPaths=/run/user/@TENANT_UID@/docker.sock:/run/lord-engine-sync-tenant-docker.sock
+Environment=LORD_TENANT_DOCKER_SOCKET=/run/lord-engine-sync-tenant-docker.sock
 LimitCORE=0
 TimeoutStartSec=45min
 TimeoutStopSec=12min

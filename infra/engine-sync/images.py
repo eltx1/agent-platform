@@ -21,6 +21,7 @@ MOUNTS = {'omniroute':('/app/data','router-data'), 'openclaw':('/home/node/.open
 VERSION = r'[1-9][0-9]{0,4}\.[0-9]{1,4}\.[0-9]{1,4}'
 FILES = ['policies.json','agent.sh','browser.sh','close-browser.sh','private.sh']
 GIB = 1024**3
+TENANT_DOCKER_BIND = '/run/lord-engine-sync-tenant-docker.sock'
 
 
 def require(ok, why):
@@ -39,8 +40,12 @@ def compose(*args):
 
 def tenant(*args, data=None):
     user = pwd.getpwnam('agent-tenant')
+    runtime = '/run/user/%d' % user.pw_uid
+    mounted = os.environ.get('LORD_TENANT_DOCKER_SOCKET')
+    require(mounted is None or mounted == TENANT_DOCKER_BIND, 'Unexpected tenant Docker socket')
+    socket = mounted or runtime + '/docker.sock'
     return cmd('runuser','-u','agent-tenant','--','env','-i','PATH=/usr/bin:/bin',
-               'HOME='+user.pw_dir,'XDG_RUNTIME_DIR=/run/user/%d'%user.pw_uid,'DOCKER_BUILDKIT=0','DOCKER_HOST=unix:///run/user/%d/docker.sock'%user.pw_uid,
+               'HOME='+user.pw_dir,'XDG_RUNTIME_DIR='+runtime,'DOCKER_BUILDKIT=0','DOCKER_HOST=unix://'+socket,
                'docker',*args,data=data)
 
 

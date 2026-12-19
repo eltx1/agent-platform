@@ -125,16 +125,15 @@ const server=createServer(async (req, res) => {
     const session = digest(JSON.stringify(job.sessionGroup?['project',workspaceId,job.specialist,job.sessionGroup]:[workspaceId, taskId])).toString('hex');
     const liveText=live&&Number.isSafeInteger(job.attempt)&&job.format!=='site'&&job.format!=='csv'?
       work.previewStream(workspaceId,taskId,job.attempt,BROKER_KEY):null;
-    const infer=async({base,token,complete})=>{
-      const body={model:'openclaw/'+(job.specialist??'platform'),user:session,messages,stream:false};
+    const lead=job.specialist??'platform';
+    const reader=live&&/^(?:Read page|اقرأ الصفحة) https:/iu.test(prompt);
+    const infer=async({base,token,complete},skillReport)=>{
+      const body={model:'openclaw/'+lead,user:session,messages,stream:false};
       dispatched=!extra?.skill;
       if(runtime){
-        const reader=live&&/^(?:Read page|اقرأ الصفحة) https:/iu.test(prompt);
         if(live&&job.attempt&&!reader){
-          const lead=job.specialist||'platform';
           if(extra?.skill){
-            const {guide}=await native.taskOperation({action:'run.guide',workspaceId,role:lead,skill:extra.skill})
-              .catch(()=>{throw Object.assign(Error(),{status:409})});
+            const {guide}=skillReport;
             if(typeof guide!=='string'||!guide.trim())throw Error();
             dispatched=true;
             messages.unshift({role:'system',content:'Use this approved OpenClaw skill for text output only. Skip instructions requiring tools or external actions.\n'+guide});
@@ -167,7 +166,16 @@ const server=createServer(async (req, res) => {
         return send(409,{});
       }
     }
-    const result=runtime?await runtime.run(workspaceId,infer,repository?{repository:{job:taskId,attempt:job.attempt}}:taskHosts?.(prompt)):await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
+    const launch=fn=>runtime.run(workspaceId,fn,repository?{repository:{job:taskId,attempt:job.attempt}}:taskHosts?.(prompt));
+    let result;
+    if(!runtime)result=await infer({base:'http://127.0.0.1:24189',token:GATEWAY_TOKEN});
+    else if(live&&job.attempt&&!reader&&extra?.skill){
+      result=await running.prepareSkill(workspaceId,taskId,job.attempt,{
+        launch,dispatch:infer,checkpoint:extra.checkpoint,
+        read:()=>native.taskOperation({action:'run.guide',workspaceId,role:lead,skill:extra.skill})
+          .catch(()=>{throw Object.assign(Error(),{status:409})})
+      });
+    }else result=await launch(infer);
     if(!result?.paused)liveText?.end();
     send(200, {workspaceId,taskId,...(typeof result==='string'?{result}:result)});
   } catch(e) {

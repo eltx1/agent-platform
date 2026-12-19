@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {createHash,createHmac} from 'node:crypto';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {once,EventEmitter} from 'node:events';
+import {agentPolicy} from '../lib/agent-policy.mjs';
 import {liveOutput} from '../lib/openclaw-live.mjs';
 import {previewStream} from '../infra/tenant/native-work.mjs';
 import {readNative,nativeFrames} from '../infra/tenant/gateway.mjs';
@@ -97,4 +98,104 @@ test('preview channel signs task, owner and attempt and does not expose a creden
   assert.equal(d.owner,token('owner'));assert.equal(d.attempt,17);assert.equal(d.text,'abcمرحبا');
   assert.ok(!body.includes('fixed-key'));
   assert.equal(headers['x-lord-signature'],createHmac('sha256','fixed-key').update('lord-reader/1\n'+body).digest('hex'));
+});
+
+test('live activity is scoped by attempt and owner, coalesces on backpressure and can exclude previews',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec("CREATE TABLE work(id,user,title); INSERT INTO work VALUES('job','owner','report')");
+  const out=liveOutput(db),job={owner:'owner',job:'job'},res=mock();
+  assert.throws(()=>out.subscribe({url:'/stream?attempt=6'},res,'owner','job',7,()=>true),/forbidden/);
+  assert.ok(!res.headersSent);
+  let valid=true;
+  out.subscribe({url:'/stream?attempt=7&activityOnly=1'},res,'owner','job',7,()=>valid);
+  out.changed(job,6);out.changed({...job,owner:'someone-else'},7);
+  out.accept(job,7,{job:'job',index:0,attempt:7,end:true,text:'Private draft preview'});
+  assert.equal(res.text,': connected\n\n');
+  const write=res.write;
+  res.write=s=>{write.call(res,s);return false};
+  out.changed(job,7);out.changed(job,7);out.changed(job,7);
+  assert.equal(res.text,': connected\n\nevent: activity\ndata: {"attempt":7}\n\n');
+  res.write=write;res.emit('drain');
+  assert.equal(res.text.match(/event: activity/g).length,2);
+  valid=false;out.changed(job,7);
+  assert.ok(res.finished);assert.equal(res.text.match(/event: activity/g).length,2);
+  assert.doesNotMatch(res.text,/Private|owner|job/);
+});
+
+function signedRelay(t){
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec(`CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state);
+    CREATE TABLE ai_tasks(job,owner);
+    CREATE TABLE work(id,user,title);
+    CREATE TABLE task_controls(job,attempt,plan);
+    CREATE TABLE task_reviews(id TEXT PRIMARY KEY,owner,job,kind,detail,state,expires,created,decided);
+    INSERT INTO agent_jobs VALUES('j','owner','running');
+    INSERT INTO ai_tasks VALUES('j','owner');
+    INSERT INTO work VALUES('j','owner','task');
+    INSERT INTO task_controls VALUES('j',7,NULL);`);
+  const output=liveOutput(db),res=mock();
+  const repository={async tool(_owner,_job,args){
+    if(args.cancel)db.exec('UPDATE task_controls SET attempt=8');
+    if(args.fail)throw Error('failed');
+    return {content:'private data'};
+  }};
+  const access=agentPolicy(db,{live:true,key:'fixture',readerKey:'reader',output,repository,
+    product:{entitlement:()=>({code:'free'})},ai:{select:()=>({route:'test'}),meter(){}}});
+  output.subscribe({},res,'owner','j',7,()=>db.prepare('SELECT attempt FROM task_controls').get().attempt===7);
+  t.after(()=>res.emit('close'));
+  const send=(payload,{key='fixture',reader=false}={})=>{
+    const body=Buffer.from(JSON.stringify({...payload,owner:token('owner'),nonce:randomUUID(),at:Date.now()}));
+    const mac=createHmac('sha256',key).update(reader?'lord-reader/1\n':'lord-ai-relay/1\n').update(body).digest('hex');
+    const req=Object.assign([body],{socket:{remoteAddress:'127.0.0.1'},
+      headers:{host:'127.0.0.1:24417','x-lord-signature':mac,'x-lord-reader':reader?'1':'0'}});
+    return access.serve(req);
+  };
+  const decide=(id,state)=>db.prepare('UPDATE task_reviews SET state=?,decided=? WHERE id=?').run(state,Date.now(),id);
+  const count=()=>res.text.match(/event: activity/g)?.length||0;
+  return {db,res,access,send,count,decide};
+}
+for(const state of ['approved','declined'])test('signed browser review is live, private and respects '+state,async t=>{
+  const {send,res,access,count,decide}=signedRelay(t);
+  await assert.rejects(send({action:'select'},{key:'invalid'}),/forbidden/);
+  assert.equal(count(),0);
+  const {call}=await send({action:'select'});
+  const {ticket}=await send({action:'result',call,browser:true,detail:'private approval detail'});
+  assert.equal(count(),2);
+  assert.equal(access.pending('owner','j').id,ticket);assert.equal(access.pending('other','j'),null);
+  const check=()=>send({action:'decision',call,ticket});
+  assert.deepEqual(await check(),{waiting:true});assert.equal(count(),2);
+  decide(ticket,state);
+  assert.deepEqual(await check(),state==='approved'?{allow:true}:{allow:false,stopped:true});
+  assert.equal(count(),3);assert.equal(access.pending('owner','j'),null);
+  const codes=['agent-request','browser-review',state];
+  if(state==='approved')codes.push('browser-released');
+  assert.deepEqual(access.activity('owner','j').map(x=>x.kind),codes);
+  assert.deepEqual(access.activity('other','j'),[]);
+  assert.doesNotMatch(res.text,/private|ticket|detail|call|approved|declined/);
+  await assert.rejects(check(),/forbidden/);
+});
+test('a signed page review cannot release a page under a different attempt',async t=>{
+  const {db,send,count,decide}=signedRelay(t);
+  db.prepare('UPDATE work SET title=?').run('Read page https://example.org/\nSummarize this');
+  const page=data=>send({job:'j',...data},{key:'reader',reader:true});
+  const {ticket}=await page({action:'begin'});
+  assert.equal(count(),1);
+  decide(ticket,'approved');db.exec('UPDATE task_controls SET attempt=8');
+  await assert.rejects(page({action:'permit',ticket}),/forbidden/);
+  assert.equal(count(),1);
+});
+test('repository milestones reflect successful signed operations only and exclude content and paths',async t=>{
+  const {db,send,res,access,count}=signedRelay(t);
+  db.prepare('UPDATE task_controls SET plan=?').run(JSON.stringify({repository:'example/repo'}));
+  const apply=(action,extra={})=>send({action:'repository',attempt:7,job:'j',args:{action,path:'private.js',...extra}});
+  const actions=['list','read','stage','restore'];
+  for(const name of actions)await apply(name);
+  await assert.rejects(apply('stage',{fail:true}),/failed/);
+  await apply('unknown');
+  await assert.rejects(apply('read',{cancel:true}),/forbidden/);
+  assert.equal(count(),4);
+  const events=access.activity('owner','j');
+  assert.deepEqual(events.map(x=>x.kind),actions.map(name=>'repository-'+name));
+  assert.deepEqual(access.activity('other','j'),[]);
+  assert.doesNotMatch(res.text+JSON.stringify(events),/private|unknown|example|args/);
 });

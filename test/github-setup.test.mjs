@@ -63,3 +63,22 @@ test('recheck admin after exchange and leave manual configuration alone',async t
   assert.equal(setup.client(),null);
   opts.env.LORD_GITHUB_APP_ID='manual';assert.doesNotMatch(setup.start('admin'),/<form/);
 });
+
+test('manual installation requires a configured application and a safe slug, separate from Google',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec('CREATE TABLE users(id TEXT PRIMARY KEY)');
+  const env={LORD_CONNECTION_KEY:'x'.repeat(64),LORD_GITHUB_APP_SLUG:'example-team-app'};
+  const src=workSources(db,{origin:'https://lordai.net',env,googleRegistered:()=>({client:'demo',secret:'hidden'})});
+  assert.equal(src.status('member').github.install,undefined);
+  assert.equal(src.status('member').drive.configured,true);
+  assert.equal(src.status('member').gmail.configured,true);
+  assert.equal(JSON.stringify(src.status('member')).includes('hidden'),false);
+  env.LORD_GITHUB_APP_ID='example';
+  env.LORD_GITHUB_APP_SECRET='secret';
+  assert.equal(src.status('member').github.install,'https://github.com/apps/example-team-app/installations/new');
+  env.LORD_GITHUB_APP_SLUG='fake/../../bad';
+  assert.equal(src.status('member').github.install,undefined);
+  env.LORD_GOOGLE_ID='partial';
+  assert.equal(src.status('member').gmail.configured,false);
+});

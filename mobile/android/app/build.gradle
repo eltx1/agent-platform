@@ -48,8 +48,8 @@ android {
         applicationId 'app.superintelligent.workspace'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '1.0.0'
+        versionCode 4
+        versionName '1.1.0'
         resValue 'string', 'workspace_origin', uri.toASCIIString()
     }
     // No real ad traffic in debug builds. A build without a GAM app ID

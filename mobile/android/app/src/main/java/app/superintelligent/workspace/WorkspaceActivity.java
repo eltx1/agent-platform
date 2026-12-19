@@ -24,6 +24,7 @@ public final class WorkspaceActivity extends Activity {
     private NativeAds ads;
     private Uri origin;
     private AppPolicy policy;
+    private VoiceSession voice;
 
     private boolean sameOrigin(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && uri.getUserInfo() == null
@@ -65,11 +66,22 @@ public final class WorkspaceActivity extends Activity {
         } else {
             MobileAds.registerWebView(web);
         }
+        voice = new VoiceSession(this);
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "LordSpeech",
+                Collections.singleton("https://" + origin.getEncodedAuthority()),
+                (view, message, source, mainFrame, reply) -> {
+                    if (mainFrame && sameOrigin(source) && view.getUrl() != null && sameOrigin(Uri.parse(view.getUrl()))
+                        && "/".equals(Uri.parse(view.getUrl()).getPath()) && view.hasWindowFocus()
+                        && message.getType() == WebMessageCompat.TYPE_STRING) voice.message(message.getData(), reply);
+                });
+        }
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 if (sameOrigin(Uri.parse(url))) policy.record(Uri.parse(url).getFragment());
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                voice.stop();
                 if (ads != null) ads.clear();
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
@@ -109,6 +121,12 @@ public final class WorkspaceActivity extends Activity {
         if (state == null || web.restoreState(state) == null) web.loadUrl(origin.toString());
     }
 
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == VoiceSession.MICROPHONE && voice != null)
+            voice.permission(results.length == 1 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
+
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && policy != null) policy.offerPreferences();
@@ -117,12 +135,13 @@ public final class WorkspaceActivity extends Activity {
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); policy.refresh(); if (ads != null) ads.resume(); }
     @Override protected void onPause() { if (ads != null) ads.pause(); web.onPause(); super.onPause(); }
-    @Override protected void onStop() { if (ads != null) ads.clear(); super.onStop(); }
+    @Override protected void onStop() { voice.stop(); if (ads != null) ads.clear(); super.onStop(); }
     @Override protected void onDestroy() {
         if (ads != null) {
             ads.destroy();
             ads = null;
         }
+        voice.close();
         policy.close();
         web.destroy();
         super.onDestroy();

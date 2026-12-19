@@ -78,6 +78,11 @@ test('one owner balance spans agent steps, chat, images and reservations with id
   b.hold('img','a',{...chat,channel:'vision'},100,200);b.settle('img','a',{total_tokens:150},()=>{});
   const x=balance();
   assert.equal(x.remaining,318);assert.equal(x.used,682);assert.equal(x.chat,250);assert.equal(x.agent,432);
+  const history=b.history('a',7);
+  assert.deepEqual(history.totals,{tokens:682,chat:250,agent:432,held:0,missing:0});
+  assert.equal(history.daily[0].tokens,682);
+  assert.deepEqual(b.history('b',30).daily,[]);
+  assert.throws(()=>b.history('a',8),/invalid/);
   assert.equal(b.receipt('a','j').tokenUsage.tokens,432);assert.deepEqual(b.receipt('b','j'),{});
 });
 test('activating deployed plans skips manually disabled plans and preserves administrator reset cycles',t=>{
@@ -105,6 +110,8 @@ test('release explicit cancellations and label missing receipts. Overshoot is ne
   assert.equal(balance().held,0);
   b.hold('stale','a',chat,100,50);b.sweep(Date.now()+600001);
   b.hold('missing','a',chat,100,50);b.settle('missing','a',{estimated_tokens:75},()=>{});
+  assert.equal(b.history('a',7).totals.missing,2);
+  assert.equal(b.history('a',7).totals.tokens,0);
   assert.equal(balance().estimated,75);assert.equal(balance().used,0);assert.equal(balance().held,0);
   b.hold('exact','a',chat,100,50);b.settle('exact','a',{prompt_tokens:490,completion_tokens:10,total_tokens:600},()=>{});
   assert.equal(balance().used,600);assert.equal(balance().remaining,0);

@@ -18,8 +18,38 @@ export function insights({root,tr:t,request,active}){
     opt.value=String(days);select.append(opt);
   }
   select.value='7';label.append(select);
-  const read=node('button',t('عرض استخدامي','View my usage'));read.type='button';controls.append(label,read);
+  const read=node('button',t('تقرير المحرك الخام','Engine report'));read.type='button';
   const current=()=>active()&&panel.isConnected;
+  const ledger=node('div','','engine-result');
+  const receipts=node('button',t('سجل خصم التوكنات','Token charges'));
+  receipts.type='button';
+  controls.append(label,receipts,read);
+  receipts.onclick=async()=>{
+    if(!current()||receipts.disabled)return;
+    const days=Number(select.value);
+    read.disabled=receipts.disabled=select.disabled=true;
+    ledger.replaceChildren();
+    note.textContent=t('تحميل سجل الخصم…','Loading receipts…');
+    try{
+      const x=await request('/api/usage/history?days='+days);
+      if(!current()||Number(select.value)!==days)return;
+      if(x.days!==days||!x.totals||!Array.isArray(x.daily))throw Error();
+      const a=x.totals;
+      ledger.append(node('strong',t('خصومات الباقة حسب تاريخ الحجز · UTC','Plan charges by reservation date · UTC')),
+        grid([[t('المخصوم','Charged'),num(a.tokens)],[t('الشات والصور','Chat & images'),num(a.chat)],
+          [t('الإيجنت','Agent'),num(a.agent)],[t('محجوز مؤقتًا','Reserved'),num(a.held)]]));
+      if(a.missing)ledger.append(node('small',t('طلبات بدون إيصال نهائي ولم تُخصم · ','Unbilled calls without a final receipt · ')+num(a.missing)));
+      for(const row of x.daily){
+        const line=node('div','','suite-row'),day=node('time',row.date);
+        day.dir='ltr';day.dateTime=row.date;
+        line.append(day,node('small',t('شات ','Chat ')+num(row.chat)+t(' · إيجنت ',' · Agent ')+num(row.agent)),node('strong',num(row.tokens)));
+        ledger.append(line);
+      }
+      if(!x.daily.length)ledger.append(node('p',t('لا يوجد استهلاك مسجّل في الفترة دي.','No metered activity in this period.')));
+      note.textContent=t('اتحدّث سجل الخصم.','Receipts updated.');
+    }catch{if(current())note.textContent=t('تعذّر تحميل سجل الخصم.','Could not load receipts.')}
+    finally{receipts.disabled=read.disabled=select.disabled=false}
+  };
   function grid(entries){
     const box=node('div','','ai-stats');
     for(const [key,value] of entries){
@@ -28,7 +58,10 @@ export function insights({root,tr:t,request,active}){
     return box;
   }
   function draw({usage,tools,channels,nodes,voice,search}){
-    result.append(grid([[t('إجمالي التوكنات','Total tokens'),num(usage?.tokens)],
+    result.append(node('strong',t('إحصائيات الجلسات الخام','Raw session statistics')),
+      node('small',t('قد لا يشمل التقرير كل الاستدعاءات. راجع سجل خصم التوكنات لمعرفة ما خُصم من الباقة.',
+        'Session statistics can omit calls. See Token charges for the amounts deducted from your plan.')),
+      grid([[t('توكنات الجلسات','Session tokens'),num(usage?.tokens)],
       [t('استدعاءات الأدوات','Tool calls'),num(tools?.calls)]]));
     if(usage){
       const daily=node('details');
@@ -66,11 +99,11 @@ export function insights({root,tr:t,request,active}){
       node('small',t('تعرض الأرقام ما أبلغه المحرك عن القنوات والأجهزة. لم نختبر الاتصال بالخدمات الخارجية. الرمز — يعني أن المعلومة غير متاحة.',
         'Counts reflect the channels and nodes reported by the engine. No external connections were tested. A dash indicates missing data.')));
   }
-  select.onchange=()=>{note.textContent='';result.replaceChildren()};
+  select.onchange=()=>{note.textContent='';result.replaceChildren();ledger.replaceChildren()};
   read.onclick=async()=>{
     if(!current()||read.disabled||!['7','30'].includes(select.value))return;
     const days=Number(select.value);
-    select.disabled=read.disabled=true;
+    select.disabled=read.disabled=receipts.disabled=true;
     result.replaceChildren();result.setAttribute('aria-busy','true');
     note.textContent=t('جاري فحص مساحتك الخاصة. قد يستغرق التشغيل دقيقة.','Checking your private workspace. Startup can take a minute.');
     try{
@@ -86,10 +119,10 @@ export function insights({root,tr:t,request,active}){
       note.textContent=e?.message==='workspace_busy'?t('أعد المحاولة بعد انتهاء المهمة أو التحكم الخاص.','Try again after your task or private session ends.'):
         e?.message==='forbidden'||e?.message==='service_disabled'?t('التقرير غير متاح لهذا الحساب.','Reports are unavailable for this account.'):
         t('تعذّر التحقق من التقرير. حاول لاحقًا.','Could not verify the report. Try again later.');
-    }finally{select.disabled=read.disabled=false;result.setAttribute('aria-busy','false')}
+    }finally{select.disabled=read.disabled=receipts.disabled=false;result.setAttribute('aria-busy','false')}
   };
   panel.append(node('small',t('يعرض التقرير نشاط الإيجنتات خلال الفترة المختارة. فتحه مجاني. راجع الباقات لرصيد الشات والإيجنت في دورة التجديد الحالية.',
     'This report shows agent activity for the selected dates. Viewing is free. See Plans for your Chat and Agent balance in the current cycle.')),
-    controls,note,result);
+    controls,note,ledger,result);
   root.append(panel);
 }

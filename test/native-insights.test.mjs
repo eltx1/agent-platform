@@ -131,7 +131,7 @@ test('insights UI waits for a click, switches date windows, handles missing data
     if(missing)delete g['usage.cost'];
     return run(job(body.days),m=>g[m]);
   }});
-  const [read]=all('button'),[select]=all('select');
+  const read=all('button').find(n=>n.textContent==='Engine report'),[select]=all('select');
   assert.equal(calls.length,0);
   const pending=read.onclick();await read.onclick();await pending;
   assert.deepEqual(calls,[{path:'/api/agent-insights',body:{action:'insights',days:7}}]);

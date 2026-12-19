@@ -164,7 +164,7 @@ async function request(path,data){
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
  const adLookup=path.startsWith('/api/placement?');
  const nativeRequest=['/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
- const bounded=path==='/api/usage'||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const bounded=path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
@@ -198,6 +198,8 @@ Object.assign(labels.en,{daily_task_cap:'Daily task limit reached. Check Plans f
 function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
 Object.assign(labels.en,{chat_verify:'Browser verification needed. Keep this draft open and check your last send before retrying.',chat_connection:'Chat access interrupted. Keep this draft open and check your last send before retrying.'});
 Object.assign(labels.ar,{chat_verify:'الموقع طلب التحقق من المتصفح. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.',chat_connection:'تعذر الوصول للدردشة. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.'});
+Object.assign(labels.en,{release_pending:'A service update is finishing. Your message was not sent. Please retry shortly.'});
+Object.assign(labels.ar,{release_pending:'التحديث بيخلص. الرسالة لسه ما اتبعتتش. جرّب بعد لحظات.'});
 Object.assign(labels.en,{token_cap:'Not enough tokens for this request. Try a shorter conversation or check Plans for the reset time.'});
 Object.assign(labels.ar,{token_cap:'رصيد التوكنات مش كافي للطلب ده. جرّب محادثة أقصر أو راجع موعد التجديد في الباقات.'});
 function report(error){
@@ -256,10 +258,10 @@ const runs=agentRuns({
  openSource(thread,entry){
  if(!mayReplace())return;
  resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
-},review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,report});
+},review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,refreshUsage,report});
 const video=videoComposer($('postOptions'),()=>language);
 let sourceEntry=null;
-const pages=center({request,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
+const pages=center({request,refreshUsage,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
  if(!mayReplace())return;
  resetForm();mode='agent';$('prompt').value=body;location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());
 }});

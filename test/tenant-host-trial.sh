@@ -439,6 +439,19 @@ console.log('PASS two new registrations, private handoff, selective reset and an
 {
   const db=new DatabaseSync('/srv/agent-platform/web-data/workspace.sqlite',{timeout:5000});
   db.prepare("UPDATE token_plans SET cap=500000,enabled=1 WHERE plan='Starter'").run();
+  const coldBefore=(await c.call('usage')).membership.tokens.used;
+  assert.equal((await c.browser('status')).mode,'off');
+  assert.equal((await c.call('engine',{action:'inspect'})).healthy,true);
+  const coldOwner=db.prepare("SELECT id FROM users WHERE handle='third.live'").get().id;
+  const coldKey=createHash('sha256').update('lord-runtime-v1:'+coldOwner).digest('hex');
+  const coldStamp='/srv/agent-platform/agent-tenant/runtime/links/'+coldKey+'/dialog';
+  const coldBoot=statSync(coldStamp,{bigint:true}).birthtimeNs;
+  const afterInspect=await c.call('chat',{title:'LORD_BUDGET_TRIAL_FRESH',requestId:randomUUID()},201);
+  assert.equal(statSync(coldStamp,{bigint:true}).birthtimeNs,coldBoot,'Chat must reuse the runtime started by native inspection');
+  assert.equal((await c.call('conversation?id='+afterInspect.thread)).tokenUsage.tokens,40);
+  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+40);
+  assert.equal((await c.browser('stop')).mode,'off');
+  console.log('PASS cold native inspection to chat reuses the gateway and settles one token receipt');
   const otherBefore=(await b.call('usage')).membership.tokens.used;
   const prepareId=randomUUID(),before=Date.now();
   const ready=await a.call('prepare-workspace',{mode:'chat',prepareId});

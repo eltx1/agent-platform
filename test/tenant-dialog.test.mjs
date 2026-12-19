@@ -2,10 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {createServer as createSocket} from 'node:net';
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {dialogLease,configFor} from '../infra/tenant/live/network.mjs';
+import {dialogLease,configFor,networkManager} from '../infra/tenant/live/network.mjs';
 import {modelPeer} from '../infra/tenant/pilot/peer.mjs';
 import {pool} from '../infra/tenant/pool.mjs';
 
@@ -28,6 +29,38 @@ test('text role has no tools or shared agent workspace and is never available wi
     assert.throws(()=>configFor(token,hosts,repo,search,chat,true));
     assert.equal(configFor(token,...args).agents.entries.dialog,undefined);
   }
+});
+test('cold native inspection prepares the same zero-grant runtime as a subsequent chat',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'lord-dialog-net-')),bridge=join(root,'bridge');
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(bridge,{mode:0o700});
+  for(const name of ['model','egress']){
+    const socket=createSocket();
+    t.after(()=>socket.close());
+    socket.listen(join(bridge,name+'.sock'));
+    try{await once(socket,'listening')}catch(e){
+      if(!process.env.CI&&e.code==='EPERM')return t.skip('Unix sockets unavailable locally');
+      throw e;
+    }
+  }
+  let boots=0;
+  const docker=async ([command,action,...args])=>{
+    if(command==='run'){++boots;assert.ok(args.includes('LORD_PEER_DIALOG=1'));return ''}
+    if(command==='exec'||command==='network'&&action==='create')return '';
+    assert.equal(command+':'+action,'network:inspect');
+    const key=args[0].slice('lord-net-'.length);
+    return JSON.stringify([{Name:args[0],Driver:'bridge',Internal:true,EnableIPv6:false,
+      Labels:{'net.lordai.link':key},Options:{'com.docker.network.bridge.gateway_mode_ipv4':'isolated'},
+      Containers:{peer:{Name:'lord-netpeer-'+key,IPv4Address:'172.20.0.2/24'}}}]);
+  };
+  const network=networkManager(docker,join(root,'runtime'),'fixture');
+  const runtime=pool({paused:()=>false,start:network.prepare,stop:async()=>{}});
+  const initial=await runtime.run('owner',target=>target);
+  assert.deepEqual(JSON.parse(readFileSync(initial.config)).agents.entries.dialog.tools,{deny:['*']});
+  await runtime.run('owner',target=>{
+    assert.equal(target,initial);
+    return target.dialog(scope,()=>assert.equal(boots,1));
+  },[]);
 });
 test('per-owner exclusive lease rotates even in one thread and clears on errors',async t=>{
   const {run,read}=fixture(t);

@@ -125,7 +125,8 @@ export function networkManager(docker,root,image){
       .map(n=>n.replace(/^lord-(net|netpeer)-/,'')));
     for(const k of keys)await stop(k);
   }
-  async function prepare(k,role,hosts){
+  async function prepare(k,role,hosts=[]){
+    // The pool records omitted hosts as zero grants on a cold launch.
     ensure(valid(k)&&['agent','private'].includes(role));
     const agent=role==='agent';
     const dir=join(links,k);

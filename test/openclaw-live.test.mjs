@@ -199,3 +199,41 @@ test('repository milestones reflect successful signed operations only and exclud
   assert.deepEqual(access.activity('other','j'),[]);
   assert.doesNotMatch(res.text+JSON.stringify(events),/private|unknown|example|args/);
 });
+
+test('a JPEG is attached once by the private relay, never by the workspace or another owner',async t=>{
+  const out=liveOutput(null),images=['data:image/jpeg;base64,/9j/AAAA/9k='];
+  const args={owner:'a',thread:'picture',policy:{route:'vision-private'},limit:50,valid:()=>true,images};
+  const turn=out.reserve(args),scope=turn.scope;
+  const select={action:'chat.select',scope,owner:token('a'),imageRelay:1};
+  assert.throws(()=>out.chatPolicy({...select,imageRelay:undefined}));
+  assert.throws(()=>out.chatPolicy({...select,owner:token('b')}));
+  const second=out.reserve({...args,thread:'parallel'});
+  assert.throws(()=>out.reserve({...args,thread:'limit'}));
+  second.release();
+  const plain=out.reserve({...args,thread:'plain',images:undefined});
+  assert.equal(out.chatPolicy({...select,scope:plain.scope}).images,undefined);
+  plain.release();
+  let sent;
+  const server=modelBridge({CHAT_GATEWAY_URL:'http://127.0.0.1:24128/v1/chat/completions',CHAT_GATEWAY_KEY:'fixture',CHAT_MODEL:'test'},async(_,o)=>{
+    sent=JSON.parse(o.body);
+    return new Response(frame({content:'أحمر'},'stop')+end,{headers:{'Content-Type':'text/event-stream'}});
+  },{policy:async data=>out.chatPolicy(data)});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const ask=messages=>fetch('http://127.0.0.1:'+server.address().port+'/v1/chat/completions',{method:'POST',
+    headers:{'Content-Type':'application/json','x-lord-chat':scope,'x-lord-owner':token('a')},
+    signal:AbortSignal.timeout(3000),body:JSON.stringify({stream:true,model:'lord-pilot',tools:[{}],messages})});
+  const earlier={role:'user',content:'earlier'};
+  const answer=await (await ask([earlier,{role:'assistant',content:'ok'},{role:'user',content:'اللون؟'}])).text();
+  assert.match(answer,/أحمر/);assert.doesNotMatch(answer,/jpeg|vision-private/);
+  assert.equal(sent.tools,undefined);assert.equal(sent.model,'vision-private');
+  assert.deepEqual(sent.messages[0],earlier);
+  assert.deepEqual(sent.messages.at(-1).content,[{type:'text',text:'اللون؟'},{type:'image_url',image_url:{url:images[0]}}]);
+  assert.equal(turn.confirmed,true);
+  assert.throws(()=>out.chatPolicy(select));turn.release();
+  sent=null;
+  const retry=out.reserve(args);
+  const failed=await ask([earlier,{role:'user',content:[{type:'image_url',image_url:{url:'https://invalid.example/'}}]}]);
+  assert.equal(failed.ok,false);await failed.text();
+  assert.equal(sent,null);assert.equal(retry.confirmed,false);retry.release();
+});

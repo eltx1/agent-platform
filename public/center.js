@@ -682,6 +682,7 @@ export function center({request,state,lang,reload,auth,report,notify,useInAgent}
       for(const [field,label] of [[chat,tr('إتاحة الشات','Chat access')],[agent,tr('إتاحة الإيجنت','Agent access')]]){
         const options=member?['inherit','yes','no']:['yes','no'];
         const control=select(options,'yes');
+        control.setAttribute('aria-label',label);
         const names={inherit:tr('حسب الباقة','Use plan setting'),yes:tr('متاح','Allowed'),no:tr('موقوف','Blocked')};
         for(const option of control.options)option.textContent=names[option.value];
         let previous=Number(field.value)||1;

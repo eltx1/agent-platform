@@ -341,14 +341,18 @@ async function chat(req,res,user,data) {
       try{
         if(!destination?.isolated)throw Error('Private workspace unavailable');
         nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,images:file?.images,
-          admit:estimate=>product.budget.hold(workId,user.id,policy,outputBudget,
-            (Number.isSafeInteger(estimate)?estimate:4096)+1200*(file?.images?.length||0)),
+          admit:estimate=>{
+            const allowed=product.budget.hold(workId,user.id,policy,outputBudget,
+              (Number.isSafeInteger(estimate)?estimate:4096)+1200*(file?.images?.length||0));
+            send({type:'wait',stage:'reserved'});
+            return allowed;
+          },
           cancel:()=>product.budget.cancel(workId,user.id),
           record:usage=>product.budget.settle(workId,user.id,usage,()=>ai.meter(workId,user.id,policy,usage)),
           valid:()=>{
           if(principal(req)?.id!==user.id)return false;
           const e=product.entitlement(user.id,Date.now(),false);
-          return e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
+          return (!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
         }});
       }catch{
         setState('rejected');

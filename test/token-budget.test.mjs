@@ -145,7 +145,13 @@ test('signed OpenClaw chat and multiple task calls share a limit, pause safely a
   assert.equal(db.prepare('SELECT count(*) n FROM ai_ledger').get().n,3);
   const add=db.prepare('INSERT INTO chat_latency VALUES(?,?,?,?,?)');
   for(const ms of [100,200,300,800,6000])add.run(String(ms),Date.now(),ms,ms+100,Number(ms<300));
+  const at=db.prepare("SELECT created FROM token_calls WHERE id='one'").get().created;
+  db.prepare("UPDATE chat_latency SET work='one',created=? WHERE work='300'").run(at+300);
   const report=ai.read(admin);
+  assert.equal(report.performance[0].paired,1);
+  assert.equal(report.performance[0].beforeRelay,100);
+  assert.equal(report.performance[0].afterRelay,200);
+  assert.equal(report.performance[2].beforeRelay,null);
   assert.equal(report.days[0].tokens,500);
   assert.equal(report.days[0].margin,report.totals.margin);
   assert.equal(report.performance[0].median,300);assert.equal(report.performance[0].p95,6000);

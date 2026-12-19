@@ -92,7 +92,9 @@ export async function inspectGateway(hello,rpc,clean){
   return clean({
     engineVersion:hello.server?.version,families:Object.keys(indicators).filter(key=>methods.has(indicators[key])),
     healthy:typeof health?.ok==='boolean'?health.ok&&health.coreReady!==false:null,
-    agents:hasRows(agents?.agents)?agents.agents.length:null,profiles:hasRows(agents?.agents)?agents.agents.map(x=>x.id):null,
+    // The internal text transport is not a user-selectable specialist.
+    agents:hasRows(agents?.agents)?agents.agents.filter(x=>x.id!=='dialog').length:null,
+    profiles:hasRows(agents?.agents)?agents.agents.map(x=>x.id).filter(id=>id!=='dialog'):null,
     skills:entries?{total:entries.length,eligible:eligible.length,bundled:entries.filter(x=>x.bundled===true).length,
       names:eligible.filter(x=>x.bundled===true).map(x=>x.name)}:null,
     tools:hasRows(tools?.groups)&&tools.groups.every(g=>hasRows(g.tools))?tools.groups.flatMap(g=>g.tools.map(t=>t.id)):null,

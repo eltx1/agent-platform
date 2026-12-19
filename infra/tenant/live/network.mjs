@@ -38,7 +38,7 @@ export function taskHosts(prompt){
   }
   return [...hosts].sort();
 }
-export function configFor(token,hosts=[],repo,search=false,chat=false){
+export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=false){
   ensure(/^[a-f0-9]{64}$/.test(token));
   const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
   ensure(Array.isArray(hosts)&&hosts.length<=8&&hosts.every(publicHost));
@@ -50,6 +50,14 @@ export function configFor(token,hosts=[],repo,search=false,chat=false){
   const entries={platform:{default:true,workspace:'/home/node/.openclaw/workspace'}};
   for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
   config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},entries};
+  if(dialog){
+    ensure(!chat&&!search&&!repo&&!hosts.length);
+    // Only a zero-grant workspace can host this internal, tool-free role.
+    // Its provider alias can only cross the peer under a broker chat lease.
+    config.models.providers.pilot.models.push({...config.models.providers.pilot.models[0],id:'lord-dialog'});
+    entries.dialog={workspace:'/home/node/.openclaw/workspace-dialog',model:'pilot/lord-dialog',
+      tools:{deny:['*']}};
+  }
   if(chat){
     ensure(!repo&&!search&&!hosts.length);
     // Chat only needs the platform session. Keep the allowed tool list
@@ -78,6 +86,23 @@ export const policies={
   EncryptedClientHelloEnabled:false,ExtensionInstallBlocklist:['*'],DefaultNotificationsSetting:2,
   DiskCacheSize:67108864,DefaultPopupsSetting:2,TranslateEnabled:false
 };
+// The broker owns the only writable path. Bind the file read-only into
+// the peer alone, never into the gateway. The pool serializes this owner's
+// dispatches. A broken write causes teardown instead of a fallback to agent.
+export function dialogLease(path){
+  let active=false;
+  return async(scope,run)=>{
+    ensure(!active&&typeof scope==='string'&&valid(scope));
+    active=true;
+    try{
+      writeFileSync(path,scope+':'+randomBytes(16).toString('hex'),{flag:'r+'});
+      return await run();
+    }finally{
+      writeFileSync(path,'-'.repeat(97),{flag:'r+'});
+      active=false;
+    }
+  };
+}
 export function networkManager(docker,root,image){
   const links=join(root,'links');
   mkdirSync(links,{recursive:true,mode:0o700});
@@ -100,7 +125,8 @@ export function networkManager(docker,root,image){
       .map(n=>n.replace(/^lord-(net|netpeer)-/,'')));
     for(const k of keys)await stop(k);
   }
-  async function prepare(k,role,hosts){
+  async function prepare(k,role,hosts=[]){
+    // The pool records omitted hosts as zero grants on a cold launch.
     ensure(valid(k)&&['agent','private'].includes(role));
     const agent=role==='agent';
     const dir=join(links,k);
@@ -123,7 +149,12 @@ export function networkManager(docker,root,image){
     if(chat){ensure(role==='agent'&&/^[a-f0-9]{64}$/.test(chat));hosts=[]}
     const token=randomBytes(32).toString('hex');
     write('policies.json',policies);
-    if(agent){write('model.token',token);write('config.json',configFor(token,hosts,repo,search,Boolean(chat)))}
+    const dialog=agent&&!chat&&!repo&&!search&&Array.isArray(hosts)&&!hosts.length;
+    if(dialog){
+      write('dialog','-'.repeat(97));
+      chmodSync(file('dialog'),0o644);
+    }
+    if(agent){write('model.token',token);write('config.json',configFor(token,hosts,repo,search,Boolean(chat),dialog))}
     await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,
       '--opt',isolation+'=isolated',bridge(k)]);
     await docker(['run','-d','--name',peer(k),'--label',tag+'='+k,'--pull=never','--no-healthcheck',
@@ -134,6 +165,7 @@ export function networkManager(docker,root,image){
       ...(agent?[...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),...socket('model')]:[]),
       ...(agent?['--env','LORD_PEER_OWNER='+k]:[]),
       ...(chat?['--env','LORD_PEER_CHAT='+chat]:[]),
+      ...(dialog?[...bind('dialog','/run/dialog'),'--env','LORD_PEER_DIALOG=1']:[]),
       '--entrypoint','node',image,'/run/live.mjs',role]);
     const n=await inspect(k);
     verifyBridge(n,k);
@@ -143,7 +175,7 @@ export function networkManager(docker,root,image){
     for(let i=0;i<15;i++){
       try{
         await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
-        return {network:bridge(k),config:file('config.json'),flags:[
+        return {network:bridge(k),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
           '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
           ...(repo?mount(join(src,'../native-github.mjs'),'/opt/lord/native-github.mjs'):[]),
           ...bind('resolv.conf','/etc/resolv.conf'),...bind('policies.json','/etc/chromium/policies/managed/lord.json')]};

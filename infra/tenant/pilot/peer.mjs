@@ -95,15 +95,29 @@ function forward(socketPath,body,res,ownerKey,chat,path='/v1/chat/completions'){
   res.once('close',()=>request.destroy());
   request.end(body);
 }
-export async function modelPeer({ip,port,token,socketPath,ownerKey,chat}){
+export async function modelPeer({ip,port,token,socketPath,ownerKey,chat,dialog}){
   if(!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid pilot credential');
+  if(dialog&&(!ownerKey||!socketPath||chat||typeof dialog!=='function'))throw Error('Invalid dialog peer');
   return listen(http.createServer({maxHeaderSize:8192},async(req,res)=>{
     if(!valid(req,token))return deny(res);
     try{
+      const stamp=dialog?.();
+      const lease=dialog&&stamp!=='-'.repeat(97);
+      if(lease&&!/^[a-f0-9]{64}:[a-f0-9]{32}$/.test(stamp))return deny(res);
       const chunks=[];let length=0;
       for await(const c of req){if((length+=c.length)>capacity)return deny(res,413);chunks.push(c)}
       const body=Buffer.concat(chunks);
       const value=JSON.parse(body);
+      if(dialog&&stamp!==dialog())return deny(res);
+      if(lease){
+        if(req.url!=='/v1/chat/completions'||value?.model!=='lord-dialog'||!Array.isArray(value.messages)||
+           !value.messages.length||![true,false,undefined].includes(value.stream))return deny(res);
+        // This internal alias never reaches the upstream. Even an unexpected
+        // tool advertisement from the gateway cannot escape the chat policy.
+        const clean={model:'lord-pilot',messages:value.messages,stream:value.stream};
+        return forward(socketPath,Buffer.from(JSON.stringify(clean)),res,ownerKey,stamp.slice(0,64));
+      }
+      if(dialog&&req.url==='/repository')return deny(res);
       if(req.url==='/repository'){
         if(!ownerKey||!socketPath||chat||length>80000)return deny(res);
         return forward(socketPath,body,res,ownerKey,null,'/repository');

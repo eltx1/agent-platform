@@ -166,7 +166,9 @@ export async function startPeer({role,root='/run',ip='0.0.0.0',proxyPort=3128,dn
       const provider=join(root,'model.sock');
       if(!fs.statSync(provider).isSocket())throw Error('Missing model service');
       const {modelPeer}=await import(pathToFileURL(join(root,'peer.mjs')).href);
-      model=await modelPeer({ip,chat:process.env.LORD_PEER_CHAT,ownerKey:process.env.LORD_PEER_OWNER,port:modelPort,token:fs.readFileSync(join(root,'model.token'),'utf8'),socketPath:provider});
+      model=await modelPeer({ip,
+        dialog:process.env.LORD_PEER_DIALOG==='1'?()=>fs.readFileSync(join(root,'dialog'),'utf8'):undefined,
+        chat:process.env.LORD_PEER_CHAT,ownerKey:process.env.LORD_PEER_OWNER,port:modelPort,token:fs.readFileSync(join(root,'model.token'),'utf8'),socketPath:provider});
     }
     dns.bind(dnsPort,ip);
     await once(dns,'listening');

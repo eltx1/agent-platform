@@ -236,6 +236,12 @@ function chatStatus(user,id){
 }
 // Prepare an isolated workspace during composition. Allocate the thread
 // server-side, never persist an empty conversation or send text to the model.
+// Existing conversations stay on their original OpenClaw agent and retain
+// the full native history. Never change a thread's agent during an upgrade.
+db.exec('CREATE TABLE IF NOT EXISTS dialog_threads(thread TEXT PRIMARY KEY REFERENCES native_chat_threads(thread) ON DELETE CASCADE)');
+function chatRoute(thread){
+  return db.prepare('SELECT d.thread IS NOT NULL AS dialog FROM native_chat_threads n LEFT JOIN dialog_threads d ON d.thread=n.thread WHERE n.thread=?').get(thread);
+}
 const drafts=new Map();
 setInterval(()=>{for(const [id,x] of drafts)if(x.until<Date.now())drafts.delete(id)},60000).unref();
 async function prepare(req,user,d){
@@ -254,7 +260,7 @@ async function prepare(req,user,d){
   try{
     const response=await fetch(new URL('/warm',dest.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),
       headers:{Authorization:'Bearer '+dest.key,'Content-Type':'application/json'},
-      body:JSON.stringify({workspaceId:user.id,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
+      body:JSON.stringify({workspaceId:user.id,dialog:d.mode==='chat'&&chatRoute(x.current)?.dialog!==0,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
     x.ready=response.ok&&(await response.json()).ready===true;
     return {ready:x.ready};
   }catch{return skip}
@@ -335,7 +341,7 @@ async function chat(req,res,user,data) {
     }
     const native=routing.live;
     const localReply=!native&&!file&&identityReply(prompt);
-    let nativeResponse;
+    let nativeResponse,dialog=false;
     if(native){
       const destination=routing.route(user.id);
       try{
@@ -358,10 +364,15 @@ async function chat(req,res,user,data) {
         setState('rejected');
         throw fail(502,'provider_rejected');
       }
-      const prior=db.prepare('SELECT 1 FROM native_chat_threads WHERE thread=?').get(current);
+      const prior=chatRoute(current);
+      dialog=capacity.dialog===1&&prior?.dialog!==0;
+      if(prior?.dialog&&!dialog){
+        setState('rejected');
+        throw fail(502,'provider_rejected');
+      }
       nativeResponse=await fetch(new URL('/chat',destination.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(270000),
         headers:{Authorization:'Bearer '+destination.key,'Content-Type':'application/json','Idempotency-Key':id},
-        body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,
+        body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,dialog,
           messages:[identity,...(prior?[]:context),{role:'user',content:userMessage}]})});
     }
     const content=!native&&file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
@@ -388,6 +399,7 @@ async function chat(req,res,user,data) {
       db.prepare('INSERT INTO work VALUES(?,?,?,?,?,?)').run(workId,user.id,'reply',prompt,answer,Date.now());
       if(nativeTurn)db.prepare('INSERT OR IGNORE INTO native_chat_threads VALUES(?)').run(current);
       else db.prepare('DELETE FROM native_chat_threads WHERE thread=?').run(current);
+      if(dialog)db.prepare('INSERT OR IGNORE INTO dialog_threads VALUES(?)').run(current);
       if(!localReply&&!nativeTurn?.confirmed)ai.meter(workId,user.id,policy,usage);
       if(nativeTurn&&first)db.prepare('INSERT INTO chat_latency VALUES(?,?,?,?,?)').run(workId,Date.now(),
         Math.round(first-started),Math.round(performance.now()-started),Number(prepared));

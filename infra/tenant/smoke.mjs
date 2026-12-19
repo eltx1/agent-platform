@@ -1,13 +1,13 @@
 // Only run on a fresh disposable runner with the tenant image built locally.
 import {execFileSync} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
 import {options,sandbox,desktop,agentFrame} from './docker.mjs';
 import {checkViewer} from './smoke-viewer.mjs';
-import {waitForGateway} from './gateway.mjs';
+import {waitForGateway,inferMedia} from './gateway.mjs';
 import {checkLimits,checkVolume,checkNetworks,ownerLabel} from './guards.mjs';
 import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
@@ -40,6 +40,17 @@ async function run(key,mode,before,after,test){
       const target=await waitForGateway(key);
       assert.match(await agentFrame(key),/^iVBORw0KGgo/);
       assert.equal(typeof target.complete,'function');
+      if(before==='guest'&&key===keys[0]){
+        for(const [kind,mime,bytes] of [
+          ['image','image/png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')],
+          ['video','video/mp4',Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex')]]){
+          let count=0;
+          const digest=await inferMedia(key,kind,'صباح الخير • fixture',async()=>{count++;return {mime,bytes}},{fixture:true});
+          assert.equal(count,1);
+          assert.equal(digest,createHash('sha256').update(bytes).digest('hex'));
+          console.log('OpenClaw infer '+kind+' returned the exact fixture bytes');
+        }
+      }
       exec('sh','-c','test -w /opt/lord/runtime/openclaw.json && test ! -w /opt/lord/lord.json');
       assert.equal(docker('port',n),'');
     }else{

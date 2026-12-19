@@ -11,9 +11,15 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  date.onchange=()=>reload(date.value).catch(()=>notify(tr('تعذر تحميل التقرير','Report unavailable')));
  box.append(date,stats);
  const money=n=>new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:6}).format(n);
+ const displayCost=(cost,calls,unknown)=>{
+   if(calls>0&&unknown===calls)return tr('التكلفة غير معروفة','Cost unknown');
+   const value=money((cost??0)/1e6);
+   return unknown>0?value+tr(' محسوبة فقط',' priced portion only'):value;
+ };
  const t=d.totals;
- for(const [label,n] of [[tr('الإيراد المسجل','Recorded revenue'),t.income/100],[tr('مصروفات إضافية','Other expenses'),t.expense/100],[tr('تكلفة الاستخدام المحسوبة','Metered cost'),t.costs/1e6],[tr('الهامش الجزئي','Partial margin'),t.margin/1e6]]){
-   const tile=el('div',label);tile.append(el('strong',money(n)));stats.append(tile);
+ const totalCalls=d.usage.reduce((sum,line)=>sum+line.calls,0);
+ for(const [label,n] of [[tr('الإيراد المسجل','Recorded revenue'),t.income/100],[tr('مصروفات إضافية','Other expenses'),t.expense/100],[tr('تكلفة الاستخدام المحسوبة','Metered cost'),null],[tr('الهامش الجزئي','Partial margin'),t.margin/1e6]]){
+   const tile=el('div',label);tile.append(el('strong',n===null?displayCost(t.costs,totalCalls,t.unpriced):money(n)));stats.append(tile);
  }
  box.append(el('p',tr('التوقيت UTC. الهامش يستبعد أي تكلفة غير معروفة. عدد الطلبات غير المسعّرة ','UTC month. Margin excludes unknown costs. Unpriced calls ')+t.unpriced+tr(' · مهام بدون قياس ',' · Unmetered tasks ')+t.tasks,'muted'));
  function section(title,open=false){
@@ -37,7 +43,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  const table=el('table'),scroll=el('div',null,'cost-scroll');
  const add=(cells,kind='td')=>{const row=el('tr');for(const value of cells)row.append(el(kind,value));table.append(row)};
  add([tr('التاريخ','Date'),tr('استدعاءات','Calls'),tr('توكنات مقاسة','Measured tokens'),tr('غير مسعّرة','Unpriced'),tr('التكلفة','Cost'),tr('الهامش الجزئي','Partial margin')],'th');
- for(const x of d.days||[])add([x.day,x.calls,x.tokens.toLocaleString(),x.unknown,money(x.cost/1e6),money(x.margin/1e6)]);
+ for(const x of d.days||[])add([x.day,x.calls,x.tokens.toLocaleString(),x.unknown,displayCost(x.cost,x.calls,x.unknown),money(x.margin/1e6)]);
  if(d.days?.length){scroll.append(table);daily.append(scroll)}else daily.append(el('p',tr('لا توجد عمليات مسجّلة في الشهر ده.','No activity recorded for this month.')));
  const links=section(tr('إعداد الربط الخارجي','Integration setup'),true);
  for(const [id,name] of [['gmail','Gmail'],['drive','Drive'],['github','GitHub']]){
@@ -92,16 +98,37 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  for(const p of d.plans){
    const card=el('article',null,'ai-plan-line');
    card.append(el('strong',planName(p.plan)));
-   for(const [name,amount] of [[tr('المتحصلات','Receipts'),p.income/100],[tr('المرتجعات','Refunds'),p.refund/100],[tr('المصروفات','Expenses'),p.expense/100],[tr('تكلفة الاستخدام','Usage cost'),p.costs/1e6],[tr('الهامش الجزئي','Partial margin'),p.margin/1e6]]){
-     card.append(el('span',name+' '+money(amount)));
+   const planCalls=d.usage.reduce((sum,line)=>sum+(line.plan===p.plan?line.calls:0),0);
+   for(const [name,amount] of [[tr('المتحصلات','Receipts'),p.income/100],[tr('المرتجعات','Refunds'),p.refund/100],[tr('المصروفات','Expenses'),p.expense/100],[tr('تكلفة الاستخدام','Usage cost'),null],[tr('الهامش الجزئي','Partial margin'),p.margin/1e6]]){
+     card.append(el('span',name+' '+(amount===null?displayCost(p.costs,planCalls,p.unknown):money(amount))));
    }
    if(p.unknown)card.append(el('small',p.unknown+tr(' طلب غير مسعر',' unpriced calls')));
    finance.append(card);
  }
+ const unpriced=section(tr('مسارات بتكلفة غير معروفة','Routes with unknown cost'),t.unpriced>0);
+ const grouped=new Map();
+ for(const x of d.usage){
+   if(!x.unpriced)continue;
+   const key=JSON.stringify([x.provider,x.route]);
+   const row=grouped.get(key)||{provider:x.provider,route:x.route,count:0};
+   row.count+=x.unpriced;grouped.set(key,row);
+ }
+ if(grouped.size){
+   unpriced.append(el('p',tr(
+     'راجع سعر الإدخال والإخراج الفعلي للمسار، وتقسيم التوكنات في الإيصال. المسار المجمّع مش لازم يكون له سعر واحد. حفظ سعر جديد مش هيغيّر التكلفة المسجّلة للطلبات القديمة.',
+     'Check the actual input and output rates and the usage split. A routed alias may not have a single price. Saving a new rate does not reprice past calls.')));
+   for(const row of [...grouped.values()].sort((a,b)=>b.count-a.count)){
+     const config=d.models.find(m=>m.route===row.route&&m.provider===row.provider);
+     const pricing=!config?tr('المسار غير موجود في الإعداد الحالي','Route not listed in current settings'):
+       config.input==null||config.output==null?tr('سعر الإدخال أو الإخراج ناقص حاليًا','Current input or output rate is missing'):
+       tr('السعر الحالي موجود؛ راجع الإيصال والتسعير وقت التنفيذ','Current rates present; check the original receipt and rates');
+     unpriced.append(el('p',[row.provider,row.route,row.count+tr(' غير مسعّر',' unpriced'),pricing].join(' · ')));
+   }
+ }else unpriced.append(el('p',tr('مفيش طلبات غير مسعّرة في الشهر ده.','No unpriced calls this month.')));
  const use=section(tr('تفاصيل الاستخدام','Usage breakdown'));
- for(const x of d.usage)use.append(el('p',[x.plan,x.channel,x.provider,x.route,x.calls+tr(' طلب',' calls'),(x.input??'?')+' / '+(x.output??'?')+' tokens',money((x.cost||0)/1e6),x.unpriced+tr(' غير مسعّر',' unpriced')].join(' · ')));
+ for(const x of d.usage)use.append(el('p',[x.plan,x.channel,x.provider,x.route,x.calls+tr(' طلب',' calls'),(x.input??'?')+' / '+(x.output??'?')+' tokens',displayCost(x.cost,x.calls,x.unpriced),x.unpriced+tr(' غير مسعّر',' unpriced')].join(' · ')));
  const members=section(tr('الاستهلاك حسب الحساب','Usage by account'));
- for(const m of d.accounts)members.append(el('p',['@'+m.handle,m.calls+tr(' طلب',' calls'),(m.input??'?')+' / '+(m.output??'?')+' tokens',money((m.cost||0)/1e6),m.unknown+tr(' غير مسعّر',' unpriced')].join(' · ')));
+ for(const m of d.accounts)members.append(el('p',['@'+m.handle,m.calls+tr(' طلب',' calls'),(m.input??'?')+' / '+(m.output??'?')+' tokens',displayCost(m.cost,m.calls,m.unknown),m.unknown+tr(' غير مسعّر',' unpriced')].join(' · ')));
  const ledger=section(tr('سجّل دفعة أو مصروف','Record a payment or expense'));
  ledger.append(el('p',tr('القيود تُسجّل في الشهر الحالي فقط. لا يتم تحصيل دفعة هنا.','Entries post in the current month. This does not collect a payment.')));
  edit(ledger,'cash',[['kind',tr('النوع','Type'),'income',['income','expense','refund']],['plan',tr('الباقة أو عام','Plan or general'),'general',['general',...d.plans.filter(p=>p.plan).map(p=>p.plan)]],['cents','USD',null,'number'],['note',tr('مرجع القيد','Reference'),'']]);

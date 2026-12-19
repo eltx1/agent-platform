@@ -227,7 +227,8 @@ body:has(#desk:not([hidden])) {
 .token-cell small,.token-usage>small {color:var(--muted);display:block}
 .token-cell bdi {font-size:1.04rem;font-weight:650;overflow-wrap:anywhere}
 .token-cell:first-child {background:var(--mist);color:var(--teal)}
-.ai-box .cost-scroll {overflow-x:auto;max-width:100%}
+.ai-box {grid-template-columns:minmax(0,1fr)}
+.ai-box .cost-scroll {overflow-x:auto;min-width:0;max-width:100%}
 .ai-box table {width:100%;font-size:.86rem;font-variant-numeric:tabular-nums;border-collapse:collapse}
 .ai-box :is(td,th){padding:10px;text-align:end;white-space:nowrap;border-block-end:1px solid var(--line)}
 .ai-box :is(td,th):first-child {text-align:start}

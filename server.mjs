@@ -209,7 +209,7 @@ const registration=githubSetup(db,{origin});
 const googleRegistration=googleSetup(db,{origin});
 const workAccounts=workSources(db,{origin,registered:registration.client,googleRegistered:googleRegistration.client});
 const repository=githubWorkspace(db,workAccounts.repository);
-const agentAccess=agentPolicy(db,{output,repository,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
+const agentAccess=agentPolicy(db,{output,repository,blockedSkill:jobs.blockedSkill,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const desk=studio(db,{jobs,canUse:engineLink.canUse});

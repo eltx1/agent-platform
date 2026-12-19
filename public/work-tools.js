@@ -101,7 +101,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     if(!ready||!rights.executeSkills||!['creative-project','diagram-maker','summarize','visualize','spike'].includes(id))return;
     const info=add('details'),box=panel();target.append(info);
     info.append(add('summary',t('تشغيل المهارة','Run approved skill')),box);
-    box.append(add('small',t('تُستخدم تعليمات المهارة لإنتاج رد نصّي فقط.','Uses the installed skill instructions for a text response only.')));
+    box.append(add('small',t('الرد نصّي فقط. لو طلبت الإيقاف أثناء التجهيز، استنى تأكيد التوقف قبل الاستئناف.','Text response only. If you request a stop during preparation, wait for confirmation before resuming.')));
     const title=field(box,t('طلبك للمهارة','Skill instructions'),'','area');
     runButton(box,()=>title.value.trim()?{title:title.value,role,skill:id}:title.focus());
   }

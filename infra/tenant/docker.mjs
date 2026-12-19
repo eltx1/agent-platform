@@ -125,6 +125,26 @@ export function startupCheck(k,container,docker,verify){
     return true;
   };
 }
+// The tenant lock stays held until every volume operation has settled.
+// Never start a network or container if any mount fails verification.
+export async function prepareVolumes(prepare){
+  const results=await Promise.allSettled(['state','profile','downloads'].map(async kind=>prepare(kind)));
+  const failure=results.find(result=>result.status==='rejected');
+  if(failure)throw failure.reason;
+}
+function coldTiming(){
+  const times={};
+  const started=performance.now();
+  return {
+    async phase(name,run){
+      const at=performance.now();
+      try{return await run()}finally{times[name]=Math.round(performance.now()-at);}
+    },
+    report(ready){
+      console.info('lord-runtime-cold '+JSON.stringify({ready,total_ms:Math.round(performance.now()-started),...times}));
+    }
+  };
+}
 export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
   const live=process.env.LORD_TENANT_LIVE==='1';
@@ -180,6 +200,10 @@ export async function dockerPool(){
   for(const n of await active())if(/^lord-tenant-[0-9a-f]{64}$/.test(n))await stop(n.slice('lord-tenant-'.length));
   if(links)await links.cleanup();
   await preflight();
+  async function verifyRuntime(k,mode){
+    if(links)await links.verify(k);
+    checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
+  }
   const driver={
     observe:live?agentFrame:null,
     async memoryReader(k,mode){
@@ -204,24 +228,14 @@ export async function dockerPool(){
       }
     },
     async start(k,mode,hosts){
-      await preflight();
-      for(const kind of mode==='agent'?['state','profile','downloads']:['profile','downloads'])
-        await storage(k,kind,true);
-      const token=randomBytes(32).toString('hex');
-      const link=await links?.prepare(k,mode,hosts);
-      const args=options(k,mode,link?.config||config,pilotDir,link);
-      args.splice(1,0,sandbox());
-      const container=await docker(args,mode==='agent'?{OPENCLAW_GATEWAY_TOKEN:token}:{});
-      const verify=async()=>{
-        if(links)await links.verify(k);
-        checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
-      };
-      const recover=mode==='agent'?startupCheck(k,container,docker,verify):null;
-      const deadline=performance.now()+60000;
-      try{await verify()}catch(e){
-        if(!recover||!await recover(deadline-performance.now()))throw e;
-      }
       if(mode==='private'){
+        await preflight();
+        for(const kind of ['profile','downloads'])await storage(k,kind,true);
+        const link=await links?.prepare(k,mode,hosts);
+        const args=options(k,mode,link?.config||config,pilotDir,link);
+        args.splice(1,0,sandbox());
+        await docker(args);
+        await verifyRuntime(k,mode);
         for(let i=0;i<40;i++){
           try{
             await docker(['exec',name(k),'bash','-c','test -S /tmp/.X11-unix/X91 && exec 3<>/dev/tcp/127.0.0.1/5900 && read -t 2 -r banner <&3 && [[ $banner == RFB* ]] && exec 4<>/dev/tcp/127.0.0.1/6080']);
@@ -230,9 +244,29 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
-      const target=await waitForGateway(k,recover,deadline);
-      if(link?.dialog)target.dialog=link.dialog;
-      return target;
+      const timing=coldTiming();
+      let ready=false;
+      try{
+        await timing.phase('preflight_ms',preflight);
+        await timing.phase('volumes_ms',async()=>{
+          if(live)await prepareVolumes(kind=>storage(k,kind,true));
+          else for(const kind of ['state','profile','downloads'])await storage(k,kind,true);
+        });
+        const link=await timing.phase('network_ms',()=>links?.prepare(k,mode,hosts));
+        const args=options(k,mode,link?.config||config,pilotDir,link);
+        args.splice(1,0,sandbox());
+        const container=await timing.phase('container_ms',()=>docker(args,{OPENCLAW_GATEWAY_TOKEN:randomBytes(32).toString('hex')}));
+        const verify=()=>verifyRuntime(k,mode);
+        const recover=startupCheck(k,container,docker,verify);
+        const deadline=performance.now()+60000;
+        await timing.phase('verify_ms',async()=>{
+          try{await verify()}catch(e){if(!await recover(deadline-performance.now()))throw e;}
+        });
+        const target=await timing.phase('gateway_ms',()=>waitForGateway(k,recover,deadline));
+        if(link?.dialog)target.dialog=link.dialog;
+        ready=true;
+        return target;
+      }finally{if(live)timing.report(ready);}
     }
   };
   const runtime=live?pool(withMemoryReservations(driver),{max:null}):pool(driver);

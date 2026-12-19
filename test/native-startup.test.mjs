@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readyForDispatch} from '../infra/tenant/gateway.mjs';
-import {startupCheck} from '../infra/tenant/docker.mjs';
+import {prepareVolumes,startupCheck} from '../infra/tenant/docker.mjs';
 const k='f'.repeat(64),container='b'.repeat(64);
 test('initial cold start can recover a single confirmed exit without a second dispatch',async()=>{
   let state='running',starts=0,verified=0;
@@ -43,4 +43,26 @@ test('the private gateway must be ready for chat before admitting a task',()=>{
   assert.equal(probe(200,{ready:true,coreReady:true}),true);
   assert.equal(probe(200,{ready:true}),true);
   assert.equal(probe(503,{ready:false,coreReady:true}),true);
+});
+
+test('independent agent volumes are verified in parallel, and failure waits for every operation',async()=>{
+  const pending=new Map();
+  const seen=[];
+  let ended=false;
+  const done=prepareVolumes(kind=>{
+    seen.push(kind);
+    const result=Promise.withResolvers();
+    pending.set(kind,result);
+    return result.promise;
+  }).finally(()=>{ended=true;});
+  const observed=assert.rejects(done,/invalid volume/);
+  assert.deepEqual(seen,['state','profile','downloads']);
+  pending.get('profile').reject(Error('invalid volume'));
+  pending.get('state').resolve();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(ended,false);
+  pending.get('downloads').resolve();
+  await observed;
+  assert.equal(ended,true);
+  await prepareVolumes(async()=>{});
 });

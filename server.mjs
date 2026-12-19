@@ -276,7 +276,7 @@ async function chat(req,res,user,data) {
   const file=files.parse(data.file,true);
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
   const workId=randomUUID(),started=performance.now();
-  let current,outputBudget,policy,nativeTurn,first,prepared=false;
+  let current,outputBudget,policy,nativeTurn,first,gatewayFirst,prepared=false;
   db.exec('BEGIN IMMEDIATE');
   try{
     const previous=db.prepare('SELECT * FROM inference_uses WHERE user=? AND request=?').get(user.id,id);
@@ -392,8 +392,11 @@ async function chat(req,res,user,data) {
     }
     const filter=answerFilter(db,prompt);
     let answer='';
-    const append=delta=>{if(delta){first??=performance.now();answer+=delta;send({type:'delta',delta})}};
-    const read=await readChatAnswer(response,delta=>append(filter.push(delta)));
+    const append=delta=>{if(delta){answer+=delta;if(first===undefined&&answer.trim())first=performance.now();send({type:'delta',delta})}};
+    const read=await readChatAnswer(response,delta=>{
+      if(nativeTurn&&delta.trim())gatewayFirst??=performance.now();
+      append(filter.push(delta));
+    });
     if(nativeTurn&&!nativeTurn.confirmed)throw Error('Unconfirmed chat turn');
     const truncated=read.truncated||nativeTurn?.truncated===true,usage=nativeTurn?.usage??read.usage;
     append(filter.push('',true));
@@ -404,8 +407,11 @@ async function chat(req,res,user,data) {
       else db.prepare('DELETE FROM native_chat_threads WHERE thread=?').run(current);
       if(dialog)db.prepare('INSERT OR IGNORE INTO dialog_threads VALUES(?)').run(current);
       if(!localReply&&!nativeTurn?.confirmed)ai.meter(workId,user.id,policy,usage);
-      if(nativeTurn&&first)db.prepare('INSERT INTO chat_latency VALUES(?,?,?,?,?)').run(workId,Date.now(),
-        Math.round(first-started),Math.round(performance.now()-started),Number(prepared));
+      if(nativeTurn&&first){
+        db.prepare('INSERT INTO chat_latency VALUES(?,?,?,?,?)').run(workId,Date.now(),
+          Math.round(first-started),Math.round(performance.now()-started),Number(prepared));
+        if(gatewayFirst!==undefined)db.prepare('INSERT INTO chat_latency_ingress VALUES(?,?)').run(workId,Math.round(gatewayFirst-started));
+      }
       threads.attach(current,workId);files.save(workId,file);
       if(truncated)db.prepare('INSERT INTO chat_reply_details VALUES(?,1)').run(workId);
       db.prepare("UPDATE inference_uses SET state='complete',work_id=? WHERE user=? AND request=?").run(workId,user.id,id);

@@ -52,8 +52,11 @@ with tempfile.TemporaryDirectory() as tmp:
    page.locator('#submit').click()
    expect(page.locator('#notice')).to_contain_text('It was not counted')
    expect(page.locator('#prompt')).to_have_value('Recover from quota')
-   page.locator('#submit').click()
+   with page.expect_request(lambda req: req.method=='POST' and req.url==origin+'/api/chat'):
+    visible_started=time.monotonic()
+    page.locator('#submit').click()
    expect(page.get_by_text('First browser chunk ready',exact=True)).to_be_visible()
+   print(f'Fixture click-to-first-visible text: {round(1000*(time.monotonic()-visible_started))} ms (not production)',flush=True)
    expect(page.locator('#messages .chat-turns').get_by_text('First browser chunk ready plus final text',exact=True)).to_be_visible()
    expect(page.get_by_text('This reply reached the output limit',exact=False)).to_be_visible()
    page.get_by_role('button',name='Continue reply').click()

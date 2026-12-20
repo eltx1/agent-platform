@@ -146,7 +146,7 @@ export function networkManager(docker,root,image){
     };
     const talk=hosts?.talk;
     if(talk){
-      ensure(valid(talk)&&agent&&!hosts?.repository&&!hosts?.webSearch);
+      ensure(talk===true&&agent&&!hosts?.repository&&!hosts?.webSearch);
       hosts=hosts.chat?{chat:hosts.chat}:[];
     }
     const chat=hosts?.chat,repo=hosts?.repository,search=hosts?.webSearch===true;

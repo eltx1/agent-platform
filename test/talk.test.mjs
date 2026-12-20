@@ -9,7 +9,7 @@ const voice={...call,scope:'b'.repeat(64),messages:[{role:'user',content:'أهل
 function fixture(t,opts={}){
   const sent=[],leases=new Set();
   const runtime={async run(owner,fn,grants){
-    assert.deepEqual(grants,{talk:call.talk});leases.add(owner);
+    assert.deepEqual(grants,{talk:true});leases.add(owner);
     try{return await fn(owner)}finally{leases.delete(owner)}
   }};
   const registry=talkRegistry(runtime,{...opts,pipeFor:key=>{
@@ -38,6 +38,16 @@ test('one Talk lease is bound to owner, browser call, thread and dialog route',a
   await control('interrupt');await control('end');await control('close');await wait(5);
   assert.equal(leases.size,0);
   await assert.rejects(control('ping'),{status:409});
+});
+test('an immediate reconnect uses a fresh call and rejects prior controls and turns',async t=>{
+  const {control,turn,sent}=fixture(t);
+  const next={talk:'e'.repeat(64),language:'en'};
+  await control('open');await control('close');
+  assert.equal((await control('open',next)).ready,true);
+  for(const op of ['interrupt','ping','close','end'])await assert.rejects(control(op),{status:409});
+  await assert.rejects(turn(voice,()=>assert.fail(),()=>{}),{status:409});
+  await control('close',next);
+  assert.deepEqual(sent,['open','close','open','close']);
 });
 test('abandoned Talk sessions close even with no browser and release the tenant',async t=>{
   const {control,leases,sent}=fixture(t,{idle:12});

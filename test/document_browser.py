@@ -2,7 +2,7 @@
 import base64, subprocess
 
 def three_page_pdf(page):
-    fixture = page.context.new_page()
+    fixture = page.context.browser.new_page()
     try:
         fixture.set_content('<style>p+p {break-before:page}</style><p>ALPHA</p><p>BETA</p><p>GAMMA</p>')
         return fixture.pdf()

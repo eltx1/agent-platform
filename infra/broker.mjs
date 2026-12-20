@@ -18,7 +18,7 @@ const withTaskTabs=live?(await import('./tenant/native-tabs.mjs')).withTaskTabs:
 const work=live?await import('./tenant/native-work.mjs'):null;
 const running=work?.runRegistry();
 const talks=live?(await import('./tenant/gateway.mjs')).talkRegistry(runtime):null;
-const warming=new Map();
+const warming=live?(await import('./tenant/pool.mjs')).preparations(runtime):null;
 const native=live?await import('./tenant/native.mjs'):null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
 const digest = value => createHash('sha256').update(value).digest();
@@ -48,13 +48,10 @@ const server=createServer(async (req, res) => {
     if(live&&req.url==='/warm'){
       const {workspaceId:id,scope}=job;
       if(scope!==null&&(typeof scope!=='string'||!/^[a-f0-9]{64}$/.test(scope)))return send(400,{});
-      if(warming.size||runtime.capacity().starting)return send(200,{ready:false,retry:true});
-      const attempt=runtime.warm(id,scope&&job.dialog!==true?{chat:scope}:[]).catch(()=>false);
-      warming.set(id,attempt);
-      try{return send(200,{ready:await attempt})}finally{warming.delete(id)}
+      return send(200,await warming.start(id,scope&&job.dialog!==true?{chat:scope}:[]));
     }
-    if(live&&['/chat','/run','/native','/generate','/talk'].includes(req.url)&&warming.has(job.workspaceId))
-      await warming.get(job.workspaceId);
+    if(live&&['/chat','/run','/native','/generate','/talk'].includes(req.url))
+      await warming.before(job.workspaceId,req.url==='/talk'&&job.op==='open');
     if(live&&req.url==='/talk')return send(200,await talks.control(job));
     if(live&&req.url==='/generate'){
       const {workspaceId,kind,prompt,ticket}=job;

@@ -57,7 +57,9 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     // Its provider alias can only cross the peer under a broker chat lease.
     config.models.providers.pilot.models.push({...config.models.providers.pilot.models[0],id:'lord-dialog'});
     entries.dialog={workspace:'/home/node/.openclaw/workspace-dialog',model:'pilot/lord-dialog',
-      tools:{deny:['*']}};
+      // The dialog role has no tools. Keep agent workspace instructions
+      // and skill catalogs out of ordinary conversation turns.
+      contextInjection:'never',skills:[],tools:{deny:['*']}};
   }
   if(chat){
     ensure(!repo&&!search&&!hosts.length);

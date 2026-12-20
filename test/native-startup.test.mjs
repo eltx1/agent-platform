@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readyForDispatch} from '../infra/tenant/gateway.mjs';
+import {readyForDispatch,probeCore} from '../infra/tenant/gateway.mjs';
 import {prepareVolumes,startupCheck} from '../infra/tenant/docker.mjs';
 const k='f'.repeat(64),container='b'.repeat(64);
 test('initial cold start can recover a single confirmed exit without a second dispatch',async()=>{
@@ -65,4 +65,20 @@ test('independent agent volumes are verified in parallel, and failure waits for 
   await observed;
   assert.equal(ended,true);
   await prepareVolumes(async()=>{});
+});
+
+test('the embedded health client polls for real readiness and yields to host recovery',async()=>{
+  const poll=Function('return ('+probeCore.toString()+')')();
+  let elapsed=0,calls=0;
+  const sleep=async ms=>{elapsed+=ms};
+  const send=async(url,opts)=>{
+    assert.equal(url,'http://127.0.0.1:18789/readyz');
+    assert.equal(opts.redirect,'error');
+    if(++calls===1)throw Error('connection refused');
+    return Response.json({ready:true,coreReady:calls===4});
+  };
+  assert.equal(await poll(readyForDispatch,send,sleep,()=>elapsed),true);
+  assert.equal(calls,4);
+  await assert.rejects(poll(readyForDispatch,send,sleep,()=>elapsed),/Core not ready/);
+  assert.ok(elapsed>=4400&&elapsed<4700);
 });

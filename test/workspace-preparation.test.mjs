@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {retryPreparation} from '../public/workspace-preparation.js';
+import {retryPreparation,composerWarmup} from '../public/workspace-preparation.js';
 
 function fixture(){
   const pending=[];
@@ -33,4 +33,21 @@ test('no retry when the original composer is no longer eligible',()=>{
   assert.equal(a.runs(),0);
   retryPreparation({ready:false,retry:true},a.opts);
   assert.equal(a.pending.length,0);
+});
+
+test('Chat selection schedules one early preparation but yields to voice, focus and account changes',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const warmup=composerWarmup();
+  let valid=true,started=0;
+  const plan=()=>warmup.plan(()=>valid,()=>started++);
+  plan();plan();
+  t.mock.timers.tick(1399);
+  assert.equal(started,0);
+  t.mock.timers.tick(1);
+  assert.equal(started,1);
+  plan();warmup.stop();
+  t.mock.timers.tick(3000);
+  plan();valid=false;
+  t.mock.timers.tick(3000);
+  assert.equal(started,1);
 });

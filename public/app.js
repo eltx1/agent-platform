@@ -15,7 +15,7 @@ import {videoComposer} from './social-video.js';
 import {welcome} from './landing.js';
 import {languageCookie, preferredLanguage, supportedLanguage} from './language.js';
 import {center} from './center.js';
-import {retryPreparation} from './workspace-preparation.js';
+import {retryPreparation,composerWarmup} from './workspace-preparation.js';
 const $ = id => document.getElementById(id);
 function stored(key){
  try{return localStorage.getItem(key);}catch{return null;}
@@ -392,7 +392,7 @@ async function threadView(){
 function chatText(text){const paragraph=node('p',text);paragraph.dir='auto';return paragraph;}
 function selectThread(id){
  if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
- focusEntry=null;currentThread=id;pendingChat=null;preparationView();if(!state.talk)prepareWorkspace();$('chatFile').value='';$('prompt').value='';return threadView();
+ focusEntry=null;currentThread=id;pendingChat=null;preparationView();prepareConversation();$('chatFile').value='';$('prompt').value='';return threadView();
 }
 function changeTool(next,withFiles=false){
  if(!withFiles){
@@ -446,7 +446,15 @@ function preparationView(){
 function mayPrepareWorkspace(){
  return Boolean(state.user&&state.privateBrowserLive&&!tool&&!document.hidden&&!$('desk').hidden&&!$('submit').disabled);
 }
+const chatWarmup=composerWarmup();
+function prepareConversation(){
+ if(!state.talk||!state.voice)return prepareWorkspace();
+ const owner=state.user?.handle,thread=currentThread;
+ chatWarmup.plan(()=>mode==='chat'&&owner===state.user?.handle&&thread===currentThread&&
+   !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),()=>prepareWorkspace());
+}
 async function prepareWorkspace(retried=false){
+ chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
  const thread=mode==='chat'?currentThread:null,owner=state.user.handle;
  if(preparation?.owner===owner&&preparation.mode===mode&&preparation.thread===thread&&preparation.until>Date.now())return;
@@ -490,7 +498,7 @@ const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:
     }finally{$('submit').disabled=false;refreshUsage()}
   }
 });
-$('voiceOpen').onclick=()=>{if(!$('submit').disabled){if(!state.talk)prepareWorkspace();else{preparation=null;preparationView()}voiceUI.open()}};
+$('voiceOpen').onclick=()=>{if(!$('submit').disabled){chatWarmup.stop();if(!state.talk)prepareWorkspace();else{preparation=null;preparationView()}voiceUI.open()}};
 $('imageOpen').onclick=()=>creativeUI.open('image');
 $('videoOpen').onclick=()=>creativeUI.open('video');
 function composer(){
@@ -648,7 +656,7 @@ function startExample(example){
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 function applyState(next){
- if(next.user?.handle!==state.user?.handle){preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
+ if(next.user?.handle!==state.user?.handle){chatWarmup.stop();preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
  state=next;
  language=resolveLanguage(state.user);
  if(!stateReady)$('authGo').disabled=false;
@@ -886,9 +894,8 @@ function switchMode(next){
  if(next===mode)return;
  if((tool||task.hasFiles()||$('chatFile').files.length)&&!mayReplace())return;
  const carry=tool?'':$('prompt').value;resetForm();$('prompt').value=carry;mode=next;composer();
- // In live chat a mic tap needs its own isolated gateway. Delay speculative
- // text startup until text focus so a voice call need not wait for two boots.
- if(next!=='chat'||!state.talk||carry.trim())prepareWorkspace();
+ if(next==='chat'&&!carry.trim())prepareConversation();
+ else prepareWorkspace();
 }
 $('agentMode').onclick=()=>switchMode('agent');
 $('chatMode').onclick=()=>switchMode('chat');

@@ -267,11 +267,26 @@ async function readChatAnswer(response,onDelta=()=>{}){
 
   return readChatAnswer(response,onDelta);
 }
+// Poll inside a single short-lived container process instead of launching
+// Docker and a fresh JS runtime for every probe. A short window lets the
+// host continue to detect exits and enforce its original startup deadline.
+export async function probeCore(ready,send=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>performance.now()){
+  const until=now()+3500;
+  for(;;){
+    const remaining=Math.floor(until-now());
+    if(remaining<=0)throw Error('Core not ready');
+    try{
+      const response=await send('http://127.0.0.1:18789/readyz',{
+        redirect:'error',signal:AbortSignal.timeout(Math.min(1200,remaining))});
+      if(ready(response.status,await response.json()))return true;
+    }catch{}
+    await sleep(300);
+  }
+}
 const client=`
   (async()=>{
     if(process.argv[1]==='health'){
-      const response=await fetch('http://127.0.0.1:18789/readyz',{redirect:'error',signal:AbortSignal.timeout(1200)});
-      if(!(${readyForDispatch})(response.status,await response.json()))throw Error();
+      await (${probeCore})(${readyForDispatch});
       console.log('true');
       return;
     }
@@ -318,14 +333,14 @@ export function nativeFrames(emit){
     }
   };
 }
-export function callGateway(k,body,reading=false,emit){
+export function callGateway(k,body,reading=false,emit,signal){
   if(!/^[a-f0-9]{64}$/.test(k))throw Error('Invalid workspace');
   const payload=body===undefined?'':JSON.stringify(body);
   return new Promise((resolve,reject)=>{
     const frames=body?.stream&&!reading?nativeFrames(emit):null;
     const script=reading?'('+readVisible.toString()+')('+pageOutline.toString()+').then(()=>{},()=>process.exit(1))':client;
     const command=spawn('docker',['exec',...(payload?['-i']:[]),'lord-tenant-'+k,'node','-e',script,payload?'task':'health'],{
-      stdio:[payload?'pipe':'ignore','pipe','ignore'],timeout:reading?32000:payload?202000:3500,
+      stdio:[payload?'pipe':'ignore','pipe','ignore'],signal,timeout:reading?32000:payload?202000:5200,
       env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
     const chunks=[];
     let size=0;
@@ -353,18 +368,24 @@ export function callGateway(k,body,reading=false,emit){
   });
 }
 
-export async function waitForGateway(k,checkStart,deadline=performance.now()+60000){
-  let attempts=0;
+export async function waitForGateway(k,checkStart,deadline=performance.now()+60000,signal){
+  const end=AbortSignal.timeout(Math.max(0,Math.ceil(deadline-performance.now())));
+  const guard=signal?AbortSignal.any([signal,end]):end;
   while(performance.now()<deadline){
-    try{if(await callGateway(k))return {complete:async(body,reader,emit)=>{
-      if(reader){
-        const stop=await readPage(k,reader);
-        if(stop)return stop;
-      }
-      return callGateway(k,emit?{...body,stream:true}:body,false,emit);
-    }}}catch{}
-    if(checkStart&&++attempts%3===0)await checkStart(deadline-performance.now());
-    await new Promise(resolve=>setTimeout(resolve,750));
+    guard.throwIfAborted();
+    try{if(await callGateway(k,undefined,false,undefined,guard)){
+      guard.throwIfAborted();
+      return {complete:async(body,reader,emit)=>{
+        if(reader){
+          const stop=await readPage(k,reader);
+          if(stop)return stop;
+        }
+        return callGateway(k,emit?{...body,stream:true}:body,false,emit);
+      }};
+    }}catch{}
+    guard.throwIfAborted();
+    if(checkStart)await checkStart(deadline-performance.now());
+    await delay(250,undefined,{signal:guard});
   }
   throw Error('Gateway unavailable');
 }

@@ -67,7 +67,7 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       lock(key,()=>stop(key)).catch(()=>{}); // failed stops are retried by sweep
     }, delay).unref();
   }
-  async function launch(key,mode,hosts,speculative=false){
+  async function launch(key,mode,hosts,speculative=false,signal){
     const current=entries.get(key);
     if(mode==='agent'&&current?.mode==='agent'&&!expired(current)&&
        (hosts===undefined||current.scope===JSON.stringify(hosts))){
@@ -90,7 +90,8 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
     const entry={mode,scope:JSON.stringify(hosts??[]),touched:now(),live:false,starting:true};
     entries.set(key,entry);
     try{
-      entry.target=await driver.start(key,mode,hosts);
+      entry.target=await driver.start(key,mode,hosts,signal);
+      signal?.throwIfAborted();
       if(draining)busy();
       entry.starting=false;
       entry.live=true;
@@ -122,7 +123,7 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
         canStartAgent:!draining&&!cpuPressure&&memory?.canStartAgent===true,
         canStartPrivate:!draining&&!cpuPressure&&memory?.canStartPrivate===true,draining};
     },
-    async warm(id,hosts){
+    async warm(id,hosts,signal){
       const k=keyOf(id),entry=entries.get(k);
       if(draining||locks.has(k)||driver.paused(k)||driver.cpuPressure?.())return false;
       if(entry){
@@ -131,7 +132,7 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
         // A speculative request cannot close a browser, task or repository.
         if(!hosts?.chat||!JSON.parse(entry.scope).chat)return false;
       }else if(max!==null&&entries.size>=max||driver.canFit&&!driver.canFit('agent'))return false;
-      return lock(k,async()=>{await launch(k,'agent',hosts,true);return true});
+      return lock(k,async()=>{await launch(k,'agent',hosts,true,signal);return true});
     },
     async run(id,fn,hosts){
       if(draining)busy();
@@ -240,6 +241,30 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
       drainWork=Promise.allSettled(pending).then(()=>cleanup([...entries.keys()]))
         .finally(()=>{drainWork=null});
       return drainWork;
+    }
+  };
+}
+
+// Only speculative startup is cancellable. A real request that joins a warmup
+// protects it from a later mic tap. Keep the slot until cleanup is complete.
+export function preparations(runtime){
+  const active=new Map();
+  return {
+    async start(id,hosts){
+      const prior=active.get(id);
+      if(prior&&prior.scope===JSON.stringify(hosts))return {ready:await prior.done};
+      if(active.size||runtime.capacity().starting)return {ready:false,retry:true};
+      const controller=new AbortController();
+      const done=runtime.warm(id,hosts,controller.signal).catch(()=>false);
+      active.set(id,{scope:JSON.stringify(hosts),controller,done,claimed:false});
+      try{return {ready:await done}}finally{active.delete(id)}
+    },
+    async before(id,voice){
+      const entry=active.get(id);
+      if(!entry)return;
+      if(voice&&!entry.claimed)entry.controller.abort();
+      else entry.claimed=true;
+      await entry.done;
     }
   };
 }

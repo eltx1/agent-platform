@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {dialogLease,configFor,networkManager} from '../infra/tenant/live/network.mjs';
 import {modelPeer} from '../infra/tenant/pilot/peer.mjs';
-import {pool} from '../infra/tenant/pool.mjs';
+import {pool,preparations} from '../infra/tenant/pool.mjs';
 
 const ownerKey='1'.repeat(64),token='a'.repeat(64),scope='b'.repeat(64),idle='-'.repeat(97);
 function fixture(t){
@@ -22,6 +22,10 @@ test('text role has no tools or shared agent workspace and is never available wi
   const {dialog,platform}=config.agents.entries;
   assert.notEqual(dialog.workspace,platform.workspace);
   assert.equal(dialog.model,'pilot/lord-dialog');
+  assert.equal(dialog.contextInjection,'never');
+  assert.deepEqual(dialog.skills,[]);
+  assert.equal(platform.contextInjection,undefined);
+  assert.equal(platform.skills,undefined);
   assert.deepEqual(dialog.tools,{deny:['*']});
   assert.ok(config.models.providers.pilot.models.find(x=>x.id==='lord-dialog'));
   for(const args of [[['www.iana.org']],[[],{job:'1'.repeat(36),attempt:1}],[[],null,true],[[],null,false,true]]){
@@ -137,4 +141,48 @@ test('only the peer stamps the active chat and rejects mode changes during a req
   assert.equal(seen[0].data.tools,undefined);
   assert.equal(seen[0].data.model,'lord-pilot');
   assert.equal(seen[1].headers['x-lord-chat'],undefined);
+});
+
+test('a mic tap only cancels unclaimed preparation of its own account and waits for cleanup',async()=>{
+  const starting=Promise.withResolvers(),release=Promise.withResolvers();
+  let stopped=0,done=false;
+  const runtime=pool({
+    paused:()=>false,
+    async start(key,mode,hosts,signal){
+      starting.resolve(signal);
+      await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+    },
+    async stop(){stopped++;await release.promise}
+  });
+  const registry=preparations(runtime);
+  const warm=registry.start('alice',[]);
+  const signal=await starting.promise;
+  await registry.before('bob',true);
+  assert.equal(signal.aborted,false);
+  const voice=registry.before('alice',true).then(()=>{done=true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(signal.aborted,true);
+  assert.equal(stopped,1);
+  assert.equal(done,false);
+  release.resolve();
+  assert.deepEqual(await warm,{ready:false});
+  await voice;
+  assert.equal(runtime.status('alice').mode,'off');
+});
+
+test('matching warmups join once, and a waiting real chat protects the original startup',async()=>{
+  const held=Promise.withResolvers();
+  let count=0,signal;
+  const registry=preparations({capacity:()=>({starting:0}),
+    async warm(id,hosts,s){count++;signal=s;return held.promise}});
+  const a=registry.start('alice',[]),b=registry.start('alice',[]);
+  assert.deepEqual(await registry.start('bob',[]),{ready:false,retry:true});
+  assert.deepEqual(await registry.start('alice',{chat:scope}),{ready:false,retry:true});
+  const chat=registry.before('alice',false),voice=registry.before('alice',true);
+  assert.equal(count,1);
+  assert.equal(signal.aborted,false);
+  held.resolve(true);
+  await Promise.all([chat,voice]);
+  assert.deepEqual(await a,{ready:true});
+  assert.deepEqual(await b,{ready:true});
 });

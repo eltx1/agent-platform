@@ -229,7 +229,7 @@ export async function dockerPool(){
         if(await docker(['volume','rm',v])!==v)throw Error('Profile removal unconfirmed');
       }
     },
-    async start(k,mode,hosts){
+    async start(k,mode,hosts,signal){
       if(mode==='private'){
         await preflight();
         for(const kind of ['profile','downloads'])await storage(k,kind,true);
@@ -254,9 +254,11 @@ export async function dockerPool(){
           if(live)await prepareVolumes(kind=>storage(k,kind,true));
           else for(const kind of ['state','profile','downloads'])await storage(k,kind,true);
         });
+        signal?.throwIfAborted();
         const link=await timing.phase('network_ms',()=>links?.prepare(k,mode,hosts));
         const args=options(k,mode,link?.config||config,pilotDir,link);
         args.splice(1,0,sandbox());
+        signal?.throwIfAborted();
         const container=await timing.phase('container_ms',()=>docker(args,{OPENCLAW_GATEWAY_TOKEN:randomBytes(32).toString('hex')}));
         const verify=()=>verifyRuntime(k,mode);
         const recover=startupCheck(k,container,docker,verify);
@@ -264,7 +266,7 @@ export async function dockerPool(){
         await timing.phase('verify_ms',async()=>{
           try{await verify()}catch(e){if(!await recover(deadline-performance.now()))throw e;}
         });
-        const target=await timing.phase('gateway_ms',()=>waitForGateway(k,recover,deadline));
+        const target=await timing.phase('gateway_ms',()=>waitForGateway(k,recover,deadline,signal));
         if(link?.dialog)target.dialog=link.dialog;
         ready=true;
         return target;

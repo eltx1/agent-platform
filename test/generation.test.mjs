@@ -232,3 +232,33 @@ test('automatic routing prefers an API over a web session and respects an explic
   standalone.provider.catalog=async()=>[web];
   assert.equal((await standalone.media.admin(admin)).selected.video,web);
 });
+test('auto prefers the connected GPT Image 2 over stale mini or anonymous queues and requests one economical result',async t=>{
+  const {media,provider}=fixture(t);
+  provider.catalog=async()=>['aihorde/A','openai/dall-e-3','openai/gpt-image-1-mini','openai/gpt-image-2'];
+  const route=(await media.admin(admin)).selected.image;
+  assert.equal(route,'openai/gpt-image-2');
+  let body;
+  await mediaProvider(gateway,'token',async(url,opts)=>{
+    body=JSON.parse(opts.body);
+    return Response.json({data:[{b64_json:png.toString('base64')}]});
+  }).generate('image',route,'boat',AbortSignal.timeout(3000));
+  assert.deepEqual(body,{model:route,prompt:'boat',n:1,quality:'low',size:'1024x1024'});
+  await media.save(admin,{kind:'image',version:1,route:'openai/gpt-image-1-mini'});
+  assert.equal((await media.admin(admin)).selected.image,'openai/gpt-image-1-mini');
+});
+test('web video login failure cools down both aliases without retrying or blocking a connected API',async t=>{
+  const {media,db,provider,start}=fixture(t);
+  const web='veoaifree-web/veo',list=['veo-free/veo',web];
+  provider.catalog=async kind=>kind==='video'?list:['openai/gpt-image-2'];
+  db.prepare("INSERT INTO creations VALUES ('v','a','r','video','example','demo',?,'failed',?,NULL,NULL,NULL)").run(web,Date.now());
+  db.exec("INSERT INTO creation_errors VALUES('v','login')");
+  assert.equal((await media.list(b)).available.video,false);
+  await assert.rejects(start(data('video')),{status:503});
+  db.exec("UPDATE creations SET created=created-960000");
+  assert.equal((await media.list(b)).available.video,true);
+  db.exec("UPDATE creations SET created=created+960000");
+  list.push('api/fast-video');
+  assert.equal((await media.admin(admin)).selected.video,'api/fast-video');
+  await media.save(admin,{kind:'video',version:1,route:web});
+  assert.equal((await media.admin(admin)).selected.video,web);
+});

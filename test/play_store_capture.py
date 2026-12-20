@@ -80,7 +80,7 @@ class LocalTestProvider(BaseHTTPRequestHandler):
             self.wfile.write(b'data: [DONE]\n\n')
     def log_message(self,*args): pass
 
-def exercise(browser,origin):
+def exercise(browser,origin,meter=False):
     page=browser.new_page(viewport={'width':396,'height':880},device_scale_factor=3,is_mobile=True,has_touch=True,
         locale=tr('ar-EG','en-US'),accept_downloads=True,user_agent='Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.0.0 Mobile Safari/537.36 AgentPlatformAndroid/1.0')
     page.set_default_timeout(12000)
@@ -159,6 +159,12 @@ def exercise(browser,origin):
     expect(el('#desk')).to_be_visible()
     if arabic and page.locator('html').get_attribute('dir')!='rtl': el('#lang').click()
     expect(el('html')).to_have_attribute('dir',tr('rtl','ltr'))
+    if meter:
+        expect(el('#tokenBalance')).to_be_visible()
+        print('Verified plan meter',el('#tokenBalance').inner_text())
+        prompt(tr('خطّط لورشة زراعة البلكونة لـ ١٢ شخص يوم الجمعة.','Plan a balcony garden workshop for 12 people this Friday.'))
+        pair('meter-'+tr('ar','en')+'-compose')
+        return
     pair('home')
     prompt(tr('خطّط لورشة زراعة البلكونة لـ ١٢ شخص يوم الجمعة.','Plan a balcony garden workshop for 12 people this Friday.'))
     pair('compose')
@@ -168,6 +174,9 @@ def exercise(browser,origin):
     submit()
     expect(el('#messages .chat-turns .bubble:not(.mine) p').last).to_contain_text(tr('بإيده','herb garden'),timeout=15000)
     pair('chat')
+    if arabic:
+        el('#messages').evaluate('el => el.scrollTo(0,0)')
+        pair('chat-top')
     if el('#voiceOpen').is_visible():
         el('#voiceOpen').click()
         expect(el('#voiceDialog')).to_be_visible()
@@ -227,7 +236,10 @@ def exercise(browser,origin):
     capture('connections')
 
 Path('artifacts').mkdir(exist_ok=True)
-with TemporaryDirectory() as temp:
+# A second, separate test uses a new disposable database and the current
+# plan mode. It only composes a draft and never submits a metered job.
+for meter,arabic in [(False,arabic),(True,True),(True,False)]:
+  with TemporaryDirectory() as temp:
     broker=ThreadingHTTPServer(('127.0.0.1',0),LocalTestProvider)
     threading.Thread(target=broker.serve_forever,daemon=True).start()
     gateway=f'http://127.0.0.1:{broker.server_port}'
@@ -239,6 +251,9 @@ with TemporaryDirectory() as temp:
          'AGENT_BROKER_URL':gateway+'/run','AGENT_BROKER_KEY':'test','AGENT_WORKER_MODE':'external','AGENT_EXTENDED_PROTOCOL':'1',
          'CHAT_GATEWAY_URL':gateway,'CHAT_MODEL':'local-test','CHAT_GATEWAY_KEY':'test-only','CHAT_DAILY_TURNS':'4',
          'CHAT_GATEWAY_STREAM':'1','CHAT_MAX_OUTPUT_TOKENS':'4096','GOOGLE_CLIENT_ID':''}
+    if meter:
+        env.update(LORD_PRIVATE_BROWSER='1',LORD_TENANT_OWNERS='*',
+                   LORD_TENANT_LIVE='1',LORD_TENANT_KEY=os.urandom(32).hex())
     web=subprocess.Popen(['node','server.mjs'],env=env)
     worker=None
     try:
@@ -248,11 +263,11 @@ with TemporaryDirectory() as temp:
                 break
             except OSError: time.sleep(.1)
         else: raise RuntimeError('Isolated server did not start')
-        worker=subprocess.Popen(['node','lib/agent-worker.mjs'],env=env)
+        if not meter: worker=subprocess.Popen(['node','lib/agent-worker.mjs'],env=env)
         with sync_playwright() as pw:
             browser=pw.chromium.launch(executable_path=os.getenv('CHROME_BIN'),args=['--no-sandbox'])
             try:
-                exercise(browser,origin)
+                exercise(browser,origin,meter)
             except Exception:
                 if browser.contexts and browser.contexts[0].pages:
                     image=browser.contexts[0].pages[0]

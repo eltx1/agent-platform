@@ -11,7 +11,9 @@ SAMPLE = {
     "android": "ca-app-pub-3940256099942544~3347511713",
     "ios": "ca-app-pub-3940256099942544~1458002511",
 }
-PACKAGE = "app.superintelligent.workspace"
+ANDROID_PACKAGE = "net.lordai.app"
+FIREBASE_APP = "1:480979524885:android:21702a105bbd57df3a1d1c"
+IOS_BUNDLE = "app.superintelligent.workspace"
 
 
 def require(condition, reason):
@@ -37,7 +39,7 @@ def config():
 
 def android(path):
     root = ET.parse(path).getroot()
-    require(root.get("package") == PACKAGE, "wrong Android package")
+    require(root.get("package") == ANDROID_PACKAGE, "wrong Android package")
     prefix = "{http://schemas.android.com/apk/res/android}"
     metadata = {}
     for element in root.findall("./application/meta-data"):
@@ -56,7 +58,12 @@ def verify_bundle(path):
         require(bundle.testzip() is None, "corrupt Android bundle")
         require("BundleConfig.pb" in bundle.namelist(), "missing bundle config")
         manifest = bundle.read("base/manifest/AndroidManifest.xml")
-        require(PACKAGE.encode() in manifest, "wrong Android package")
+        require(ANDROID_PACKAGE.encode() in manifest and IOS_BUNDLE.encode() not in manifest,
+                "wrong Android package")
+        require(FIREBASE_APP.encode() in bundle.read("base/resources.pb"), "wrong Android Firebase registration")
+        shortcut = bundle.read("base/res/xml/shortcuts.xml")
+        require((ANDROID_PACKAGE + ".PreferencesActivity").encode() in shortcut
+                and IOS_BUNDLE.encode() not in shortcut, "incorrect Android shortcut target")
         require(not any(re.match(r"^META-INF/[^/]+\.(RSA|DSA|EC|SF)$", name, re.I)
                         for name in bundle.namelist()), "unexpected signature in unsigned artifact")
         expected = config()["android"]
@@ -71,7 +78,7 @@ def ios(path, mode):
     with path.open("rb") as stream:
         info = plistlib.load(stream)
     # Sample-only mode tests the generated source plist before Xcode expands it.
-    expected_bundle = "$(PRODUCT_BUNDLE_IDENTIFIER)" if mode == "sample" else PACKAGE
+    expected_bundle = "$(PRODUCT_BUNDLE_IDENTIFIER)" if mode == "sample" else IOS_BUNDLE
     require(info.get("CFBundleIdentifier") == expected_bundle, "wrong iOS bundle")
     return info.get("GADApplicationIdentifier"), info.get("GADIntegrationManager")
 

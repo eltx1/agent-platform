@@ -604,7 +604,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
     if(tab==='android'){
       const config=await request('/api/admin/android');
       if(!active())return;
-      const panel=group('panel',el('h2','Lord AI · Android'),el('small','app.superintelligent.workspace'));
+      const panel=group('panel',el('h2','Lord AI · Android'),el('small','net.lordai.app'));
       const controls={};
       for(const [key,label] of [
         ['notifications',tr('إشعارات التطبيق','App notifications')],

@@ -1,23 +1,40 @@
 plugins {
     id 'com.android.application' version '8.13.2'
-    id 'com.google.gms.google-services' version '4.5.0' apply false
 }
-// Only use the issued Android client configuration for this exact project.
-// Never use a different application's credentials or initialize Firebase in debug.
+
+def lordPackage = 'net.lordai.app'
+def firebaseAppId = '1:480979524885:android:21702a105bbd57df3a1d1c'
 def firebaseFile = file('src/release/google-services.json')
-def validateFirebase = {
+// Both Lord AI registrations share the project's Android key. Read it only
+// from the protected build input. The app ID always belongs to net.lordai.app.
+def releaseFirebase = {
     if (!firebaseFile.isFile()) throw new GradleException('Missing Lord AI Android google-services.json in app/src/release')
     def cfg = new groovy.json.JsonSlurper().parse(firebaseFile)
-    def clients = cfg.client.findAll { it.client_info.android_client_info?.package_name == 'app.superintelligent.workspace' }
-    if (cfg.project_info.project_id != 'lord-ai-c7113' || cfg.project_info.project_number.toString() != '480979524885' ||
-        clients.size() != 1 || clients[0].client_info.mobilesdk_app_id != '1:480979524885:android:f1e6794701d1ecc13a1d1c' ||
-        !clients[0].api_key?.any { it.current_key ==~ /AIza[A-Za-z0-9_-]{35}/ })
-        throw new GradleException('Incorrect Firebase project or Android client')
-}
-if (firebaseFile.exists()) {
-    validateFirebase()
-    apply plugin: 'com.google.gms.google-services'
-    tasks.matching { it.name == 'processDebugGoogleServices' }.configureEach { enabled = false }
+    def project = cfg.project_info
+    if (project?.project_id != 'lord-ai-c7113' || project?.project_number?.toString() != '480979524885' ||
+        project?.storage_bucket != 'lord-ai-c7113.firebasestorage.app')
+        throw new GradleException('Incorrect Lord AI Firebase project')
+    def clients = cfg.client.findAll { it.client_info?.android_client_info?.package_name == lordPackage }
+    if (clients.size() > 1 || (clients && clients[0].client_info.mobilesdk_app_id != firebaseAppId))
+        throw new GradleException('Mismatched Firebase registration for net.lordai.app')
+    // Older CI configuration contains only the first Android registration.
+    // Use its verified shared project key until that input is refreshed.
+    if (clients.isEmpty()) {
+        clients = cfg.client.findAll {
+            it.client_info?.android_client_info?.package_name == 'app.superintelligent.workspace' &&
+            it.client_info?.mobilesdk_app_id == '1:480979524885:android:f1e6794701d1ecc13a1d1c'
+        }
+    }
+    if (clients.size() != 1 || clients[0].api_key?.size() != 1 ||
+        !(clients[0].api_key[0].current_key ==~ /AIza[A-Za-z0-9_-]{35}/))
+        throw new GradleException('Missing or ambiguous Lord AI Android project key')
+    def androidKey = clients[0].api_key[0].current_key
+    // FirebaseInitProvider consumes these resources on startup. Supply only
+    // the release variant and never inherit an app ID from another client.
+    return [google_app_id: firebaseAppId, project_id: project.project_id,
+            gcm_defaultSenderId: project.project_number.toString(),
+            google_storage_bucket: project.storage_bucket,
+            google_api_key: androidKey, google_crash_reporting_api_key: androidKey]
 }
 def base = providers.gradleProperty('workspaceOrigin').orElse('https://lordai.net').get()
 def uri = new URI(base)
@@ -38,18 +55,18 @@ if (liveApp && (!(liveApp ==~ /ca-app-pub-[0-9]{16}~[0-9]{10}/) || liveApp.start
     throw new GradleException('Set gamAppId to the Android GAM application ID, or remove it')
 }
 android {
-    namespace 'app.superintelligent.workspace'
+    namespace 'net.lordai.app'
     compileSdk 36
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     defaultConfig {
-        applicationId 'app.superintelligent.workspace'
+        applicationId lordPackage
         minSdk 26
         targetSdk 36
-        versionCode 4
-        versionName '1.1.0'
+        versionCode 5
+        versionName '1.1.1'
         resValue 'string', 'workspace_origin', uri.toASCIIString()
     }
     // No real ad traffic in debug builds. A build without a GAM app ID
@@ -62,6 +79,9 @@ android {
             resValue 'bool', 'gam_test', testAds.toString()
         }
         release {
+            if (firebaseFile.isFile()) {
+                releaseFirebase().each { key, value -> resValue 'string', key, value }
+            }
             manifestPlaceholders = [gamKey: liveApp ? 'APPLICATION_ID' : 'INTEGRATION_MANAGER',
                                     gamValue: liveApp ?: 'webview']
             resValue 'bool', 'gam_native', liveApp ? 'true' : 'false'
@@ -90,7 +110,7 @@ dependencies {
 // Release gates run even when the build reuses previously compiled objects.
 tasks.register('verifyLordRelease') {
     doLast {
-        validateFirebase()
+        releaseFirebase()
         if (base != 'https://lordai.net' || liveApp != 'ca-app-pub-8725008606772789~2216484547' || testAds)
             throw new GradleException('Release must use the Lord AI origin and Horus Android production inventory')
     }

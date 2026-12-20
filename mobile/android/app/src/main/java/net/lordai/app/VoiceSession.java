@@ -1,4 +1,4 @@
-package app.superintelligent.workspace;
+package net.lordai.app;
 
 import android.Manifest;
 import android.app.Activity;

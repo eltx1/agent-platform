@@ -20,7 +20,7 @@ function runCell(code,target){
     frame.src='/api/code-cell';target.append(frame);
   });
 }
-export function taskStudio({request,video,lang,user,refresh,show,report}){
+export function taskStudio({request,video,openChatSource,lang,user,refresh,show,report}){
  const tr=(ar,en)=>lang()==='ar'?ar:en;
  const trigger=document.getElementById('openStudio');
  const modal=add('dialog','','suite-dialog'),status=add('p','','muted'),content=add('section','','suite-panel');
@@ -210,6 +210,10 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['explore',tr('البحث والفريق','Research & team')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
+   if(d.engine?.access?.memory){
+     const memoryTab=button(tr('الذاكرة','Memory'),()=>open('memory'));
+     memoryTab.setAttribute('aria-pressed',tab==='memory');tabs.append(memoryTab);
+   }
    status.textContent='';status.setAttribute('role','status');
    modal.replaceChildren(row(head,close),tabs,content,status);content.replaceChildren();
    const launch=async id=>{modal.close();await refresh();if(owner===user()?.handle)await show(id)};
@@ -219,6 +223,13 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    const current=()=>serial===token&&owner===user()?.handle;
    const work=workPanel({root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
    if(tab==='explore')work.explore();
+   if(tab==='memory'&&access.memory){
+     const {memorySearch}=await import('./memory-search.js');
+     if(!current())return;
+     memorySearch({root:content,request,current,roles:allowedAgents,d,tr,add,button,field,row,launch,
+       chat:(thread,entry)=>{if(current()&&openChatSource(thread,entry))modal.close()},
+       project:id=>{selected=id;return open('projects')}});
+   }
    if(tab==='workspace'){
      const {workspacePanel}=await import('./engine-panel.js');
      if(!current())return;

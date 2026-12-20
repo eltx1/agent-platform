@@ -93,6 +93,7 @@ staticFiles.set('/privacy.css',['privacy.css','text/css']);
 for(const file of ['user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);
+staticFiles.set('/memory-search.js',['memory-search.js','text/javascript']);
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
@@ -998,6 +999,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/work-tools'){
     limit('work-tools:'+user.id,30,60000);
+    if(data.action==='recall'||data.action==='recall.verify')limit('recall:'+user.id,12,60000);
     if(data.action==='research')limit('search:'+user.id,5,60000);
     return json(res,200,await tools.action(user,token(req),data,()=>principal(req)?.id===user.id));
   }

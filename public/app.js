@@ -288,16 +288,18 @@ function mayReplace(){
  return !($('prompt').value||$('chatFile').files.length||task.hasFiles()||$('left').value||$('right').value)||
   confirm(language==='ar'?'تستبدل المسودة الحالية؟':'Replace the unsent draft?');
 }
+function openChatSource(thread,entry){
+ if(!mayReplace())return false;
+ resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
+ return true;
+}
 const runs=agentRuns({
  canFollowUp:()=>state.agentExtended,
  followUp(job,text=''){
    if(!mayReplace())return false;
    resetForm();task.follow(job);$('prompt').value=text;mode='agent';location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());return true;
  },
- openSource(thread,entry){
- if(!mayReplace())return;
- resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
-},review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,refreshUsage,report});
+ openSource:openChatSource,review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,refreshUsage,report});
 const video=videoComposer($('postOptions'),()=>language);
 let sourceEntry=null;
 const pages=center({request,refreshUsage,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
@@ -620,7 +622,7 @@ function authLabels(){
  $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
-const studioUI=taskStudio({request,video,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
+const studioUI=taskStudio({request,video,openChatSource,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
 const showBrowser=privateBrowser({request,language:()=>language,owner:()=>state.user?.handle});
 function render(){
  showBrowser(state);studioUI.sync();

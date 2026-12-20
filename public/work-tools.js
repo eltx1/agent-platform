@@ -144,7 +144,8 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     }
     if(rights.memory){
       const box=panel(),results=panel();root.append(box);
-      box.append(add('h3',t('بحث الذاكرة','Search memory')));
+      box.append(add('h3',t('بحث الذاكرة','Search memory')),
+        button(t('كل المصادر والبحث بالمعنى','All sources and semantic search'),()=>open('memory')));
       const options=[...d.projects.map(p=>['p:'+p.id,t('مشروع','Project')+' · '+p.name]),
         ...(ready?[['platform',t('الوكيل العام','General agent')],...roles]:[])];
       if(!options.length){box.append(button(t('إنشاء مشروع','Create a project'),()=>open('projects')));return}

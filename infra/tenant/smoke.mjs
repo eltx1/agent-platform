@@ -33,6 +33,7 @@ const name=k=>'lord-tenant-'+k;
 const path=resolve('infra/tenant/openclaw.example.json');
 const probe=readFileSync(new URL('./smoke-browser.mjs',import.meta.url));
 process.env.OPENCLAW_GATEWAY_TOKEN=randomBytes(32).toString('hex');
+await (await import('../../test/tenant-web-lookup.mjs')).smokeLookup(docker);
 for(const n of ['lord-agent-egress','lord-private-egress'])docker('network','create','--internal',n);
 async function run(key,mode,before,after,test){
   const n=name(key);
@@ -57,7 +58,9 @@ async function run(key,mode,before,after,test){
     checkLimits(exec('cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)));
     if(mode==='agent'){
       exec('sh','-c','test -w /opt/lord/runtime/browser && test ! -w /opt/lord && test ! -w /opt/lord/lord.json && test -r /opt/lord/lord.json');
-      const target=await waitForGateway(key);
+      const target=await waitForGateway(key,()=>{
+        assert.equal(docker('inspect','-f','{{.State.Status}}',n),'running','Gateway container exited');
+      });
       assert.match(await agentFrame(key),/^iVBORw0KGgo/);
       assert.equal(typeof target.complete,'function');
       if(talk)await verifyTalk(key);
@@ -101,6 +104,7 @@ async function run(key,mode,before,after,test){
     docker('stop','-t','10',n);
     assert.notEqual(docker('inspect','-f','{{.State.ExitCode}}',n),'137','Forced shutdown');
   }catch(e){
+    if(mode==='agent')console.error(docker('inspect','-f','container status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}',n));
     if(mode==='private')console.error(docker('logs','--tail','15',n));
     if(talk)console.error(docker('logs','--tail','60',n).split('\n').filter(x=>/lord-device|talk\.|plugin failed/i.test(x)).map(x=>x.slice(0,230)).slice(-7));
     throw e;
@@ -114,4 +118,3 @@ docker('volume','rm',name(keys[0])+'-profile');
 await run(keys[0],'agent','guest','guest',exec=>exec('sh','-c','test ! -e /opt/lord/runtime/browser/marker && test -f ~/Downloads/file && test -f ~/.openclaw/owner'));
 await run(keys[1],'agent','beta','beta');
 console.log('Isolated gateway health, Chromium sessions, downloads, manual handoff and targeted reset passed');
-await (await import('../../test/tenant-web-lookup.mjs')).smokeLookup(docker);

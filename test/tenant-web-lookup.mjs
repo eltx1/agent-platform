@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {configFor,stageSearchProvider} from '../infra/tenant/live/network.mjs';
 import {keyOf} from '../infra/tenant/pool.mjs';
-import {queryNative} from '../infra/tenant/native.mjs';
+import {queryNative,withGateway} from '../infra/tenant/native.mjs';
 import {waitForGateway} from '../infra/tenant/gateway.mjs';
 
 function fixture(){
@@ -61,7 +61,7 @@ export async function smokeLookup(docker){
       '--env','NODE_USE_ENV_PROXY=1','--env','HTTPS_PROXY=http://127.0.0.1:13128','--env','NO_PROXY=127.0.0.1,localhost',
       '--entrypoint','/bin/sh','lord-tenant:2026.12.6','-ec',
       'umask 077; cp -R /run/fixture/search /opt/lord/runtime/search; cp /run/fixture/config.json /opt/lord/runtime/openclaw.json; node /run/fixture/fixture.cjs & exec node dist/index.js gateway --bind loopback --port 18789');
-    await waitForGateway(k);
+    await waitForGateway(k,()=>assert.equal(docker('inspect','-f','{{.State.Status}}',name),'running'));
     const invoke=(mode,query)=>queryNative({run:(_id,call)=>call()},{role:'research',workspaceId:owner,action:'research.'+mode,query});
     const page=await invoke('fetch','https://www.example.org/article');
     assert.match(page.text,/Proof of isolated page extraction/);
@@ -71,6 +71,21 @@ export async function smokeLookup(docker){
     assert.match(results.items[0].text,/Synthetic article/);
     console.log('PASS offline native web_search via owner broker and keyless research provider');
   }catch(error){
+    // Offline fixture only. Report the shape and availability of both tools
+    // to distinguish transport errors from provider/receipt mismatches.
+    if(docker('inspect','-f','{{.State.Status}}',name)==='running'){
+      const diagnose=async gateway=>{
+        await gateway(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,'operator.write',async(_,rpc)=>{
+          for(const [name,args] of [['web_fetch',{url:'https://www.example.org/article',extractMode:'text',maxChars:9000}],['web_search',{query:'test registry',count:10}]]){
+            try{
+              const response=await rpc('tools.invoke',{agentId:'research',name,args}),d=response?.output?.details;
+              console.log(name,response?.ok,response?.toolName,Object.keys(d||{}),d?.status,d?.extractMode,d?.results?.length,String(response?.error?.code||d?.error||'').slice(0,100));
+            }catch{console.log(name,'RPC unavailable')}
+          }
+        });
+      };
+      try{console.error(docker('exec',name,'node','-e','('+diagnose+')('+withGateway+').catch(()=>console.log("diagnostic unavailable"))'))}catch{}
+    }
     const logs=docker('logs','--tail','100',name);
     console.error(logs.split('\n').filter(l=>/lord-web|web_fetch|web_search|tools-invoke|configuration invalid/i.test(l)).slice(-8).map(l=>l.slice(0,220)));
     throw error;

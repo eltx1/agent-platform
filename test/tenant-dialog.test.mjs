@@ -186,3 +186,52 @@ test('matching warmups join once, and a waiting real chat protects the original 
   assert.deepEqual(await a,{ready:true});
   assert.deepEqual(await b,{ready:true});
 });
+
+test('reopening an idle plain conversation keeps the ready gateway through composition and still expires',async()=>{
+  let now=0,boots=0,stops=0;
+  const p=pool({paused:()=>false,stop:async()=>{stops++},start:async()=>++boots},
+    {idle:1000,now:()=>now,max:2});
+  await p.run('alice',async n=>assert.equal(n,1),[]);
+  await p.run('bob',async n=>assert.equal(n,2),[]);
+  now=950;
+  assert.equal(await p.warm('alice',[]),true);
+  now=1100;
+  await p.sweep();
+  assert.equal(p.status('bob').mode,'off');
+  assert.equal(p.status('alice').mode,'agent');
+  await p.run('alice',async n=>assert.equal(n,1),[]);
+  assert.equal(boots,2);
+  now=2100;
+  await p.sweep();
+  assert.equal(stops,2);
+});
+
+test('an expired plain runtime can be prepared before the next sweep without reuse of the expired process',async()=>{
+  let now=0,boots=0,stops=0;
+  const p=pool({paused:()=>false,stop:async()=>{stops++},start:async()=>{now+=600;return ++boots}},
+    {idle:1000,now:()=>now});
+  assert.equal(await p.warm('alice',[]),true);
+  now=1200;
+  await p.sweep();
+  assert.equal(stops,0,'the initial idle window begins at readiness');
+  now=1600;
+  assert.equal(await p.warm('alice',[]),true);
+  assert.equal(stops,1);
+  await p.run('alice',async n=>assert.equal(n,2),[]);
+  assert.equal(boots,2);
+});
+
+test('preparation never renews privileged scopes or a paused workspace',async()=>{
+  for(const hosts of [['www.iana.org'],{repository:{job:'sample'}},{webSearch:true},{talk:true},[]]){
+    let now=0,paused=false;
+    const p=pool({paused:()=>paused,stop:async()=>{},start:async()=>1},{idle:1000,now:()=>now});
+    await p.run('alice',async()=>{},hosts);
+    now=950;
+    paused=Array.isArray(hosts)&&!hosts.length;
+    assert.equal(await p.warm('alice',[]),false);
+    if(!paused)await p.warm('alice',hosts);
+    now=1050;
+    await p.sweep();
+    assert.equal(p.status('alice').mode,'off');
+  }
+});

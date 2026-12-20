@@ -60,14 +60,15 @@ function launcher(opts,parent,actions,item){
   const {tr:t,launch,open}=opts,{api,button}=actions;
   const form=box(parent,item?t('تشغيل المهارة','Run skill'):t('مهمة برمجية','Coding task'));
   const title=field(form,t('تعليمات المهمة','Task instructions'),1500);
-  const source=item?null:field(form,t('مقتطف كود اختياري بدون أسرار، حتى ٢٠ ألف بايت','Optional code without secrets, up to 20,000 bytes'),20000);
+  const source=item||!opts.engine.acpSource?null:field(form,t('مقتطف كود اختياري بدون أسرار، حتى ٢٠ ألف بايت','Optional code without secrets, up to 20,000 bytes'),20000);
   if(source)source.spellcheck=false;
+  else if(!item)form.append(el('small',t('أضف الكود داخل التعليمات.','Include code inside the instructions.')));
   let stamp,request;
   form.append(el('small',t('يُحتسب التشغيل من رصيد الإيجنت. يظهر الناتج في مهامي.','Uses your agent balance. Results appear in My tasks.')),
     button(t('تشغيل الآن','Run now'),async()=>{
       if(!title.value.trim())return title.focus();
       if(source&&new TextEncoder().encode(source.value).length>20000)throw Error('invalid');
-      const data=item?{action:'run',title:title.value,id:item.id}:{action:'acp',title:title.value,source:source.value};
+      const data=item?{action:'run',title:title.value,id:item.id}:{action:'acp',title:title.value,source:source?.value||''};
       const next=JSON.stringify(data);
       if(stamp!==next){stamp=next;request=crypto.randomUUID()}
       const result=await api({...data,request});

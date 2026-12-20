@@ -162,3 +162,17 @@ test('unknown roles and missing production sockets fail closed',async t=>{
   await assert.rejects(startPeer({role:'agent',root,ip,proxyPort:0,dnsPort:0,modelPort:0}),{code:'ENOENT'});
   await assert.rejects(startPeer({role:'private',root:join(root,'absent'),ip}),{code:'ENOENT'});
 });
+
+test('one-host lookup accepts the Node CONNECT Host default and denies every other destination',async t=>{
+  const saved=process.env.LORD_LOOKUP_HOST;
+  process.env.LORD_LOOKUP_HOST='public.example';
+  t.after(()=>{if(saved===undefined)delete process.env.LORD_LOOKUP_HOST;else process.env.LORD_LOOKUP_HOST=saved});
+  const {connect,events}=await fixture(t,'agent');
+  assert.equal((await connect('other.example:443')).code,403);
+  assert.equal((await connect('other.example:443','public.example')).code,403);
+  assert.equal((await connect('public.example:443','other.example')).code,403);
+  assert.equal(events.length,0);
+  assert.equal((await connect('public.example:443','public.example')).code,200);
+  assert.equal(events[0][0],'public.example:443');
+  assert.equal(events[0][1].host,'public.example:443');
+});

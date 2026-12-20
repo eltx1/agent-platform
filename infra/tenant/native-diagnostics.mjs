@@ -126,7 +126,8 @@ export function cleanPairing(data,request){
 
 // Serialized into the tenant alongside pairingInput. The gateway transport
 // carries operator.pairing + read, with write only for device.status, and
-// admin only for fixed start/stop on a provisioned, owner-local DM channel.
+// admin only for fixed start/stop on a provisioned, owner-local DM channel or
+// an initial node-only device approval (v2026.12.6 authorizePairingDecision).
 export async function nativePairing(job,rpc,valid){
   const fail=()=>{throw Error('Unverified pairing state')};
   const {workspaceId,...intent}=job;

@@ -52,7 +52,9 @@ export function options(k,mode,config,pilotDir,link){
     '-e','OPENCLAW_STATE_DIR=/home/node/.openclaw',
     '-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json','-e','OPENCLAW_GATEWAY_TOKEN',
     '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint',
-    ...(link?.talk?['/bin/sh',image,'-ec',
+    ...(link?.search?['/bin/sh',image,'-ec',
+      'umask 077; cp -R /opt/lord/search /opt/lord/runtime/search; exec /usr/local/bin/agent.sh']:
+      link?.talk?['/bin/sh',image,'-ec',
       'umask 077; cp -R /opt/lord/talk /opt/lord/runtime/talk; exec /usr/local/bin/agent.sh']:['/usr/local/bin/agent.sh',image])];
 }
 export function desktop(k){

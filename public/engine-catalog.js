@@ -102,6 +102,7 @@ for(const [surface,list] of Object.entries({
   inspection:'health agents.list tools.catalog sessions.list cron.status channels.status node.list plugins.list usage.cost sessions.usage tts.status webSearch.status status diagnostics.lanes diagnostics.stability doctor.memory.status backup.status hooks.status',
   skills:'skills.status skills.files.get',
   work:'tools.invoke memory.search sessions.abort',
+  pairing:'channels.start channels.stop channels.pairing.list channels.pairing.approve channels.pairing.dismiss device.pair.list device.pair.approve device.pair.reject node.pair.list node.pair.approve node.pair.reject node.pair.remove',
   talk:'talk.session.create talk.session.appendAudio talk.session.cancelOutput talk.session.close',
   files:'agents.files.get agents.files.set',
   sessions:'sessions.describe tools.effective sessions.usage.timeseries sessions.branches.list chat.history sessions.patch sessions.goal.clear sessions.goal.update sessions.branches.switch sessions.rewind sessions.compact'
@@ -151,6 +152,7 @@ function results(root,rows,t){
   const surfaces={
     handshake:t('اتصال البوابة','Gateway handshake'),inspection:t('فحص البوابة','Gateway inspection'),
     work:t('البحث والذاكرة وإيقاف المهام','Research, memory search and task control'),
+    pairing:t('القنوات والأجهزة','Channels and devices'),
     talk:t('المحادثات الصوتية','Voice conversations'),
     skills:t('مهارات الإيجنت','Agent skills'),files:t('التفضيلات والهوية والذاكرة','Preferences, identity and memory'),
     sessions:t('إدارة جلسة المشروع','Project session controls'),reference:t('للمرجع فقط','Reference only')

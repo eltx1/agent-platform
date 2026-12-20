@@ -115,7 +115,7 @@ export function memorySearch({root,request,current,roles,d,tr:t,add,button,field
         if(offset+limit<total)pages.append(button(t('التالي','Next results'),()=>page(offset+limit)));
         if(data.next)pages.append(button(t('ابحث في سجلات أقدم','Search older records'),()=>visible()&&find(data.next)));
         if(before)pages.append(button(t('العودة للأحدث','Back to latest'),()=>visible()&&find()));
-        if(offset||before)notice.scrollIntoView?.({block:'nearest'});
+        notice.scrollIntoView?.({block:'nearest'});
       };
       page(0);
     }catch(e){
@@ -124,7 +124,7 @@ export function memorySearch({root,request,current,roles,d,tr:t,add,button,field
         t('تعذّر البحث. راجع الكلمات أو حدّث أدوات العمل.','Search unavailable. Check the terms or refresh Work tools.');
     }
   }
-  const run=button(t('بحث في كل الذاكرة','Search memory'),()=>find(),'primary');
+  const run=button(t('ابحث في الذاكرة','Search memory'),()=>find(),'primary');
   actions.append(run,button(t('مسح البحث','Clear search'),()=>{q.value='';clear();q.focus()}));
   q.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();run.click()}};
 }

@@ -137,7 +137,7 @@ test('budget refusal checkpoints the non-prefix sibling and resumption skips its
   const f=fixture(t),calls=[];
   async function execute(role,_,messages){
     calls.push(role);
-    const {call,quota}=await f.select(teamTicketOf(messages),calls.length===1?9000:500);
+    const {call,quota}=await f.select(teamTicketOf(messages),role==='data'?9000:500);
     if(quota)throw Error('Limit');
     await f.settle(call);return 'note-'+role;
   }
@@ -145,7 +145,9 @@ test('budget refusal checkpoints the non-prefix sibling and resumption skips its
   assert.deepEqual(f.statuses(),['limit','done','waiting']);
   f.ctl.paused({id:'j',owner:'a',updated:2});
   assert.deepEqual(f.ctl.info('j').control.done,['marketing']);
-  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true});
+  await assert.rejects(f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true,limits:[99999,8192,8192]}));
+  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true,limits:[16384,8192,8192]});
+  assert.equal(f.ctl.plan('j').parts[0].limit,16384);
   f.db.prepare("UPDATE agent_jobs SET state='running',updated=3").run();
   const grants=f.ctl.claim({id:'j',updated:3});
   assert.deepEqual(grants.map(x=>x.role),['data','coding']);

@@ -114,3 +114,4 @@ docker('volume','rm',name(keys[0])+'-profile');
 await run(keys[0],'agent','guest','guest',exec=>exec('sh','-c','test ! -e /opt/lord/runtime/browser/marker && test -f ~/Downloads/file && test -f ~/.openclaw/owner'));
 await run(keys[1],'agent','beta','beta');
 console.log('Isolated gateway health, Chromium sessions, downloads, manual handoff and targeted reset passed');
+await (await import('../../test/tenant-web-lookup.mjs')).smokeLookup(docker);

@@ -607,6 +607,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
     const c=job.control;
     if(!c)return;
     const tr=(ar,en)=>lang()==='ar'?ar:en;
+    const limits=[];
     const roles={coding:tr('البرمجة','Programming'),research:tr('البحث','Research'),data:tr('البيانات','Data'),marketing:tr('التسويق','Marketing')};
     if(c.team?.length)answer.append(element('p',tr('المشاركون','Contributors')+' · '+c.team.map(x=>roles[x]).join(' + ')));
     if(c.parts?.length){
@@ -627,6 +628,12 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
           tr(' · الميزانية التقديرية ',' · Admission budget ')+p.limit.toLocaleString()+tr(' · حد الرد ',' · Reply limit ')+p.output.toLocaleString()));
         if(p.input)line.append(element('small',tr('تقدير الإدخال ','Estimated input ')+p.input.toLocaleString()+
           tr(' · المتاح ',' · Available ')+p.available.toLocaleString()));
+        if(c.resumes<3&&c.canResume!==false&&['paused','uncertain'].includes(job.state)&&
+           p.limit<65536&&!['done','cancelled'].includes(p.state)){
+          const label=element('label',tr('ميزانية الاستئناف · ','Resume budget · ')+name),select=element('select');
+          for(const n of [8192,16384,32768,65536])if(n>=p.limit)select.add(new Option(n.toLocaleString(),String(n)));
+          label.append(select);line.append(label);limits.push(select);
+        }else limits.push(p.limit);
         if(!leader&&job.state==='running'&&!c.stopping&&['waiting','running'].includes(p.state)){
           const stop=button(tr('استبعاد ','Exclude ')+roles[p.role],async()=>{
             if(!dialog.open||selected!==job.id||session!==owner()||!stop.isConnected)return;
@@ -690,7 +697,8 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
       feedback.textContent=action==='resume'?tr('جارٍ الاستئناف…','Resuming…'):tr('جارٍ طلب الإيقاف…','Requesting stop…');
       let problem;
       try{
-        await request('/api/agent/control',{id:job.id,attempt:c.attempt,action,direction:input.value,reviewed:action==='resume'});
+        await request('/api/agent/control',{id:job.id,attempt:c.attempt,action,direction:input.value,reviewed:action==='resume',
+          ...(action==='resume'&&c.parts?{limits:limits.map(x=>typeof x==='number'?x:Number(x.value))}:{})});
         ok=true;
       }catch(e){problem=e.message}
       if(selected!==job.id||session!==owner())return;

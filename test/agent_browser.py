@@ -305,6 +305,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     data['engine']['enabled']=True
     data['engine']['work']=True
     data['engine']['python']=True
+    data['engine']['parallelTeam']=True
     data['projects']=[{'id':'demo','name':'Sandbox'}]
     route.fulfill(response=reply,json=data)
    page.route('**/api/studio',studio_caps)
@@ -344,10 +345,19 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    pick('Review with coding specialist')
    expect(tools.get_by_label('Task instructions',exact=True)).to_have_value(re.compile('print.*mean'))
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   tools.get_by_label('Task instructions',exact=True).fill('')
    print('PASS Python cell UI, isolated API and explicit hand-off to an unsent specialist draft')
    def work_response(route):
     action=route.request.post_data_json['action']
     if action=='memory':return route.fulfill(json={'matches':['Selected project note']})
+    if action=='lookup':
+     mode=route.request.post_data_json['mode']
+     if mode=='xcheck':return route.fulfill(json={'configured':False})
+     if mode=='fetch':
+      assert route.request.post_data_json['query']=='https://www.iana.org/'
+      return route.fulfill(json={'url':'https://www.iana.org/','title':'IANA','text':'Verified extract <img src=x onerror=alert(1)>','truncated':True})
+     assert mode=='web'
+     return route.fulfill(json={'items':[{'title':'IANA','text':'Source','url':'https://www.iana.org/','date':''}],'via':'gateway'})
     assert action=='research'
     route.fulfill(json={'ticket':'preview','checked':'2026-12-18','items':[
       {'title':'Study '+str(i),'url':'https://source'+str(i)+'.org','text':'Abstract','date':'2025'} for i in [1,2]]})
@@ -372,6 +382,23 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.locator('#openStudio').click()
    page.route('**/api/work-tools',work_response)
    pick('Research & team')
+   tools.get_by_text('Web search · Read a page · Search X',exact=True).click()
+   tools.get_by_label('Web search query',exact=True).fill('Registry')
+   pick('Search the web')
+   expect(tools.get_by_text('Search via agent',exact=True)).to_be_visible()
+   pick('Read text')
+   expect(tools.get_by_label('Public page URL')).to_have_value('https://www.iana.org/')
+   pick('Fetch page')
+   expect(tools.get_by_text('Verified extract',exact=False)).to_be_visible()
+   expect(tools.locator('.work-preview img')).to_have_count(0)
+   tools.get_by_label('Search tool',exact=True).select_option('x')
+   pick('Check X setup')
+   expect(tools.get_by_text('An administrator needs to set up X search',exact=False)).to_be_visible()
+   tools.get_by_label('X search query',exact=True).fill('Registry')
+   pick('Search on X')
+   expect(tools.get_by_text('Confirm this search first.',exact=True)).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   tools.get_by_text('Web search · Read a page · Search X',exact=True).click()
    tools.get_by_label('Research question',exact=True).fill('Energy')
    pick('Find sources')
    expect(tools.get_by_text('Study 1',exact=True)).to_be_visible()
@@ -387,6 +414,21 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    pick('Search notes')
    expect(tools.get_by_text('Selected project note',exact=True)).to_be_visible()
    expect(tools.get_by_role('button',name='Run team',exact=True)).to_be_visible()
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   together=tools.get_by_label('Run independent parts in parallel',exact=True)
+   expect(together).to_be_checked()
+   tools.get_by_role('checkbox',name='Data analysis',exact=True).check()
+   tools.get_by_role('checkbox',name='Marketing',exact=True).check()
+   focus=tools.get_by_label('Optional focus for Data analysis',exact=True)
+   focus.fill('Audit the totals')
+   budget=tools.get_by_label('Estimated token budget · Data analysis',exact=True)
+   budget.select_option('32768')
+   tools.get_by_label('Reply token limit · Marketing',exact=True).select_option('512')
+   together.uncheck()
+   expect(focus).to_have_count(0)
+   together.check()
+   expect(budget).to_have_value('32768')
+   expect(focus).to_have_value('Audit the totals')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    capture('research-team')
    pick('Connections')
@@ -459,3 +501,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     proc.wait(timeout=8)
   broker.shutdown()
   broker.server_close()
+
+# Separate browser and origin prevent a previous fixture from approving a stage.
+import runpy
+runpy.run_path(str(Path(__file__).with_name("lobster_browser.py")))

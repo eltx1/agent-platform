@@ -51,7 +51,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       controls.append(add('small',page
         ?t('ضع رابط HTTPS عامًا مباشرًا بلا بيانات دخول أو روابط خاصة. نقرأ النص دون تسجيل دخول أو تحويلات.','Use a public direct HTTPS URL without private links or credentials. No sign-in or redirects.')
         :x?t('يحتاج إلى إعداد خاص بحسابك. حد المحاولات ٥ يوميًا بتوقيت UTC.','Requires setup for your account. Up to 5 attempts per UTC day.')
-        :t('هنرسل عبارة البحث فقط لخدمة Parallel عبر وكيل البحث.','Only the search query is shared with Parallel through the research agent.')));
+        :t('هنرسل عبارة البحث فقط إلى Parallel عبر الوكيل، أو مباشرةً من المنصة إذا لم يُرجع الوكيل نتائج.','Only the query goes to Parallel, via the agent or directly from the platform if the agent returns no results.')));
       const query=field(controls,page?t('رابط الصفحة العامة','Public page URL'):x?t('عبارة البحث في X','X search query'):t('عبارة بحث الويب','Web search query'),
         prefill,page?'url':'text',page?700:250);
       query.autocomplete='off';
@@ -82,7 +82,8 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
         result.replaceChildren();
         if(r.configured===false){result.textContent=unavailable;return}
         if(check){result.textContent=t('تم الإعداد. لم يُجرَ بحث.','Configured. No search performed.');return}
-        if(key==='web'&&!r.items.length){result.textContent=t('لم نعثر على نتائج. جرّب عبارة أخرى.','No results. Try another query.');return}
+        if(key==='web')result.append(add('small',r.via==='gateway'?t('بحث مباشر عبر الوكيل','Search via agent'):t('لم تتوفر نتائج الوكيل. بحث مباشر عبر المنصة.','No agent results. Searched directly from the platform.')));
+        if(key==='web'&&!r.items.length){result.append(add('small',t('لم نعثر على نتائج. جرّب عبارة أخرى.','No results. Try another query.')));return}
         result.append(add('small',t('محتوى خارجي. تحقّق من المصدر قبل الاعتماد عليه.','External content. Verify the original source before relying on it.')));
         if(key==='web'){
           for(const item of r.items){
@@ -183,7 +184,9 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
           const group=add('section','','work-source');
           group.append(add('strong',label));
           const focus=field(group,t('جزء '+label+' الاختياري','Optional focus for '+label),'','text',350);
-          const select=(name,value,limits)=>field(group,name,String(value),limits.map(n=>[String(n),n.toLocaleString()]));
+          const fields=add('div','','suite-row');
+          group.append(fields);
+          const select=(name,value,limits)=>field(fields,name+' · '+label,String(value),limits.map(n=>[String(n),n.toLocaleString()]));
           const limit=select(t('ميزانية التوكنات التقديرية','Estimated token budget'),16384,[8192,16384,32768,65536]);
           const output=select(t('أقصى توكنات للرد','Reply token limit'),1024,[256,512,1024,2048,4096]);
           details.set(key,{group,focus,limit,output});
@@ -198,7 +201,8 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
         if(!together.checked)return;
         for(const role of [...selected(),lead.value]){
           const {group,focus}=details.get(role);
-          focus.parentNode.hidden=role===lead.value;
+          if(role===lead.value)focus.parentNode.remove();
+          else group.insertBefore(focus.parentNode,group.lastChild);
           if(role===lead.value)settings.append(add('strong',t('إعدادات القائد','Synthesis settings')));
           settings.append(group);
         }

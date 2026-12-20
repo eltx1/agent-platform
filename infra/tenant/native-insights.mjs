@@ -157,7 +157,8 @@ export function lookupScope(job){
   if(job.action==='research.search')return {webSearch:true};
   if(job.action==='research.fetch')return {webTool:'fetch',hostname:new URL(job.query).hostname};
   if(job.action==='research.web')return {webTool:'web'};
-  if(job.action==='research.x')return {webTool:'x'};
+  // Re-open the owner credential for every billed attempt, including after rotation.
+  if(job.action==='research.x')return {webTool:'x',lease:crypto.randomUUID()};
 }
 
 // Stringified into the isolated account process. Do not export model metadata,
@@ -208,4 +209,82 @@ export function projectLookup(job,data){
   if(job.action==='research.x'&&Array.isArray(data.urls)&&data.urls.length<=10)
     return {text,truncated,urls:data.urls.filter(url=>link(url)&&/(^|\.)(x\.com|twitter\.com)$/.test(new URL(url).hostname))};
   throw Error('Lookup unavailable');
+}
+
+// Self-contained OpenClaw provider. The pinned image leaves keyless search
+// extensions out. Stage this first-party adapter only on explicit web search.
+// It has no model context and can reach one fixed public service via HTTPS.
+export function registerLordWeb(api){
+  function fail(){throw Error('Search unavailable')}
+  async function run({query,count},context){
+    if(typeof query!=='string'||!query.trim()||query.length>250)fail();
+    const deadline=AbortSignal.timeout(13000);
+    const signal=context?.signal?AbortSignal.any([deadline,context.signal]):deadline;
+    const headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'};
+    async function rpc(method,params,id){
+      const response=await fetch('https://mcp.parallel.ai/mcp',{method:'POST',redirect:'error',headers:{...headers},signal,
+        body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
+      if(!response.ok||!id){
+        await response.body?.cancel();
+        if(!response.ok)fail();
+        return;
+      }
+      const sse=response.headers.get('content-type')?.includes('text/event-stream');
+      const decoder=new TextDecoder();
+      let buffer='',bytes=0;
+      function parse(data){
+        if(sse)data=data.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n');
+        if(!data||data==='[DONE]')return;
+        const envelope=JSON.parse(data);
+        const row=(Array.isArray(envelope)?envelope:[envelope]).find(r=>r?.jsonrpc==='2.0'&&r.id===id);
+        if(!row)return;
+        if(row.error||!row.result)fail();
+        if(method==='initialize'){
+          const session=response.headers.get('mcp-session-id');
+          if(session!==null){
+            if(!/^[\x21-\x7e]{1,256}$/.test(session))fail();
+            headers['MCP-Session-Id']=session;
+          }
+          if(!['2025-11-25','2025-06-18','2025-03-26'].includes(row.result.protocolVersion))fail();
+          headers['MCP-Protocol-Version']=row.result.protocolVersion;
+        }
+        return row.result;
+      }
+      for await(const chunk of response.body){
+        if((bytes+=chunk.length)>524288)fail();
+        buffer+=decoder.decode(chunk,{stream:true});
+        if(sse){
+          const parts=buffer.split(/\r?\n\r?\n/);
+          buffer=parts.pop();
+          for(const part of parts){
+            const result=parse(part);
+            if(result)return result;
+          }
+        }
+      }
+      return parse(buffer+decoder.decode())||fail();
+    }
+    await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'lord-ai',version:'1.0.0'}},crypto.randomUUID());
+    await rpc('notifications/initialized');
+    const reply=await rpc('tools/call',{name:'web_search',arguments:{objective:query,search_queries:[query]}},crypto.randomUUID());
+    if(reply.isError)fail();
+    let result=reply.structuredContent;
+    if(!result&&Array.isArray(reply.content)){
+      for(const item of reply.content){
+        if(item?.type==='text')try{const parsed=JSON.parse(item.text);if(Array.isArray(parsed?.results)){result=parsed;break}}catch{}
+      }
+    }
+    if(!Array.isArray(result?.results))fail();
+    const results=result.results.slice(0,Number.isInteger(count)?Math.max(1,Math.min(10,count)):10)
+      .filter(r=>typeof r?.title==='string'&&typeof r.url==='string'&&r.url.startsWith('https://'))
+      .map(r=>({title:r.title.slice(0,180),url:r.url,published:typeof r.publish_date==='string'?r.publish_date.slice(0,30):'',
+        snippet:(Array.isArray(r.excerpts)?r.excerpts.filter(v=>typeof v==='string').join(' '):String(r.snippet||r.description||'')).slice(0,600)}));
+    return {query,provider:'lord-web',count:results.length,results};
+  }
+  api.registerWebSearchProvider({id:'lord-web',label:'Lord Web',hint:'Query only',envVars:[],requiresCredential:false,
+    credentialPath:'',inactiveSecretPaths:[],getCredentialValue:()=>undefined,setCredentialValue:()=>{},
+    onboardingScopes:['text-inference'],placeholder:'',signupUrl:'https://parallel.ai/',docsUrl:'https://docs.parallel.ai',
+    autoDetectOrder:100,createTool:()=>({description:'Search public sources on explicit request.',
+      parameters:{type:'object',additionalProperties:false,required:['query'],properties:{query:{type:'string'},count:{type:'integer',minimum:1,maximum:10}}},
+      execute:run})});
 }

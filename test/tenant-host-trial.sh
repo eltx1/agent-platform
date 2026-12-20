@@ -42,6 +42,7 @@ APP_ORIGIN=https://lordai.net
 PORT=24417
 HOST=127.0.0.1
 AGENT_WORKER_MODE=external
+AGENT_EXTENDED_PROTOCOL=1
 AGENT_BROKER_KEY=dummy-broker-only
 AGENT_BROKER_URL=http://127.0.0.1:24190/run
 CHAT_MODEL=synthetic
@@ -298,6 +299,11 @@ for(const client of [c,b])assert.equal((await client.browser('resume')).mode,'of
 const erased=await a.browser('erase');
 assert.ok(erased.mode==='off'&&erased.paused);
 assert.equal((await b.browser('status')).paused,false);
+assert.equal((await b.call('studio')).engine.python,true);
+const cell=await b.call('code/python',{code:'print(sum([2,3,5]))'});
+assert.deepEqual(cell,{state:'done',output:'10\n'});
+await a.call('code/python',{code:'print(1)'},409);
+console.log('PASS rootless Python through web and broker, private control respected');
 const {id}=await b.call('work',{mode:'agent',title:'Return only PILOT READY',requestId:randomUUID(),run:true},201);
 await a.call('agent/run?id='+id,null,404);
 const deadline=Date.now()+200000;
@@ -319,6 +325,13 @@ for(;;){
   await b.call('engine',{action:'inspect',workspaceId:'other'},400);
   await a.call('engine',{action:'inspect'},409);
   console.log('PASS native owner inspection, profiles, skills, pause and admin denial');
+  const pairs=await b.call('agent-pairing',{action:'pairing.list'});
+  assert.ok(pairs.rows.some(x=>x.channel==='telegram')&&pairs.rows.some(x=>x.channel==='slack'));
+  assert.ok(!pairs.unavailable.includes('devices'));
+  const recall={action:'recall',mode:'keyword',scope:'tasks',before:null,native:false,query:'PILOT READY'};
+  assert.ok((await b.call('work-tools',recall)).matches.length);
+  assert.equal((await a.call('work-tools',recall)).matches.length,0);
+  console.log('PASS native pairing inspection and cross-account task memory boundary');
   const metrics=await b.call('agent-insights',{action:'insights',days:7});
   assert.equal(metrics.days,7);
   assert.equal(metrics.nodes?.connected,0);
@@ -514,6 +527,24 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   console.log('PASS private Talk session, two turns, interruption, account isolation and exact receipts');
   await wait(1500);
   console.log('PASS native voice text turn and private OpenClaw image/video through the web, broker and provider fixture');
+  // One no-file request also works on the v3-only fixture. Require an ACP
+  // protocol receipt and real gateway usage before accepting the result.
+  assert.equal((await c.call('studio')).engine.acp,true);
+  const coding={action:'acp',request:randomUUID(),title:'Review this expression LORD_BUDGET_TRIAL_ACP',source:''};
+  const task=await c.call('skill-library',coding);
+  assert.equal((await c.call('skill-library',coding)).id,task.id);
+  const acpLimit=Date.now()+150000;
+  for(;;){
+    const run=await c.call('agent/run?id='+task.id);
+    if(run.state==='complete'){
+      assert.equal(run.result.trim(),'BUDGET RECEIPT');assert.equal(run.tokenUsage.tokens,40);
+      break;
+    }
+    assert.ok(['queued','running'].includes(run.state)&&Date.now()<acpLimit,'ACP reply '+run.state);
+    await wait(1000);
+  }
+  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+206);
+  console.log('PASS isolated OpenClaw ACP coding session, one receipt and no duplicate task');
   assert.equal((await c.browser('stop')).mode,'off');
   console.log('PASS cold native inspection to chat reuses the gateway and settles one token receipt');
   const otherBefore=(await b.call('usage')).membership.tokens.used;
@@ -584,6 +615,27 @@ console.log('PASS two new registrations, private handoff, selective reset and an
       await wait(1000);
     }
     assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+120);
+    const request={action:'start',request:randomUUID(),recipe:'editorial',brief:'LORD_BUDGET_TRIAL_FLOW'};
+    let f=await b.call('workflows',request);
+    assert.equal((await b.call('workflows',request)).id,f.id);
+    await a.call('workflows',{action:'get',id:f.id},404);
+    for(let i=0;i<3;i++){
+      const until=Date.now()+120000;
+      while(['queued','running'].includes(f.state)&&Date.now()<until){
+        await wait(1500);
+        f=await b.call('workflows',{action:'get',id:f.id});
+      }
+      assert.equal(f.state,i===2?'complete':'review');
+      assert.equal(f.steps.length,i+1);
+      assert.equal(f.steps[i].text.trim(),'BUDGET RECEIPT');
+      if(i<2){
+        const next={action:'approve',id:f.id,revision:f.revision};
+        f=await b.call('workflows',next);
+        await b.call('workflows',next,409);
+      }
+    }
+    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+240);
+    console.log('PASS OpenClaw and Lobster SDK, three real stages, two approvals, no duplicate spend');
     assert.equal((await b.browser('stop')).mode,'off');
     console.log('PASS OpenClaw parallel team, distinct scoped assignments, lead synthesis and three signed receipts');
   }

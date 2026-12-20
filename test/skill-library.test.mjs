@@ -65,7 +65,7 @@ function fixture(t){
   const old=process.env.AGENT_EXTENDED_PROTOCOL;process.env.AGENT_EXTENDED_PROTOCOL='1';
   const routing=tenantRouting(db,{LORD_PRIVATE_BROWSER:'1',LORD_TENANT_LIVE:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:'test-fixture-'.repeat(4)});
   t.mock.timers.enable({apis:['Date','setInterval'],now:1700000000000});
-  const tasks=[],denied=new Set(),flags={work:true,acp:true};
+  const tasks=[],denied=new Set(),flags={work:true,acp:true,acpSource:true};
   t.mock.method(globalThis,'fetch',async(url,o)=>{
     if(String(url).endsWith('/capacity'))return Response.json({native:1,work:1,acp:flags.acp?1:0,agents:0,privateSessions:0,starting:0,availableMiB:32768,
       canStartAgent:true,canStartPrivate:true,draining:false,shared:true});
@@ -121,6 +121,7 @@ test('ACP requires runtime and role, fixed task binding, normal approvals, no al
   const {call,a,tasks,tick,jobs,denied,flags}=fixture(t);
   const input={action:'acp',request:randomUUID(),title:'Review this code',source:'const y=23;'};
   flags.acp=false;await assert.rejects(call(input),/upgrade_pending/);flags.acp=true;
+  flags.acpSource=false;await assert.rejects(call(input),/upgrade_pending/);flags.acpSource=true;
   denied.add('coding');await assert.rejects(call(input),/forbidden/);denied.clear();
   await assert.rejects(call({...input,runtime:'alternate'}),/invalid/);
   await assert.rejects(call({...input,source:'ع'.repeat(12000)}),/invalid/);
@@ -169,4 +170,52 @@ test('ACP stdio bridge projects only this session answer, denies permissions and
   await assert.rejects(protocol({wrong:true}).issue(),/ACP unavailable/);
   await assert.rejects(protocol({status:'cancelled'}).issue(),/ACP unavailable/);
   await assert.rejects(issue({session:'wrong'}),/Invalid ACP job/);
+});
+
+import {skillPanels,skillApprovals} from '../public/skill-library.js';
+for(const language of ['ar','en'])test('workspace and admin library, safe review, ACP launch and owner-change guard · '+language,async t=>{
+  class Node {
+    constructor(tag){this.tag=tag;this.children=[];this.value='';this.isConnected=true}
+    setAttribute(){}
+    append(...nodes){this.children.push(...nodes)}
+    replaceChildren(...nodes){this.children=nodes}
+    remove(){this.isConnected=false}
+    all(){return [this,...this.children.flatMap(n=>n.all())]}
+  }
+  const prev=globalThis.document;
+  globalThis.document={createElement:tag=>new Node(tag)};
+  t.after(()=>{if(prev===undefined)delete globalThis.document;else globalThis.document=prev});
+  const tr=(ar,en)=>language==='ar'?ar:en;
+  const root=new Node('root'),admin=new Node('root'),calls=[],launched=[],id=randomUUID();
+  let active=true;
+  const item={id,...descriptor,body:'<img src="invalid">',state:'pending',sha,summary:'<svg onload="invalid">'};
+  const request=async(url,data)=>{
+    calls.push({url,data});
+    if(['queue','search'].includes(data.action))return {items:[item],after:null};
+    if(['inspect','review'].includes(data.action))return item;
+    if(data.action==='acp')return {id};
+    throw Error();
+  };
+  const opts={root,tr,request,launch:task=>launched.push(task),active:()=>active,
+    engine:{acp:true,acpSource:true,access:{coding:true,skills:true,executeSkills:true}}};
+  skillPanels(opts);skillApprovals({...opts,root:admin});
+  const button=(target,text)=>target.all().find(n=>n.tag==='button'&&n.textContent===text);
+  assert.equal(calls.length,0);
+  root.all().find(n=>n.type==='search').value='writing';
+  await button(root,tr('بحث في ClawHub','Search ClawHub')).onclick();
+  await button(root,tr('فحص الإصدار','Inspect release')).onclick();
+  assert.ok(root.all().some(n=>n.readOnly&&n.value===item.body));
+  assert.equal(root.all().some(n=>['img','svg'].includes(n.tag)),false);
+  await button(admin,tr('عرض الطلبات والصلاحيات','View requests and approvals')).onclick();
+  await button(admin,'@writer/writing-guide · 1.0.2').onclick();
+  assert.ok(button(admin,tr('اعتماد','Approve')));
+  assert.equal(calls.at(-1).url,'/api/admin/skill-library');
+  const [title,source]=root.all().filter(n=>n.tag==='textarea'&&!n.readOnly);
+  title.value='Review';source.value='let n=1';
+  await button(root,tr('تشغيل الآن','Run now')).onclick();
+  assert.equal(calls.at(-1).data.source,source.value);
+  assert.deepEqual(launched,[id]);
+  active=false;
+  await button(root,tr('تشغيل الآن','Run now')).onclick();
+  assert.deepEqual(launched,[id]);
 });

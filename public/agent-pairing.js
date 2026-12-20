@@ -127,7 +127,10 @@ export function pairing({root,tr:t,request,active,compose,access,engine}){
         const box=el('div','','work-source');
         box.append(el('strong',label),el('small',states[item.state]));
         for(const decision of item.actions){
-          const details=decision==='acceptDM'?t('قد يتيح هذا المرسل استخدام الوكيل. سحب صلاحية المرسل لاحقًا يتطلب مسؤول القناة.','The sender may access this agent. Removing their DM access later requires a channel administrator.'):
+          const details=decision==='acceptDM'?t('سيتمكن المرسل من مراسلة الإيجنت مباشرة وقد يستهلك من رصيدك. الموافقة مستمرة حتى يسحبها مسؤول القناة. إيقاف القناة مؤقتًا لن يلغيها.','This sender can message your agent directly and may use your balance. Access lasts until a channel administrator revokes it. Stopping the channel will not revoke access.'):
+            decision==='acceptDevice'?t('يسمح بالاتصال كجهاز فقط. صلاحيات التحكم تحتاج مراجعة منفصلة. قارن آخر عشرة رموز من معرّف جهازك أولاً.','Grants a node connection only. Device commands require separate review. Match the last ten characters of your device ID first.'):
+            decision==='allowStatus'?t('يسمح بإتاحة أمر قراءة حالة الجهاز فقط.','Allows only the device.status capability.'):
+            decision==='revoke'?t('ينقطع اتصال الجهاز وتُسحب صلاحية الاقتران فورًا.','This disconnects and unpairs the node.'):
             decision==='stop'?t('إيقاف التشغيل الحالي لا يلغي موافقات المرسلين السابقة.','Stopping this runtime does not remove existing sender grants.'):
             decision==='start'?t('ستبدأ القناة باستقبال الرسائل في المساحة.','The channel may begin receiving messages in this workspace.'):
             t('يخص هذا القرار الهوية المعروضة فقط.','This action applies to the shown identity only.');

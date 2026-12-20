@@ -193,7 +193,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
   // Only the selected operation gets a write scope. Branch switching,
   // rewind, manual trimming and agent-file writes require operator.admin.
   const linking=job.action==='pairing.list'||job.action==='pairing.decide';
-  const write=linking?(['start','stop'].includes(job.decision)?true:job.decision==='allowStatus'?'pairing.status':'pairing'):(job.action==='run.stop'||job.action.startsWith('research.'))?'operator.write':job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
+  const write=linking?(['start','stop','acceptDevice'].includes(job.decision)?true:job.decision==='allowStatus'?'pairing.status':'pairing'):(job.action==='run.stop'||job.action.startsWith('research.'))?'operator.write':job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
     ['preferences.set','session.change','memory.set','identity.set'].includes(job.action);
   const isMemory=job.action.startsWith('memory.'),isIdentity=job.action.startsWith('identity.');
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,

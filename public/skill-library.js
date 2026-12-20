@@ -110,7 +110,7 @@ export function skillPanels(opts){
   }
   area.append(el('small',t('ثبّت إصدارًا نصيًا في مكتبتك الخاصة بعد مراجعة الأدمن. لا تُثبّت برامج أو إضافات على النظام.','Install a text skill in your private library after admin review. No software or plugins are installed on the system.')),
     button(t('مهاراتي وطلباتي','My skills and requests'),refresh),list,
-    el('small',t('تُرسل عبارة البحث فقط إلى سجل ClawHub العام.','Your search phrase goes to the public ClawHub registry.')));
+    el('small',t('ابحث بكلمة أو اكتب ‎@publisher/skill‎ لفحص أحدث إصدار. تُرسل عبارة البحث إلى سجل ClawHub العام.','Search by term or enter @publisher/skill for the latest release. Your query goes to the public ClawHub registry.')));
   const query=field(area,t('ابحث عن مهارة','Find a skill'),100,true);
   let rev=0;
   query.oninput=()=>{rev++;hits.replaceChildren()};

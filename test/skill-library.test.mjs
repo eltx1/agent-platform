@@ -219,3 +219,30 @@ for(const language of ['ar','en'])test('workspace and admin library, safe review
   await button(root,tr('تشغيل الآن','Run now')).onclick();
   assert.deepEqual(launched,[id]);
 });
+
+test('ClawHub search resolves omitted release identities without changing publisher or loading external sources',async()=>{
+  const calls=[];
+  const index=publicSkills(async url=>{
+    calls.push(url.pathname);
+    if(url.pathname.endsWith('/search'))return Response.json({results:[
+      {source:'clawhub',slug:descriptor.slug,publisher:{handle:'writer'},version:null},
+      {source:'skills-sh',slug:'external'},
+      {source:'clawhub',slug:'unknown',ownerHandle:'unexpected'},
+      {slug:'unsafe',version:'../a'},
+      {slug:'unscanned',install:{kind:'github'}},
+      {slug:'bad',ownerHandle:'writer'},
+      {slug:'stale',ownerHandle:'writer'},
+      {slug:'skip-this',ownerHandle:'writer'}
+    ]});
+    assert.equal(url.searchParams.get('ownerHandle'),url.pathname.endsWith('unknown')?'unexpected':'writer');
+    const slug=url.pathname.split('/').pop();
+    if(slug==='stale')return new Response('',{status:404});
+    return Response.json({owner:{handle:'writer'},skill:{slug,summary:'Guide'},latestVersion:{version:'1.0.2'},
+      moderation:{verdict:slug==='bad'?'suspicious':'clean'}});
+  });
+  const expected={items:[{...descriptor,summary:'Guide'}]};
+  assert.deepEqual(await index.search('writing'),expected);
+  assert.equal(calls.length,5);
+  assert.deepEqual(await index.search('@writer/writing-guide'),expected);
+  assert.equal(calls.length,6);
+});

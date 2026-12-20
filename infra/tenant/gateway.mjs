@@ -620,10 +620,18 @@ async function talkClient(){
       if(test)console.error("Talk created",session?.provider,session?.mode,!!session?.sessionId);
       if(!session?.sessionId||session.mode!=='realtime'||session.provider!=='lord-device')fail();
       sessionId=session.sessionId;
-      for(let i=0;i<100&&!require('node:fs').existsSync('/opt/lord/runtime/device-speech.sock');i++)await new Promise(r=>setTimeout(r,50));
-      link=net.connect('/opt/lord/runtime/device-speech.sock');
+      // The bridge can finish binding after the create response. Retry only
+      // before a connection exists, never replay audio or a transcript.
+      for(let i=0;;i++){
+        link=net.connect('/opt/lord/runtime/device-speech.sock');
+        try{await once(link,'connect');break}
+        catch(e){
+          link.destroy();
+          if(i>=99||!['ENOENT','ECONNREFUSED'].includes(e.code))throw e;
+          await new Promise(r=>setTimeout(r,50));
+        }
+      }
       link.on('error',fail);
-      await once(link,'connect');
       const connected=receive('socket','',false);
       readline.createInterface({input:link}).on('line',s=>{
         if(expected?.role==='socket'&&s==='connected')expected.resolve();
@@ -705,7 +713,7 @@ export function talkRegistry(runtime,{pipeFor=openPipe,idle=42000,lifetime=30000
       close(){
         if(call.closing)return;
         call.closing=true;
-        if(call.pipe)call.pipe.command({op:'close'}).catch(()=>{}).finally(()=>call.pipe.stop());
+        if(call.pipe)call.pipe.command({op:'close'}).then(()=>{call.closed=true},()=>{}).finally(()=>call.pipe.stop());
       }};
     sessions.set(owner,call);
     const run=runtime.run(owner,async target=>{
@@ -718,8 +726,13 @@ export function talkRegistry(runtime,{pipeFor=openPipe,idle=42000,lifetime=30000
         call.ready=true;call.touch();start.resolve({ready:true});
         await pipe.done;
         if(call.inFlight)await call.inFlight.promise;
+        // Discard a gateway on an unclean disconnect. Only a confirmed
+        // Talk close may leave a warm device bridge for the next call.
+        if(!call.closed)reject();
       }finally{clearTimeout(expiry);clearTimeout(call.lease);pipe.stop()}
-    },{talk:id,...(dialog?{}:{chat:scope})});
+    // The pool is keyed by owner and permissions. The per-call secret is
+    // checked in get(), and each pipe creates a fresh Talk session.
+    },{talk:true,...(dialog?{}:{chat:scope})});
     run.catch(e=>start.reject(e)).finally(()=>{
       clearTimeout(call.lease);sessions.delete(owner);finished.resolve();
     });
@@ -730,7 +743,9 @@ export function talkRegistry(runtime,{pipeFor=openPipe,idle=42000,lifetime=30000
     if(job.op==='open')return open(job);
     const call=get(job.workspaceId,job.talk);
     if(job.op==='close'){
-      call.close();return {ok:true};
+      call.close();
+      if(!call.inFlight)await call.finished;
+      return {ok:true};
     }
     if(job.op==='ping')return {ok:true};
     if(job.op==='audio'){

@@ -106,13 +106,15 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   const device=speechDevice();
   const check=$('checkVoice'),option=$('bargeOption'),barge=$('bargeVoice');
   const control=(s,op,extra={})=>request('/api/talk',{op,callId:s.id,...extra});
-  let session;
+  let session,closing;
   function lost(s,e){
     if(session!==s)return;
     stop();show('idle',errors[e.message]?.()||errors.talk_offline());
   }
   async function connect(s){
     show('connecting',tr('بنوصل بالمحادثة المباشرة…','Connecting to live voice…'));
+    if(closing)await closing;
+    if(session!==s)return;
     s.connecting=true;
     let result=await control(s,'open',{language:s.lang.slice(0,2),thread:thread(),deferred:true});
     while(session===s&&result.preparing){
@@ -137,7 +139,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     clearInterval(s.pulse);
     s.release?.();
     device.stop();
-    if(s.connected||s.connecting)control(s,'close').catch(()=>{});
+    if(s.connected||s.connecting)closing=control(s,'close').catch(()=>{});
     check.hidden=!liveTalk();barge.disabled=false;
     start.hidden=false;
     pause.hidden=skip.hidden=true;locale.disabled=false;
@@ -179,6 +181,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   }
   check.onclick=async()=>{
     if(session||!liveTalk()||document.hidden)return;
+    const started=performance.now();
     const s=session={id:crypto.randomUUID(),lang:locale.value};
     start.hidden=check.hidden=locale.disabled=barge.disabled=true;
     try{
@@ -187,7 +190,8 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
       // Exercise the real audio transport with 100 ms of synthetic silence.
       await control(s,'audio',{audio:btoa('\0'.repeat(4800))});
       if(session===s){
-        stop();show('idle',tr('اتصال الصوت المباشر جاهز. الميكروفون مغلق.','Live voice connected. Microphone off.'));
+        const seconds=((performance.now()-started)/1000).toFixed(1);
+        stop();show('idle',tr('اتصلنا في '+seconds+' ثانية. الميكروفون مغلق.','Live voice connected in '+seconds+'s. Microphone off.'));
       }
     }catch(e){lost(s,e)}
   };

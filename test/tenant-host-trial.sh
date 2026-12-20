@@ -485,6 +485,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const callId=randomUUID();
   const talk=(op,args={})=>c.call('talk',{callId,op,...args});
   assert.equal((await talk('open',{language:'ar'})).ready,true);
+  const voiceBoot=statSync(coldStamp,{bigint:true}).birthtimeNs;
   await b.call('talk',{op:'ping',callId},409);
   assert.equal((await talk('ping')).ok,true);
   const voiceTurn=thread=>c.call('chat',{voice:true,talkId:callId,thread,title:'LORD_BUDGET_TRIAL_VOICE',requestId:randomUUID()},201);
@@ -492,7 +493,14 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   await talk('interrupt');await talk('end');
   assert.equal((await voiceTurn(voiceFirst.thread)).thread,voiceFirst.thread);
   await talk('end');await talk('close');
+  const nextCall=randomUUID();
+  assert.equal((await talk('open',{callId:nextCall,language:'en'})).ready,true);
   await c.call('talk',{op:'ping',callId},409);
+  await b.call('talk',{op:'ping',callId:nextCall},409);
+  assert.equal((await talk('audio',{callId:nextCall,audio:Buffer.alloc(4800).toString('base64')})).interrupted,false);
+  assert.equal(statSync(coldStamp,{bigint:true}).birthtimeNs,voiceBoot,'Fresh Talk session must reuse a clean tenant gateway');
+  await talk('close',{callId:nextCall});
+  console.log('PASS immediate Talk reconnect, new call identity, no tenant restart');
   assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+166);
   console.log('PASS private Talk session, two turns, interruption, account isolation and exact receipts');
   await wait(1500);

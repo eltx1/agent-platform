@@ -5,6 +5,27 @@ const el=(name,content,cls)=>{
   if(cls)n.className=cls;
   return n;
 };
+function problem(reason,tr,admin=false){
+  const status={
+    no_reservation:tr('مفيش حجز مسجّل للطلب قبل التوليد.','No pre-generation reservation was recorded.'),
+    workspace:tr('تعذّر تجهيز مساحة التوليد.','Generation could not start in this workspace.'),
+    access:tr('تعذّر تأكيد الصلاحية أو الحصة.','Access or allowance could not be confirmed.'),
+    unconfirmed:tr('اتسجّل حجز للطلب. نتيجة التوليد غير مؤكدة.','A reservation was recorded. Generation outcome unconfirmed.'),
+    delivery:tr('لم يجتز الملف فحص التسليم.','The file did not pass delivery verification.'),
+    download:tr('تعذر استلام الملف من رابط آمن.','Secure file retrieval failed.'),
+    size:tr('الملف أكبر من الحد المتاح.','File exceeds the delivery limit.'),
+    format:tr('صيغة الملف غير مدعومة.','Unsupported file format.'),
+    pending:tr('لم تصل نتيجة نهائية من خدمة التوليد.','The generation service did not return a finished file.'),
+    timeout:tr('انتهت المهلة والنتيجة غير مؤكدة.','Timed out. Generation outcome unconfirmed.'),
+    rate:tr('خدمة التوليد مشغولة.','Generation service busy.'),
+    rejected:tr('خدمة التوليد رفضت الطلب.','The generation request was declined.')
+  };
+  if(admin){
+    status.authorization=tr('رفض صلاحيات مسار التوليد.','Generation route authorization denied.');
+    status.credit=tr('بوابة التوليد تطلب رصيدًا.','The gateway requires credit.');
+  }
+  return status[reason]||tr('تعذر تسليم الملف.','File delivery failed.');
+}
 export function creativePanel({owner,request,lang,refresh,explain}){
   const tr=(ar,en)=>lang()==='ar'?ar:en;
   const dialog=$('mediaDialog'),prompt=$('mediaPrompt'),send=$('generateMedia'),info=$('mediaInfo');
@@ -55,7 +76,7 @@ export function creativePanel({owner,request,lang,refresh,explain}){
         const actions=el('div',null,'creation-actions');actions.append(download,remove);
         item.append(preview,actions);
       }else item.append(el('strong',x.state==='running'?tr('جاري التوليد… تقدر تقفل النافذة وترجع هنا.','Generating… You can close this window and come back.'):
-        tr('تعذر تسليم الملف. ما أعدناش الطلب تلقائيًا.','Couldn’t deliver this file. No automatic retry was made.')));
+        problem(x.failure,tr)+tr(' ما أعدناش الطلب تلقائيًا.',' No automatic retry was made.')));
       if(card)card.replaceWith(item);else list.append(item);
     }
     for(const item of [...list.children])if(!data.items.some(x=>x.id===item.dataset.item))item.remove();
@@ -116,6 +137,7 @@ export async function creativeAdmin({root,tr,request,notify,active}){
   if(!active()||!root.isConnected)return;
   const area=el('div',null,'creative-admin');
   root.querySelector('.creative-admin')?.remove();root.append(area);
+  area.append(el('p',d.talk?tr('الربط مع OpenClaw Talk متاح','OpenClaw Talk bridge available'):tr('ربط الصوت المباشر غير متاح','Talk bridge unavailable')));
   area.append(el('p',d.engine?tr('ربط التوليد متاح في المحرك','Generation bridge available'):tr('المحرك غير جاهز للتوليد','Generation bridge unavailable')));
   area.append(el('small',tr('المسارات من البوابة الحالية. ظهور المسار لا يضمن رصيد المزوّد. الحدود يومية بتوقيت UTC وصفر يوقف الميزة.','Routes from the current gateway. Provider balance is unverified. Daily caps reset at UTC midnight. Zero disables generation.')));
   function field(form,name,input){
@@ -143,6 +165,9 @@ export async function creativeAdmin({root,tr,request,notify,active}){
     save(form,()=>({kind,version,route:select.value}));
     area.append(el('small',(d.models[kind]===null?tr('فشل تحميل الدليل','Catalog failed'):d.models[kind].length+tr(' مسار',' routes'))+
       ' · '+d.counts.filter(x=>x.kind===kind).map(x=>labels[x.state]+' '+x.n).join(' · ')));
+  }
+  for(const {kind,n,reason} of d.failures||[]){
+    area.append(el('small',(kind==='image'?tr('صور','Images'):tr('فيديو','Videos'))+' · '+n+' · '+problem(reason,tr,true)));
   }
   for(const p of d.plans){
     const form=el('form');form.append(el('strong',p.plan));

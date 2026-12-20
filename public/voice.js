@@ -184,11 +184,20 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
       }
     }catch(e){lost(s,e)}
   };
+  function listen(s){
+    show('listening',tr('بسمعك…','Listening…'));
+    // Recognition may finish while the previous reply is still being saved.
+    // Hold a single result. Never send a concurrent or stale turn.
+    return device.perform('listen',s.lang,'',value=>{
+      if(session===s&&s.account===owner())user.textContent=value;
+    }).then(words=>({words}),error=>({error}));
+  }
   function interrupt(s,byVoice=false){
     if(!s||s!==session||s.interrupt||!s.playing)return;
     s.interrupt=true;s.gate?.(false);device.stop();
     if(s.connected&&!byVoice)s.cancel=control(s,'interrupt').catch(e=>lost(s,e));
-    show('thinking',tr('أوقفت القراءة. بنكمّل حفظ الرد…','Playback stopped. Finishing this turn…'));
+    if(s.connected)s.next=listen(s);
+    else show('thinking',tr('أوقفت القراءة. بنكمّل حفظ الرد…','Playback stopped. Finishing this turn…'));
   }
   async function loop(){
     if(session||document.hidden)return;
@@ -209,10 +218,9 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
       }
       while(live()){
         s.turn++;
-        show('listening',tr('بسمعك…','Listening…'));
-        let words;
-        try{words=await device.perform('listen',s.lang,'',value=>{if(live())user.textContent=value})}
-        catch(e){
+        const {words,error:e}=await (s.next||listen(s));
+        s.next=null;
+        if(e){
           if(e.message==='silence'&&++silence<3){await new Promise(r=>setTimeout(r,500));continue}
           throw e;
         }
@@ -261,7 +269,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
           if(live())await control(s,'end');
         }
         if(!answer.trim())throw Error('error');
-        await new Promise(r=>setTimeout(r,280));
+        if(!s.next)await new Promise(r=>setTimeout(r,280));
       }
     }catch(e){
       if(live()){stop();show('idle',errors[e.message]?.()||explain(e.message)||errors.error())}

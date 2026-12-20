@@ -508,6 +508,7 @@ function register(api){
             server=net.createServer(socket=>{
               if(client||!live){socket.destroy();return}
               client=socket;
+              socket.write('connected\n');
               socket.on('error',close).on('close',close);
               readline.createInterface({input:socket}).on('line',line=>{
                 try{
@@ -533,11 +534,14 @@ function register(api){
         // Optional 24 kHz mono input from an echo-cancelled device. Require
         // sustained activity before asking the session to interrupt playback.
         sendAudio(bytes){
-          if(!live||!client||!speaking||bytes.length<2)return;
+          if(!live||!client)return;
+          if(!speaking||bytes.length<2){client.write('heard\n');return}
+          bytes=Buffer.from(bytes);
           let sum=0;
           for(let i=0;i+1<bytes.length;i+=2)sum+=bytes.readInt16LE(i)**2;
           high=sum*2/bytes.length>1700**2?high+bytes.length:0;
           if(high>=7680){client.write('interrupt\n');high=0}
+          else client.write('heard\n');
         },
         setMediaTimestamp(){},acknowledgeMark(){},submitToolResult(){},
         handleBargeIn(){finish(true)},close,isConnected:()=>live
@@ -620,10 +624,14 @@ async function talkClient(){
       link=net.connect('/opt/lord/runtime/device-speech.sock');
       link.on('error',fail);
       await once(link,'connect');
+      const connected=receive('socket','',false);
       readline.createInterface({input:link}).on('line',s=>{
-        if(s==='interrupt')rpc('talk.session.cancelOutput',{sessionId,reason:'barge-in'}).then(()=>emit({interrupt:true}),fail);
-        else if(s==='ended')expected?.resolve();
+        if(expected?.role==='socket'&&s==='connected')expected.resolve();
+        else if(expected?.role==='audio'&&['interrupt','heard'].includes(s))expected.resolve(s==='interrupt');
+        else if(expected?.role==='ack'&&s==='ended')expected.resolve();
+        else fail();
       });
+      await connected;
     }else if(!sessionId)fail();
     else if(op==='user'||op==='delta'){
       const returned=receive(op==='user'?'user':'assistant',text,op==='user');
@@ -632,7 +640,12 @@ async function talkClient(){
     }else if(op==='end'){
       const ack=receive('ack','',false);
       link.write('{"op":"end"}\n');await ack;
-    }else if(op==='audio')await rpc('talk.session.appendAudio',{sessionId,audioBase64:cmd.audio});
+    }else if(op==='audio'){
+      const heard=receive('audio','',false);
+      await rpc('talk.session.appendAudio',{sessionId,audioBase64:cmd.audio});
+      result.interrupted=await heard;
+      if(result.interrupted)await rpc('talk.session.cancelOutput',{sessionId,reason:'barge-in'});
+    }
     else if(op==='interrupt')await rpc('talk.session.cancelOutput',{sessionId,reason:'barge-in'});
     else if(op==='close'){
       await rpc('talk.session.close',{sessionId,disposition:'abort'});
@@ -649,7 +662,7 @@ export function openPipe(key,fixture=false){
     "setTimeout(()=>process.exit(1),330000);("+talkClient+")().catch(e=>{if(process.env.LORD_EMPTY_CI_FIXTURE==='1')console.error(e.message);process.exit(1)})"],
     {stdio:['pipe','pipe',fixture?'inherit':'ignore'],timeout:333000,env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
   const done=Promise.withResolvers(),waiting=[];
-  let closed=false,interrupted=false;
+  let closed=false;
   function stop(){
     if(closed)return;
     closed=true;child.stdin.destroy();child.kill();done.resolve();
@@ -659,9 +672,8 @@ export function openPipe(key,fixture=false){
   createInterface({input:child.stdout}).on('line',s=>{
     try{
       const packet=JSON.parse(s);
-      if(packet.interrupt===true){interrupted=true;return}
       if(!packet.ok||!waiting.length)throw Error();
-      const request=waiting.shift();request.resolve({...packet,interrupted});interrupted=false;
+      const request=waiting.shift();request.resolve(packet);
     }catch{stop()}
   });
   function command(cmd){
@@ -725,6 +737,7 @@ export function talkRegistry(runtime,{pipeFor=openPipe,idle=42000,lifetime=30000
       if(typeof job.audio!=='string'||job.audio.length<64||job.audio.length>16000||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(job.audio)||Buffer.from(job.audio,'base64').length%2)reject();
       const {interrupted}=await call.pipe.command({op:'audio',audio:job.audio});
+      if(interrupted)call.interrupted=true;
       return {ok:true,interrupted};
     }
     if(job.op==='interrupt'||job.op==='end'){

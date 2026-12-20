@@ -42,3 +42,57 @@ def check_creative(browser,origin):
  assert page.evaluate("document.querySelector('#mediaDialog').scrollWidth<=document.querySelector('#mediaDialog').clientWidth")
  page.close()
  print('PASS voice consent, one chat turn, speech playback, automatic listen, pause and private media UI')
+ check_live_voice(browser,origin)
+
+def check_live_voice(browser,origin):
+ # Serve a deterministic Talk API to the real mobile UI. The separate
+ # rootless host trial covers the corresponding gateway and model calls.
+ import json
+ page=browser.new_page(viewport={'width':375,'height':812},locale='en-US')
+ events=[]
+ def state(route):
+  response=route.fetch()
+  route.fulfill(response=response,json={**response.json(),'talk':True})
+ def control(route):
+  msg=route.request.post_data_json
+  events.append(msg)
+  route.fulfill(json={'ready':True} if msg['op']=='open' else {'ok':True})
+ def chat(route):
+  data=route.request.post_data_json
+  assert data.pop('talkId')==events[-1]['callId']
+  assert data['voice'] and data['title']=='Hello Talk'
+  route.continue_(post_data=json.dumps(data))
+ page.route('**/api/state',state)
+ page.route('**/api/talk',control)
+ page.route('**/api/chat',chat)
+ page.add_init_script("""window.listens=0;
+   window.LordSpeech={postMessage(input){
+     const msg=JSON.parse(input);
+     if(msg.action!=='listen')return;
+     if(++window.listens>1){document.body.dataset.resumed='yes';return;}
+     setTimeout(()=>this.onmessage?.({data:JSON.stringify({id:msg.id,event:'done',text:'Hello Talk'})}),70);
+   }};""")
+ page.goto(origin)
+ page.locator('#handle').fill('talkfixture')
+ page.locator('#password').fill('only-test-password')
+ page.locator('#authGo').click()
+ page.locator('#chatMode').click()
+ page.locator('#voiceOpen').click()
+ page.locator('#checkVoice').click()
+ expect(page.locator('#voiceStatus')).to_contain_text('Microphone off')
+ assert page.evaluate('listens')==0
+ page.wait_for_timeout(200)
+ assert [e['op'] for e in events]==['open','audio','close']
+ assert len(events[1]['audio'])==6400
+ page.locator('#startVoice').click()
+ expect(page.locator('#skipVoice')).to_be_visible(timeout=12000)
+ page.locator('#skipVoice').click()
+ expect(page.locator('body')).to_have_attribute('data-resumed','yes')
+ page.wait_for_timeout(600)
+ page.locator('#endVoice').click()
+ page.wait_for_timeout(250)
+ assert [e['op'] for e in events[3:]]==['open','interrupt','end','close'],[e['op'] for e in events]
+ assert events[3]['callId']!=events[0]['callId']
+ assert all(e['callId']==events[3]['callId'] for e in events[3:])
+ page.close()
+ print('PASS live check without mic, Talk binding, interruption, immediate listening and clean close')

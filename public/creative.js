@@ -16,6 +16,12 @@ function problem(reason,tr,admin=false){
     size:tr('الملف أكبر من الحد المتاح.','File exceeds the delivery limit.'),
     format:tr('صيغة الملف غير مدعومة.','Unsupported file format.'),
     pending:tr('لم تصل نتيجة نهائية من خدمة التوليد.','The generation service did not return a finished file.'),
+    artifact:tr('خدمة التوليد لم تُرجع ملف فيديو صالحًا.','The generation service did not return a usable video.'),
+    upstream:tr('خدمة التوليد غير متاحة حاليًا.','The generation service is currently unavailable.'),
+    parameter:tr('خدمة التوليد رفضت إعدادات الطلب.','The generation service rejected the request settings.'),
+    login:tr('المسار يحتاج تسجيل دخول من المسؤول.','The generation service needs an administrator to sign in.'),
+    authorization:tr('خدمة التوليد غير مفعّلة على المسار الحالي.','The current route does not have access to generation.'),
+    credit:tr('رصيد خدمة التوليد غير كافٍ.','The generation service has insufficient credit.'),
     timeout:tr('انتهت المهلة والنتيجة غير مؤكدة.','Timed out. Generation outcome unconfirmed.'),
     rate:tr('خدمة التوليد مشغولة.','Generation service busy.'),
     rejected:tr('خدمة التوليد رفضت الطلب.','The generation request was declined.')
@@ -163,6 +169,9 @@ export async function creativeAdmin({root,tr,request,notify,active}){
     if(![...select.options].some(x=>x.value===route))select.add(new Option(route+' · '+tr('غير متاح','unavailable'),route));
     select.value=route;
     save(form,()=>({kind,version,route:select.value}));
+    if(/^(?:veoaifree-web|veo-free)\//i.test(d.selected[kind]||'')){
+      area.append(el('small',tr('ده مسار ويب قد يحتاج تسجيل دخول عند المزوّد. ظهوره في الدليل لا يؤكد جاهزيته.','This web route may require a provider login. A catalog listing does not confirm availability.')));
+    }
     area.append(el('small',(d.models[kind]===null?tr('فشل تحميل الدليل','Catalog failed'):d.models[kind].length+tr(' مسار',' routes'))+
       ' · '+d.counts.filter(x=>x.kind===kind).map(x=>labels[x.state]+' '+x.n).join(' · ')));
   }

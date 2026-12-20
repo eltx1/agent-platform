@@ -179,3 +179,56 @@ test('only text-capable media routes are selected and inline provider files are 
     status=code;await assert.rejects(run(),{problem});
   }
 });
+test('GPT Image accepts the native payload, other image routes keep their explicit format',async()=>{
+  const calls=[];
+  const provider=mediaProvider(gateway,'token',async(url,{body})=>{
+    assert.equal(url,'http://127.0.0.1:24128/v1/images/generations');
+    calls.push(JSON.parse(body));
+    return Response.json({data:[{b64_json:png.toString('base64')}],usage:{total_tokens:43}});
+  });
+  const models=['openai/gpt-image-1-mini','openai/gpt-image-1.5','gpt-image-2','route/dall-e-3'];
+  for(const model of models){
+    const result=await provider.generate('image',model,'quiet river',AbortSignal.timeout(3000));
+    assert.deepEqual(result.bytes,png);
+    assert.equal(result.usage.total_tokens,43);
+  }
+  assert.deepEqual(calls,models.map((model,i)=>({model,prompt:'quiet river',n:1,...(i===3?{response_format:'b64_json'}:{})})));
+});
+test('video routes send only supported fields and classify provider errors without retry or raw text',async()=>{
+  const payloads=[];
+  let status=502,code='VIDEO_ARTIFACT_UNAVAILABLE',message='private signed URL';
+  const service=mediaProvider(gateway,'token',async(url,opts)=>{
+    assert.equal(url,'http://127.0.0.1:24128/v1/videos/generations');
+    payloads.push(JSON.parse(opts.body));
+    return Response.json({error:{code,message}},{status});
+  });
+  const model='veoaifree-web/veo',prompt='a small boat';
+  async function check(problem,id=model){
+    const n=payloads.length;
+    await assert.rejects(service.generate('video',id,prompt,AbortSignal.timeout(2000)),e=>
+      e.problem===problem&&!JSON.stringify(e).includes('private')&&!e.message.includes('private'));
+    assert.equal(payloads.length,n+1);
+  }
+  await check('artifact');
+  assert.deepEqual(payloads[0],{model,prompt});
+  code='VIDEO_ARTIFACT_NOT_READY';await check('pending');
+  code='VIDEO_ARTIFACT_URL_BLOCKED';await check('download');
+  status=401;code='authentication_required';await check('login');
+  status=400;code='billing_hard_limit_reached';await check('credit');
+  code='unknown_parameter';await check('parameter','api/t2v');
+  assert.deepEqual(payloads.at(-1),{model:'api/t2v',prompt,duration:5});
+  status=502;code='private-details';await check('upstream');
+  message='x'.repeat(18000);code='authentication_required';await check('upstream');
+});
+test('automatic routing prefers an API over a web session and respects an explicit admin selection',async t=>{
+  const {media,provider}=fixture(t);
+  const web='veoaifree-web/veo',api='api/fast-video';
+  provider.catalog=async kind=>kind==='video'?[web,api]:['openai/gpt-image-1-mini'];
+  assert.equal((await media.admin(admin)).selected.video,api);
+  await media.save(admin,{kind:'video',version:1,route:web});
+  assert.equal((await media.admin(admin)).selected.video,web);
+  assert.ok(!JSON.stringify(await media.list(a)).includes('veoaifree'));
+  const standalone=fixture(t);
+  standalone.provider.catalog=async()=>[web];
+  assert.equal((await standalone.media.admin(admin)).selected.video,web);
+});

@@ -234,7 +234,7 @@ export function taskStudio({request,video,openChatSource,lang,user,refresh,show,
      const {workflowPanel}=await import('./workflows.js');
      if(!current())return;
      workflowPanel({root:content,field,button,add,row,request,launch,open,current,tr,status,
-       enabled:d.engine?.work===true&&access.resume===true});
+       enabled:d.workflowReady===true&&access.resume===true});
    }
    if(tab==='workspace'){
      const {workspacePanel}=await import('./engine-panel.js');

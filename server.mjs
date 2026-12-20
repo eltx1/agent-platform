@@ -151,6 +151,7 @@ function replaceLogin(req,res,value){
   const prior=token(req);
   if(prior&&browser.enabled){
     browser.drop(req);
+    privateDM.dropSession(hash(prior));
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(prior));
   }
   cookie(res,value,604800);
@@ -634,7 +635,7 @@ async function api(req,res,path) {
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,build:serviceBuild(db),accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    return json(res,200,{...tools,engine,workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -962,6 +963,7 @@ async function api(req,res,path) {
     return json(res,200,await browser.control(req,res,user,data));
   }
   if(path==='/api/logout') {
+    if(token(req))privateDM.dropSession(hash(token(req)));
     browser.drop(req);
     db.prepare('DELETE FROM sessions WHERE token=?').run(hash(token(req)));cookie(res,'',0);return json(res,200,{ok:true});
   }

@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 def enable(route):
                     r = route.fetch()
                     data = r.json()
-                    data["engine"]["work"] = data["engine"]["access"]["resume"] = True
+                    data["workflowReady"] = data["engine"]["work"] = data["engine"]["access"]["resume"] = True
                     route.fulfill(response=r, json=data)
                 preview = {"id":"one", "stage":0, "recipe":"editorial", "state":"review",
                            "revision":"r1", "brief":"مرحلة تجريبية",

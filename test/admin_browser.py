@@ -205,8 +205,8 @@ with sync_playwright() as p:
     assert len(parse_qs(urlsplit(sent.url).query)['state'][0])==64
     assert json.loads(parse_qs(sent.post_data)['manifest'][0])['default_permissions']=={'contents':'write','pull_requests':'write','metadata':'read'}
     phone.close()
-    expect(section.locator('.engine-rules input')).to_have_count(17)
-    for feature in ['Multi-source search','Specialist teams','Run approved skills','Resume and redirect','Google Drive','Gmail','GitHub']:
+    expect(section.locator('.engine-rules input')).to_have_count(18)
+    for feature in ['Multi-source search','Specialist teams','Run approved skills','Resume and redirect','Google Drive','Gmail','GitHub','Channels and devices']:
         expect(section.locator('.engine-rules').get_by_role('checkbox',name=feature,exact=True)).to_be_checked()
     page.route('**/api/admin/engine/diagnostics',lambda route:route.fulfill(json={
         'version':1,'checkedAt':1700000000000,'metrics':{'coreReady':True,'healthy':True,'uptimeMs':3800000,'mainQueued':0}}))

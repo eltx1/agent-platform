@@ -86,7 +86,8 @@ export function pairing({root,tr:t,request,active,compose,access,engine}){
       }finally{busy=false}
     }
   }
-  if(access?.pairing===false||engine?.enabled===false)return;
+  if(engine?.enabled===false)return;
+  if(access?.pairing===false)root.append(el('small',t('تقدر تفصل جهاز أو ترفض طلب حتى بعد تغيير الباقة.','After a plan change, you can still disconnect a device or decline a request.')));
   const choices={
     start:t('بدء القناة','Start channel'),stop:t('إيقاف القناة','Stop channel'),
     acceptDM:t('السماح برسائل هذا المرسل','Allow this sender’s DMs'),dismissDM:t('رفض الطلب','Dismiss request'),

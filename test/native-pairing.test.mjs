@@ -132,15 +132,21 @@ test('web session-bound, one-use decisions pass through engine permissions and a
   await assert.rejects(panel(member,'first',yes,()=>true),err(409));
   const plan=(await service.status(admin,true)).plans[0];
   service.change(admin,{...plan,access:{...plan.access,pairing:false}});
-  await assert.rejects(panel(member,'first',{action:'pairing.list'},()=>true),err(403));
-  assert.deepEqual(calls,[owner,owner]);
+  const restricted=await panel(member,'first',{action:'pairing.list'},()=>true);
+  assert.equal(restricted.disconnectOnly,true);
+  assert.ok(restricted.rows.every(r=>r.actions.every(a=>['stop','dismissDM','rejectDevice','rejectStatus','revoke'].includes(a))));
+  const revoke={...yes,ticket:restricted.ticket};
+  await assert.rejects(panel(member,'first',{...revoke,decision:'acceptDevice'},()=>true),err(409));
+  await assert.rejects(service.request(member,{action:'pairing.decide',ref:yes.ref,decision:'acceptDevice'},'pairing'),err(403));
+  assert.equal((await panel(member,'first',revoke,()=>true)).confirmed,true);
+  assert.deepEqual(calls,[owner,owner,owner,owner]);
 });
 
 const config={LORD_TELEGRAM_BOT:'LordExampleBot',LORD_TELEGRAM_WEBHOOK_SECRET:'t'.repeat(40),LORD_SLACK_SIGNING_SECRET:'s'.repeat(32),
  LORD_SLACK_TEAM_ID:'T123456',LORD_SLACK_APP_ID:'A123456'};
-function callback(channel,text,stamp,bad=false,group=false){
+function callback(channel,text,stamp,bad=false,group=false,messageId=1){
   const ts=String(Math.floor(stamp/1000));
-  const body=channel==='telegram'?{message:{chat:{type:group?'group':'private',id:12345},date:Number(ts),from:{is_bot:false,id:12345},text}}:
+  const body=channel==='telegram'?{message:{message_id:messageId,chat:{type:group?'group':'private',id:12345},date:Number(ts),from:{is_bot:false,id:12345},text}}:
     {type:'event_callback',team_id:'T123456',api_app_id:'A123456',event:{channel:'D123456',channel_type:group?'channel':'im',type:'message',user:'U123456',ts:ts+'.00002',text}};
   const raw=JSON.stringify(body),request=Readable.from([Buffer.from(raw)]);
   request.headers={'content-type':'application/json; charset=utf-8','x-slack-request-timestamp':ts,
@@ -199,4 +205,44 @@ test('UI waits for user interaction and requires explicit native approval',async
   await get('Revoke node pairing').onclick();assert.equal(calls.length,1);
   globalThis.confirm=()=>true;await get('Revoke node pairing').onclick();assert.equal(calls[1][1].decision,'revoke');
   assert.ok(!JSON.stringify(calls).includes(identity));
+});
+
+test('Telegram uses the newest message within one second and ignores stale, repeated or pre-approval callbacks',async t=>{
+  const now=Date.now(),service=channelHandoff(()=>true,config,()=>now);
+  t.after(service.close);
+  const act=(action,revision)=>service.action({id:owner},'session',{channel:'telegram',action,...(revision?{revision}:{})});
+  const send=(id,text,ms=now)=>service.webhook('telegram',callback('telegram',text,ms,false,false,id));
+  await send(1,'lord connect '+act('invite').code);
+  await send(2,'lord task pending');
+  act('accept',act('status').revision);
+  await send(2,'lord task pending');assert.equal(act('status').message,null);
+  await send(3,'lord task first');assert.equal(act('status').message,'first');
+  await send(4,'lord task second');assert.equal(act('status').message,'second');
+  await send(3,'lord task first');assert.equal(act('status').message,'second');
+  await send(-2,'lord task invalid');assert.equal(act('status').message,'second');
+  act('clear',act('status').revision);
+  await send(4,'lord task second');assert.equal(act('status').message,null);
+  await send(5,'lord task third');assert.equal(act('status').message,'third');
+});
+
+test('DM handoff invalidates a signed-out session without deleting another session’s link',async t=>{
+  const now=Date.now(),sessions=new Set(['a','b']);
+  const service=channelHandoff((id,session)=>sessions.has(session),config,()=>now);
+  t.after(service.close);
+  const act=(channel,session,action,revision)=>service.action({id:owner},session,{channel,action,...(revision?{revision}:{})});
+  const send=(channel,code)=>service.webhook(channel,callback(channel,'lord connect '+code,now));
+  const {code}=act('telegram','a','invite');
+  const slack=act('slack','b','invite');
+  service.dropSession('a');
+  await send('telegram',code);assert.equal(act('telegram','a','status').state,'idle');
+  await send('slack',slack.code);
+  act('slack','b','accept',act('slack','b','status').revision);
+  service.dropSession('a');assert.equal(act('slack','b','status').state,'active');
+  service.dropSession('b');assert.equal(act('slack','b','status').state,'idle');
+  const revoked=act('telegram','a','invite');
+  sessions.delete('a');
+  await send('telegram',revoked.code);
+  sessions.add('a');assert.equal(act('telegram','a','status').state,'idle');
+  act('telegram','a','invite');sessions.delete('a');
+  assert.equal(act('telegram','b','status').state,'idle');
 });

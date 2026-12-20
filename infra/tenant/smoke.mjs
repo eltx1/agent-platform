@@ -3,7 +3,8 @@ import {execFileSync} from 'node:child_process';
 import {randomBytes,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {installTalk,openPipe} from './native-talk.mjs';
+import {installTalk} from './gateway.mjs';
+import {verifyTalk} from './native-talk.mjs';
 import {mkdtempSync,writeFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
@@ -31,7 +32,7 @@ async function run(key,mode,before,after,test){
   const talk=mode==='agent'&&key===keys[0]&&before==='guest'&&after==='alpha';
   const temp=talk?mkdtempSync('/tmp/lord-talk-'):null;
   if(talk)writeFileSync(temp+'/lord.json',JSON.stringify(installTalk(temp+'/provider',JSON.parse(readFileSync(path)))));
-  const args=options(key,mode,talk?temp+'/lord.json':path);
+  const args=options(key,mode,talk?temp+'/lord.json':path,undefined,talk?{talk:true}:undefined);
   if(talk)args.splice(1,0,'--mount','type=bind,src='+temp+'/provider,dst=/opt/lord/talk,readonly');
   args.splice(1,0,sandbox(),'-e','LORD_EMPTY_CI_FIXTURE=1');
   args[args.indexOf('--log-driver=none')]='--log-driver=local';
@@ -46,26 +47,7 @@ async function run(key,mode,before,after,test){
       const target=await waitForGateway(key);
       assert.match(await agentFrame(key),/^iVBORw0KGgo/);
       assert.equal(typeof target.complete,'function');
-      if(talk){
-        const p=openPipe(key,true);
-        const check=async(op,fields={})=>{
-          console.log('Talk fixture',op);
-          const result=await p.command({op,...fields});
-          assert.equal(result.ok,true);
-          if(fields.text)assert.equal(result.text,fields.text);
-        };
-        try{
-          await check('open',{agent:'main',language:'ar'});
-          await check('audio',{audio:Buffer.alloc(4800).toString('base64')});
-          await check('user',{text:'صباح الخير'});
-          await check('delta',{text:'أهلا بيك'});
-          await check('interrupt');
-          await check('user',{text:'How are you?'});
-          await check('delta',{text:'Good.'});
-          await check('end');await check('close');
-          console.log('PASS real OpenClaw Talk relay, device speech, barge-in and close');
-        }finally{p.stop()}
-      }
+      if(talk)await verifyTalk(key);
       if(before==='guest'&&key===keys[0]){
         for(const [kind,mime,bytes] of [
           ['image','image/png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')],

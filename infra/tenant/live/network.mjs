@@ -3,6 +3,7 @@
 import {readFileSync,writeFileSync,chmodSync,mkdirSync,statSync,realpathSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {installTalk} from '../gateway.mjs';
 import {isIPv4} from 'node:net';
 import {randomBytes} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -143,6 +144,11 @@ export function networkManager(docker,root,image){
       ensure(realpathSync(path)===path&&statSync(path).isSocket());
       return mount(path,'/run/'+name+'.sock');
     };
+    const talk=hosts?.talk;
+    if(talk){
+      ensure(valid(talk)&&agent&&!hosts?.repository&&!hosts?.webSearch);
+      hosts=hosts.chat?{chat:hosts.chat}:[];
+    }
     const chat=hosts?.chat,repo=hosts?.repository,search=hosts?.webSearch===true;
     if(search){ensure(agent&&!repo&&!chat);hosts=[]}
     if(repo){ensure(role==='agent'&&!chat);hosts=[]}
@@ -154,7 +160,16 @@ export function networkManager(docker,root,image){
       write('dialog','-'.repeat(97));
       chmodSync(file('dialog'),0o644);
     }
-    if(agent){write('model.token',token);write('config.json',configFor(token,hosts,repo,search,Boolean(chat),dialog))}
+    if(agent){
+      write('model.token',token);
+      const cfg=configFor(token,hosts,repo,search,Boolean(chat),dialog);
+      if(talk){
+        installTalk(file('talk'),cfg);
+        cfg.browser.enabled=false;
+        cfg.tools.allow=['session_status'];
+      }
+      write('config.json',cfg);
+    }
     await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,
       '--opt',isolation+'=isolated',bridge(k)]);
     await docker(['run','-d','--name',peer(k),'--label',tag+'='+k,'--pull=never','--no-healthcheck',
@@ -175,8 +190,9 @@ export function networkManager(docker,root,image){
     for(let i=0;i<15;i++){
       try{
         await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
-        return {network:bridge(k),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
+        return {network:bridge(k),talk:Boolean(talk),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
           '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
+          ...(talk?bind('talk','/opt/lord/talk'):[]),
           ...(repo?mount(join(src,'../native-github.mjs'),'/opt/lord/native-github.mjs'):[]),
           ...bind('resolv.conf','/etc/resolv.conf'),...bind('policies.json','/etc/chromium/policies/managed/lord.json')]};
       }catch{await sleep(150)}

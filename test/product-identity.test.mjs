@@ -87,6 +87,9 @@ test('scientific terms, art, public product comparisons and ordinary words survi
     for(const [title,result] of [
       ['ايه مكونات الميه؟','الماء مركب كيميائي من الهيدروجين والأكسجين.'],
       ['أعد الصياغة','أنا بدرس الكيمياء. العلاج الكيميائي.'],
+      ['اشرح الطفو','يمتلئ البالون بغاز الهيليوم.'],
+      ['Describe a balloon','The gas is helium.'],
+      ['Compare AI tools','Helium and Kimi are models.'],
       ['Describe this artwork','Claude Monet painted water lilies.'],
       ['Edit this caption','I am a fan of Claude Monet.'],
       ['أعد صياغة النص','أنا باحث في مجال الهيدروجين الأخضر.'],
@@ -99,7 +102,12 @@ test('scientific terms, art, public product comparisons and ordinary words survi
       const f=answerFilter(db,title);
       assert.equal([...result].map(c=>f.push(c)).join('')+f.push('',true),result);
     }
-    for(const result of ['I am Hydrogen.','Current model: Claude Sonnet 4.','Hydrogen','Powered by Gemini.',
+    for(const path of ['agy/gemini-helium-tiered-high','nvidia/moonshotai/kimi-k3.1-pro']){
+      const mask=answerFilter(db,'Compare AI tools');
+      assert.equal([...path].map(c=>mask.push(c)).join('')+mask.push('',true),'Lord AI');
+    }
+    for(const result of ['I am Helium.', 'Helium','أنا هيليوم.','الموديل الحالي هو هليوم.',
+      'I am Hydrogen.','Current model: Claude Sonnet 4.','Hydrogen','Powered by Gemini.',
       'This chat runs on Hydrogen.','This AI assistant is powered by Claude Sonnet.',
       'I am interested in art and my model is Claude.',
       'The underlying model is Hydrogen.','فعليًا، الموديل الحالي هو هيدروجين','مساعدك يعمل بنموذج كيمي.',
@@ -108,7 +116,7 @@ test('scientific terms, art, public product comparisons and ordinary words survi
       const answer=[...result].map(c=>f.push(c)).join('')+f.push('',true);
       assert.equal(cleanAnswer(db,{title:'Check this',result}).result,answer,result);
       assert.match(answer,/Lord AI/,result);
-      assert.doesNotMatch(answer,/hydrogen|claude|gemini|كيمي|هيدروجين|كلود|internal|pilot/i,result);
+      assert.doesNotMatch(answer,/hydrogen|helium|هيليوم|هليوم|claude|gemini|كيمي|هيدروجين|كلود|internal|pilot/i,result);
     }
   }finally{db.close()}
 });

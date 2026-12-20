@@ -32,6 +32,28 @@ plan = """## Launch a balcony garden workshop
 supplies=[('Basil',12,3),('Mint',12,2),('Planters',12,5),('Soil',3,8)]
 table='Item,Qty,Cost\n'+'\n'.join(f'{item},{qty},${qty*unit}' for item,qty,unit in supplies)+f'\nTotal,,${sum(q*p for _,q,p in supplies)}'
 idea = 'Try “A garden in one pot.”\n\nGive each guest a basil seedling, a clay pot and a little soil. In 30 minutes, everyone goes home with a herb garden and a plan for keeping it alive.'
+arabic=os.getenv('PLAY_SCREEN_LANGUAGE','ar')=='ar'
+def tr(ar,en): return ar if arabic else en
+
+if arabic:
+    idea='جرّب فكرة «حديقة في أصيص».\n\nوزّع على كل ضيف شتلة ريحان وأصيص فخّار وشوية تربة. في نص ساعة، كل واحد هيرجع بيته بنبتة زرعها بإيده وجدول بسيط للعناية بيها.'
+    plan="""## خطة ورشة زراعة البلكونة
+
+**الهدف**  حجز ١٢ مقعد قبل الجمعة.
+
+| اليوم | المهمة | المسؤول |
+| --- | --- | --- |
+| الإثنين | تأكيد المكان | سلمى |
+| الثلاثاء | نشر الدعوة | كريم |
+| الأربعاء | شراء الخامات | سلمى |
+| الخميس | تذكير الضيوف | كريم |
+
+**الجمعة**  راجع عدد الحضور وجهّز لكل ضيف شتلة وأصيص وتربة."""
+    table='الصنف,الكمية,التكلفة\nريحان,12,$36\nنعناع,12,$24\nأصص,12,$60\nتربة,3,$24\nالإجمالي,,$144'
+    site={'language':'ar','theme':'citrus','brand':'جذور','title':'حديقة صغيرة في بلكونتك',
+          'summary':'هات صورة لبلكونتك وارجع بخطة لزراعة أول ثلاث نباتات.','button':'اكتشف الورشة',
+          'sections':[{'title':'اعرف اتجاه الشمس','body':'حدّد عدد ساعات الشمس واختار النباتات المناسبة.'},
+                      {'title':'ازرع أول نبتة','body':'اختار التربة المناسبة واتعلّم إمتى تسقيها.'}]}
 ready=threading.Event()
 release=threading.Event()
 
@@ -60,7 +82,7 @@ class LocalTestProvider(BaseHTTPRequestHandler):
 
 def exercise(browser,origin):
     page=browser.new_page(viewport={'width':396,'height':880},device_scale_factor=3,is_mobile=True,has_touch=True,
-        locale='en-US',accept_downloads=True,user_agent='Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.0.0 Mobile Safari/537.36 AgentPlatformAndroid/1.0')
+        locale=tr('ar-EG','en-US'),accept_downloads=True,user_agent='Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.0.0 Mobile Safari/537.36 AgentPlatformAndroid/1.0')
     page.set_default_timeout(12000)
     page.on('pageerror',lambda err: print('UI error',str(err)[:160]))
     # No third-party connection, including tracking or ad requests.
@@ -87,6 +109,7 @@ def exercise(browser,origin):
                     return box.left>=-1 && box.right<=v.width+1
                 })
         }'''),name
+        if target==page: expect(el('html')).to_have_attribute('dir',tr('rtl','ltr'))
         target.screenshot(path='artifacts/play-'+name+'.png',animations='disabled',caret='hide',scale='device')
         print('Captured',name,flush=True)
     def top():
@@ -116,7 +139,7 @@ def exercise(browser,origin):
             try:
                 expect(runs).to_be_visible()
                 if ready.wait(4):
-                    expect(runs.locator('.run-working')).to_have_text('Preparing a response…',timeout=6500)
+                    expect(runs.locator('.run-working')).to_have_text(tr('بجهّز الرد…','Preparing a response…'),timeout=6500)
                     capture('agent-working')
             finally:
                 release.set()
@@ -134,14 +157,16 @@ def exercise(browser,origin):
     el('#password').fill('local-only-example-pass')
     el('#authGo').click()
     expect(el('#desk')).to_be_visible()
+    if arabic and page.locator('html').get_attribute('dir')!='rtl': el('#lang').click()
+    expect(el('html')).to_have_attribute('dir',tr('rtl','ltr'))
     pair('home')
-    prompt('Plan a balcony garden workshop for 12 people this Friday.')
+    prompt(tr('خطّط لورشة زراعة البلكونة لـ ١٢ شخص يوم الجمعة.','Plan a balcony garden workshop for 12 people this Friday.'))
     pair('compose')
     prompt('')
     el('#chatMode').click()
-    prompt('What’s a fun idea for a beginner gardening workshop?')
+    prompt(tr('اقترح فكرة ممتعة لورشة زراعة للمبتدئين.','What’s a fun idea for a beginner gardening workshop?'))
     submit()
-    expect(el('#messages .chat-turns .bubble:not(.mine) p').last).to_contain_text('herb garden',timeout=15000)
+    expect(el('#messages .chat-turns .bubble:not(.mine) p').last).to_contain_text(tr('بإيده','herb garden'),timeout=15000)
     pair('chat')
     if el('#voiceOpen').is_visible():
         el('#voiceOpen').click()
@@ -151,11 +176,11 @@ def exercise(browser,origin):
     el('#agentMode').click()
     capture('after-chat')
     runs=el('dialog.agent-runs')
-    task('Plan a garden workshop for 12 guests.','txt','.run-document strong','docx')
+    task(tr('اعمل خطة لورشة زراعة لـ ١٢ ضيف.','Plan a garden workshop for 12 guests.'),'txt','.run-document strong','docx')
     close()
-    task('Make a supply budget for 12 guests.','csv','.run-grid td','xlsx')
+    task(tr('اعمل ميزانية لخامات الورشة لـ ١٢ ضيف.','Make a supply budget for 12 guests.'),'csv','.run-grid td','xlsx')
     close()
-    task('Build a workshop page for Grove Studio.','site','.run-site','zip')
+    task(tr('صمّم صفحة لورشة جذور.','Build a workshop page for Grove Studio.'),'site','.run-site','zip')
     with page.expect_popup() as event:
         runs.locator('.run-preview').first.click()
     preview=event.value
@@ -164,39 +189,40 @@ def exercise(browser,origin):
     preview.close()
     close()
     pair('history')
-    el('#agentFile').set_input_files([
-        {'name':'Budget.csv','mimeType':'text/csv','buffer':b'Item,Amount\nBasil,36\nMint,24\nPots,60\nSoil,24'},
-        {'name':'Receipts.csv','mimeType':'text/csv','buffer':b'Item,Amount\nBasil,36\nMint,24\nPots,60\nSoil,30'}])
-    expect(el('#columnFields')).to_be_visible()
-    el('#keyColumn').select_option('Item')
-    el('#amountColumn').select_option('Amount')
-    top()
-    capture('file-input')
-    submit()
-    expect(runs.locator('.run-comparison dd')).to_have_text(['144','150','6'])
-    capture('reconcile')
-    close()
+    if not arabic:
+        el('#agentFile').set_input_files([
+            {'name':'Budget.csv','mimeType':'text/csv','buffer':b'Item,Amount\nBasil,36\nMint,24\nPots,60\nSoil,24'},
+            {'name':'Receipts.csv','mimeType':'text/csv','buffer':b'Item,Amount\nBasil,36\nMint,24\nPots,60\nSoil,30'}])
+        expect(el('#columnFields')).to_be_visible()
+        el('#keyColumn').select_option('Item')
+        el('#amountColumn').select_option('Amount')
+        top()
+        capture('file-input')
+        submit()
+        expect(runs.locator('.run-comparison dd')).to_have_text(['144','150','6'])
+        capture('reconcile')
+        close()
     el('#runsButton').click()
     expect(runs.locator('.run-list')).to_be_visible()
     capture('tasks')
     close()
     el('#openStudio').click()
     studio=el('dialog.suite-dialog')
-    studio.get_by_role('button',name='Projects',exact=True).click()
-    studio.locator('input[type=text]').first.fill('Grove Studio')
-    studio.locator('textarea').first.fill('We run garden workshops for first-time growers. Keep each group to 12 people. Use everyday words and short, practical steps.')
+    studio.get_by_role('button',name=tr('المشاريع','Projects'),exact=True).click()
+    studio.locator('input[type=text]').first.fill(tr('جذور','Grove Studio'))
+    studio.locator('textarea').first.fill(tr('بننظّم ورش زراعة للمبتدئين. كل مجموعة فيها ١٢ شخص. استخدم لغة بسيطة وخطوات قصيرة وسهلة التنفيذ.','We run garden workshops for first-time growers. Keep each group to 12 people. Use everyday words and short, practical steps.'))
     capture('project-input')
-    studio.get_by_role('button',name='Save project',exact=True).click()
-    expect(studio.get_by_role('button',name='New task',exact=True)).to_be_visible()
+    studio.get_by_role('button',name=tr('حفظ المشروع','Save project'),exact=True).click()
+    expect(studio.get_by_role('button',name=tr('مهمة جديدة','New task'),exact=True)).to_be_visible()
     capture('project')
-    studio.get_by_role('button',name='New task',exact=True).click()
+    studio.get_by_role('button',name=tr('مهمة جديدة','New task'),exact=True).click()
     studio.locator('select').first.select_option('marketing')
-    studio.locator('textarea').first.fill('Write a friendly invitation for our next balcony garden workshop.')
+    studio.locator('textarea').first.fill(tr('اكتب دعوة لطيفة للمشاركة في ورشة زراعة البلكونة الجاية.','Write a friendly invitation for our next balcony garden workshop.'))
     capture('specialist')
-    studio.get_by_role('button',name='Research & team',exact=True).click()
+    studio.get_by_role('button',name=tr('البحث والفريق','Research & team'),exact=True).click()
     expect(studio.locator(':scope > .suite-panel')).not_to_be_empty()
     capture('research')
-    studio.get_by_role('button',name='Connections',exact=True).click()
+    studio.get_by_role('button',name=tr('الربط','Connections'),exact=True).click()
     expect(studio.locator(':scope > .suite-panel')).not_to_be_empty()
     capture('connections')
 

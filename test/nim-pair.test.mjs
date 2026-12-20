@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {webcrypto} from 'node:crypto';
+import {pairing,page,exchange,receiver} from '../lib/nim-pair.mjs';
+import {enroll,probe,plan,configure} from '../lib/operator-models.mjs';
+
+const sample='nvapi-'+'x'.repeat(38);
+const id=pairing({id:'test'},'fixture');
+test('pairing is personal, session locked and never offers an unpaired input',async()=>{
+  assert.notEqual(id,pairing({id:'test'},'fixture2'));
+  assert.notEqual(id,pairing({id:'test2'},'fixture'));
+  assert.throws(()=>pairing(null,''));
+  assert.doesNotMatch(page(id,null).body,/<input|<script/);
+  assert.doesNotMatch(page(id,'"><script>').body,/<input|<script/);
+  await assert.rejects(exchange('/tmp',id,{key:sample}));
+  await assert.rejects(exchange('/tmp','../other'));
+});
+test('one sealed, authenticated form delivery, no replay or plaintext',async t=>{
+  const dir=mkdtempSync('/tmp/lord-nim-');
+  const accepted=[];
+  const srv=receiver(b=>accepted.push(b.toString()),10000);
+  t.after(()=>{srv.close();rmSync(dir,{force:true,recursive:true})});
+  srv.listen(dir+'/nim-'+id+'.sock');
+  try{await once(srv,'listening')}catch(e){if(['EPERM','EACCES'].includes(e.code))return t.skip('Unix sockets unavailable locally');throw e}
+  const pub=await exchange(dir,id);
+  const ui=page(id,pub);
+  assert.match(ui.body,/type="password"/);
+  assert.ok(!ui.body.includes(sample));
+  assert.equal(await exchange(dir,pairing({id:'test'},'wrong')),null);
+  const key=await webcrypto.subtle.importKey('spki',Buffer.from(pub,'base64'),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
+  const box=async s=>({box:Buffer.from(await webcrypto.subtle.encrypt({name:'RSA-OAEP'},key,Buffer.from(s))).toString('base64')});
+  assert.equal(await exchange(dir,id,await box('not a key')),null);
+  const body=await box(sample);
+  assert.equal(await exchange(dir,id,body),'accepted');
+  assert.equal(await exchange(dir,id,body),null);
+  assert.deepEqual(accepted,[sample]);
+});
+const step=model=>({model,id:model.replaceAll('/','-'),providerId:model.split('/')[0],kind:'model',weight:0});
+function combos(){
+  return [{id:'a',name:'agent',strategy:'fill-first',models:['agy/gemini-4-hydrogen-tiered-high','openai/gpt-6.2-astra'].map(step)},
+    {id:'b',name:'chat',strategy:'priority',models:['agy/gemini-3-flash','openai/gpt-6-luna','cf/example',
+      ...['sonar','tiered-high','tiered-xhigh','high','medium','low','xhigh'].map(l=>'agy/gemini-4-hydrogen-'+l)].map(step)}];
+}
+test('replace only obsolete routes and add Kimi exactly once between Helium and Astra',()=>{
+  const original=combos(),a=plan(original,'helium');
+  assert.deepEqual(a.next[1].models.slice(0,3),original[1].models.slice(0,3));
+  assert.equal(a.next[1].models.length,9);
+  assert.equal(a.next[1].models.filter(m=>m.model.includes('helium')).length,6);
+  const b=plan(a.next,'kimi');
+  assert.deepEqual(b.next[0].models.map(m=>m.model),['agy/gemini-helium-tiered-high','nvidia/moonshotai/kimi-k3.1-pro','openai/gpt-6.2-astra']);
+  assert.deepEqual(b.next[1],a.next[1]);
+  assert.throws(()=>plan(b.next,'kimi'));
+  assert.throws(()=>plan(original,'kimi'));
+});
+const login=()=>new Response('',{headers:{'Set-Cookie':'auth_token=local-session; HttpOnly'}});
+test('reject stale snapshots, check persistence and restore the first combo if the second fails',async()=>{
+  const current=combos();let writes=0;
+  const send=async(url,opts)=>{
+    assert.equal(opts.redirect,'error');
+    if(url.endsWith('auth/login'))return login();
+    assert.equal(opts.headers.Cookie,'auth_token=local-session');
+    if(opts.method==='GET')return Response.json({combos:current});
+    writes++;
+    if(url.endsWith('/b'))return new Response('',{status:409});
+    Object.assign(current[0],JSON.parse(opts.body));return Response.json({});
+  };
+  await assert.rejects(configure('helium','stale','test',send));
+  assert.equal(writes,0);
+  const {revision}=await configure('helium',null,'test',send);
+  await assert.rejects(configure('helium',revision,'test',send));
+  assert.deepEqual(current,combos());
+  assert.equal(writes,3);
+});
+test('save once only at the intended router, without leaking the input in receipts',async()=>{
+  const connections=[];
+  const send=async(url,opts)=>{
+    assert.equal(opts.redirect,'error');
+    if(url.includes('integrate.api.nvidia.com')){
+      assert.equal(url,'https://integrate.api.nvidia.com/v1/models');
+      assert.equal(opts.headers.Cookie,undefined);
+      assert.equal(opts.headers.Authorization,'Bearer '+sample);
+      return Response.json({data:[{id:'moonshotai/kimi-k3.1-pro'}]});
+    }
+    assert.equal(new URL(url).origin,'http://127.0.0.1:20128');
+    if(url.endsWith('login'))return login();
+    if(opts.method==='GET')return Response.json({connections,total:connections.length});
+    const body=JSON.parse(opts.body);
+    assert.equal(body.apiKey,sample);
+    connections.push({...body,id:'new',isActive:true});
+    return Response.json({connection:connections[0]});
+  };
+  const input=Buffer.from(sample);
+  assert.deepEqual(await enroll(input,'test',send),{nvidia:'saved',active:true});
+  assert.ok(input.every(b=>b===0));
+  await assert.rejects(enroll(Buffer.from(sample),'test',send));
+  assert.equal(connections.length,1);
+});
+test('real route probes require the intended function and a correct numerical response',async()=>{
+  const env={CHAT_GATEWAY_URL:'http://127.0.0.1:24128/v1/chat/completions',CHAT_GATEWAY_KEY:'fixture'};
+  const send=async(url,o)=>{
+    assert.equal(url,env.CHAT_GATEWAY_URL);
+    const answer=JSON.parse(o.body).model.startsWith('nvidia/')?42:24;
+    return Response.json({choices:[{message:{tool_calls:[{function:{name:'report_total',arguments:JSON.stringify({total:answer})}}]}}]});
+  };
+  assert.equal((await probe('kimi',env,send)).tool,true);
+  assert.equal((await probe('helium',env,send)).tool,false);
+  await assert.rejects(probe('kimi',{...env,CHAT_GATEWAY_URL:'https://example.com'},send));
+});

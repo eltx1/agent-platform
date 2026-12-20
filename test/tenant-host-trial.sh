@@ -88,6 +88,15 @@ createServer(async(q,r)=>{
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
+  if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('LORD_TEAM_TRIAL'))){
+    const user=JSON.stringify(payload.messages.filter(m=>m.role==='user'));
+    if(user.includes('[[lord-team-')||payload.tools||payload.max_tokens!==256)return r.writeHead(422).end();
+    const content=user.includes('TEAM_ANALYSIS_A')&&user.includes('TEAM_ANALYSIS_B')?'TEAM SYNTHESIS':
+      user.includes('TEAM_FOCUS_A')?'TEAM_ANALYSIS_A':user.includes('TEAM_FOCUS_B')?'TEAM_ANALYSIS_B':'MISSING ASSESSMENT';
+    const usage={prompt_tokens:37,completion_tokens:3,total_tokens:40};
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',usage,
+      choices:[{index:0,message:{role:'assistant',content},finish_reason:'stop'}]}));
+  }
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content??'').includes('LORD_BUDGET_TRIAL'))){
     if(JSON.stringify(payload.messages).includes('LORD_BUDGET_TRIAL_FRESH')&&
        (payload.tools?.length||JSON.stringify(payload.messages).includes('BUDGET RECEIPT')||
@@ -551,6 +560,33 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const balance=(await a.call('usage')).membership.tokens;
   assert.equal(balance.chat,120);assert.equal(balance.agent,40);assert.equal(balance.held,0);
   assert.equal((await b.call('usage')).membership.tokens.used,otherBefore);
+  {
+    // Exercise the real OpenClaw user-session path, not just the orchestrator.
+    // Two separate roles must return distinct inputs to a third role, under
+    // the same tenant. Only the ultimate upstream model is simulated.
+    assert.equal((await b.call('studio')).engine.parallelTeam,true);
+    const part=(role,focus)=>({role,focus,limit:65536,output:256});
+    const run=await b.call('work-tools',{action:'run',request:randomUUID(),title:'LORD_TEAM_TRIAL',role:'coding',
+      team:['data','marketing'],parts:[part('data','TEAM_FOCUS_A'),part('marketing','TEAM_FOCUS_B'),part('coding','')]});
+    await a.call('agent/run?id='+run.id,null,404);
+    const until=Date.now()+180000;
+    for(;;){
+      const job=await b.call('agent/run?id='+run.id);
+      const states=job.control.parts.map(x=>x.state);
+      if(job.state==='complete'){
+        assert.equal(job.result.trim(),'TEAM SYNTHESIS');
+        assert.deepEqual(states,['done','done','done']);
+        assert.deepEqual(job.control.parts.map(x=>x.used),[40,40,40]);
+        assert.equal(job.tokenUsage.tokens,120);
+        break;
+      }
+      assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Parallel team '+job.state+' '+states.join(','));
+      await wait(1000);
+    }
+    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+120);
+    assert.equal((await b.browser('stop')).mode,'off');
+    console.log('PASS OpenClaw parallel team, distinct scoped assignments, lead synthesis and three signed receipts');
+  }
   db.prepare("UPDATE token_plans SET cap=160 WHERE plan='Starter'").run();
   await a.call('chat',{title:request.title,requestId:randomUUID()},429);
   await a.call('work',{mode:'agent',title:request.title,requestId:randomUUID(),run:true},429);

@@ -609,6 +609,46 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
     const tr=(ar,en)=>lang()==='ar'?ar:en;
     const roles={coding:tr('البرمجة','Programming'),research:tr('البحث','Research'),data:tr('البيانات','Data'),marketing:tr('التسويق','Marketing')};
     if(c.team?.length)answer.append(element('p',tr('المشاركون','Contributors')+' · '+c.team.map(x=>roles[x]).join(' + ')));
+    if(c.parts?.length){
+      const labels={waiting:tr('بالانتظار','Waiting'),running:tr('قيد العمل','Running'),settled:tr('تأكيد الرد','Confirming'),
+        cancelled:tr('مستبعد','Excluded'),quota:tr('الرصيد غير كافٍ','Balance too low'),limit:tr('تجاوز الميزانية','Over budget'),
+        done:tr('اكتمل','Complete'),failed:tr('لم يكتمل','Incomplete')};
+      const list=element('section',undefined,'run-approval');
+      list.append(element('strong',tr('أجزاء الفريق','Parallel team')));
+      for(const p of c.parts){
+        const leader=!c.team.includes(p.role);
+        const line=element('div',undefined,'suite-row');
+        const name=roles[p.role]+(leader?tr(' (القائد)',' (lead)'):'');
+        const stalled=['paused','uncertain','cancelled'].includes(job.state)&&['waiting','running','settled'].includes(p.state);
+        line.append(element('strong',name+' · '+labels[stalled?'failed':p.state]));
+        if(p.focus)line.append(element('span',p.focus));
+        line.append(element('small',tr('الاستهلاك ','Used ')+(p.used||0).toLocaleString()+
+          (p.reserved?tr(' · محجوز أو غير مؤكد ',' · Reserved or unconfirmed ')+p.reserved.toLocaleString():'')+
+          tr(' · الميزانية التقديرية ',' · Admission budget ')+p.limit.toLocaleString()+tr(' · حد الرد ',' · Reply limit ')+p.output.toLocaleString()));
+        if(p.input)line.append(element('small',tr('تقدير الإدخال ','Estimated input ')+p.input.toLocaleString()+
+          tr(' · المتاح ',' · Available ')+p.available.toLocaleString()));
+        if(!leader&&job.state==='running'&&!c.stopping&&['waiting','running'].includes(p.state)){
+          const stop=button(tr('استبعاد ','Exclude ')+roles[p.role],async()=>{
+            if(!dialog.open||selected!==job.id||session!==owner()||!stop.isConnected)return;
+            if(!confirm(tr('هنستبعد الجزء ده ونطلب إيقافه. الاستخدام اللي تم ممكن يتحاسب.','Exclude this part and request a stop? Usage already incurred can still be billed.')))return;
+            stop.disabled=true;
+            try{
+              const r=await request('/api/agent/control',{action:'stop',id:job.id,attempt:c.attempt,part:p.role});
+              if(selected===job.id&&session===owner()&&r.excluded&&!r.stopped)
+                status.textContent=tr('تم الاستبعاد، ولم يؤكد المحرك الإيقاف بعد.','Excluded. Native stop has not been confirmed.');
+            }catch{
+              if(selected===job.id&&session===owner())status.textContent=tr('اتغيّرت حالة الجزء. راجع النتيجة.','Part changed. Check its status.');
+            }finally{
+              if(selected===job.id&&session===owner())await refresh();
+              stop.disabled=false;
+            }
+          },'run-cancel');
+          line.append(stop);
+        }
+        list.append(line);
+      }
+      answer.append(list);
+    }
     if(c.done?.length)answer.append(element('small',tr('آراء محفوظة','Saved assessments')+' · '+c.done.map(x=>roles[x]).join(' + ')));
     if(c.skill)answer.append(element('small',tr('المهارة','Skill')+' · '+c.skill));
     if(c.direction)answer.append(element('p',tr('آخر توجيه','Latest direction')+' · '+c.direction));
@@ -811,7 +851,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
         if(data.id!==selected)throw Error('not_found');
-        const changed=detail?.control?.stopping!==data.control?.stopping||detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
+        const changed=JSON.stringify(detail?.control?.parts)!==JSON.stringify(data.control?.parts)||detail?.control?.stopping!==data.control?.stopping||detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
         const sameTurn=detail?.id===data.id&&detail?.state===data.state&&detail?.control?.attempt===data.control?.attempt;

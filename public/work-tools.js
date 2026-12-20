@@ -98,14 +98,48 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       const lead=field(box,t('قائد المهمة','Lead specialist'),roles[0][0],roles),others=panel();
       box.append(others);
       const boxes=roles.map(([key,label])=>[key,choice(others,label)]);
-      lead.onchange=()=>{for(const [key,b] of boxes)b.parentNode.hidden=key===lead.value};
-      lead.onchange();
       const title=field(box,t('طلب الفريق','Team brief'),'','area');
+      const together=d.engine.parallelTeam?choice(box,t('تشغيل أجزاء مستقلة بالتوازي','Run independent parts in parallel'),true):null;
+      const settings=panel(),details=new Map();
+      if(together){
+        box.append(add('small',t('يعمل المختصون معًا حسب السعة المتاحة، ثم يلخّص القائد. الحد يشمل تقدير الإدخال والرد، وقد يختلف الاستهلاك الفعلي. كل رد له حد مستقل.','Specialists work concurrently as capacity allows. The lead combines replies. Admission limits count estimated input plus output. Actual usage can differ.')));
+        for(const [key,label] of roles){
+          const group=add('section','','work-source');
+          group.append(add('strong',label));
+          const focus=field(group,t('جزء '+label+' الاختياري','Optional focus for '+label),'','text',350);
+          const select=(name,value,limits)=>field(group,name,String(value),limits.map(n=>[String(n),n.toLocaleString()]));
+          const limit=select(t('ميزانية التوكنات التقديرية','Estimated token budget'),16384,[8192,16384,32768,65536]);
+          const output=select(t('أقصى توكنات للرد','Reply token limit'),1024,[256,512,1024,2048,4096]);
+          details.set(key,{group,focus,limit,output});
+        }
+        box.append(settings);
+      }
+      const selected=()=>boxes.filter(([key,b])=>key!==lead.value&&b.checked).map(([k])=>k);
+      const update=()=>{
+        for(const [key,b] of boxes)b.parentNode.hidden=key===lead.value;
+        if(!together)return;
+        settings.replaceChildren();
+        if(!together.checked)return;
+        for(const role of [...selected(),lead.value]){
+          const {group,focus}=details.get(role);
+          focus.parentNode.hidden=role===lead.value;
+          if(role===lead.value)settings.append(add('strong',t('إعدادات القائد','Synthesis settings')));
+          settings.append(group);
+        }
+      };
+      lead.onchange=update;
+      for(const [,b] of boxes)b.onchange=update;
+      if(together)together.onchange=update;
+      update();
       runButton(box,()=>{
         if(!title.value.trim())return title.focus();
-        const team=boxes.filter(([key,b])=>key!==lead.value&&b.checked).map(([k])=>k);
+        const team=selected();
         if(!team.length){status.textContent=t('اختار متخصص إضافي.','Select another specialist.');return}
-        return {team,role:lead.value,title:title.value};
+        const parts=together?.checked?[...team,lead.value].map(role=>{
+          const spec=details.get(role);
+          return {role,focus:role===lead.value?'':spec.focus.value.trim(),limit:Number(spec.limit.value),output:Number(spec.output.value)};
+        }):undefined;
+        return {team,parts,role:lead.value,title:title.value};
       },t('شغّل الفريق','Run team'));
     }
     if(rights.memory){

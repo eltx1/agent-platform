@@ -254,6 +254,21 @@ export async function liveCompletion(response,res,progress=()=>{}){
       res.end(usageFrame(base,receipt)+'data: [DONE]\n\n');
     }};
 }
+// Only the signed policy can redeem this one-use correlation ticket.
+// The gateway may add a bootstrap reminder after the user's turn. Strip
+// these tags before calling the provider and reject ambiguous envelopes.
+export function teamTicketOf(messages){
+  let found;
+  const clean=text=>typeof text!=='string'?text:text.replace(/\[\[lord-team-([a-f0-9]{64})\]\]/g,(_,ticket)=>{
+    if(found&&found!==ticket)throw Error('Ambiguous team');
+    found=ticket;return '';
+  });
+  for(const m of messages)if(m?.role==='user'){
+    if(Array.isArray(m.content)){for(const x of m.content)if(x?.type==='text')x.text=clean(x.text)}
+    else m.content=clean(m.content);
+  }
+  return found;
+}
 async function protectedTurn({owner,scope,key,body,signal,transport,url,res,policy,opens,tabs,now}){
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
   const request=JSON.parse(body.payload);
@@ -267,12 +282,14 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(targetId)tabs.add(owner,pending.job,targetId);
   if(scope!==undefined&&!/^[0-9a-f]{64}$/.test(scope))throw Error('Invalid chat');
   const query=data=>policy({...data,owner,...(scope?{scope,action:'chat.'+data.action}:{})},key,signal);
-  const selected=await query({action:'select',bindBrowser:true,estimatedInput:Math.ceil(Buffer.byteLength(body.payload)/3)+64,...(scope?{imageRelay:1}:{})});
+  const teamTicket=scope?undefined:teamTicketOf(request.messages);
+  const selected=await query({action:'select',bindBrowser:true,...(teamTicket?{teamTicket}:{}),estimatedInput:Math.ceil(Buffer.byteLength(body.payload)/3)+64,...(scope?{imageRelay:1}:{})});
   let stream;
   let receipt;
   const deliver=(message,reason)=>stream?stream.finish(message,receipt):emitTurn(body,res,message,reason,receipt);
   const respond=(en,ar)=>deliver({role:'assistant',content:(selected.page?.ar||selected.ar)?ar:en});
   const stop=(reason=selected)=>reason.revoked?respond('Access to this task has changed. Processing stopped.','اتغيّرت صلاحيات المهمة، فتوقف التنفيذ.'):respond('The browser step was declined or expired. No action was released.','اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.');
+  if(teamTicket&&(selected.stopped||selected.browserEnabled!==false||!selected.call))throw Error('Team turn refused');
   if(selected.quota)throw Error('Token budget unavailable');
   if(selected.stopped)return stop();
   if(pending&&pending.job===selected.jobId&&selected.browserEnabled!==false&&!selected.page){
@@ -399,7 +416,8 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
       if(changes.length)detail=JSON.stringify(changes,null,2);
       if(detail.length>3500)throw Error();
     }catch{
-      const withheld=await decide({detail:'',usage});
+      const withheld=await decide({detail:'',usage,...(teamTicket?{invalidPart:true}:{})});
+      if(teamTicket)throw Error('Team tool refused');
       if(withheld.revoked)return stop(withheld);
       console.warn('lord-relay withheld invalid tool');
       return respond('The browser step could not be verified. Use Private sign-in for credentials.','تعذر التحقق من الخطوة. استخدم الدخول الخاص لبيانات التسجيل.');

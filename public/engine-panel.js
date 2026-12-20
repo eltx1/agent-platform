@@ -1,5 +1,6 @@
 import {skillPanels,skillApprovals} from './skill-library.js';
 import {identity} from './agent-identity.js';
+import {pairing} from './agent-pairing.js';
 import {diagnostics} from './agent-diagnostics.js';
 import {insights} from './agent-insights.js';
 import {preferences} from './agent-preferences.js';
@@ -14,6 +15,7 @@ const button=(label,click,cls='')=>{
 function labels(t){return {
   team:t('تعاون التخصصات','Specialist teams'),webSearch:t('بحث متعدد المصادر','Multi-source search'),
   executeSkills:t('تشغيل المهارات','Run approved skills'),resume:t('استئناف وتوجيه','Resume and redirect'),
+  pairing:t('القنوات والأجهزة','Channels and devices'),
   gmail:'Gmail',drive:'Google Drive',github:'GitHub',
   platform:t('العام','General'),coding:t('البرمجة','Programming'),marketing:t('التسويق','Marketing'),
   research:t('البحث','Research'),data:t('تحليل البيانات','Data analysis'),preferences:t('تعديل التفضيلات والهوية','Edit agent preferences and identity'),
@@ -74,14 +76,15 @@ export function workspacePanel(opts){
     links.append(button(label,()=>open(key)));
   }
   root.append(links);
-  if(!engine.enabled)return;
   function section(key,title,render){
-    if(!access[key])return;
+    if(!access[key]&&key!=='pairing')return;
     const box=node('details','','workspace-section'),body=node('div','','engine-panel');
     box.append(node('summary',title),body);
     root.append(box);
     render({...opts,root:body,access});
   }
+  section('pairing',t('القنوات والأجهزة','Channels and devices'),pairing);
+  if(!engine.enabled)return;
   section('preferences',t('لغة الرد وأسلوبه','Language and response style'),preferences);
   section('preferences',t('اسم الإيجنت ووصفه','Agent name and description'),identity);
   section('memory',t('الذاكرة الدائمة','Persistent memory'),memory);

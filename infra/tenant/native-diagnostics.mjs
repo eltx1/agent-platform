@@ -86,3 +86,151 @@ export async function diagnostics(job,rpc,hello){
   if(Object.values(metrics).every(v=>v===null))throw Error('Diagnostics unavailable');
   return {version:1,checkedAt:Date.now(),metrics};
 }
+// Mirrored at the host boundary in native-diagnostics.mjs. Never trust a
+// browser-supplied gateway method, account name, device ID or permission.
+export function pairingInput(d){
+  if(!d||typeof d!=='object'||Array.isArray(d)||!Object.hasOwn(d,'action'))return false;
+  if(d.action==='pairing.list')return Object.keys(d).length===1;
+  return d.action==='pairing.decide'&&Object.keys(d).length===3&&Object.hasOwn(d,'ref')&&
+    typeof d.ref==='string'&&/^[a-f0-9]{64}$/.test(d.ref)&&Object.hasOwn(d,'decision')&&
+    ['start','stop','acceptDM','dismissDM','acceptDevice','rejectDevice','allowStatus','rejectStatus','revoke'].includes(d.decision);
+}
+export function cleanPairing(data,request){
+  const bad=()=>{throw Error('Unverified pairing state')};
+  const allowed={
+    channel:['start','stop'],dm:['acceptDM','dismissDM'],device:['acceptDevice','rejectDevice'],
+    surface:['allowStatus','rejectStatus'],paired:['revoke']
+  };
+  const states={channel:['missing','stopped','running','disabled','unavailable'],dm:['waiting'],device:['waiting'],
+    surface:['status','restricted'],paired:['connected','offline','unknown']};
+  if(request.action==='pairing.decide'){
+    if(data?.ref!==request.ref||data.decision!==request.decision||data.confirmed!==true)bad();
+    return {ref:request.ref,decision:request.decision,confirmed:true};
+  }
+  if(!Array.isArray(data?.rows)||data.rows.length>96||!Array.isArray(data.unavailable)||
+    data.unavailable.length>5||!data.unavailable.every(x=>['channels','requests','devices','nodes','online'].includes(x)))bad();
+  const refs=new Set();
+  const rows=data.rows.map(({ref,kind,channel,hint,state,actions})=>{
+    if(typeof ref!=='string'||!/^[a-f0-9]{64}$/.test(ref)||refs.has(ref)||
+       typeof kind!=='string'||!Object.hasOwn(allowed,kind)||!states[kind].includes(state)||
+       !(['channel','dm'].includes(kind)?['telegram','slack'].includes(channel):channel===null)||
+       typeof hint!=='string'||!/^(?:[0-9a-f]{10}|[A-Z0-9]{4}|-)$/.test(hint)||
+       !Array.isArray(actions)||actions.length>2||!actions.every(a=>allowed[kind].includes(a))||
+       actions.includes('start')&&state!=='stopped'||actions.includes('stop')&&state!=='running'||
+       actions.includes('allowStatus')&&state!=='status')bad();
+    refs.add(ref);
+    return {ref,kind,channel,hint,state,actions:[...new Set(actions)]};
+  });
+  return {rows,unavailable:[...new Set(data.unavailable)]};
+}
+
+// Serialized into the tenant alongside pairingInput. The gateway transport
+// carries operator.pairing + read, with write only for device.status, and
+// admin only for fixed start/stop on a provisioned, owner-local DM channel.
+export async function nativePairing(job,rpc,valid){
+  const fail=()=>{throw Error('Unverified pairing state')};
+  const {workspaceId,...intent}=job;
+  if(typeof workspaceId!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(workspaceId)||!valid(intent))fail();
+  const decision=intent.decision;
+  const read=async(method,params={})=>{try{return await rpc(method,params)}catch{return null}};
+  const items=a=>Array.isArray(a)&&a.length<=250&&a.every(x=>x&&typeof x==='object'&&!Array.isArray(x));
+  const list=v=>items(v?.pending)&&items(v.paired);
+  const [channels,pair,devices,nodes,online]=await Promise.all([
+    read('channels.status',{probe:false}),read('channels.pairing.list'),read('device.pair.list'),read('node.pair.list'),read('node.list')
+  ]);
+  const unavailable=[],rows=[],targets=[];
+  const sha=async value=>Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(JSON.stringify(value)))).toString('hex');
+  const add=async(kind,channel,state,hint,actions,details,target)=>{
+    if(rows.length>=96)fail();
+    const ref=await sha([workspaceId,kind,channel,state,details]);
+    if(rows.some(x=>x.ref===ref))fail();
+    rows.push({ref,kind,channel,state,hint,actions});
+    if(decision&&ref===intent.ref&&actions.includes(decision))targets.push(target);
+  };
+  const account=id=>typeof id==='string'&&/^[a-z0-9_-]{1,64}$/.test(id);
+  const id=s=>typeof s==='string'&&/^[A-Za-z0-9._:-]{1,160}$/.test(s);
+  const usable=items(pair?.accounts)&&items(pair.requests);
+  if(!usable)unavailable.push('requests');
+  const available=Array.isArray(channels?.channelOrder)&&channels.channelAccounts&&
+    (!channels.warnings||Array.isArray(channels.warnings)&&!channels.warnings.length);
+  if(!available)unavailable.push('channels');
+  for(const channel of ['telegram','slack']){
+    const records=available?(channels.channelOrder.includes(channel)?channels.channelAccounts[channel]:[]):null;
+    if(!items(records)||records.length===0){
+      await add('channel',channel,items(records)?'missing':'unavailable','-',[],[],null);
+      continue;
+    }
+    for(const a of records){
+      if(!account(a.accountId))fail();
+      const accountId=a.accountId,base={channel,accountId};
+      const safeDM=usable&&pair.accounts.filter(x=>x.channel===channel&&x.accountId===accountId).length===1;
+      const state=a.configured===false?'missing':a.configured!==true?'unavailable':a.running===true?'running':
+        a.enabled===false?'disabled':a.running===false?'stopped':'unavailable';
+      const actions=state==='running'?['stop']:state==='stopped'&&safeDM?['start']:[];
+      await add('channel',channel,state,(await sha([workspaceId,channel,accountId])).slice(0,10),actions,
+        [accountId,safeDM,a.lastStartAt??null,a.lastStopAt??null],base);
+      if(!safeDM)continue;
+      for(const p of pair.requests.filter(x=>x.channel===channel&&x.accountId===accountId)){
+        if(!id(p.requestId)||typeof p.senderId!=='string'||!(channel==='telegram'?/^\d{4,20}$/:/^[UW][A-Z0-9]{5,20}$/).test(p.senderId)||
+           !(Date.parse(p.expiresAt)>Date.now()))continue;
+        await add('dm',channel,'waiting',p.senderId.slice(-4),state==='running'?['acceptDM','dismissDM']:['dismissDM'],
+          [accountId,p.requestId,p.senderId,p.expiresAt],{...base,requestId:p.requestId,senderId:p.senderId});
+      }
+    }
+  }
+  if(!list(devices))unavailable.push('devices');
+  if(!list(nodes))unavailable.push('nodes');
+  if(!items(online?.nodes))unavailable.push('online');
+  const onlineFor=key=>online?.nodes?.find?.(n=>n.nodeId===key);
+  const deviceId=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s)&&onlineFor(s)?.gatewayLocal!==true;
+  const onlyNode=d=>(d.role==='node'||d.roles?.[0]==='node')&&
+    (d.role===undefined||d.role==='node')&&(d.roles===undefined||Array.isArray(d.roles)&&d.roles.length===1&&d.roles[0]==='node')&&
+    (d.scopes===undefined||Array.isArray(d.scopes)&&d.scopes.length===0)&&!d.managedBy;
+  if(list(devices)&&items(online?.nodes)){
+    for(const d of devices.pending){
+      if(!deviceId(d.deviceId)||!onlyNode(d)||!id(d.requestId)||d.isRepair||d.silent||
+         devices.paired.some(p=>p.deviceId===d.deviceId))continue;
+      await add('device',null,'waiting',d.deviceId.slice(-10),['acceptDevice','rejectDevice'],
+        [d.requestId,d.deviceId,d.ts,d.publicKey],{requestId:d.requestId,deviceId:d.deviceId});
+    }
+    for(const d of devices.paired){
+      if(!deviceId(d.deviceId)||!onlyNode(d))continue;
+      const info=onlineFor(d.deviceId);
+      const active=info?.connected===true?'connected':info?.connected===false?'offline':'unknown';
+      await add('paired',null,active,d.deviceId.slice(-10),['revoke'],
+        [d.deviceId,d.approvedAtMs,d.createdAtMs,d.nodeSurface?.approvedAtMs],{nodeId:d.deviceId});
+    }
+    if(list(nodes))for(const n of nodes.pending){
+      if(!deviceId(n.nodeId)||!id(n.requestId)||!devices.paired.some(d=>d.deviceId===n.nodeId&&onlyNode(d)))continue;
+      // Restrict upgrades to a status-only device. Never approve a mixed set,
+      // camera, screen, location, execution, host or an unreviewed scope.
+      const safe=Array.isArray(n.commands)&&n.commands.length===1&&n.commands[0]==='device.status'&&
+        [undefined,'device'].includes(n.caps?.[0])&&(!n.caps||Array.isArray(n.caps)&&n.caps.length<=1)&&
+        (!n.permissions||!Object.keys(n.permissions).length)&&!n.sessionHost&&!n.silent&&
+        Array.isArray(n.requiredApproveScopes)&&n.requiredApproveScopes.every(x=>['operator.pairing','operator.write'].includes(x));
+      await add('surface',null,safe?'status':'restricted',n.nodeId.slice(-10),safe?['allowStatus','rejectStatus']:['rejectStatus'],
+        [n.nodeId,n.requestId,n.ts,n.commands,n.caps,n.permissions,n.requiredApproveScopes],{requestId:n.requestId,nodeId:n.nodeId});
+    }
+  }
+  if(!decision)return {rows,unavailable};
+  if(targets.length!==1)fail();
+  const target=targets[0],{requestId,accountId,channel,senderId,nodeId,deviceId:device}=target;
+  let ok=false;
+  if(decision==='start'||decision==='stop'){
+    const a=await rpc('channels.'+decision,{channel,accountId});
+    ok=a?.channel===channel&&a.accountId===accountId&&a[decision==='start'?'started':'stopped']===true;
+  }else if(decision==='acceptDM'||decision==='dismissDM'){
+    const a=await rpc(decision==='acceptDM'?'channels.pairing.approve':'channels.pairing.dismiss',{channel,accountId,requestId});
+    ok=a?.requestId===requestId&&a.senderId===senderId;
+  }else if(decision==='acceptDevice'||decision==='rejectDevice'){
+    const a=await rpc(decision==='acceptDevice'?'device.pair.approve':'device.pair.reject',{requestId});
+    ok=a?.requestId===requestId&&(decision==='acceptDevice'?a.device?.deviceId===device&&onlyNode(a.device):a.deviceId===device);
+  }else if(decision==='revoke'){
+    ok=(await rpc('node.pair.remove',{nodeId}))?.nodeId===nodeId;
+  }else if(decision==='allowStatus'||decision==='rejectStatus'){
+    const a=await rpc(decision==='allowStatus'?'node.pair.approve':'node.pair.reject',{requestId});
+    ok=a?.requestId===requestId&&(decision==='allowStatus'?a.node?.nodeId===nodeId:a.nodeId===nodeId);
+  }
+  if(!ok)fail();
+  return {confirmed:true,ref:intent.ref,decision};
+}

@@ -7,7 +7,7 @@ import {sessionMetrics} from './native-session-metrics.mjs';
 import {validSession,cleanSession,projectSession} from './native-sessions.mjs';
 import {validMemory,cleanMemory,memory} from './native-memory.mjs';
 import {validIdentity,cleanIdentity,identity} from './native-identity.mjs';
-import {validDiagnostics,cleanDiagnostics,diagnostics} from './native-diagnostics.mjs';
+import {pairingInput,nativePairing,cleanPairing,validDiagnostics,cleanDiagnostics,diagnostics} from './native-diagnostics.mjs';
 import {validInsights,cleanInsights,insights} from './native-insights.mjs';
 import {validCatalog,cleanCatalog,catalog} from './native-catalog.mjs';
 import {keyOf} from './pool.mjs';
@@ -21,6 +21,7 @@ export function validRequest(job){
   if(job.action==='memory.search')return Object.keys(job).length===4&&['platform','coding','data','marketing','research'].includes(job.role)&&
     typeof job.query==='string'&&!!job.query.trim()&&job.query.length<=200;
   if(job.action==='inspect')return Object.keys(job).length===2&&Object.hasOwn(job,'workspaceId')&&Object.hasOwn(job,'action');
+  if(job.action==='pairing.list'||job.action==='pairing.decide'){const {workspaceId,...d}=job;return pairingInput(d)}
   if(job.action==='skills.status')return validSkills(job);
   if(job.action==='diagnostics')return validDiagnostics(job);
   if(['identity.get','identity.set'].includes(job.action))return validIdentity(job);
@@ -111,12 +112,14 @@ export async function inspectGateway(hello,rpc,clean){
 export async function withGateway(socket,token,write,run){
   // v4 preserves this helper's requested scopes only on direct loopback.
   // Session operations can use operator.write without a gateway admin grant.
-  const scope=write===false?'operator.read':write===true?'operator.admin':
+  const pairing=write==='pairing'||write==='pairing.status';
+  const scope=pairing?'operator.pairing':write===false?'operator.read':write===true?'operator.admin':
     write==='operator.write'?'operator.write':null;
   if(!scope||typeof token!=='string'||!token.trim()||
      socket.url!==undefined&&!['ws://127.0.0.1:18789/','ws://127.0.0.1:18789'].includes(socket.url)){
     socket.close();throw Error('Gateway unavailable');
   }
+  const scopes=pairing?[scope,write==='pairing.status'?'operator.write':'operator.read']:[scope];
   const pending=new Map();
   let seq=0,challenged=false,closed=false;
   const ready=Promise.withResolvers();
@@ -146,7 +149,7 @@ export async function withGateway(socket,token,write,run){
         if(challenged||!Number.isSafeInteger(frame.payload?.ts)||frame.payload.ts<0||
            typeof frame.payload.nonce!=='string'||!frame.payload.nonce.trim())throw Error();
         challenged=true;
-        rpc('connect',{minProtocol:4,maxProtocol:4,role:'operator',scopes:[scope],
+        rpc('connect',{minProtocol:4,maxProtocol:4,role:'operator',scopes,
           client:{id:'gateway-client',mode:'backend',platform:'linux',version:'1.0.0'},auth:{token}}).then(ready.resolve,ready.reject);
       }else if(frame.type==='res'){
         const call=pending.get(frame.id);
@@ -164,7 +167,7 @@ export async function withGateway(socket,token,write,run){
     const hello=await ready.promise;
     clearTimeout(handshake);
     if(closed||hello?.type!=='hello-ok'||hello.protocol!==4||hello.auth?.role!=='operator'||
-       !Array.isArray(hello.auth.scopes)||!hello.auth.scopes.includes(scope))throw Error('Not authorized');
+       !Array.isArray(hello.auth.scopes)||!scopes.every(s=>hello.auth.scopes.includes(s)))throw Error('Not authorized');
     // Never pass the raw hello snapshot, device credential, or connection id.
     const view={server:{version:hello.server?.version},features:{methods:hello.features?.methods}};
     const uptime=hello.snapshot?.uptimeMs;
@@ -180,17 +183,18 @@ export async function withGateway(socket,token,write,run){
   }
 }
 
-async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose,sessionReport,operate){
+async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose,sessionReport,operate,pair,checkPair){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
   // Only the selected operation gets a write scope. Branch switching,
   // rewind, manual trimming and agent-file writes require operator.admin.
-  const write=['run.stop','research.search'].includes(job.action)?'operator.write':job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
+  const linking=job.action==='pairing.list'||job.action==='pairing.decide';
+  const write=linking?(['start','stop'].includes(job.decision)?true:job.decision==='allowStatus'?'pairing.status':'pairing'):['run.stop','research.search'].includes(job.action)?'operator.write':job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
     ['preferences.set','session.change','memory.set','identity.set'].includes(job.action);
   const isMemory=job.action.startsWith('memory.'),isIdentity=job.action.startsWith('identity.');
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
-    (hello,rpc)=>['research.search','memory.search','run.stop','run.guide'].includes(job.action)?operate(job,rpc,skillList,notes):
+    (hello,rpc)=>linking?pair(job,rpc,checkPair):['research.search','memory.search','run.stop','run.guide'].includes(job.action)?operate(job,rpc,skillList,notes):
       job.action==='inspect'?inspect(hello,rpc,clean):
       job.action==='diagnostics'?diagnose(job,rpc,hello):
       job.action==='insights'?metrics(job,rpc):
@@ -207,7 +211,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
 
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
-const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics,workOperation].join(',')+').catch(()=>process.exit(1))';
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics,workOperation,nativePairing,pairingInput].join(',')+').catch(()=>process.exit(1))';
 async function execute(k,job){
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
@@ -254,6 +258,7 @@ export async function queryNative(runtime,job,invoke=execute){
     const {related,...note}=result;
     return {...cleanMemory(note),related:related===true};
   }
+  if(job.action==='pairing.list'||job.action==='pairing.decide')return cleanPairing(result,job);
   if(job.action==='inspect')return cleanInspection(result);
   if(job.action.startsWith('session.'))return cleanSession(result,job);
   if(job.action==='diagnostics')return cleanDiagnostics(result);

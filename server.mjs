@@ -13,6 +13,8 @@ import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
 import {androidSettings} from './lib/android-settings.mjs';
 import {engine} from './lib/engine.mjs';
+import {pairingPanel} from './lib/pairing.mjs';
+import {channelHandoff} from './lib/channel-handoff.mjs';
 import {agentPolicy,jobAllowed} from './lib/agent-policy.mjs';
 import {liveRooms} from './lib/live.mjs';
 import {studio,sensitive} from './lib/studio.mjs';
@@ -94,6 +96,7 @@ for(const file of ['user-requests.css','delete-account.js','report-answer.js','c
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);
 staticFiles.set('/memory-search.js',['memory-search.js','text/javascript']);
+staticFiles.set('/agent-pairing.js',['agent-pairing.js','text/javascript']);
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
@@ -217,6 +220,11 @@ const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
 const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e,local)=>ai.admit(user,id,e,local)):null});
 const engineLink=engine(db,{product,ai,routing});
+const pairingRequest=pairingPanel(engineLink);
+const validDmSession=db.prepare('SELECT 1 FROM sessions WHERE token=? AND user=? AND expires>?');
+const privateDM=channelHandoff((owner,sessionKey)=>routing.live&&routing.allowed({id:owner})&&
+  !!validDmSession.get(sessionKey,owner,Date.now())&&engineLink.canUse(owner,'pairing')&&
+  !!product.entitlement(owner,Date.now(),false).agent);
 const output=liveOutput(db);
 const registration=githubSetup(db,{origin});
 const googleRegistration=googleSetup(db,{origin});
@@ -544,6 +552,8 @@ async function api(req,res,path) {
     return json(res,200,{status:'ok'});
   }
   if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
+  if(req.method==='POST'&&['/api/integrations/dm/telegram','/api/integrations/dm/slack'].includes(path))
+    return json(res,200,await privateDM.webhook(path.split('/').at(-1),req));
   const user=principal(req);
   if((req.method==='GET'||req.method==='HEAD')&&['/ads.txt','/app-ads.txt'].includes(path)){
     const contents=ads.file(path.slice(1));
@@ -971,6 +981,14 @@ async function api(req,res,path) {
   if(path==='/api/project-session'){
     limit('sessions:'+user.id,12,60000);
     return json(res,200,await desk.session(user,data,engineLink,()=>principal(req)?.id===user.id));
+  }
+  if(path==='/api/private-dm'){
+    limit('private-dm:'+user.id,45,60000);
+    return json(res,200,privateDM.action(user,hash(token(req)),data));
+  }
+  if(path==='/api/agent-pairing'){
+    limit('pairing:'+user.id,15,60000);
+    return json(res,200,await pairingRequest(user,hash(token(req)),data,()=>principal(req)?.id===user.id));
   }
   const nativeActions={'/api/admin/engine/diagnostics':'diagnostics','/api/agent-identity':'identity',
     '/api/agent-insights':'insights','/api/agent-skills':'skills','/api/agent-preferences':'preferences','/api/agent-memory':'memory',

@@ -56,7 +56,10 @@ def check_live_voice(browser,origin):
  def control(route):
   msg=route.request.post_data_json
   events.append(msg)
-  route.fulfill(json={'ready':True} if msg['op']=='open' else {'ok':True})
+  if msg['op']=='open':
+   assert msg['deferred'] is True
+   route.fulfill(json={'preparing':True})
+  else: route.fulfill(json={'ready':True} if msg['op']=='status' else {'ok':True})
  def chat(route):
   data=route.request.post_data_json
   assert data.pop('talkId')==events[-1]['callId']
@@ -82,8 +85,8 @@ def check_live_voice(browser,origin):
  expect(page.locator('#voiceStatus')).to_contain_text('Microphone off')
  assert page.evaluate('listens')==0
  page.wait_for_timeout(200)
- assert [e['op'] for e in events]==['open','audio','close']
- assert len(events[1]['audio'])==6400
+ assert [e['op'] for e in events]==['open','status','audio','close']
+ assert len(events[2]['audio'])==6400
  page.locator('#startVoice').click()
  expect(page.locator('#skipVoice')).to_be_visible(timeout=12000)
  page.locator('#skipVoice').click()
@@ -91,8 +94,8 @@ def check_live_voice(browser,origin):
  page.wait_for_timeout(600)
  page.locator('#endVoice').click()
  page.wait_for_timeout(250)
- assert [e['op'] for e in events[3:]]==['open','interrupt','end','close'],[e['op'] for e in events]
- assert events[3]['callId']!=events[0]['callId']
- assert all(e['callId']==events[3]['callId'] for e in events[3:])
+ assert [e['op'] for e in events[4:]]==['open','status','interrupt','end','close'],[e['op'] for e in events]
+ assert events[4]['callId']!=events[0]['callId']
+ assert all(e['callId']==events[4]['callId'] for e in events[4:])
  page.close()
  print('PASS live check without mic, Talk binding, interruption, immediate listening and clean close')

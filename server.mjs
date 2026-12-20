@@ -1,4 +1,5 @@
 import {generation} from './lib/generation.mjs';
+import {talkStarts} from './lib/talk-start.mjs';
 import {checkAllowance} from './lib/token-budget.mjs';
 import {release,serviceBuild,releaseBuild} from './lib/worker-release.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
@@ -277,6 +278,20 @@ function talkKey(req,user,id){
   if(!routing.live||typeof id!=='string'||!requestPattern.test(id))throw fail(400,'invalid');
   return hash('talk:'+token(req)+':'+user.id+':'+id);
 }
+const startingTalk=talkStarts();
+async function talkRequest(req,user,d){
+  const {op,callId}=d;
+  if(op==='open'&&d.deferred===true){
+    const key=talkKey(req,user,callId);
+    return startingTalk.begin(user.id,key,()=>talkControl(req,user,d),()=>talkControl(req,user,{op:'close',callId}));
+  }
+  if(op==='status'){
+    limit('talk-status:'+user.id,30,60000);
+    return startingTalk.poll(user.id,talkKey(req,user,callId));
+  }
+  if(op==='close'&&startingTalk.cancel(user.id,talkKey(req,user,callId)))return {ok:true};
+  return talkControl(req,user,d);
+}
 async function talkControl(req,user,d){
   const {op,callId}=d;
   if(!['open','close','interrupt','audio','ping','end'].includes(op))throw fail(400,'invalid');
@@ -302,7 +317,7 @@ async function talkControl(req,user,d){
   }
   const response=await fetch(new URL('/talk',dest.url),{method:'POST',redirect:'error',
     headers:{Authorization:'Bearer '+dest.key,'Content-Type':'application/json'},
-    signal:AbortSignal.timeout(op==='open'?94000:14000),body:JSON.stringify(job)}).catch(()=>null);
+    signal:AbortSignal.timeout(op==='open'?(d.deferred===true?195000:94000):14000),body:JSON.stringify(job)}).catch(()=>null);
   if(response?.status===409){await response.body?.cancel();throw fail(409,'talk_busy')}
   if(!response?.ok){await response?.body?.cancel();throw fail(503,'talk_offline')}
   const result=await response.json();
@@ -841,7 +856,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
-  if(path==='/api/talk')return json(res,200,await talkControl(req,user,data));
+  if(path==='/api/talk')return json(res,200,await talkRequest(req,user,data));
   if(path==='/api/admin/creative'){
     limit('operator:'+user.id,45,60000);
     return json(res,200,await creative.save(user,data));

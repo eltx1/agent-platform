@@ -380,7 +380,7 @@ async function threadView(){
 function chatText(text){const paragraph=node('p',text);paragraph.dir='auto';return paragraph;}
 function selectThread(id){
  if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
- focusEntry=null;currentThread=id;pendingChat=null;preparationView();prepareWorkspace();$('chatFile').value='';$('prompt').value='';return threadView();
+ focusEntry=null;currentThread=id;pendingChat=null;preparationView();if(!state.talk)prepareWorkspace();$('chatFile').value='';$('prompt').value='';return threadView();
 }
 function changeTool(next,withFiles=false){
  if(!withFiles){
@@ -478,7 +478,7 @@ const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:
     }finally{$('submit').disabled=false;refreshUsage()}
   }
 });
-$('voiceOpen').onclick=()=>{if(!$('submit').disabled){if(!state.talk)prepareWorkspace();voiceUI.open()}};
+$('voiceOpen').onclick=()=>{if(!$('submit').disabled){if(!state.talk)prepareWorkspace();else{preparation=null;preparationView()}voiceUI.open()}};
 $('imageOpen').onclick=()=>creativeUI.open('image');
 $('videoOpen').onclick=()=>creativeUI.open('video');
 function composer(){
@@ -873,7 +873,10 @@ $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='dar
 function switchMode(next){
  if(next===mode)return;
  if((tool||task.hasFiles()||$('chatFile').files.length)&&!mayReplace())return;
- const carry=tool?'':$('prompt').value;resetForm();$('prompt').value=carry;mode=next;composer();prepareWorkspace();
+ const carry=tool?'':$('prompt').value;resetForm();$('prompt').value=carry;mode=next;composer();
+ // In live chat a mic tap needs its own isolated gateway. Delay speculative
+ // text startup until text focus so a voice call need not wait for two boots.
+ if(next!=='chat'||!state.talk||carry.trim())prepareWorkspace();
 }
 $('agentMode').onclick=()=>switchMode('agent');
 $('chatMode').onclick=()=>switchMode('chat');

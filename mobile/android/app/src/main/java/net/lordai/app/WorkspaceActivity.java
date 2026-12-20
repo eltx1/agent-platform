@@ -25,11 +25,18 @@ public final class WorkspaceActivity extends Activity {
     private Uri origin;
     private AppPolicy policy;
     private VoiceSession voice;
+    private WorkspaceFiles files;
 
     private boolean sameOrigin(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && uri.getUserInfo() == null
             && origin.getHost().equalsIgnoreCase(uri.getHost())
             && (uri.getPort() < 0 ? 443 : uri.getPort()) == (origin.getPort() < 0 ? 443 : origin.getPort());
+    }
+
+    private boolean workspace() {
+        if (isFinishing() || isDestroyed() || web.getUrl() == null) return false;
+        Uri url = Uri.parse(web.getUrl());
+        return sameOrigin(url) && "/".equals(url.getEncodedPath());
     }
 
     private boolean social() {
@@ -66,13 +73,15 @@ public final class WorkspaceActivity extends Activity {
         } else {
             MobileAds.registerWebView(web);
         }
+        files = new WorkspaceFiles(this, origin, this::workspace);
+        web.setWebChromeClient(files);
+        web.setDownloadListener(files);
         voice = new VoiceSession(this);
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "LordSpeech",
                 Collections.singleton("https://" + origin.getEncodedAuthority()),
                 (view, message, source, mainFrame, reply) -> {
-                    if (mainFrame && sameOrigin(source) && view.getUrl() != null && sameOrigin(Uri.parse(view.getUrl()))
-                        && "/".equals(Uri.parse(view.getUrl()).getPath()) && view.hasWindowFocus()
+                    if (mainFrame && sameOrigin(source) && workspace() && view.hasWindowFocus()
                         && message.getType() == WebMessageCompat.TYPE_STRING) voice.message(message.getData(), reply);
                 });
         }
@@ -81,11 +90,13 @@ public final class WorkspaceActivity extends Activity {
                 if (sameOrigin(Uri.parse(url))) policy.record(Uri.parse(url).getFragment());
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                files.cancel();
                 voice.stop();
                 if (ads != null) ads.clear();
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
                 if (sameOrigin(Uri.parse(url))) policy.record(Uri.parse(url).getFragment());
+                if (!workspace()) files.cancel();
                 if (ads != null && !social()) ads.clear();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -121,10 +132,17 @@ public final class WorkspaceActivity extends Activity {
         if (state == null || web.restoreState(state) == null) web.loadUrl(origin.toString());
     }
 
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (files != null) files.result(code, result, data);
+    }
+
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == VoiceSession.MICROPHONE && voice != null)
-            voice.permission(results.length == 1 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+            voice.permission(workspace() && permissions.length == 1
+                && android.Manifest.permission.RECORD_AUDIO.equals(permissions[0])
+                && results.length == 1 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -141,6 +159,7 @@ public final class WorkspaceActivity extends Activity {
             ads.destroy();
             ads = null;
         }
+        files.cancel();
         voice.close();
         policy.close();
         web.destroy();

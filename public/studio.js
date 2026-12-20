@@ -207,7 +207,7 @@ export function taskStudio({request,video,openChatSource,lang,user,refresh,show,
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
    tabs.classList.add('tools-navigation');
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['explore',tr('البحث والفريق','Research & team')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['explore',tr('البحث والفريق','Research & team')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
    if(d.engine?.access?.memory){
@@ -229,6 +229,12 @@ export function taskStudio({request,video,openChatSource,lang,user,refresh,show,
      memorySearch({root:content,request,current,roles:allowedAgents,d,tr,add,button,field,row,launch,
        chat:(thread,entry)=>{if(current()&&openChatSource(thread,entry))modal.close()},
        project:id=>{selected=id;return open('projects')}});
+   }
+   if(tab==='workflows'){
+     const {workflowPanel}=await import('./workflows.js');
+     if(!current())return;
+     workflowPanel({root:content,field,button,add,row,request,launch,open,current,tr,status,
+       enabled:d.engine?.work===true&&access.resume===true});
    }
    if(tab==='workspace'){
      const {workspacePanel}=await import('./engine-panel.js');

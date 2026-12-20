@@ -5,6 +5,7 @@ import {release,serviceBuild,releaseBuild} from './lib/worker-release.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
 import {releaseReceiptPublicKey} from './lib/release-receipt-pin.mjs';
 import {skillLibrary} from './lib/skill-library.mjs';
+import {workflows} from './lib/workflows.mjs';
 import {workTools} from './lib/work-tools.mjs';
 import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
@@ -97,6 +98,7 @@ for(const file of ['user-requests.css','delete-account.js','report-answer.js','c
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);
 staticFiles.set('/memory-search.js',['memory-search.js','text/javascript']);
 staticFiles.set('/agent-pairing.js',['agent-pairing.js','text/javascript']);
+staticFiles.set('/workflows.js',['workflows.js','text/javascript']);
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
@@ -238,6 +240,7 @@ const python=pythonCells({routing,authorized:id=>engineLink.canUse(id,'coding')&
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
 const memberSkills=skillLibrary(db,{jobs,desk,engine:engineLink,product});
+const flows=workflows(db,{jobs,desk,engine:engineLink});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository});
 setInterval(()=>{try{tools.expire();output.clean();product.budget.sweep()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
@@ -1014,6 +1017,10 @@ async function api(req,res,path) {
     const valid=()=>principal(req)?.id===user.id&&jobAllowed(db,user.id,id,engineLink.canUse)&&
       Boolean(db.prepare("SELECT 1 FROM agent_jobs WHERE owner=? AND id=? AND state='complete'").get(user.id,id));
     return json(res,200,await repository.publish(user.id,id,field(data.digest,64),valid));
+  }
+  if(path==='/api/workflows'){
+    limit('workflows:'+user.id,30,60000);
+    return json(res,200,await flows.action(user,data,()=>principal(req)?.id===user.id));
   }
   if(path==='/api/work-tools'){
     limit('work-tools:'+user.id,30,60000);

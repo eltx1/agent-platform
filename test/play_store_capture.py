@@ -71,6 +71,14 @@ def exercise(browser,origin):
         target.wait_for_timeout(340)
         if target==page:
             expect(el('#notice')).to_have_text('',timeout=5800)
+        print('Viewport', name, target.evaluate("""() => {
+            const v=visualViewport,root=document.documentElement;
+            const boxes=[...document.querySelectorAll('body, main, #desk, #historyList, #historyList > details, .recent-task:first-child, .entry summary, .entry summary span, dialog[open],dialog[open] .dialog-head')];
+            return [innerWidth,root.clientWidth,root.scrollWidth,v.width,v.scale,boxes.map(el=>{
+                const rect=el.getBoundingClientRect();
+                return [el.id||el.tagName, Math.round(rect.x), Math.round(rect.right),el.clientWidth,el.scrollWidth]
+            })];
+        }"""))
         assert target.evaluate('document.documentElement.scrollWidth <= innerWidth'),name
         target.screenshot(path='artifacts/play-'+name+'.png',animations='disabled',caret='hide',scale='device')
         print('Captured',name,flush=True)
@@ -118,12 +126,21 @@ def exercise(browser,origin):
     el('#authGo').click()
     expect(el('#desk')).to_be_visible()
     pair('home')
+    prompt('Plan a balcony garden workshop for 12 people this Friday.')
+    pair('compose')
+    prompt('')
     el('#chatMode').click()
     prompt('What’s a fun idea for a beginner gardening workshop?')
     submit()
     expect(el('#messages .chat-turns .bubble:not(.mine) p').last).to_contain_text('herb garden',timeout=15000)
     pair('chat')
+    if el('#voiceOpen').is_visible():
+        el('#voiceOpen').click()
+        expect(el('#voiceDialog')).to_be_visible()
+        capture('voice')
+        close()
     el('#agentMode').click()
+    capture('after-chat')
     runs=el('dialog.agent-runs')
     task('Plan a garden workshop for 12 guests.','txt','.run-document strong','docx')
     close()
@@ -159,17 +176,18 @@ def exercise(browser,origin):
     studio.get_by_role('button',name='Projects',exact=True).click()
     studio.locator('input[type=text]').first.fill('Grove Studio')
     studio.locator('textarea').first.fill('We run garden workshops for first-time growers. Keep each group to 12 people. Use everyday words and short, practical steps.')
-    studio.get_by_role('button',name='Save project',exact=True).click()
+    capture('project-input')
+    studio.get_by_role('button',name='Save project',exact=True).press('Enter')
     expect(studio.get_by_role('button',name='New task',exact=True)).to_be_visible()
     capture('project')
-    studio.get_by_role('button',name='New task',exact=True).click()
+    studio.get_by_role('button',name='New task',exact=True).press('Enter')
     studio.locator('select').first.select_option('marketing')
     studio.locator('textarea').first.fill('Write a friendly invitation for our next balcony garden workshop.')
     capture('specialist')
-    studio.get_by_role('button',name='Research & team',exact=True).click()
+    studio.get_by_role('button',name='Research & team',exact=True).press('Enter')
     expect(studio.locator('.suite-panel')).not_to_be_empty()
     capture('research')
-    studio.get_by_role('button',name='Connections',exact=True).click()
+    studio.get_by_role('button',name='Connections',exact=True).press('Enter')
     expect(studio.locator('.suite-panel')).not_to_be_empty()
     capture('connections')
 

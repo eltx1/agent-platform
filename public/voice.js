@@ -113,8 +113,15 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   }
   async function connect(s){
     show('connecting',tr('بنوصل بالمحادثة المباشرة…','Connecting to live voice…'));
-    await control(s,'open',{language:s.lang.slice(0,2),thread:thread()});
-    if(session!==s){await control(s,'close').catch(()=>{});return}
+    s.connecting=true;
+    let result=await control(s,'open',{language:s.lang.slice(0,2),thread:thread(),deferred:true});
+    while(session===s&&result.preparing){
+      show('connecting',tr('بنجهّز جلسة الصوت الخاصة بيك. أول اتصال ممكن ياخد دقيقة أو أكتر…','Preparing your private voice session. First connection can take a minute or more…'));
+      result=await control(s,'status');
+    }
+    s.connecting=false;
+    if(session!==s)return;
+    if(!result.ready)throw Error('talk_offline');
     s.connected=true;
     s.pulse=setInterval(()=>control(s,'ping').catch(e=>lost(s,e)),13000);
   }
@@ -130,7 +137,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     clearInterval(s.pulse);
     s.release?.();
     device.stop();
-    if(s.connected)control(s,'close').catch(()=>{});
+    if(s.connected||s.connecting)control(s,'close').catch(()=>{});
     check.hidden=!liveTalk();barge.disabled=false;
     start.hidden=false;
     pause.hidden=skip.hidden=true;locale.disabled=false;

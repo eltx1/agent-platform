@@ -1,0 +1,214 @@
+"""Capture real Lord AI mobile pages from an isolated local test installation.
+Only local chat/agent providers are test fixtures. All UI, requests, task
+execution, file reconciliation, work history and downloads use the app itself.
+"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+import json, os, socket, subprocess, threading, time, urllib.request
+
+site = {
+    'language':'en','theme':'citrus','brand':'Grove Studio',
+    'title':'A little more green, right outside.',
+    'summary':'We turn small balconies into gardens. Bring a photo of your space and leave with a plan for your first three plants.',
+    'button':'Explore the workshop',
+    'sections':[{'title':'Find your light','body':'Map the hours of sunlight on your balcony and pick herbs that will thrive there.'},
+                {'title':'Plant your first pot','body':'Learn how to choose soil, make space for roots and water just enough.'}]
+}
+plan = """## Launch a balcony garden workshop
+
+**Goal**  Fill 12 seats by Friday.
+
+| Day | Action | Owner |
+| --- | --- | --- |
+| Mon | Confirm venue | Sam |
+| Tue | Share invite | Jo |
+| Wed | Order supplies | Sam |
+| Thu | Send reminders | Jo |
+
+**Friday**  Confirm the final headcount and prepare one starter kit per guest."""
+supplies=[('Basil',12,3),('Mint',12,2),('Planters',12,5),('Soil',3,8)]
+table='Item,Qty,Cost\n'+'\n'.join(f'{item},{qty},${qty*unit}' for item,qty,unit in supplies)+f'\nTotal,,${sum(q*p for _,q,p in supplies)}'
+idea = 'Try “A garden in one pot.”\n\nGive each guest a basil seedling, a clay pot and a little soil. In 30 minutes, everyone goes home with a herb garden and a plan for keeping it alive.'
+ready=threading.Event()
+release=threading.Event()
+
+class LocalTestProvider(BaseHTTPRequestHandler):
+    def do_POST(self):
+        data=json.loads(self.rfile.read(int(self.headers['content-length'])))
+        if self.path=='/run':
+            if data.get('format','txt')=='txt':
+                ready.set()
+                release.wait(15)
+            result={'csv':table,'site':json.dumps(site),'txt':plan}[data.get('format','txt')]
+            body=json.dumps(dict(result=result,taskId=data['taskId'],workspaceId=data['workspaceId'])).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(200)
+            self.send_header('Content-Type','text/event-stream')
+            self.end_headers()
+            for choice in [{'delta':{'content':idea}},{'delta':{},'finish_reason':'stop'}]:
+                self.wfile.write(('data: '+json.dumps({'choices':[choice]})+'\n\n').encode())
+            self.wfile.write(b'data: [DONE]\n\n')
+    def log_message(self,*args): pass
+
+def exercise(browser,origin):
+    page=browser.new_page(viewport={'width':396,'height':880},device_scale_factor=3,is_mobile=True,has_touch=True,
+        locale='en-US',accept_downloads=True,user_agent='Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.0.0 Mobile Safari/537.36 AgentPlatformAndroid/1.0')
+    page.set_default_timeout(12000)
+    page.on('pageerror',lambda err: print('UI error',str(err)[:160]))
+    # No third-party connection, including tracking or ad requests.
+    page.route('**/*',lambda r: r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
+    el=page.locator
+    def capture(name,target=page):
+        target.evaluate('document.fonts.ready')
+        target.wait_for_timeout(340)
+        if target==page:
+            expect(el('#notice')).to_have_text('',timeout=5800)
+        assert target.evaluate('document.documentElement.scrollWidth <= innerWidth'),name
+        target.screenshot(path='artifacts/play-'+name+'.png',animations='disabled',caret='hide',scale='device')
+        print('Captured',name,flush=True)
+    def top():
+        page.evaluate('window.scrollTo(0,0)')
+    def theme():
+        el('#theme').click()
+        top()
+    def close():
+        page.keyboard.press('Escape')
+        expect(el('dialog[open]')).to_have_count(0)
+        top()
+    def pair(name):
+        top()
+        capture(name+'-light')
+        theme()
+        capture(name+'-dark')
+        theme()
+    def prompt(text):
+        el('#prompt').fill(text)
+    def submit():
+        el('#submit').click()
+    def task(title,fmt,selector,ext):
+        prompt(title)
+        el('#agentFormat').select_option(fmt)
+        submit()
+        if fmt=='txt':
+            try:
+                expect(runs).to_be_visible()
+                if ready.wait(4): capture('agent-working')
+            finally:
+                release.set()
+        expect(runs.locator(selector).first).to_be_visible(timeout=21000)
+        link=runs.locator(f'a[download$=".{ext}"]').first
+        expect(link).to_be_visible()
+        capture('agent-'+fmt)
+        with page.expect_download() as event:
+            link.click()
+        with ZipFile(event.value.path()) as z:
+            assert z.testzip() is None and z.namelist()
+        print('Verified',ext)
+    page.goto(origin+'/#signup')
+    el('#handle').fill('sam')
+    el('#password').fill('local-only-example-pass')
+    el('#authGo').click()
+    expect(el('#desk')).to_be_visible()
+    pair('home')
+    el('#chatMode').click()
+    prompt('What’s a fun idea for a beginner gardening workshop?')
+    submit()
+    expect(el('#messages .chat-turns .bubble:not(.mine) p').last).to_contain_text('herb garden',timeout=15000)
+    pair('chat')
+    el('#agentMode').click()
+    runs=el('dialog.agent-runs')
+    task('Plan a garden workshop for 12 guests.','txt','.run-document strong','docx')
+    close()
+    task('Make a supply budget for 12 guests.','csv','.run-grid td','xlsx')
+    close()
+    task('Build a workshop page for Grove Studio.','site','.run-site','zip')
+    with page.expect_popup() as event:
+        runs.locator('.run-preview').first.click()
+    preview=event.value
+    expect(preview.locator('h1')).to_have_text(site['title'])
+    capture('site-preview',preview)
+    preview.close()
+    close()
+    pair('history')
+    el('#agentFile').set_input_files([
+        {'name':'Budget.csv','mimeType':'text/csv','buffer':b'Item,Amount\nBasil,36\nMint,24\nPots,60\nSoil,24'},
+        {'name':'Receipts.csv','mimeType':'text/csv','buffer':b'Item,Amount\nBasil,36\nMint,24\nPots,60\nSoil,30'}])
+    expect(el('#columnFields')).to_be_visible()
+    el('#keyColumn').select_option('Item')
+    el('#amountColumn').select_option('Amount')
+    top()
+    capture('file-input')
+    submit()
+    expect(runs.locator('.run-comparison dd')).to_have_text(['144','150','6'])
+    capture('reconcile')
+    close()
+    el('#runsButton').click()
+    expect(runs.locator('.run-list')).to_be_visible()
+    capture('tasks')
+    close()
+    el('#openStudio').click()
+    studio=el('dialog.suite-dialog')
+    studio.get_by_role('button',name='Projects',exact=True).click()
+    studio.locator('input[type=text]').first.fill('Grove Studio')
+    studio.locator('textarea').first.fill('We run garden workshops for first-time growers. Keep each group to 12 people. Use everyday words and short, practical steps.')
+    studio.get_by_role('button',name='Save project',exact=True).click()
+    expect(studio.get_by_role('button',name='New task',exact=True)).to_be_visible()
+    capture('project')
+    studio.get_by_role('button',name='New task',exact=True).click()
+    studio.locator('select').first.select_option('marketing')
+    studio.locator('textarea').first.fill('Write a friendly invitation for our next balcony garden workshop.')
+    capture('specialist')
+    studio.get_by_role('button',name='Research & team',exact=True).click()
+    expect(studio.locator('.suite-panel')).not_to_be_empty()
+    capture('research')
+    studio.get_by_role('button',name='Connections',exact=True).click()
+    expect(studio.locator('.suite-panel')).not_to_be_empty()
+    capture('connections')
+
+Path('artifacts').mkdir(exist_ok=True)
+with TemporaryDirectory() as temp:
+    broker=ThreadingHTTPServer(('127.0.0.1',0),LocalTestProvider)
+    threading.Thread(target=broker.serve_forever,daemon=True).start()
+    gateway=f'http://127.0.0.1:{broker.server_port}'
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1',0))
+        port=sock.getsockname()[1]
+    origin=f'http://127.0.0.1:{port}'
+    env={**os.environ,'HOST':'127.0.0.1','PORT':str(port),'APP_ORIGIN':origin,'DB_PATH':temp+'/local.sqlite',
+         'AGENT_BROKER_URL':gateway+'/run','AGENT_BROKER_KEY':'test','AGENT_WORKER_MODE':'external','AGENT_EXTENDED_PROTOCOL':'1',
+         'CHAT_GATEWAY_URL':gateway,'CHAT_MODEL':'local-test','CHAT_GATEWAY_KEY':'test-only','CHAT_DAILY_TURNS':'4',
+         'CHAT_GATEWAY_STREAM':'1','CHAT_MAX_OUTPUT_TOKENS':'4096','GOOGLE_CLIENT_ID':''}
+    web=subprocess.Popen(['node','server.mjs'],env=env)
+    worker=None
+    try:
+        for _ in range(90):
+            try:
+                urllib.request.urlopen(origin+'/health',timeout=1).close()
+                break
+            except OSError: time.sleep(.1)
+        else: raise RuntimeError('Isolated server did not start')
+        worker=subprocess.Popen(['node','lib/agent-worker.mjs'],env=env)
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.getenv('CHROME_BIN'),args=['--no-sandbox'])
+            try:
+                exercise(browser,origin)
+            except Exception:
+                if browser.contexts and browser.contexts[0].pages:
+                    image=browser.contexts[0].pages[0]
+                    if image.locator('#desk').is_visible():
+                        image.screenshot(path='artifacts/play-debug.png',animations='disabled')
+                raise
+            browser.close()
+    finally:
+        release.set()
+        if worker: worker.terminate();worker.wait()
+        web.terminate();web.wait()
+        broker.shutdown()

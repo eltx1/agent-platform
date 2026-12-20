@@ -1,0 +1,28 @@
+name: Capture isolated Android store previews
+on:
+  push:
+    branches: [capture/play-store-20261220]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install playwright==1.56.0
+      - name: Exercise the actual app with local-only demo fixtures
+        run: CHROME_BIN="$(command -v google-chrome)" python -u test/play_store_capture.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: play-store-screens
+          path: artifacts/play-*.png
+          if-no-files-found: error
+          retention-days: 3

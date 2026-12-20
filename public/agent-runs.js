@@ -643,7 +643,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
     const act=async action=>{
       if(!dialog.open||selected!==job.id||session!==owner()||!box.isConnected)return;
       if(action==='steer'&&!input.value.trim())return input.focus();
-      if(action==='resume'&&!confirm(tr('راجعت نتيجة أي خطوة خارجية؟ هنكمل التحليل بنفس الحصة من غير إعادة إجراءات خارجية.','Have you checked any external effects? Resume analysis on the same credit without repeating external actions.')))return;
+      if(action==='resume'&&!confirm(tr('راجعت نتائج الخطوات الخارجية؟ هنستأنف التحليل من غير تكرارها. الردود الجديدة ممكن تستهلك توكنات.','Have you checked any external effects? Resume analysis without repeating those actions. New responses may use tokens.')))return;
       const controls=box.querySelectorAll('button,textarea');
       controls.forEach(b=>b.disabled=true);
       let ok=false;
@@ -731,7 +731,15 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
     else if(job.state!=='complete')author.append(badge(job.state));
     answer.append(author,element('p',undefined,'run-live-step'));
     if(job.tokenUsage)answer.append(element('small',(job.tokenUsage.estimated?'≈ ':'')+job.tokenUsage.tokens.toLocaleString(lang())+(lang()==='ar'?' توكن للمهمة':' tokens for this task'),'usage-note'));
-    if(job.tokenPaused)answer.append(element('p',t('token_cap'),'attention'));
+    if(job.tokenPaused){
+      answer.append(element('p',t('token_cap'),'attention'));
+      if(job.pauseEstimate){
+        const cost=job.pauseEstimate.input.toLocaleString(lang()),left=job.pauseEstimate.remaining.toLocaleString(lang());
+        answer.append(element('small',lang()==='ar'
+          ?'وقت التوقف، احتاج سياق الخطوة حوالي '+cost+' توكن قبل الرد. المتاح وقتها '+left+'. لم يُخصم شيء لهذه المحاولة.'
+          :'This step needed an estimated '+cost+' input tokens before generating a reply. You had '+left+' available at the time. This attempt was not charged.'));
+      }
+    }
     if(job.state==='draft'){
       if(enabled())answer.append(button(t('start'),()=>action('/api/agent/submit',job.id),'primary'));
       else answer.append(element('p',t('offline'),'muted'));

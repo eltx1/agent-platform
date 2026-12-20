@@ -191,6 +191,7 @@ body:has(#desk:not([hidden])) {
 #desk .workspace-meta {justify-content:space-between;margin:0 8px 12px;font-size:.875rem}
 #desk #tokenBalance {color:var(--teal);text-decoration:none;font-weight:650;min-height:36px}
 #desk #tokenBalance.low {color:var(--vermillion)}
+#desk #tokenBalance .balance-advice {flex-basis:100%;color:var(--ink);line-height:1.5;overflow-wrap:anywhere}
 #desk #tokenBalance small,#desk #prepareStatus {color:var(--muted);font-weight:500}
 #desk #tokenBalance progress {width:88px;height:8px;accent-color:currentColor}
 #desk #prepareStatus::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-inline-end:7px;background:var(--teal)}

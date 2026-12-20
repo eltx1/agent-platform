@@ -1,3 +1,9 @@
+// An advisory for low balances, not an admission gate. Only the relay
+// knows the complete input size when a workspace is prepared.
+export function lowAgentBalance(budget,mode,tool){
+  return !!budget?.enabled&&mode==='agent'&&!tool&&budget.remaining>=0&&budget.remaining<=4096;
+}
+
 // Retry only the broker's explicit transient deferral, never a generic
 // failure or privacy/resource denial. The second attempt cannot reschedule.
 export function retryPreparation(reply,{retried,eligible,run,schedule=setTimeout,random=Math.random,now=Date.now}){

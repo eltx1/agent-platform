@@ -149,6 +149,14 @@ test('signed OpenClaw chat and multiple task calls share a limit, pause safely a
   assert.equal(balance().remaining,100);
   assert.equal((await signed({action:'select',estimatedInput:110})).quota,true);
   assert.equal(db.prepare('SELECT state FROM agent_jobs').get().state,'paused');
+  const pausedAt=db.prepare('SELECT updated FROM agent_jobs').get().updated;
+  assert.deepEqual(b.pauseInfo('a','j',pausedAt),{tokenPaused:true,pauseEstimate:{input:110,remaining:100}});
+  assert.deepEqual(b.pauseInfo('b','j',pausedAt),{});
+  assert.deepEqual(b.pauseInfo('a','j',pausedAt+1),{});
+  assert.equal(balance().remaining,100);
+  assert.equal(balance().held,0);
+  db.prepare('INSERT OR REPLACE INTO token_pauses VALUES(?,?,?)').run('j','a',pausedAt+1);
+  assert.deepEqual(b.pauseInfo('a','j',pausedAt+1),{tokenPaused:true});
   assert.equal(db.prepare('SELECT count(*) n FROM ai_ledger').get().n,3);
   const add=db.prepare('INSERT INTO chat_latency VALUES(?,?,?,?,?)');
   for(const ms of [100,200,300,800,6000])add.run(String(ms),Date.now(),ms,ms+100,Number(ms<300));

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {retryPreparation,composerWarmup} from '../public/workspace-preparation.js';
+import {retryPreparation,composerWarmup,lowAgentBalance} from '../public/workspace-preparation.js';
+test('early budget advice is restricted to metered agent tasks and never blocks local comparisons or chat',()=>{
+  const b={remaining:3737,enabled:true};
+  assert.equal(lowAgentBalance(b,'agent',''),true);
+  assert.equal(lowAgentBalance({...b,remaining:0},'agent',''),true);
+  assert.equal(lowAgentBalance({...b,remaining:4100},'agent',''),false);
+  assert.equal(lowAgentBalance({...b,enabled:false},'agent',''),false);
+  for(const mode of ['compare','reconcile'])assert.equal(lowAgentBalance(b,'agent',mode),false);
+  assert.equal(lowAgentBalance(b,'chat',''),false);
+  assert.equal(lowAgentBalance(null,'agent',''),false);
+});
 
 function fixture(){
   const pending=[];

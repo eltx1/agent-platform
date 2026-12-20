@@ -15,7 +15,7 @@ import {videoComposer} from './social-video.js';
 import {welcome} from './landing.js';
 import {languageCookie, preferredLanguage, supportedLanguage} from './language.js';
 import {center} from './center.js';
-import {retryPreparation,composerWarmup} from './workspace-preparation.js';
+import {retryPreparation,composerWarmup,lowAgentBalance} from './workspace-preparation.js';
 const $ = id => document.getElementById(id);
 function stored(key){
  try{return localStorage.getItem(key);}catch{return null;}
@@ -430,7 +430,14 @@ function balanceView(){
    const note=node('span',n(b.remaining)+(ar?' توكن متاح':' tokens left'));
    const reset=new Date(b.resetAt).toLocaleString(language,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
    link.append(note,bar,node('small',(ar?'التجديد ':'Resets ')+reset));
-   link.classList.toggle('low',b.remaining<=b.cap*.1);
+   const caution=lowAgentBalance(b,mode,tool);
+   link.classList.toggle('low',b.remaining<=b.cap*.1||caution);
+   if(caution){
+     const hint=b.remaining===0
+       ?(ar?'الرصيد المتاح حاليًا صفر. راجع الحصة قبل تشغيل مهمة.':'No tokens available. Check your balance before running a task.')
+       :(ar?'قد لا يكفي الرصيد لسياق الإيجنت حتى لو كان الطلب قصيرًا. استخدم الشات للأسئلة البسيطة.':'Even short agent tasks may need more context than your balance allows. Try Chat for simple questions.');
+     link.append(node('small',hint,'balance-advice'));
+   }
  }
  link.parentElement.hidden=link.hidden&&$('prepareStatus').hidden;
 }

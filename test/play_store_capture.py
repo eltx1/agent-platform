@@ -79,7 +79,14 @@ def exercise(browser,origin):
                 return [el.id||el.tagName, Math.round(rect.x), Math.round(rect.right),el.clientWidth,el.scrollWidth]
             })];
         }"""))
-        assert target.evaluate('document.documentElement.scrollWidth <= innerWidth'),name
+        assert target.evaluate('''() => {
+            const root=document.documentElement,v=visualViewport
+            return root.scrollWidth<=root.clientWidth && root.clientWidth<=v.width+1 &&
+                [...document.querySelectorAll('dialog[open]')].every(el=>{
+                    const box=el.getBoundingClientRect()
+                    return box.left>=-1 && box.right<=v.width+1
+                })
+        }'''),name
         target.screenshot(path='artifacts/play-'+name+'.png',animations='disabled',caret='hide',scale='device')
         print('Captured',name,flush=True)
     def top():
@@ -108,7 +115,9 @@ def exercise(browser,origin):
         if fmt=='txt':
             try:
                 expect(runs).to_be_visible()
-                if ready.wait(4): capture('agent-working')
+                if ready.wait(4):
+                    expect(runs.locator('.run-working')).to_have_text('Preparing a response…',timeout=6500)
+                    capture('agent-working')
             finally:
                 release.set()
         expect(runs.locator(selector).first).to_be_visible(timeout=21000)
@@ -177,18 +186,18 @@ def exercise(browser,origin):
     studio.locator('input[type=text]').first.fill('Grove Studio')
     studio.locator('textarea').first.fill('We run garden workshops for first-time growers. Keep each group to 12 people. Use everyday words and short, practical steps.')
     capture('project-input')
-    studio.get_by_role('button',name='Save project',exact=True).press('Enter')
+    studio.get_by_role('button',name='Save project',exact=True).click()
     expect(studio.get_by_role('button',name='New task',exact=True)).to_be_visible()
     capture('project')
-    studio.get_by_role('button',name='New task',exact=True).press('Enter')
+    studio.get_by_role('button',name='New task',exact=True).click()
     studio.locator('select').first.select_option('marketing')
     studio.locator('textarea').first.fill('Write a friendly invitation for our next balcony garden workshop.')
     capture('specialist')
-    studio.get_by_role('button',name='Research & team',exact=True).press('Enter')
-    expect(studio.locator('.suite-panel')).not_to_be_empty()
+    studio.get_by_role('button',name='Research & team',exact=True).click()
+    expect(studio.locator(':scope > .suite-panel')).not_to_be_empty()
     capture('research')
-    studio.get_by_role('button',name='Connections',exact=True).press('Enter')
-    expect(studio.locator('.suite-panel')).not_to_be_empty()
+    studio.get_by_role('button',name='Connections',exact=True).click()
+    expect(studio.locator(':scope > .suite-panel')).not_to_be_empty()
     capture('connections')
 
 Path('artifacts').mkdir(exist_ok=True)

@@ -85,9 +85,10 @@ html[data-theme=dark] #desk #compareTool svg{color:#afcbff;background:#243654}
 #desk .workspace-starter:hover{box-shadow:var(--lift);border-color:var(--ws-contrast-line)}
 #desk .history{margin-top:32px;background:none;padding:0;border:0}
 #desk #historyHeading{font-size:1rem;line-height:1.6;margin-bottom:10px}
-#desk #historyList{gap:0;border:1px solid var(--line);padding:4px 10px;background:var(--card);border-radius:16px}
+/* A long, single-line title must shrink inside the list on narrow screens. */
+#desk #historyList{grid-template-columns:minmax(0,1fr);gap:0;border:1px solid var(--line);padding:4px 10px;background:var(--card);border-radius:16px}
 #desk #historyList>:last-child{border:0}
-#desk :is(.recent-task,.entry){border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px;font-weight:500;font-size:.94rem}
+#desk :is(.recent-task,.entry){min-width:0;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px;font-weight:500;font-size:.94rem}
 #desk .recent-task{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;text-align:start;min-height:52px}
 #desk .recent-task span:first-child,#desk .entry summary span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #desk .recent-task time{font-size:.8rem;color:var(--muted)}

@@ -482,6 +482,20 @@ console.log('PASS two new registrations, private handoff, selective reset and an
     await c.call('creations/file?id='+job.id,null,404);
   }
   assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+86);
+  const callId=randomUUID();
+  const talk=(op,args={})=>c.call('talk',{callId,op,...args});
+  assert.equal((await talk('open',{language:'ar'})).ready,true);
+  await b.call('talk',{op:'ping',callId},409);
+  assert.equal((await talk('ping')).ok,true);
+  const voiceTurn=thread=>c.call('chat',{voice:true,talkId:callId,thread,title:'LORD_BUDGET_TRIAL_VOICE',requestId:randomUUID()},201);
+  const voiceFirst=await voiceTurn();
+  await talk('interrupt');await talk('end');
+  assert.equal((await voiceTurn(voiceFirst.thread)).thread,voiceFirst.thread);
+  await talk('end');await talk('close');
+  await c.call('talk',{op:'ping',callId},409);
+  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+166);
+  console.log('PASS private Talk session, two turns, interruption, account isolation and exact receipts');
+  await wait(1500);
   console.log('PASS native voice text turn and private OpenClaw image/video through the web, broker and provider fixture');
   assert.equal((await c.browser('stop')).mode,'off');
   console.log('PASS cold native inspection to chat reuses the gateway and settles one token receipt');

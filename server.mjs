@@ -22,7 +22,7 @@ import {checkPage,probeStatus} from './lib/placement-health.mjs';
 import {placementFrame,publisherOrigin} from './lib/placement-frame.mjs';
 import {inventorySeed,publisherInventory} from './lib/publisher-inventory.mjs';
 import {liveOutput,chatScope} from './lib/openclaw-live.mjs';
-import {operations,brokerCapacity} from './lib/operations.mjs';
+import {operations,brokerCapacity,readPolicy} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
 import {browserAccess} from './lib/browser-access.mjs';
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
@@ -81,7 +81,7 @@ const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const canReadReceipt=receiptAccess(origin,releaseReceiptPublicKey);
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['creative.js','creative.css','voice.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
@@ -271,12 +271,52 @@ async function prepare(req,user,d){
     return !x.ready&&result?.retry===true?{ready:false,retry:true}:{ready:x.ready};
   }catch{return skip}
 }
+// Only the signed-in browser session can address a call. Never accept
+// a gateway ID, workspace, scope, RPC method or model from the client.
+function talkKey(req,user,id){
+  if(!routing.live||typeof id!=='string'||!requestPattern.test(id))throw fail(400,'invalid');
+  return hash('talk:'+token(req)+':'+user.id+':'+id);
+}
+async function talkControl(req,user,d){
+  const {op,callId}=d;
+  if(!['open','close','interrupt','audio','ping','end'].includes(op))throw fail(400,'invalid');
+  const job={op,workspaceId:user.id,talk:talkKey(req,user,callId)};
+  const dest=routing.route(user.id);
+  if(!dest?.isolated)throw fail(403,'service_disabled');
+  limit('talk-'+op+':'+user.id,op==='audio'?580:op==='open'?6:60,60000);
+  if(op==='open'){
+    if(!['ar','en'].includes(d.language))throw fail(400,'invalid');
+    const e=product.entitlement(user.id,Date.now(),false);
+    if(!chatEnabled||!creative.voice(e.code)||readPolicy(db).paused||!e.chat)throw fail(403,'service_disabled');
+    if(!checkAllowance(e,'chat')&&e.chatUsed>=e.chat)throw fail(429,'daily_cap');
+    ai.select(e.code,'chat',user.id);
+    const thread=d.thread?threads.get(user.id,d.thread).id:null;
+    Object.assign(job,{language:d.language,scope:thread?chatScope(user.id,thread):null,dialog:!thread||chatRoute(thread)?.dialog!==0});
+    const cap=await brokerCapacity(routing);
+    if(drainingChats||cap?.talk!==1||cap.draining)throw fail(503,'talk_offline');
+  }else if(op==='audio'){
+    if(typeof d.audio!=='string'||d.audio.length<64||d.audio.length>16000||!/^[A-Za-z0-9+/]+={0,2}$/.test(d.audio))throw fail(400,'invalid');
+    job.audio=d.audio;
+  }else if(op==='ping'){
+    if(!creative.voice(product.entitlement(user.id,Date.now(),false).code)||readPolicy(db).paused)throw fail(403,'service_disabled');
+  }
+  const response=await fetch(new URL('/talk',dest.url),{method:'POST',redirect:'error',
+    headers:{Authorization:'Bearer '+dest.key,'Content-Type':'application/json'},
+    signal:AbortSignal.timeout(op==='open'?94000:14000),body:JSON.stringify(job)}).catch(()=>null);
+  if(response?.status===409){await response.body?.cancel();throw fail(409,'talk_busy')}
+  if(!response?.ok){await response?.body?.cancel();throw fail(503,'talk_offline')}
+  const result=await response.json();
+  if(op==='open'?result.ready!==true:result.ok!==true)throw fail(503,'talk_offline');
+  return op==='open'?{ready:true}:{ok:true,interrupted:result.interrupted===true};
+}
 async function chat(req,res,user,data) {
   if (!chatEnabled) throw fail(503,'offline');
   const id=field(data.requestId,36).toLowerCase();
   if (!requestPattern.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
   const file=files.parse(data.file,true);
+  const talk=data.talkId===undefined?null:talkKey(req,user,data.talkId);
+  if(talk&&(file||data.voice!==true))throw fail(400,'invalid');
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
   const workId=randomUUID(),started=performance.now();
   let current,outputBudget,policy,nativeTurn,first,gatewayFirst,prepared=false;
@@ -342,7 +382,7 @@ async function chat(req,res,user,data) {
     // Isolated accounts never bypass OpenClaw during a rolling upgrade.
     // Reject before dispatch so the same request can safely be retried.
     const capacity=routing.live?await brokerCapacity(routing):null;
-    if(routing.live&&(capacity?.realtime!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
+    if(routing.live&&(capacity?.realtime!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
       setState('rejected');
       throw fail(502,'provider_rejected');
     }
@@ -379,7 +419,7 @@ async function chat(req,res,user,data) {
       }
       nativeResponse=await fetch(new URL('/chat',destination.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(270000),
         headers:{Authorization:'Bearer '+destination.key,'Content-Type':'application/json','Idempotency-Key':id},
-        body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,dialog,
+        body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,dialog,...(talk?{talk}:{}),
           messages:[identity,...(prior?[]:context),{role:'user',content:userMessage}]})});
     }
     const content=!native&&file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
@@ -604,7 +644,7 @@ async function api(req,res,path) {
     return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
-       brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,voice:!!user&&chatEnabled&&creative.voice(product.entitlement(user.id).code),agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+       brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,talk:!!user&&routing.live&&routing.allowed(user),voice:!!user&&chatEnabled&&creative.voice(product.entitlement(user.id).code),agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -801,6 +841,7 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  if(path==='/api/talk')return json(res,200,await talkControl(req,user,data));
   if(path==='/api/admin/creative'){
     limit('operator:'+user.id,45,60000);
     return json(res,200,await creative.save(user,data));

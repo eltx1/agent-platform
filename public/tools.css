@@ -88,6 +88,11 @@
 .suite-panel .work-choice[hidden]{display:none}
 .work-choice input{flex:none}
 .work-source a,.run-answer a{color:var(--teal);overflow-wrap:anywhere;text-decoration:underline}
+.suite-panel .work-selection{display:grid;gap:8px;line-height:1.55;padding:12px;background:var(--bg);border-radius:12px}
+.work-selection button:disabled{opacity:.58;cursor:not-allowed}
+.work-links li{margin-block:10px;overflow-wrap:anywhere}
+.work-links summary{font-size:.9rem;cursor:pointer;padding-block:7px;color:var(--teal)}
+.work-links details p{font-size:.94rem;line-height:1.6;border-inline-start:3px solid var(--line);padding-inline-start:12px}
 .work-source button{overflow-wrap:anywhere;white-space:normal;text-align:start;max-width:100%}
 .work-preview{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.86rem}
 .run-answer .work-controls{display:grid;gap:10px;margin-block:14px;min-width:0}

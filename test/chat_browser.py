@@ -126,6 +126,85 @@ with tempfile.TemporaryDirectory() as tmp:
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
    assert state['user']['membership']['chatUsed']==4,state
+   # Read-only recovery of an attachment uses the original selection, never just its name.
+   prompt=page.locator('#prompt')
+   attachment=page.locator('#chatFile')
+   check=page.locator('.chat-check-send')
+   old_file={'name':'notes.txt','mimeType':'text/plain','buffer':b'original notes'}
+   new_file={**old_file,'buffer':b'replacement notes'}
+   page.once('dialog',lambda d:d.accept())
+   rail.get_by_role('button',name='New chat').click()
+   expect(page.locator('#messages h2')).to_have_text('New conversation')
+   prompt.fill('راجع الملاحظات')
+   attachment.set_input_files({'name':'notes.txt','mimeType':'text/plain','buffer':b'\xff'})
+   page.locator('#submit').click()
+   expect(page.locator('#notice')).to_contain_text('PDF, DOCX, XLSX')
+   attachment.set_input_files(old_file)
+   page.once('dialog',lambda d:d.dismiss())
+   rail.get_by_role('button',name='New chat').click()
+   expect(prompt).to_have_value('راجع الملاحظات')
+   expect(attachment).not_to_have_value('')
+   posts=[]
+   page.on('request',lambda r:posts.append(r.post_data_json) if r.method=='POST' and r.url==origin+'/api/chat' else None)
+   page.route('**/api/chat/status?**',lambda route:route.fulfill(json={
+    'state':'complete','id':'saved','thread':state['threads'][0]['id'],'file':1}))
+   page.locator('#submit').click()
+   expect(page.locator('#chatDelivery')).to_contain_text('Browser verification needed')
+   assert 'selection' not in posts[0] and posts[0]['file']['content']=='original notes'
+   check.click()
+   expect(prompt).to_have_value('')
+   expect(attachment).to_have_value('')
+   expect(page.locator('#messages .thread-tools')).to_be_visible()
+   prompt.fill('Review these notes')
+   attachment.set_input_files(old_file)
+   page.locator('#submit').click()
+   expect(page.locator('#chatDelivery')).to_contain_text('Browser verification needed')
+   attachment.set_input_files(new_file)
+   check.click()
+   expect(check).to_have_count(0)
+   rail.get_by_role('button',name='My chats').click()
+   rail.locator('button[aria-pressed="true"]').click()
+   expect(prompt).to_have_value('Review these notes')
+   assert attachment.evaluate('el=>el.files[0].text()')=='replacement notes'
+   assert len(posts)==2
+   print('PASS: unchanged recovered attachments cleared, same-name replacement draft preserved, two intentional submissions and no replay')
+   from document_browser import three_page_pdf
+   book={'name':'notes.PDF','mimeType':'application/pdf','buffer':three_page_pdf(page)}
+   if not page.locator('#chatAttachment').evaluate('node=>node.open'):
+    page.locator('#chatAttachment summary').click()
+   attachment.set_input_files(book)
+   scope=page.locator('#pdfPages')
+   expect(scope).to_be_visible()
+   expect(scope).to_have_value('')
+   scope.fill('4')
+   scope.press('Enter')
+   expect(page.locator('#pdfError')).to_be_hidden()
+   page.locator('#submit').click()
+   expect(page.locator('#pdfError')).to_contain_text('within this PDF')
+   assert len(posts)==2
+   scope.fill('٢')
+   page.locator('#submit').click()
+   expect(page.locator('#chatDelivery')).to_contain_text('Browser verification needed')
+   assert len(posts)==3
+   extract=posts[-1]['file']['content']
+   assert '[Page 2]' in extract and 'BETA' in extract and 'ALPHA' not in extract and 'GAMMA' not in extract
+   scope.fill('1-3')
+   check.click()
+   expect(check).to_have_count(0)
+   expect(scope).to_have_value('1-3')
+   expect(prompt).to_have_value('Review these notes')
+   page.locator('#removeChatFile').click()
+   expect(scope).to_be_hidden()
+   expect(scope).to_have_value('')
+   attachment.set_input_files(book)
+   scope.fill('2-3')
+   attachment.dispatch_event('cancel')
+   expect(scope).to_have_value('2-3')
+   attachment.set_input_files(old_file)
+   expect(scope).to_be_hidden()
+   expect(scope).to_have_value('')
+   assert len(posts)==3
+   print('PASS: PDF page bounds, Arabic numeral selection, scoped POST, draft preservation and attachment reset')
    print('PASS: real mobile-size Chromium signup, definitive 429 preserved composer, streamed first text before EOF, rendered length marker and continuation, reloaded pending turn recovered once without replay, two upstream turns and two local identity turns counted once each')
    from creative_browser import check_creative
    check_creative(browser,origin)

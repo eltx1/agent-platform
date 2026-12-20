@@ -8,6 +8,20 @@ import {workOperation} from '../infra/tenant/native-work.mjs';
 
 const opt={query:'ما هي الطاقة',parallel:true,domains:'one.org, two.org'};
 const rows=['one.org','two.org','other.org'].map(host=>({url:'https://'+host,title:host,text:'example'}));
+test('www filters work with mixed case and Arabic commas and never broaden suffixes',async()=>{
+  const checked=[];
+  const hits=['one.org','www.two.org','blog.two.org','otherone.org','one.org.evil.org','www.org']
+    .map(host=>({url:'https://'+host,title:host,text:'evidence'}));
+  const search=domains=>research({query:'سؤال',domains},async q=>{checked.push(q);return hits},
+    {key:'',transport:async()=>assert.fail('no external calls expected')});
+  const data=await search('www.ONE.org،one.org  WWW.two.org');
+  assert.deepEqual(data.items.map(x=>x.title),['one.org','www.two.org','blog.two.org']);
+  assert.equal(checked[0],'سؤال (site:one.org OR site:two.org)');
+  assert.deepEqual((await search('www.org')).items.map(x=>x.title),['www.org']);
+  for(const input of ['www..org','https://one.org','a.org,b.org,c.org,d.org,e.org,f.org'])
+    await assert.rejects(search(input),/invalid/);
+  assert.equal(checked.length,2);
+});
 const items=rows.map(x=>({...x,excerpts:['web','content']}));
 const envelope=(id,result)=>JSON.stringify({jsonrpc:'2.0',result,id});
 function mcp(calls,finish){

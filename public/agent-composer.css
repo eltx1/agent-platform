@@ -201,6 +201,12 @@ body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
 }
 #desk.conversation-mode #chatAttachment{margin:0;padding:0;min-width:0}
 #desk.conversation-mode #chatAttachment[open]{grid-column:1/-1}
+#chatAttachment #pdfOptions:not([hidden]){display:grid;gap:6px;margin-block:12px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg);min-width:0}
+#pdfPagesLabel{font-size:.88rem;font-weight:600;color:var(--ink)}
+#chatAttachment #pdfPages{box-sizing:border-box;min-width:0;width:100%;max-width:18rem;min-height:44px;margin:0;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--card);color:var(--ink);font-size:1rem}
+#chatAttachment #pdfPages[aria-invalid=true]{border-color:currentColor}
+#chatAttachment #pdfError{margin:0;font-size:.9rem;font-weight:600;color:var(--ink)}
+#chatAttachment #removeChatFile{margin-block:8px}
 #desk.conversation-mode #chatAttachment[open]~.composer-bottom{grid-column:1/-1}
 #desk.conversation-mode #chatAttachment summary{min-height:44px;display:flex;align-items:center;gap:6px;font-weight:550}
 #desk.conversation-mode #chatAttachment summary::-webkit-details-marker{display:none}

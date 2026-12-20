@@ -12,16 +12,24 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     box.type='checkbox';box.checked=checked;wrap.append(box,add('span',name));parent.append(wrap);
     return box;
   }
-  function runButton(target,options,label){
+  function runButton(target,options,label,expired,choices=[]){
     let stamp,id;
-    target.append(button(label||t('تشغيل المهمة','Run task'),async()=>{
+    const submit=button(label||t('تشغيل المهمة','Run task'),async()=>{
       const data=options();
       if(!data)return;
       const next=JSON.stringify(data);
       if(next!==stamp){stamp=next;id=crypto.randomUUID()}
-      const r=await api({action:'run',request:id,...data});
+      let r;
+      for(const b of choices)b.disabled=true;
+      try{r=await api({action:'run',request:id,...data})}
+      catch(error){
+        if(error.message==='stale'&&expired&&current()){expired();return}
+        throw error;
+      }finally{for(const b of choices)b.disabled=false}
       if(r.review)await open('reviews');else await launch(r.id);
-    },'primary'));
+    },'primary');
+    target.append(submit);
+    return submit;
   }
   function explore(){
     if(!ready)root.append(add('p',t('تشغيل البحث والتعاون في انتظار تحديث محرك مساحة العمل.','Search and collaboration require the workspace service update.')));
@@ -41,11 +49,19 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
         result.replaceChildren(add('p',t('بجمع المصادر…','Finding sources…')));
         let r;
         try{r=await api({action:'research',query:q.value,domains:domains.value,parallel:parallel.checked})}
-        catch{if(rev===serial)result.textContent=t('تعذّر جلب المصادر. جرّب عبارة تانية أو احذف النطاقات.','No sources returned. Change the query or remove domain filters.');return}
+        catch(error){
+          if(rev!==serial||!current())return;
+          result.textContent=error.message==='invalid'
+            ?t('اكتب حتى ٥ نطاقات بدون https أو مسار الصفحة.','Enter up to 5 domain names without a protocol or page path.')
+            :error.message==='no_sources'?t('لم نجد مصادر مطابقة. غيّر عبارة البحث أو وسّع النطاقات.','No matches. Change the question or broaden the domain filters.')
+            :t('تعذّر الاتصال بخدمة البحث. جرّب مرة أخرى.','Search could not finish. Please try again.');
+          return;
+        }
         if(rev!==serial)return;
         result.replaceChildren(add('small',t('تاريخ البحث','Retrieved')+' · '+r.checked));
         if(r.limited)result.append(add('small',t('البحث العام غير متاح. النتائج المتاحة من الموسوعات والفهارس البحثية.','General web search unavailable. Showing encyclopedia and publication indexes.')));
         else result.append(add('small',r.parallelUsed?t('النتائج تشمل بحث الويب عبر Parallel.','Includes web results from Parallel.'):t('النتائج تشمل بحث الويب.','Includes web search results.')));
+        result.append(add('small',t('يعتمد التحليل على المقتطفات المعروضة. افتح المصدر لقراءة النص الكامل.','Analysis uses the excerpts below. Open a source to read the full text.')));
         const boxes=r.items.map(item=>{
           const card=add('div','','work-source'),link=add('a',new URL(item.url).hostname);
           link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
@@ -53,13 +69,26 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
           card.append(add('small',item.text),row(link,add('small',item.date)));
           result.append(card);return b;
         });
-        runButton(result,()=>{
-          const selected=boxes.flatMap((b,i)=>b.checked?[i]:[]);
-          if(new Set(selected.map(i=>new URL(r.items[i].url).hostname.replace(/^www\./,''))).size<2){
-            status.textContent=t('اختار مصدرين من نطاقين مختلفين على الأقل.','Choose at least two distinct domains.');return;
-          }
-          return {role:'research',title:q.value,ticket:r.ticket,selected};
-        },t('قارن المصادر مع الإحالات','Compare with citations'));
+        const controls=add('div','','work-selection'),count=add('small');
+        count.setAttribute('role','status');
+        controls.append(count);result.append(controls);
+        const selected=()=>boxes.flatMap((b,i)=>b.checked?[i]:[]);
+        const hosts=indices=>new Set(indices.map(i=>new URL(r.items[i].url).hostname.replace(/^www\.(?=[^.]+\.)/,''))).size;
+        const compare=runButton(controls,()=>{
+          const picks=selected();
+          if(rev!==serial||hosts(picks)<2)return;
+          return {role:'research',title:q.value,ticket:r.ticket,selected:picks};
+        },t('قارن المصادر مع الإحالات','Compare with citations'),()=>{
+          if(rev===serial)result.textContent=t('انتهت صلاحية الاختيار. ابحث عن المصادر مجددًا لتحديث المقتطفات.','This selection expired. Find sources again to refresh the excerpts.');
+        },boxes);
+        const update=()=>{
+          const picks=selected(),n=hosts(picks);
+          compare.disabled=n<2;
+          count.textContent=t('المصادر المختارة '+picks.length+' · النطاقات '+n,'Selected sources '+picks.length+' · Domains '+n);
+          if(n<2)count.textContent+=' · '+t('اختر مصدرين من نطاقين مختلفين على الأقل.','Choose at least two distinct domains.');
+        };
+        for(const b of boxes)b.onchange=update;
+        update();
       }),result);
     }
     if(ready&&rights.team&&roles.length>1){

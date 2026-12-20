@@ -134,15 +134,21 @@ function noteChatDelivery(owner,id,code){
  showChatDelivery();
 }
 async function checkChat(owner,id){
+ const thread=currentThread;
  let status;
  try{status=await request('/api/chat/status?id='+encodeURIComponent(id));}
  catch(error){noteChatDelivery(owner,id,error.message);throw error;}
- if(state.user?.handle!==owner||lastChat(owner)!==id)return;
+ if(state.user?.handle!==owner||lastChat(owner)!==id||mode!=='chat'||currentThread!==thread)return;
  if(status.state==='complete'){
    noteChatDelivery(owner,id,null);
    lastChat(owner,null);
-   if(pendingChat?.requestId===id&&$('prompt').value===pendingChat.title&&!$('chatFile').files.length)$('prompt').value='';
-   if(pendingChat?.requestId===id)pendingChat=null;
+   if(pendingChat?.requestId===id){
+     // A replacement file can have exactly the same name as the submitted one.
+     if(pendingChat.thread===thread&&$('prompt').value===pendingChat.title&&$('chatFile').files[0]===pendingChat.selection&&selectedPages()===(pendingChat.pages??'')){
+       $('prompt').value='';clearChatFile();
+     }
+     pendingChat=null;
+   }
    if(!$('prompt').value&&!$('chatFile').files.length&&status.thread){currentThread=status.thread;focusEntry=null;}
    await load();notify(t('saved'));return;
  }
@@ -167,6 +173,8 @@ async function checkChat(owner,id){
 }
 Object.assign(labels.en,{service_disabled:'This service is disabled for your plan.',document_long:'Split the document into smaller parts. Up to 12 MB, 24 KB of text and 3 scanned pages.',invalid_file:'Choose a readable PDF, DOCX, XLSX, TXT, CSV, MD or image.',vision_unavailable:'Image analysis needs a vision route enabled by the administrator. Please try a text document.'});
 Object.assign(labels.ar,{service_disabled:'الخدمة غير مفعلة لباقتك.',document_long:'قسّم الملف لأجزاء أصغر. الحد ١٢ ميجا و٢٤ كيلوبايت نص و٣ صفحات ممسوحة.',invalid_file:'اختار ملف سليم بصيغة PDF أو DOCX أو XLSX أو TXT أو CSV أو MD أو صورة.',vision_unavailable:'تحليل الصور محتاج تفعيل من الإدارة. تقدر تستخدم ملف نصّي.'});
+Object.assign(labels.en,{pdf_range:'Enter a page or an ascending range within this PDF.',pdf_limit:'Choose up to 100 pages or split the PDF into smaller files.'});
+Object.assign(labels.ar,{pdf_range:'أدخل رقم صفحة موجودة في الملف أو نطاقًا بالترتيب التصاعدي.',pdf_limit:'اختر حتى ١٠٠ صفحة أو قسّم ملف PDF إلى ملفات أصغر.'});
 const t=k=>labels[language][k]||labels[language].network;
 const authCopy=(ar,en)=>language==='ar'?ar:en;
 function authFailure(error){
@@ -222,8 +230,8 @@ async function request(path,data){
    return value;
  }finally{if(timer)clearTimeout(timer);}
 }
-Object.assign(labels.ar,{video_pending:'الفيديو لسه بيتجهّز. جرّب النشر تاني بعد شوية.',video_incomplete:'رفع الفيديو لم يكتمل. جرّب تاني.',reward_preview_changed:'الأرقام اتغيّرت. افتح الشهر تاني وراجع التوزيع.',reward_ineligible:'شروط برنامج المنشئين لسه مش مكتملة.',reward_funded:'ميزانية الشهر معتمدة بقيمة مختلفة.',insufficient_pool:'رصيد ميزانية الشهر غير كافٍ.',community_name_used:'اسم المجتمع مستخدم بالفعل.',transfer_owner:'انقل الملكية لعضو تاني الأول.',community_member_missing:'المستخدم مش عضو في المجتمع.',video_invalid:'اختار فيديو MP4 بترميز H.264 واكتب وصفه.',video_size:'الحد الأقصى للفيديو 16 ميبيبايت.',video_busy:'بيتم تجهيز فيديو آخر. حاول بعد قليل.',video_expired:'انتهت صلاحية الرفع. اختر الفيديو مجددًا.',video_limit:'وصلت لحد تخزين الفيديو.',video_unavailable:'معالجة الفيديو غير متاحة حاليًا.',task_cancelled:'المهمة اتلغت بالفعل.',invalid_file:'اختار ملف نصّي UTF-8 صالح لحد 24 كيلوبايت.',cannot_cancel:'بدأ التنفيذ بالفعل. حدّث حالة المهمة.',not_found:'تعذّر العثور على العنصر في حسابك.'});
-Object.assign(labels.en,{video_pending:'Video is still processing. Try publishing again shortly.',video_incomplete:'Upload incomplete. Try again.',reward_preview_changed:'Totals changed. Refresh and review the allocation.',reward_ineligible:'Creator program eligibility requirements are not met.',reward_funded:'This period already has a different approved budget.',insufficient_pool:'The period budget has insufficient funds.',community_name_used:'Community name already in use.',transfer_owner:'Transfer ownership to another member first.',community_member_missing:'User is not a community member.',video_invalid:'Choose an H.264 MP4 and add its description.',video_size:'Maximum video size is 16 MiB.',video_busy:'Another clip is processing. Try again shortly.',video_expired:'Upload expired. Select the clip again.',video_limit:'Video storage quota reached.',video_unavailable:'Video processing is unavailable.',task_cancelled:'Task already cancelled.',invalid_file:'Choose a valid UTF-8 text file up to 24 KB.',cannot_cancel:'Execution already started. Refresh the task.',not_found:'This item is unavailable.'});
+Object.assign(labels.ar,{video_pending:'الفيديو لسه بيتجهّز. جرّب النشر تاني بعد شوية.',video_incomplete:'رفع الفيديو لم يكتمل. جرّب تاني.',reward_preview_changed:'الأرقام اتغيّرت. افتح الشهر تاني وراجع التوزيع.',reward_ineligible:'شروط برنامج المنشئين لسه مش مكتملة.',reward_funded:'ميزانية الشهر معتمدة بقيمة مختلفة.',insufficient_pool:'رصيد ميزانية الشهر غير كافٍ.',community_name_used:'اسم المجتمع مستخدم بالفعل.',transfer_owner:'انقل الملكية لعضو تاني الأول.',community_member_missing:'المستخدم مش عضو في المجتمع.',video_invalid:'اختار فيديو MP4 بترميز H.264 واكتب وصفه.',video_size:'الحد الأقصى للفيديو 16 ميبيبايت.',video_busy:'بيتم تجهيز فيديو آخر. حاول بعد قليل.',video_expired:'انتهت صلاحية الرفع. اختر الفيديو مجددًا.',video_limit:'وصلت لحد تخزين الفيديو.',video_unavailable:'معالجة الفيديو غير متاحة حاليًا.',task_cancelled:'المهمة اتلغت بالفعل.',cannot_cancel:'بدأ التنفيذ بالفعل. حدّث حالة المهمة.',not_found:'تعذّر العثور على العنصر في حسابك.'});
+Object.assign(labels.en,{video_pending:'Video is still processing. Try publishing again shortly.',video_incomplete:'Upload incomplete. Try again.',reward_preview_changed:'Totals changed. Refresh and review the allocation.',reward_ineligible:'Creator program eligibility requirements are not met.',reward_funded:'This period already has a different approved budget.',insufficient_pool:'The period budget has insufficient funds.',community_name_used:'Community name already in use.',transfer_owner:'Transfer ownership to another member first.',community_member_missing:'User is not a community member.',video_invalid:'Choose an H.264 MP4 and add its description.',video_size:'Maximum video size is 16 MiB.',video_busy:'Another clip is processing. Try again shortly.',video_expired:'Upload expired. Select the clip again.',video_limit:'Video storage quota reached.',video_unavailable:'Video processing is unavailable.',task_cancelled:'Task already cancelled.',cannot_cancel:'Execution already started. Refresh the task.',not_found:'This item is unavailable.'});
 Object.assign(labels.ar,{daily_task_cap:'وصلت لحد مهام اليوم. موعد التجديد في الباقات.',monthly_chat_cap:'وصلت لحد رسائل الشهر. موعد التجديد في الباقات.',stale_policy:'تغيّرت إعدادات التشغيل. أعد تحميل الإعدادات.'});
 Object.assign(labels.en,{daily_task_cap:'Daily task limit reached. Check Plans for the reset time.',monthly_chat_cap:'Monthly chat limit reached. Check Plans for the reset time.',stale_policy:'Scheduling policy changed. Reload settings.'});
 function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
@@ -274,7 +282,7 @@ function history(){
 let focusEntry=null;
 const task=agentComposer({readChat,lang:()=>language,state:()=>state,changeTool,translate:t});
 function resetForm(){
- $('workForm').reset();$('samplePreview').hidden=true;task.clear();sourceEntry=null;agentSourceFile=null;tool='';
+ $('workForm').reset();chatFileChanged();task.clear();sourceEntry=null;agentSourceFile=null;tool='';
 }
 function mayReplace(){
  return !($('prompt').value||$('chatFile').files.length||task.hasFiles()||$('left').value||$('right').value)||
@@ -391,8 +399,9 @@ async function threadView(){
 }
 function chatText(text){const paragraph=node('p',text);paragraph.dir='auto';return paragraph;}
 function selectThread(id){
- if(currentThread!==id && ($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة ومسح النص غير المرسل؟':'Switch and discard unsent text?'))return;
- focusEntry=null;currentThread=id;pendingChat=null;preparationView();prepareConversation();$('chatFile').value='';$('prompt').value='';return threadView();
+ if(id&&currentThread===id){focusEntry=null;return threadView();}
+ if(($('prompt').value||$('chatFile').files.length) && !confirm(language==='ar'?'تغيير المحادثة وحذف المسودة ومرفقاتها؟':'Switch chats and discard the draft and its attachments?'))return;
+ focusEntry=null;currentThread=id;pendingChat=null;preparationView();prepareConversation();clearChatFile();$('prompt').value='';return threadView();
 }
 function changeTool(next,withFiles=false){
  if(!withFiles){
@@ -616,6 +625,11 @@ function render(){
  }
  $('imageSample').textContent=language==='ar'?'تجربة صورة ألوان':'Try a sample image';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق مستند أو صورة':'Attach a document or image';
+ $('removeChatFile').textContent=language==='ar'?'إزالة المرفق':'Remove attachment';
+ $('pdfPagesLabel').textContent=language==='ar'?'صفحات PDF (اختياري)':'PDF pages (optional)';
+ $('pdfPages').placeholder=language==='ar'?'٣ أو ٣–٨':'3 or 3–8';
+ $('pdfHint').textContent=language==='ar'?'اترك الحقل فارغًا لإرسال كل الصفحات. الحد ١٠٠ صفحة، منها ٣ ممسوحة ضوئيًا كحد أقصى.':'Leave blank for all pages. Up to 100 pages, including at most 3 scanned pages.';
+ if(!$('pdfError').hidden)pdfError($('pdfError').dataset.code);
  $('attachmentHint').textContent=language==='ar'?'PDF وDOCX وXLSX وTXT وCSV وMD وصور. نرسل النص المستخرج والصور للتحليل. الحد ١٢ ميجا و٢٤ كيلوبايت نص.':'PDF, DOCX, XLSX, TXT, CSV, MD and images. Extracted text and images are sent for analysis. Up to 12 MB and 24 KB of text.';
  $('privacyLink').textContent=language==='ar'?'سياسة الخصوصية':'Privacy Policy';
  $('privacyLink').href=language==='ar'?'/privacy-ar.html':'/privacy.html';
@@ -918,7 +932,27 @@ $('compareTool').onclick=()=>changeTool('compare');
 $('reconcileTool').onclick=()=>changeTool('reconcile');
 $('draftIdea').onclick=()=>startIdea('حوّل الملاحظات دي لخطة مرتبة حسب الأولوية، وحدد الخطوة الجاية لكل بند. [اكتب ملاحظاتك هنا]','Turn these notes into a prioritized plan with next steps. [Add your notes]');
 $('siteIdea').onclick=()=>startIdea('صمّم صفحة هبوط لـ[اسم المشروع ووصفه] تعرض المميزات وطريقة البدء.','Design a landing page for [project name and description] with benefits and getting started steps.');
-$('chatFile').onchange=()=>{$('samplePreview').hidden=true};
+function selectedPages(){return $('pdfPages').disabled?'':$('pdfPages').value}
+function pdfError(code=''){
+ const error=$('pdfError');
+ error.dataset.code=code;error.hidden=!code;error.textContent=code?t(code):'';
+ $('pdfPages').setAttribute('aria-invalid',String(!!code));
+}
+function chatFileChanged(){
+ const file=$('chatFile').files[0];
+ $('samplePreview').hidden=true;
+ $('removeChatFile').hidden=!file;
+ $('pdfPages').value='';
+ $('pdfOptions').hidden=$('pdfPages').disabled=!file||!/\.pdf$/i.test(file.name);
+ pdfError();
+}
+function clearChatFile(){$('chatFile').value='';chatFileChanged()}
+$('removeChatFile').onclick=clearChatFile;
+$('chatFile').onchange=chatFileChanged;
+// Cancelling the device picker may leave the previous file selected.
+$('chatFile').oncancel=()=>{if(!$('chatFile').files.length)chatFileChanged()};
+$('pdfPages').oninput=()=>pdfError();
+$('pdfPages').onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
 $('imageSample').onclick=()=>{
  if(!mayReplace())return;
  const canvas=$('samplePreview'),ctx=canvas.getContext('2d');
@@ -931,7 +965,7 @@ $('imageSample').onclick=()=>{
  canvas.toBlob(blob=>{
    if(!blob||owner!==state.user?.handle||mode!=='chat')return;
    const transfer=new DataTransfer();transfer.items.add(new File([blob],'sample.jpg',{type:'image/jpeg'}));
-   $('chatFile').files=transfer.files;canvas.hidden=false;
+   $('chatFile').files=transfer.files;chatFileChanged();canvas.hidden=false;
    $('prompt').value=language==='ar'?'اذكر ألوان المربعات من اليسار لليمين بالترتيب.':'Name the colors of the squares in order from left to right.';
    $('prompt').focus();
  },'image/jpeg');
@@ -945,8 +979,8 @@ $('workForm').onsubmit=async e=>{
  const cmp=mode==='agent'&&tool==='compare';
  const owner=state.user.handle,targetThread=currentThread,submittedMode=mode,submittedText=$('prompt').value;
  const selectedFile=mode==='chat'?$('chatFile').files[0]:null;
- const originalTool=tool;
- const stillEditing=()=>state.user?.handle===owner && mode===submittedMode && originalTool===tool && currentThread===targetThread && $('prompt').value===submittedText && (submittedMode!=='chat'||$('chatFile').files[0]===selectedFile);
+ const pages=selectedPages(),originalTool=tool;
+ const stillEditing=()=>state.user?.handle===owner && mode===submittedMode && originalTool===tool && currentThread===targetThread && $('prompt').value===submittedText && (submittedMode!=='chat'||($('chatFile').files[0]===selectedFile&&selectedPages()===pages));
  if(mode==='agent'&&!cmp){
    const run=tool==='reconcile'||(state.agentReady&&e.submitter!==$('saveTask'));
    const {path,data,revision}=task.payload(submittedText,run);
@@ -962,13 +996,21 @@ $('workForm').onsubmit=async e=>{
  let responseThread;
  let file;
  if(selectedFile){
-   file=await documentFile(selectedFile,state.inference);
+   try{file=await documentFile(selectedFile,state.inference,pages)}
+   catch(error){
+     if(!stillEditing())return;
+     if(!['pdf_range','pdf_limit'].includes(error.message))throw error;
+     $('chatAttachment').open=true;pdfError(error.message);$('pdfPages').focus();return;
+   }
  }
  if(!stillEditing())return;
  if(mode==='chat'&&state.inference){
    const title=$('prompt').value;
    if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread||pendingChat.file?.name!==file?.name||pendingChat.file?.content!==file?.content||JSON.stringify(pendingChat.file?.images)!==JSON.stringify(file?.images))pendingChat={title,file,thread:currentThread,requestId:crypto.randomUUID()};
-    const sent=pendingChat;
+    // Keep the original File for local recovery checks only, never in the API payload.
+    const draft=pendingChat;
+    draft.selection=selectedFile;draft.pages=pages;
+    const sent={title,file,thread:currentThread,requestId:draft.requestId};
     if(preparation?.owner===owner&&preparation.mode==='chat'&&preparation.thread===currentThread)sent.prepareId=preparation.prepareId;
     preparation=null;preparationView();
     lastChat(owner,sent.requestId);
@@ -1003,7 +1045,7 @@ $('workForm').onsubmit=async e=>{
     });
     responseThread=response.thread;
     if(state.user?.handle===owner&&lastChat(owner)===sent.requestId){noteChatDelivery(owner,sent.requestId,null);lastChat(owner,null);}
-    if(pendingChat===sent)pendingChat=null;
+    if(pendingChat===draft)pendingChat=null;
  }else {
    const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
    if(cmp){const signature=JSON.stringify(payload);if(pendingCompare?.signature!==signature)pendingCompare={signature,id:crypto.randomUUID()};payload.requestId=pendingCompare.id;}

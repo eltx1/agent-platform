@@ -5,6 +5,20 @@ import {chatFiles} from '../lib/chat-files.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
+import {documentFile,pdfPageRange} from '../public/documents.js';
+test('PDF scope uses original page numbers, supports both numeral systems, and never expands invalid input',async()=>{
+  assert.deepEqual(pdfPageRange(12),[1,12]);
+  assert.deepEqual(pdfPageRange(12,'  '),[1,12]);
+  assert.deepEqual(pdfPageRange(12,'4'),[4,4]);
+  assert.deepEqual(pdfPageRange(12,'٢ – ١٢'),[2,12]);
+  assert.deepEqual(pdfPageRange(12,'۳-۵'),[3,5]);
+  assert.deepEqual(pdfPageRange(250,'151-250'),[151,250]);
+  for(const raw of ['0','13','1-13','3-2','-2','4.5','2-','1-2,4','3e1','all','1'.repeat(25)])
+    assert.throws(()=>pdfPageRange(12,raw),/pdf_range/);
+  assert.throws(()=>pdfPageRange(101),/pdf_limit/);
+  assert.throws(()=>pdfPageRange(250,'100-200'),/pdf_limit/);
+  await assert.rejects(documentFile({name:'large.pdf',size:12*1024*1024+1},false,'1'),/document_long/);
+});
 test('images are explicit, bounded, hashed with the turn, and excluded from stored extracts',()=>{
   const db=new DatabaseSync(':memory:');
   db.exec('CREATE TABLE work(id TEXT PRIMARY KEY); INSERT INTO work VALUES(1)');

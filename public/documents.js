@@ -88,16 +88,30 @@ async function picture(file){
     return jpeg(canvas);
   }finally{bitmap.close()}
 }
-async function pdf(file,vision){
+export function pdfPageRange(count,pages=''){
+  if(!Number.isSafeInteger(count)||count<1)bad();
+  if(typeof pages!=='string'||pages.length>24)bad('pdf_range');
+  const selection=pages.trim().replace(/[٠-٩۰-۹]/g,d=>String(d.charCodeAt(0)&15));
+  let first=1,last=count;
+  if(selection){
+    const match=/^(\d+)(?:\s*[-–—]\s*(\d+))?$/.exec(selection);
+    if(!match)bad('pdf_range');
+    first=Number(match[1]);last=Number(match[2]??match[1]);
+    if(first<1||first>last||last>count)bad('pdf_range');
+  }
+  if(last-first+1>100)bad('pdf_limit');
+  return [first,last];
+}
+async function pdf(file,vision,pages){
   const lib=await import('/pdf-core.js?v=5.6.205');
   lib.GlobalWorkerOptions.workerSrc='/pdf-worker.js?v=5.6.205';
   const loader=lib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,useWasm:false,disableFontFace:true,enableXfa:false,maxImageSize:12000000,stopAtErrors:true});
   const timeout=setTimeout(()=>loader.destroy(),35000);
   try{
     const doc=await loader.promise;
-    if(doc.numPages>100)bad('document_long');
+    const [first,last]=pdfPageRange(doc.numPages,pages);
     const images=[];let content='';
-    for(let i=1;i<=doc.numPages;i++){
+    for(let i=first;i<=last;i++){
       const page=await doc.getPage(i),extract=await page.getTextContent();
       const body=extract.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join('').trim();
       content+='\n[Page '+i+']\n'+body;
@@ -114,19 +128,19 @@ async function pdf(file,vision){
     return {content,images};
   }finally{clearTimeout(timeout);await loader.destroy()}
 }
-export async function documentFile(file,vision=false){
+export async function documentFile(file,vision=false,pages=''){
   try{
     if(!file?.size||file.size>12*1024*1024)bad('document_long');
     const ext=file.name.split('.').pop().toLowerCase(),plain=['csv','txt','md'].includes(ext);
     let content,images=[];
     if(plain){if(file.size>24000)bad('document_long');content=text(await file.arrayBuffer())}
     else if(ext==='docx'||ext==='xlsx')content=await office(file,ext==='docx');
-    else if(ext==='pdf')({content,images}=await pdf(file,vision));
+    else if(ext==='pdf')({content,images}=await pdf(file,vision,pages));
     else if(vision&&['jpg','jpeg','png','webp'].includes(ext)){images=[await picture(file)];content='[Image 1]'}
     else bad();
     if(!content.trim())bad();
     if(images.reduce((s,x)=>s+x.length,0)>2000000)bad('document_long');
     const name=plain?file.name:file.name.slice(0,155)+'.txt';
     return {name,content:limit(content),...(images.length?{images}:{})};
-  }catch(e){if(['document_long','vision_unavailable'].includes(e.message))throw e;bad()}
+  }catch(e){if(['document_long','vision_unavailable','pdf_range','pdf_limit'].includes(e.message))throw e;bad()}
 }

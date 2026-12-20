@@ -15,7 +15,7 @@ const names=descriptors.map(r=>r.name);
 
 test('the release inventory pins all method names, scope declarations and hidden flags',()=>{
   assert.equal(names.length,583);
-  assert.equal(descriptors.filter(r=>r.surface!=='reference').length,37);
+  assert.equal(descriptors.filter(r=>r.surface!=='reference').length,41);
   for(const method of ['tools.effective','sessions.usage.timeseries'])
     assert.equal(descriptors.find(r=>r.name===method).surface,'sessions');
   assert.equal(new Set(names).size,583);
@@ -29,6 +29,17 @@ test('the release inventory pins all method names, scope declarations and hidden
   assert.equal(descriptors.find(r=>r.name==='sessions.patch').scope,'dynamic');
   assert.equal(descriptors.find(r=>r.name==='config.set').surface,'reference');
   assert.equal(descriptors.find(r=>r.name==='agents.files.set').surface,'files');
+});
+
+test('Talk maps only the four relay calls, independently of gateway discovery',async()=>{
+  const reported='talk.session.create';
+  const rows=catalogRows(await catalog(job,hello([reported,'talk.session.steer'])));
+  const talk=rows.filter(r=>r.surface==='talk');
+  assert.deepEqual(talk.map(r=>r.name).sort(),[
+    'talk.session.appendAudio','talk.session.cancelOutput','talk.session.close','talk.session.create'
+  ]);
+  assert.ok(talk.every(r=>r.scope==='operator.talk'&&r.reported===(r.name===reported)));
+  assert.equal(rows.find(r=>r.name==='talk.session.steer').surface,'reference');
 });
 
 test('the isolated program is self-contained and its bitmap agrees on every index',async()=>{
@@ -146,5 +157,15 @@ test('admin catalog waits for an explicit check and filters by scope, method, di
   scope.value='operator.admin';scope.onchange();assert.deepEqual(shown(),[]);
   state.value='missing';surface.value='sessions';surface.onchange();
   assert.deepEqual(shown(),['sessions.branches.switch','sessions.compact','sessions.rewind']);
+  state.value='';scope.value='';query.value='talk.session.';
+  surface.value='wired';surface.onchange();
+  const relay=['talk.session.appendAudio','talk.session.cancelOutput','talk.session.close','talk.session.create'];
+  assert.deepEqual(shown(),relay);
+  assert.ok(surface.children.some(o=>o.value==='talk'&&o.textContent==='Voice conversations'));
+  surface.value='talk';surface.onchange();
+  assert.deepEqual(shown(),relay);
+  surface.value='reference';surface.onchange();
+  assert.ok(shown().includes('talk.session.steer'));
+  assert.ok(shown().every(name=>!relay.includes(name)));
   active=false;await scan.onclick();assert.equal(calls.length,1);
 });

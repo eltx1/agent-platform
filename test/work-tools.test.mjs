@@ -161,6 +161,22 @@ test('search filters origins, never follows results, preserves evidence despite 
   const r=await research({query:'topic',domains:'a.org, b.org'},async()=>rows,{key:'fake',transport:async()=>{throw Error()}});
   assert.equal(r.items.length,2);assert.equal(r.items[0].text,'text');
 });
+test('research excerpts come only from the selected source snapshot for the task owner',t=>{
+  const {a,b,jobs,db}=fixture(t);
+  const source={title:'Report',url:'https://one.org/study',checked:'2026-12-20'};
+  const plan={source:'research',sources:[source]};
+  const file={name:'sources.json',content:JSON.stringify([{...source,text:'Selected excerpt',index:1}])};
+  const {id}=jobs.draft(a,'Read report',null,{requestId:'review-evidence',plan,file});
+  assert.equal(jobs.detail(a,id).control.sources[0].excerpt,'Selected excerpt');
+  assert.throws(()=>jobs.detail(b,id),/not_found/);
+  const revise=db.prepare('UPDATE agent_options SET context=? WHERE job=?');
+  for(const content of ['invalid',JSON.stringify([{...source,index:1,url:'https://two.org',text:'Other material'}])]){
+    revise.run(JSON.stringify({attachment:{name:'sources.json',content}}),id);
+    assert.deepEqual(jobs.detail(a,id).control.sources,[source]);
+  }
+  const ordinary=jobs.draft(a,'Ordinary file',null,{requestId:'plain-file',file});
+  assert.ok(!JSON.stringify(jobs.detail(a,ordinary.id)).includes('Selected excerpt'));
+});
 test('Crossref fallback identifies different real publication hosts without fetching deposited links',async()=>{
   const requested=[];
   const fixtures=[

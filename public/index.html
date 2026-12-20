@@ -123,6 +123,13 @@
           <details id="chatAttachment" hidden>
             <summary id="attachmentLabel"></summary>
             <input id="chatFile" type="file" accept=".txt,.csv,.md,.pdf,.docx,.xlsx,.jpg,.jpeg,.png,.webp"><small id="attachmentHint"></small>
+            <div id="pdfOptions" hidden>
+              <label for="pdfPages" id="pdfPagesLabel"></label>
+              <input id="pdfPages" type="text" dir="ltr" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="pdfHint pdfError" disabled>
+              <small id="pdfHint"></small>
+              <p id="pdfError" role="alert" hidden></p>
+            </div>
+            <button type="button" id="removeChatFile" hidden></button>
             <button type="button" id="imageSample"></button><canvas id="samplePreview" width="330" height="108" hidden></canvas>
           </details>
           <div id="agentContextOptions" hidden>

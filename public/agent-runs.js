@@ -618,7 +618,13 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
         const a=element('a',item.title),li=element('li');
         if(!item.url.startsWith('https://'))continue;
         a.href=item.url;a.rel='noopener noreferrer';a.target='_blank';
-        li.append(a,element('small',' · '+(item.date||tr('اطّلعنا عليه ','Retrieved ')+item.checked)));
+        li.append(a,element('small',' · '+[item.date,item.checked&&tr('تاريخ البحث ','Retrieved ')+item.checked].filter(Boolean).join(' · ')));
+        if(item.excerpt){
+          const details=element('details'),body=element('p',item.excerpt);
+          body.dir='auto';
+          details.append(element('summary',tr('المقتطف المستخدم في التحليل','Excerpt used for analysis')),body);
+          li.append(details);
+        }
         list.append(li);
       }
       answer.append(element('strong',tr('مصادر البحث','Search sources')),list);

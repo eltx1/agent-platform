@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(page.locator("#desk")).to_be_visible()
    Path("artifacts").mkdir(exist_ok=True)
    def capture(name):
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), name
     page.screenshot(path="artifacts/agent-" + name + ".png", animations="disabled")
    capture("mobile")
    page.locator("#prompt").fill("راجعلي كشفين")
@@ -79,9 +79,13 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.locator("#chatMode").click()
    page.locator("#chatAttachment summary").click()
    page.locator("#chatFile").set_input_files({"name": "input.csv", "mimeType": "text/csv", "buffer": b"item,qty\nTea,2"})
-   page.locator("#prompt").fill("Selected note")
+   note = "Selected note for the quarterly inventory review with the purchasing team"
+   page.locator("#prompt").fill(note)
    page.locator("#submit").click()
    page.get_by_role("button", name="تحويل إلى مهمة").click()
+   # Long chat titles must shrink in Recent work before the task dialog opens.
+   expect(page.locator("#historyList .entry summary").first).to_be_visible()
+   assert page.locator("#historyList").evaluate("el => el.scrollWidth <= el.clientWidth")
    expect(page.locator("#agentIncludeSource")).not_to_be_checked()
    expect(page.locator("#agentIncludeFile")).not_to_be_checked()
    page.locator("#agentIncludeSource").check()
@@ -92,6 +96,11 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(page.locator("#prompt")).to_have_value("")
    page.locator("#runsButton").click()
    runs = page.locator("dialog.agent-runs")
+   expect(runs).to_be_visible()
+   assert runs.evaluate("""el => {
+     const rect = el.getBoundingClientRect()
+     return rect.left >= 0 && rect.right <= document.documentElement.clientWidth
+   }""")
    runs.get_by_role("button", name="Export a table").click()
    expect(runs.get_by_text("الملف المرجعي · input.csv")).to_be_visible()
    runs.get_by_role("button", name="تشغيل المهمة").click()
@@ -103,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert file.suggested_filename == "lord-ai-result.csv"
    assert file.path().read_bytes().decode("utf-8-sig") == '"item","qty"\r\n"Tea","2"\r\n'
    assert broker.calls[0]["format"] == "csv"
-   assert broker.calls[0]["context"] == {"message": "Selected note", "attachment": {"name": "input.csv", "content": "item,qty\nTea,2"}}
+   assert broker.calls[0]["context"] == {"message": note, "attachment": {"name": "input.csv", "content": "item,qty\nTea,2"}}
    expect(runs.locator(".run-grid td").first).to_have_text("Tea")
    with page.expect_download() as excel:
     runs.locator('a[download$=".xlsx"]').click()

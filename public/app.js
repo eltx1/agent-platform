@@ -316,7 +316,7 @@ async function threadView(){
  $('chatLayout').classList.toggle('thread-layout',mode==='chat');
  showChatDelivery();
  if(mode!=='chat'){messages.replaceChildren();return;}
- rail.replaceChildren(node('h2',ar?'محادثاتي':'My chats'),chatButton(ar?'＋ محادثة جديدة':'＋ New chat',()=>selectThread(null)));
+ rail.replaceChildren(node('h2',ar?'محادثاتي':'My chats'),chatButton(ar?'+ محادثة جديدة':'+ New chat',()=>selectThread(null)));
  if(state.user){
    const toggle=chatButton(ar?'محادثاتي':'My chats',()=>setExpanded(!rail.classList.contains('expanded')));
    toggle.className='rail-toggle';

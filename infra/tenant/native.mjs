@@ -8,16 +8,19 @@ import {validSession,cleanSession,projectSession} from './native-sessions.mjs';
 import {validMemory,cleanMemory,memory} from './native-memory.mjs';
 import {validIdentity,cleanIdentity,identity} from './native-identity.mjs';
 import {pairingInput,nativePairing,cleanPairing,validDiagnostics,cleanDiagnostics,diagnostics} from './native-diagnostics.mjs';
-import {validInsights,cleanInsights,insights} from './native-insights.mjs';
+import {validLookup,readLookup,lookupScope,projectLookup,validInsights,cleanInsights,insights} from './native-insights.mjs';
 import {validCatalog,cleanCatalog,catalog} from './native-catalog.mjs';
 import {keyOf} from './pool.mjs';
+import {xConfigured} from './live/network.mjs';
 import {validPreferences,preferences,cleanPreferences} from './native-preferences.mjs';
 
+export {lookupScope};
 export function validRequest(job){
   if(!job||typeof job!=='object'||Array.isArray(job)||typeof job.workspaceId!=='string'||
      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.workspaceId))return false;
   if(job.action==='research.search')return Object.keys(job).length===4&&job.role==='research'&&
     typeof job.query==='string'&&!!job.query.trim()&&job.query.length<=850;
+  if(typeof job.action==='string'&&job.action.startsWith('research.'))return validLookup(job);
   if(job.action==='memory.search')return Object.keys(job).length===4&&['platform','coding','data','marketing','research'].includes(job.role)&&
     typeof job.query==='string'&&!!job.query.trim()&&job.query.length<=200;
   if(job.action==='inspect')return Object.keys(job).length===2&&Object.hasOwn(job,'workspaceId')&&Object.hasOwn(job,'action');
@@ -132,7 +135,7 @@ export async function withGateway(socket,token,write,run){
   function rpc(method,params){
     if(closed||seq>=24)throw Error('Request unavailable');
     const id=String(++seq),call=Promise.withResolvers();
-    const timeout=setTimeout(()=>call.reject(Error('Gateway timeout')),10000);
+    const timeout=setTimeout(()=>call.reject(Error('Gateway timeout')),method==='tools.invoke'?19500:10000);
     pending.set(id,call);
     try{socket.send(JSON.stringify({type:'req',id,method,params}))}catch{call.reject(Error('Gateway unavailable'))}
     return call.promise.finally(()=>{clearTimeout(timeout);pending.delete(id)});
@@ -183,18 +186,19 @@ export async function withGateway(socket,token,write,run){
   }
 }
 
-async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose,sessionReport,operate,pair,checkPair){
+async function inTenant(connect,inspect,clean,profile,skillList,session,notes,index,metrics,persona,diagnose,sessionReport,operate,pair,checkPair,lookup){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
   // Only the selected operation gets a write scope. Branch switching,
   // rewind, manual trimming and agent-file writes require operator.admin.
   const linking=job.action==='pairing.list'||job.action==='pairing.decide';
-  const write=linking?(['start','stop'].includes(job.decision)?true:job.decision==='allowStatus'?'pairing.status':'pairing'):['run.stop','research.search'].includes(job.action)?'operator.write':job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
+  const write=linking?(['start','stop'].includes(job.decision)?true:job.decision==='allowStatus'?'pairing.status':'pairing'):(job.action==='run.stop'||job.action.startsWith('research.'))?'operator.write':job.action==='session.change'&&['thinking','goal'].includes(job.setting)?'operator.write':
     ['preferences.set','session.change','memory.set','identity.set'].includes(job.action);
   const isMemory=job.action.startsWith('memory.'),isIdentity=job.action.startsWith('identity.');
   const data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,write,
-    (hello,rpc)=>linking?pair(job,rpc,checkPair):['research.search','memory.search','run.stop','run.guide'].includes(job.action)?operate(job,rpc,skillList,notes):
+    (hello,rpc)=>linking?pair(job,rpc,checkPair):job.action.startsWith('research.')?lookup(job,rpc):
+      ['memory.search','run.stop','run.guide'].includes(job.action)?operate(job,rpc,skillList,notes):
       job.action==='inspect'?inspect(hello,rpc,clean):
       job.action==='diagnostics'?diagnose(job,rpc,hello):
       job.action==='insights'?metrics(job,rpc):
@@ -211,7 +215,7 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
 
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
-const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics,workOperation,nativePairing,pairingInput].join(',')+').catch(()=>process.exit(1))';
+const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics,workOperation,nativePairing,pairingInput,readLookup].join(',')+').catch(()=>process.exit(1))';
 async function execute(k,job){
   return new Promise((resolve,reject)=>{
     const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
@@ -243,16 +247,21 @@ export async function taskOperation(job){
 
 export async function queryNative(runtime,job,invoke=execute){
   if(!validRequest(job))throw Error('Invalid native query');
+  if(job.action==='research.xcheck'||job.action==='research.x'){
+    const configured=xConfigured(keyOf(job.workspaceId));
+    if(job.action==='research.xcheck'||!configured)return {configured};
+  }
   // Serialize against work, sign-in, handoff and shutdown. A rejected
   // diagnostic must not tear down a healthy warm browser.
   const result=await runtime.run(job.workspaceId,async()=>{
     try{return await invoke(keyOf(job.workspaceId),job)}catch{return null}
-  },job.action==='research.search'?{webSearch:true}:undefined);
+  },lookupScope(job));
   if(!result)throw Error('Gateway unavailable');
   if(job.action==='research.search'){
     if(!Array.isArray(result.items)||result.items.length>10)throw Error();
     return {items:result.items.map(({title,url,text,date})=>({title,url,text,date}))};
   }
+  if(job.action.startsWith('research.'))return projectLookup(job,result);
   if(job.action==='memory.search'){
     if(result.role!==job.role)throw Error('Gateway unavailable');
     const {related,...note}=result;

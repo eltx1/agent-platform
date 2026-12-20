@@ -1018,7 +1018,7 @@ async function api(req,res,path) {
   if(path==='/api/work-tools'){
     limit('work-tools:'+user.id,30,60000);
     if(data.action==='recall'||data.action==='recall.verify')limit('recall:'+user.id,12,60000);
-    if(data.action==='research')limit('search:'+user.id,5,60000);
+    if(data.action==='research'||data.action==='lookup')limit('search:'+user.id,5,60000);
     return json(res,200,await tools.action(user,token(req),data,()=>principal(req)?.id===user.id));
   }
   if(path==='/api/agent/control'){

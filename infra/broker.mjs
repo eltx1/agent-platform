@@ -125,7 +125,7 @@ const server=createServer(async (req, res) => {
     }
     if(live&&req.url==='/native'){
       if(!native.validRequest(job))return send(400,{});
-      await warming.before(job.workspaceId,false,job.action==='research.search'?{webSearch:true}:undefined);
+      if(job.action!=='research.xcheck')await warming.before(job.workspaceId,false,native.lookupScope(job));
       const result=await native.queryNative(runtime,job);
       return send(result.error==='conflict'?409:result.error?502:200,result);
     }

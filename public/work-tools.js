@@ -31,9 +31,85 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     target.append(submit);
     return submit;
   }
+  function lookupTools(){
+    const box=add('details','','work-source'),body=panel();
+    box.append(add('summary',t('بحث الويب · قراءة صفحة · البحث في X','Web search · Read a page · Search X')),body);
+    root.append(box);
+    const mode=field(body,t('أداة البحث','Search tool'),'web',[
+      ['web',t('بحث الويب','Web search')],['fetch',t('قراءة صفحة','Read a page')],['x',t('البحث في X','Search X')]]);
+    const controls=panel(),result=panel();
+    body.append(controls,result);
+    result.setAttribute('aria-live','polite');
+    function link(url,title){
+      const a=add('a',title||new URL(url).hostname);
+      a.href=url;a.rel='noopener noreferrer';a.target='_blank';return a;
+    }
+    let serial=0;
+    function render(prefill=''){
+      const key=mode.value,x=key==='x',page=key==='fetch';
+      ++serial;controls.replaceChildren();result.replaceChildren();
+      controls.append(add('small',page
+        ?t('ضع رابط HTTPS عامًا مباشرًا بلا بيانات دخول أو روابط خاصة. نقرأ النص دون تسجيل دخول أو تحويلات.','Use a public direct HTTPS URL without private links or credentials. No sign-in or redirects.')
+        :x?t('يحتاج إلى إعداد خاص بحسابك. حد المحاولات ٥ يوميًا بتوقيت UTC.','Requires setup for your account. Up to 5 attempts per UTC day.')
+        :t('هنرسل عبارة البحث فقط لخدمة Parallel عبر وكيل البحث.','Only the search query is shared with Parallel through the research agent.')));
+      const query=field(controls,page?t('رابط الصفحة العامة','Public page URL'):x?t('عبارة البحث في X','X search query'):t('عبارة بحث الويب','Web search query'),
+        prefill,page?'url':'text',page?700:250);
+      query.autocomplete='off';
+      if(page){query.placeholder='https://…';query.dir='ltr'}
+      const consent=x&&choice(controls,t('أوافق على إرسال هذا البحث إلى خدمة X وقد تترتب عليه تكلفة لدى المزوّد.','I agree to send this query to the X search provider. Provider charges may apply.'));
+      query.oninput=()=>{serial++;result.replaceChildren();if(x)consent.checked=false};
+      const unavailable=t('البحث في X محتاج تفعيل الخدمة لحسابك من المسؤول.','An administrator needs to set up X search for your account.');
+      async function run(check=false){
+        if(!check&&!query.value.trim())return query.focus();
+        if(x&&!check&&!consent.checked){result.textContent=t('وافق على هذا البحث أولًا.','Confirm this search first.');return consent.focus()}
+        const revision=++serial;
+        if(x)consent.checked=false;
+        result.replaceChildren(add('small',t('جارٍ الاتصال…','Connecting…')));
+        let r;
+        try{
+          r=await api(check?{action:'lookup',mode:'xcheck',query:'status'}:
+            {action:'lookup',mode:key,query:query.value.trim(),...(x?{consent:true}:{})});
+        }catch(e){
+          if(revision!==serial||!current())return;
+          result.textContent=e.message==='invalid'?t('راجع المدخلات. استخدم رابطًا عامًا مباشرًا للقراءة.','Check your input. Page reading needs a public direct link.'):
+            e.message==='workspace_busy'?t('مساحتك مشغولة الآن، جرّب بعد انتهاء المهمة.','Your workspace is busy. Try again after the current task.'):
+            e.message==='x_limit'?t('وصلت لحد محاولات X اليوم.','Daily X search attempt limit reached.'):
+            page?t('تعذّر قراءة الصفحة. تأكد من الرابط النهائي، قد تتطلب الصفحة متصفحًا أو تسجيل دخول.','Could not read this page. Check the final URL. The site may require a browser or sign-in.'):
+            t('خدمة البحث غير متاحة الآن.','Search service unavailable right now.');
+          return;
+        }
+        if(revision!==serial||!current())return;
+        result.replaceChildren();
+        if(r.configured===false){result.textContent=unavailable;return}
+        if(check){result.textContent=t('تم الإعداد. لم يُجرَ بحث.','Configured. No search performed.');return}
+        if(key==='web'&&!r.items.length){result.textContent=t('لم نعثر على نتائج. جرّب عبارة أخرى.','No results. Try another query.');return}
+        result.append(add('small',t('محتوى خارجي. تحقّق من المصدر قبل الاعتماد عليه.','External content. Verify the original source before relying on it.')));
+        if(key==='web'){
+          for(const item of r.items){
+            const card=add('div','','work-source');
+            card.append(link(item.url,item.title),add('small',new URL(item.url).hostname+' '+item.date),add('p',item.text),
+              button(t('قراءة النص','Read text'),()=>{mode.value='fetch';render(item.url);mode.focus()}));
+            result.append(card);
+          }
+        }else{
+          if(page)result.append(link(r.url,r.title));
+          const text=add('pre',r.text,'work-preview');text.dir='auto';result.append(text);
+          if(r.truncated)result.append(add('small',t('النص المعروض مختصر.','Showing a partial extract.')));
+          if(x){
+            if(!r.urls.length)result.append(add('small',t('لم يرجع المزوّد روابط مباشرة للمنشورات.','No direct post links returned.')));
+            for(const url of r.urls)result.append(link(url,url));
+          }
+        }
+      }
+      if(x)controls.append(button(t('تحقق من إعداد X','Check X setup'),()=>run(true)));
+      controls.append(button(page?t('اقرأ الصفحة','Fetch page'):x?t('ابحث في X','Search on X'):t('ابحث على الويب','Search the web'),()=>run(),'primary'));
+    }
+    mode.onchange=()=>render();render();
+  }
   function explore(){
     if(!ready)root.append(add('p',t('تشغيل البحث والتعاون في انتظار تحديث محرك مساحة العمل.','Search and collaboration require the workspace service update.')));
     if(ready&&rights.webSearch&&rights.research){
+      lookupTools();
       const box=panel(),result=panel();root.append(box);
       box.append(add('h3',t('بحث متعدد المصادر','Multi-source research')),
         add('small',t('هتتبعت عبارة البحث فقط لمحركات البحث. اختار المصادر قبل التحليل.','Only the query and domain filters go to search providers. Select sources before analysis.')));

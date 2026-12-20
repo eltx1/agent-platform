@@ -31,8 +31,13 @@ function forwarding(socketPath,connections){
     client.on('error',()=>client.destroy());
     const authority=req.url.toLowerCase();
     const host=authority.slice(0,-4);
-    if(!authority.endsWith(':443')||!publicName(host)||req.headersDistinct.host?.length!==1||
-       req.headers.host?.toLowerCase()!==authority||req.headers['transfer-encoding']!==undefined||
+    if((process.env.LORD_LOOKUP_HOST&&host!==process.env.LORD_LOOKUP_HOST)||
+       !authority.endsWith(':443')||!publicName(host)||req.headersDistinct.host?.length!==1||
+       // Node's CONNECT omits the default :443 in Host. Normalize only an
+       // exact authority on a dedicated single-destination research peer.
+       !(req.headers.host?.toLowerCase()===authority||
+         (process.env.LORD_LOOKUP_HOST===host&&req.headers.host?.toLowerCase()===host))||
+       req.headers['transfer-encoding']!==undefined||
        (req.headers['content-length']??'0')!=='0'||head.length>65536)return reject(client);
     // Do not forward cookies, authorization, proxy headers or arbitrary paths.
     const upstream=http.request({socketPath,method:'CONNECT',path:authority,agent:false,

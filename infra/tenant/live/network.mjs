@@ -39,7 +39,32 @@ export function taskHosts(prompt){
   }
   return [...hosts].sort();
 }
-export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=false){
+// Billing is deliberately off by default. Root must provision a distinct
+// capped, revocable search-only credential for this exact workspace. Do not
+// pick up generic model/provider environment keys or fall back to another user.
+function xCredential(k){
+  if(!valid(k)||process.env.LORD_OWNER_X_SEARCH!=='1')return null;
+  const root='/etc/agent-platform/tenant-live/x-search',path=join(root,k);
+  try{
+    const dir=statSync(root),f=statSync(path);
+    if(realpathSync(path)!==path||dir.uid!==0||!dir.isDirectory()||(dir.mode&0o027)||
+      f.uid!==0||!f.isFile()||f.nlink!==1||(f.mode&0o137)||f.size>512)return null;
+    const value=readFileSync(path,'utf8').trim();
+    return /^xai-[a-zA-Z0-9_-]{24,450}$/.test(value)?value:null;
+  }catch{return null}
+}
+export const xConfigured=k=>!!xCredential(k);
+
+// Web tools share the existing filtered HTTPS proxy, never the Chromium
+// profile. Restrict even CONNECT to the host selected for this one call.
+export function researchNetwork(scope){
+  const host=scope?.webSearch===true?'html.duckduckgo.com':scope?.webTool==='web'?'search.parallel.ai':
+    scope?.webTool==='x'?'api.x.ai':scope?.webTool==='fetch'?scope.hostname:null;
+  ensure(publicHost(host));
+  return {peer:['--env','LORD_LOOKUP_HOST='+host],tenant:['--env','HTTPS_PROXY=http://lord-browser-proxy:3128',
+    '--env','NO_PROXY=127.0.0.1,localhost,lord-agent-proxy']};
+}
+export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=false,xKey=null){
   ensure(/^[a-f0-9]{64}$/.test(token));
   const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
   ensure(Array.isArray(hosts)&&hosts.length<=8&&hosts.every(publicHost));
@@ -73,9 +98,21 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     config.agents.entries={platform:entries.platform};
   }
   if(search){
-    ensure(!repo&&!hosts.length);
-    config.tools.allow=['web_search'];
+    ensure(!repo&&!hosts.length&&!chat&&!dialog&&[true,'web','fetch','x'].includes(search));
     config.browser.enabled=false;
+    config.tools.allow=[search==='fetch'?'web_fetch':search==='x'?'x_search':'web_search'];
+    config.tools.web={
+      search:search===true||search==='web'?{enabled:true,provider:search===true?'duckduckgo':'parallel-free',
+        timeoutSeconds:14,cacheTtlMinutes:0}:{enabled:false},
+      fetch:search==='fetch'?{enabled:true,readability:true,useTrustedEnvProxy:true,maxChars:9000,
+        maxCharsCap:9000,maxResponseBytes:400000,maxRedirects:0,timeoutSeconds:12,cacheTtlMinutes:0,
+        ssrfPolicy:{dangerouslyAllowPrivateNetwork:false}}:{enabled:false}
+    };
+    if(search==='x'){
+      ensure(typeof xKey==='string'&&/^xai-[a-zA-Z0-9_-]{24,450}$/.test(xKey));
+      config.plugins={entries:{xai:{enabled:true,config:{webSearch:{apiKey:xKey},
+        xSearch:{enabled:true,maxTurns:1,cacheTtlMinutes:0,timeoutSeconds:16}}}}};
+    }
   }
   if(repo){
     ensure(/^[a-f0-9-]{36}$/.test(repo.job)&&Number.isSafeInteger(repo.attempt));
@@ -151,10 +188,11 @@ export function networkManager(docker,root,image){
     };
     const talk=hosts?.talk;
     if(talk){
-      ensure(talk===true&&agent&&!hosts?.repository&&!hosts?.webSearch);
+      ensure(talk===true&&agent&&!hosts?.repository&&!hosts?.webSearch&&!hosts?.webTool);
       hosts=hosts.chat?{chat:hosts.chat}:[];
     }
-    const chat=hosts?.chat,repo=hosts?.repository,search=hosts?.webSearch===true;
+    const chat=hosts?.chat,repo=hosts?.repository,search=hosts?.webSearch===true||hosts?.webTool;
+    const lookup=search?researchNetwork(hosts):null;
     if(search){ensure(agent&&!repo&&!chat);hosts=[]}
     if(repo){ensure(role==='agent'&&!chat);hosts=[]}
     if(chat){ensure(role==='agent'&&/^[a-f0-9]{64}$/.test(chat));hosts=[]}
@@ -167,7 +205,7 @@ export function networkManager(docker,root,image){
     }
     if(agent){
       write('model.token',token);
-      const cfg=configFor(token,hosts,repo,search,Boolean(chat),dialog);
+      const cfg=configFor(token,hosts,repo,search,Boolean(chat),dialog,search==='x'?xCredential(k):null);
       if(talk){
         installTalk(file('talk'),cfg);
         cfg.browser.enabled=false;
@@ -184,6 +222,7 @@ export function networkManager(docker,root,image){
       ...mount(join(src,'peer.mjs'),'/run/live.mjs'),...socket('egress'),
       ...(agent?[...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),...socket('model')]:[]),
       ...(agent?['--env','LORD_PEER_OWNER='+k]:[]),
+      ...(lookup?.peer||[]),
       ...(chat?['--env','LORD_PEER_CHAT='+chat]:[]),
       ...(dialog?[...bind('dialog','/run/dialog'),'--env','LORD_PEER_DIALOG=1']:[]),
       '--entrypoint','node',image,'/run/live.mjs',role]);
@@ -197,6 +236,7 @@ export function networkManager(docker,root,image){
         await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
         return {network:bridge(k),talk:Boolean(talk),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
           '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
+          ...(lookup?.tenant||[]),
           ...(talk?bind('talk','/opt/lord/talk'):[]),
           ...(repo?mount(join(src,'../native-github.mjs'),'/opt/lord/native-github.mjs'):[]),
           ...bind('resolv.conf','/etc/resolv.conf'),...bind('policies.json','/etc/chromium/policies/managed/lord.json')]};

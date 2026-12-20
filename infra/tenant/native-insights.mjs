@@ -136,3 +136,76 @@ export function cleanInsights(value){
   }
   return {days,usage,tools,channels,nodes,voice:voice&&{enabled:voice.enabled,configured:voice.configured},search};
 }
+
+// These operations have their own one-tool launch. The tenant never receives
+// a caller-supplied tool name, role, HTTP headers or provider settings.
+export function validLookup(job){
+  if(!job||job.role!=='research'||typeof job.query!=='string'||!job.query.isWellFormed()||
+    !job.query.trim()||job.query!==job.query.trim()||/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(job.query)||
+    Object.keys(job).length!==4||!['workspaceId','action','role','query'].every(k=>Object.hasOwn(job,k)))return false;
+  if(job.action==='research.xcheck')return job.query==='status';
+  if(['research.web','research.x'].includes(job.action))return job.query.length<=250;
+  if(job.action!=='research.fetch'||job.query.length>700||!/^https:\/\//.test(job.query)||/[\s\\#@]/.test(job.query))return false;
+  const u=URL.parse(job.query);
+  return !!u&&u.href===job.query&&!u.port&&!u.username&&!u.password&&u.hostname.length<=253&&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(u.hostname)&&
+    !/(^|\.)(localhost|localdomain|local|internal|arpa|lan|corp|home|private|intranet|onion|alt|invalid|test|example|lordai\.net)$/.test(u.hostname)&&
+    ![...u.searchParams.keys()].some(k=>/token|pass|auth|code|key|secret|session|sig(nature)?|credential/i.test(k));
+}
+
+export function lookupScope(job){
+  if(job.action==='research.search')return {webSearch:true};
+  if(job.action==='research.fetch')return {webTool:'fetch',hostname:new URL(job.query).hostname};
+  if(job.action==='research.web')return {webTool:'web'};
+  if(job.action==='research.x')return {webTool:'x'};
+}
+
+// Stringified into the isolated account process. Do not export model metadata,
+// credential errors, OpenClaw spill files, cookies or arbitrary content blocks.
+export async function readLookup(job,rpc){
+  const name={'research.web':'web_search','research.fetch':'web_fetch','research.x':'x_search','research.search':'web_search'}[job.action];
+  if(!name||job.role!=='research')throw Error();
+  const args=name==='web_fetch'?{url:job.query,extractMode:'text',maxChars:9000}:
+    name==='web_search'?{query:job.query,count:10}:{query:job.query};
+  const res=await rpc('tools.invoke',{name,agentId:'research',args});
+  const d=res?.output?.details;
+  if(res?.ok!==true||res.toolName!==name||res.output?.isError||!d||d.error||d.kind==='error')throw Error();
+  function plain(s,n){
+    if(typeof s!=='string')return '';
+    // Remove only a matching OpenClaw transport frame for display. The
+    // resulting prose stays untrusted and is never sent to the model here.
+    const m=/<<<EXTERNAL_UNTRUSTED_CONTENT id="([0-9a-f]{16})">>>\nSource: [^\n]+\n---\n([\s\S]*?)\n<<<END_EXTERNAL_UNTRUSTED_CONTENT id="\1">>>/.exec(s);
+    if(m)s=m[2];
+    return s.split('[Showing truncated web_fetch content.')[0].replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/gu,' ').trim().slice(0,n).toWellFormed();
+  }
+  if(name==='web_search'){
+    if(!Array.isArray(d.results))throw Error();
+    return {items:d.results.slice(0,10).map(r=>({url:plain(r?.url,701),title:plain(r?.title,180),
+      text:plain(r?.snippet||r?.description,600),date:plain(r?.published,30)}))};
+  }
+  if(name==='web_fetch'){
+    if(d.url!==job.query||d.finalUrl!==job.query||!Number.isInteger(d.status)||d.status<200||d.status>=300||d.extractMode!=='text')throw Error();
+    return {url:job.query,title:plain(d.title,180),text:plain(d.text,9000),truncated:d.truncated===true};
+  }
+  if(d.query!==job.query||typeof d.content!=='string'||!Array.isArray(d.citations))throw Error();
+  return {text:plain(d.content,9000),truncated:d.truncated===true||d.content.length>9000,
+    urls:d.citations.slice(0,10).map(c=>plain(typeof c==='string'?c:c?.url,701))};
+}
+
+export function projectLookup(job,data){
+  const clean=(v,n)=>typeof v==='string'&&v.length<=n&&v.isWellFormed()&&
+    !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(v);
+  const link=v=>clean(v,700)&&validLookup({workspaceId:job.workspaceId,role:'research',action:'research.fetch',query:v});
+  if(job.action==='research.web'){
+    if(!Array.isArray(data?.items)||data.items.length>10)throw Error();
+    return {items:data.items.filter(r=>link(r?.url)&&clean(r.title,180)&&r.title&&clean(r.text,600)&&clean(r.date,30))
+      .map(({url,title,text,date})=>({url,title,text,date}))};
+  }
+  if(!clean(data?.text,9000)||!data.text.trim()||typeof data.truncated!=='boolean')throw Error();
+  const {text,truncated}=data;
+  if(job.action==='research.fetch'&&data.url===job.query&&link(data.url)&&clean(data.title,180))
+    return {url:job.query,title:data.title,text,truncated};
+  if(job.action==='research.x'&&Array.isArray(data.urls)&&data.urls.length<=10)
+    return {text,truncated,urls:data.urls.filter(url=>link(url)&&/(^|\.)(x\.com|twitter\.com)$/.test(new URL(url).hostname))};
+  throw Error('Lookup unavailable');
+}

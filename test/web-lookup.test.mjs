@@ -51,7 +51,7 @@ test('rejects non-public, credential-bearing, ambiguous or local destinations be
 
 test('three one-tool policies preserve the internal network boundary, no X billing by default',async()=>{
   const token='a'.repeat(64);
-  for(const [mode,host,name] of [['web','mcp.parallel.ai','web_search'],['fetch','www.iana.org','web_fetch'],['x','api.x.ai','x_search']]){
+  for(const [mode,host,name] of [['web','mcp.parallel.ai','web_search'],['fetch','www.iana.org','web_fetch'],['x','api.grok.com','lord_x_search']]){
     const scope=lookupScope(job(mode,mode==='fetch'?url:query));
     const net=researchNetwork(scope);
     assert.ok(net.peer.includes('LORD_LOOKUP_HOST='+host));assert.ok(net.tenant.includes('HTTPS_PROXY=http://lord-browser-proxy:3128'));
@@ -59,12 +59,17 @@ test('three one-tool policies preserve the internal network boundary, no X billi
     assert.deepEqual(cfg.tools.allow,[name]);assert.equal(cfg.browser.enabled,false);
     assert.equal(cfg.tools.web.fetch.enabled,mode==='fetch');
     if(mode==='fetch'){
+      assert(net.tenant.includes('NODE_USE_ENV_PROXY=1'));
       assert.equal(cfg.tools.web.fetch.maxRedirects,0);
       assert.equal(cfg.tools.web.fetch.useTrustedEnvProxy,true);
       assert.equal(cfg.tools.web.fetch.ssrfPolicy.dangerouslyAllowPrivateNetwork,false);
     }
-    if(mode==='x')assert.equal(cfg.plugins.entries.xai.config.xSearch.maxTurns,1);
-    else assert(!JSON.stringify(cfg).includes('xai-'));
+    if(mode==='x'){
+      assert.deepEqual(cfg.plugins.allow,['lord-x']);
+      assert.deepEqual(Object.keys(cfg.agents.entries),['research']);
+      assert(net.tenant.includes('NODE_USE_ENV_PROXY=1'));
+    }
+    assert(!JSON.stringify(cfg).includes('xai-'));
     assert.throws(()=>configFor(token,['site.org'],null,mode));
   }
   assert.throws(()=>configFor(token,[],null,'x'));
@@ -83,7 +88,7 @@ test('pinned tools.invoke adapters project the selected operation only and rejec
   await assert.rejects(run(fetchJob,async()=>({ok:true,toolName:'web_search',output:{details:page}})));
   const j=job('x',query);
   const x=await run(j,mocked({query,content:'Based on the posts',citations:['https://x.com/i/status/123','https://fake.x.com.bad.org/','javascript:bad()']},
-    (name,args)=>{assert.equal(name,'x_search');assert.deepEqual(args,{query})}));
+    (name,args)=>{assert.equal(name,'lord_x_search');assert.deepEqual(args,{query})}));
   assert.deepEqual(lookupResult(j,projectLookup(j,x)),{text:'Based on the posts',truncated:false,urls:['https://x.com/i/status/123']});
   assert.throws(()=>lookupResult(fetchJob,{...fetch,url:'https://unrelated.org/'}));
   assert.throws(()=>projectLookup(fetchJob,{...fetch,url:'https://unrelated.org/'}));

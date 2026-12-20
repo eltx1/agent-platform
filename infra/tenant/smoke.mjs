@@ -34,6 +34,7 @@ const path=resolve('infra/tenant/openclaw.example.json');
 const probe=readFileSync(new URL('./smoke-browser.mjs',import.meta.url));
 process.env.OPENCLAW_GATEWAY_TOKEN=randomBytes(32).toString('hex');
 await (await import('../../test/tenant-web-lookup.mjs')).smokeLookup(docker);
+await (await import('../../test/tenant-x-lookup.mjs')).smokeX(docker);
 for(const n of ['lord-agent-egress','lord-private-egress'])docker('network','create','--internal',n);
 async function run(key,mode,before,after,test){
   const n=name(key);

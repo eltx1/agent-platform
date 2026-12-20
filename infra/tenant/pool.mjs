@@ -153,7 +153,11 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
           entry.running=true;
           return await fn(entry.target);
         }catch(e){await stop(k);throw e}
-        finally{entry.running=false;entry.touched=now()}
+        finally{
+          entry.running=false;entry.touched=now();
+          // A paid X lease must not outlive its one confirmed dispatch.
+          if(hosts?.webTool==='x'&&entry.live)await stop(k);
+        }
       });
     },
     async observe(id){

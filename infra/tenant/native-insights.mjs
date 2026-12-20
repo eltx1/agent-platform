@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 // The tenant contains one owner's agents. A request cannot select a different
 // owner, agent, service endpoint, date range, session or tool.
 export function validInsights(job){
@@ -158,13 +159,14 @@ export function lookupScope(job){
   if(job.action==='research.fetch')return {webTool:'fetch',hostname:new URL(job.query).hostname};
   if(job.action==='research.web')return {webTool:'web'};
   // Re-open the owner credential for every billed attempt, including after rotation.
-  if(job.action==='research.x')return {webTool:'x',lease:crypto.randomUUID()};
+  if(job.action==='research.x')return {webTool:'x',lease:crypto.randomUUID(),
+    queryHash:createHash('sha256').update(job.query).digest('hex')};
 }
 
 // Stringified into the isolated account process. Do not export model metadata,
 // credential errors, OpenClaw spill files, cookies or arbitrary content blocks.
 export async function readLookup(job,rpc){
-  const name={'research.web':'web_search','research.fetch':'web_fetch','research.x':'x_search','research.search':'web_search'}[job.action];
+  const name={'research.web':'web_search','research.fetch':'web_fetch','research.x':'lord_x_search','research.search':'web_search'}[job.action];
   if(!name||job.role!=='research')throw Error();
   const args=name==='web_fetch'?{url:job.query,extractMode:'text',maxChars:9000}:
     name==='web_search'?{query:job.query,count:10}:{query:job.query};
@@ -287,4 +289,81 @@ export function registerLordWeb(api){
     autoDetectOrder:100,createTool:()=>({description:'Search public sources on explicit request.',
       parameters:{type:'object',additionalProperties:false,required:['query'],properties:{query:{type:'string'},count:{type:'integer',minimum:1,maximum:10}}},
       execute:run})});
+}
+
+// A role-scoped OpenClaw tool for the xAI Responses API. The bundled xai
+// plugin intentionally requires an active model provider. Direct tools.invoke
+// on v2026.12.6 has no such context. Do not forge one or reuse model keys.
+// Staged as CommonJS, only in an owner-approved, one-destination research pod.
+export function registerLordX(api){
+  api.registerTool({
+    name:'lord_x_search',label:'X Search',resultContentSource:'network',
+    description:'Search public X posts for the confirmed query.',
+    parameters:{type:'object',additionalProperties:false,required:['query'],
+      properties:{query:{type:'string',minLength:1,maxLength:250}}},
+    async execute(_id,args,signal){
+      const fail=()=>{throw Error('X search unavailable')};
+      try{
+        const query=args?.query;
+        if(typeof query!=='string'||!query||query!==query.trim()||query.length>250||!query.isWellFormed()||
+          /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(query)||Object.keys(args).length!==1)fail();
+        signal?.throwIfAborted();
+        const fs=require('node:fs');
+        const {key,queryHash}=JSON.parse(fs.readFileSync('/run/lord-x-lease','utf8'));
+        if(typeof key!=='string'||!/^xai-[a-zA-Z0-9_-]{24,450}$/.test(key)||
+          queryHash!==require('node:crypto').createHash('sha256').update(query).digest('hex'))fail();
+        // A provider timeout may still have incurred costs. Never retry,
+        // even if the gateway reloads this plugin inside the same launch.
+        fs.writeFileSync('/tmp/lord-x-used','1',{flag:'wx',mode:0o600});
+        const deadline=AbortSignal.timeout(16000);
+        const res=await fetch('https://api.grok.com/v1/responses',{
+          method:'POST',redirect:'error',credentials:'omit',signal:signal?AbortSignal.any([deadline,signal]):deadline,
+          headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
+          body:JSON.stringify({model:'grok-4.7',input:[{role:'user',content:query}],tools:[{type:'x_search'}],
+            max_turns:1,parallel_tool_calls:false,max_output_tokens:1200,store:false})
+        });
+        if(!res.ok||!/^application\/json\b/i.test(res.headers.get('content-type')||'')||!res.body){
+          await res.body?.cancel();fail();
+        }
+        let size=0;
+        const chunks=[];
+        for await(const chunk of res.body){
+          size+=chunk.length;
+          if(size>256000)fail();
+          chunks.push(chunk);
+        }
+        const r=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if(r.status!=='completed'||r.error||!Array.isArray(r.output))fail();
+        // A model answer without an X lookup is not a search result.
+        const count=r.usage?.server_side_tool_usage_details?.x_search_calls;
+        const names=['x_keyword_search','x_semantic_search','x_thread_fetch','x_user_search'];
+        if(count!==undefined?(!Number.isSafeInteger(count)||count<1):
+          !r.output.some(v=>v?.type==='custom_tool_call'&&v.status==='completed'&&names.includes(v.name)))fail();
+        const links=new Set(),parts=[];
+        const cite=url=>{
+          if(typeof url!=='string'||url.length>700||links.size>=10)return;
+          const u=URL.parse(url);
+          if(u?.protocol==='https:'&&!u.port&&!u.username&&!u.password&&
+            /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(u.hostname)){
+            u.search='';u.hash='';
+            if(u.href.length<=700)links.add(u.href);
+          }
+        };
+        if(Array.isArray(r.citations))r.citations.forEach(cite);
+        for(const row of r.output){
+          if(row?.type!=='message'||row.role!=='assistant'||!Array.isArray(row.content))continue;
+          for(const block of row.content){
+            if(block?.type!=='output_text'||typeof block.text!=='string')continue;
+            parts.push(block.text);
+            if(Array.isArray(block.annotations))
+              for(const note of block.annotations)if(note?.type==='url_citation')cite(note.url);
+          }
+        }
+        const text=parts.join('').trim();
+        if(!text||text.includes(key)||[...links].some(u=>u.includes(key)))fail();
+        return {content:[{type:'text',text:'X search complete.'}],
+          details:{query,content:text.slice(0,9000).toWellFormed(),truncated:text.length>9000,citations:[...links]}};
+      }catch{fail()}
+    }
+  });
 }

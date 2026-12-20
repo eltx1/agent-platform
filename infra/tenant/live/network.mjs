@@ -3,7 +3,7 @@
 import {readFileSync,writeFileSync,chmodSync,mkdirSync,statSync,realpathSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {registerLordWeb} from '../native-insights.mjs';
+import {registerLordWeb,registerLordX} from '../native-insights.mjs';
 import {installTalk} from '../gateway.mjs';
 import {isIPv4} from 'node:net';
 import {randomBytes} from 'node:crypto';
@@ -60,10 +60,10 @@ export const xConfigured=k=>!!xCredential(k);
 // profile. Restrict even CONNECT to the host selected for this one call.
 export function researchNetwork(scope){
   const host=scope?.webSearch===true?'html.duckduckgo.com':scope?.webTool==='web'?'mcp.parallel.ai':
-    scope?.webTool==='x'?'api.x.ai':scope?.webTool==='fetch'?scope.hostname:null;
+    scope?.webTool==='x'?'api.grok.com':scope?.webTool==='fetch'?scope.hostname:null;
   ensure(publicHost(host));
   return {peer:['--env','LORD_LOOKUP_HOST='+host],tenant:['--env','HTTPS_PROXY=http://lord-browser-proxy:3128',
-    '--env','NO_PROXY=127.0.0.1,localhost,lord-agent-proxy',...(scope?.webTool==='web'?['--env','NODE_USE_ENV_PROXY=1']:[])]};
+    '--env','NO_PROXY=127.0.0.1,localhost,lord-agent-proxy',...(['web','fetch','x'].includes(scope?.webTool)?['--env','NODE_USE_ENV_PROXY=1']:[])]};
 }
 // Same disposable loading process as the device speech adapter. Staged files
 // are authored here, never fetched, writable by users or loaded from a project.
@@ -75,6 +75,20 @@ export function stageSearchProvider(dir){
       contracts:{webSearchProviders:[id]},configSchema:{type:'object',additionalProperties:false,properties:{}}}),
     'package.json':JSON.stringify({name:id,version:'1.0.0',openclaw:{extensions:['./index.cjs']}}),
     'index.cjs':"module.exports={id:'lord-web',name:'Lord Web',register:"+registerLordWeb.toString()+"}"
+  })){
+    writeFileSync(join(dir,file),value,{flag:'wx'});chmodSync(join(dir,file),0o444);
+  }
+}
+
+
+export function stageXProvider(dir){
+  const id='lord-x';
+  mkdirSync(dir,{mode:0o755});chmodSync(dir,0o755);
+  for(const [file,value] of Object.entries({
+    'openclaw.plugin.json':JSON.stringify({id,version:'1.0.0',name:'Lord X',
+      contracts:{tools:['lord_x_search']},configSchema:{type:'object',additionalProperties:false,properties:{}}}),
+    'package.json':JSON.stringify({name:id,version:'1.0.0',openclaw:{extensions:['./index.cjs']}}),
+    'index.cjs':"module.exports={id:'lord-x',name:'Lord X',register:"+registerLordX.toString()+"}"
   })){
     writeFileSync(join(dir,file),value,{flag:'wx'});chmodSync(join(dir,file),0o444);
   }
@@ -116,7 +130,7 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   if(search){
     ensure(!repo&&!hosts.length&&!chat&&!dialog&&[true,'web','fetch','x'].includes(search));
     config.browser.enabled=false;
-    config.tools.allow=[search==='fetch'?'web_fetch':search==='x'?'x_search':'web_search'];
+    config.tools.allow=[search==='fetch'?'web_fetch':search==='x'?'lord_x_search':'web_search'];
     config.tools.web={
       search:search===true||search==='web'?{enabled:true,provider:search===true?'duckduckgo':'lord-web',
         timeoutSeconds:14,cacheTtlMinutes:0}:{enabled:false},
@@ -127,8 +141,8 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     if(search==='web')config.plugins={allow:['lord-web'],load:{paths:['/opt/lord/runtime/search']},entries:{'lord-web':{enabled:true}}};
     if(search==='x'){
       ensure(typeof xKey==='string'&&/^xai-[a-zA-Z0-9_-]{24,450}$/.test(xKey));
-      config.plugins={entries:{xai:{enabled:true,config:{webSearch:{apiKey:xKey},
-        xSearch:{enabled:true,maxTurns:1,cacheTtlMinutes:0,timeoutSeconds:16}}}}};
+      config.agents.entries={research:{...entries.research,default:true}};
+      config.plugins={allow:['lord-x'],load:{paths:['/opt/lord/runtime/search']},entries:{'lord-x':{enabled:true}}};
     }
   }
   if(repo){
@@ -210,6 +224,8 @@ export function networkManager(docker,root,image){
     }
     const chat=hosts?.chat,repo=hosts?.repository,search=hosts?.webSearch===true||hosts?.webTool;
     const lookup=search?researchNetwork(hosts):null;
+    const xHash=search==='x'?hosts.queryHash:null;
+    if(search==='x')ensure(valid(xHash));
     if(search){ensure(agent&&!repo&&!chat);hosts=[]}
     if(repo){ensure(role==='agent'&&!chat);hosts=[]}
     if(chat){ensure(role==='agent'&&/^[a-f0-9]{64}$/.test(chat));hosts=[]}
@@ -222,7 +238,12 @@ export function networkManager(docker,root,image){
     }
     if(agent){
       write('model.token',token);
-      const cfg=configFor(token,hosts,repo,search,Boolean(chat),dialog,search==='x'?xCredential(k):null);
+      const xKey=search==='x'?xCredential(k):null;
+      const cfg=configFor(token,hosts,repo,search,Boolean(chat),dialog,xKey);
+      if(search==='x'){
+        stageXProvider(file('search'));
+        write('x-lease',{key:xKey,queryHash:xHash});
+      }
       if(talk){
         installTalk(file('talk'),cfg);
         cfg.browser.enabled=false;
@@ -252,9 +273,10 @@ export function networkManager(docker,root,image){
     for(let i=0;i<15;i++){
       try{
         await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
-        return {network:bridge(k),talk:Boolean(talk),...(search==='web'?{search:true}:{}),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
+        return {network:bridge(k),talk:Boolean(talk),...(['web','x'].includes(search)?{search:true}:{}),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
           '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
-          ...(lookup?.tenant||[]),...(search==='web'?bind('search','/opt/lord/search'):[]),
+          ...(lookup?.tenant||[]),...(['web','x'].includes(search)?bind('search','/opt/lord/search'):[]),
+          ...(search==='x'?bind('x-lease','/run/lord-x-lease'):[]),
           ...(talk?bind('talk','/opt/lord/talk'):[]),
           ...(repo?mount(join(src,'../native-github.mjs'),'/opt/lord/native-github.mjs'):[]),
           ...bind('resolv.conf','/etc/resolv.conf'),...bind('policies.json','/etc/chromium/policies/managed/lord.json')]};

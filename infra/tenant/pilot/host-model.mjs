@@ -181,7 +181,24 @@ function tabReceipts(now){
 // Forward assistant text progressively. Never forward an upstream tool fragment,
 // reasoning block, model name or unverified function. Reassemble function calls
 // before passing them through the same authorization path as JSON completions.
-export async function liveCompletion(response,res){
+// OmniRoute owns failover within one signed turn. Never replay an OpenClaw
+// turn here. Empty heartbeats, usage frames and role-only chunks are not progress.
+export function modelDeadline(parent,chat){
+  const controller=new AbortController();
+  let timer;
+  const arm=ms=>{
+    clearTimeout(timer);
+    timer=setTimeout(()=>controller.abort(),ms).unref();
+  };
+  // Leave room for the router's overall target cascade, then bound silent gaps.
+  arm(chat?40000:58000);
+  return {
+    signal:AbortSignal.any([parent,controller.signal]),
+    progress:()=>arm(chat?25000:35000),
+    close:()=>clearTimeout(timer)
+  };
+}
+export async function liveCompletion(response,res,progress=()=>{}){
   const decoder=new TextDecoder('utf-8',{fatal:true}),tools=[];
   const base={id:'chatcmpl-'+randomUUID(),model:'lord-pilot',object:'chat.completion.chunk',created:Math.floor(Date.now()/1000)};
   let buf='',bytes=0,reason,usage,done=false,length=0;
@@ -202,6 +219,7 @@ export async function liveCompletion(response,res){
     if(delta.function_call||choice.index>0||reason)throw Error('Unexpected stream');
     if(delta.content){
       if(typeof delta.content!=='string'||(length+=delta.content.length)>64000)throw Error('Bad text');
+      if(delta.content.trim())progress();
       write({role:'assistant',content:delta.content});
     }
     for(const part of delta.tool_calls??[]){
@@ -211,6 +229,7 @@ export async function liveCompletion(response,res){
       for(const k of ['name','arguments']){
         const s=part.function?.[k]??'';
         if(typeof s!=='string'||call.function[k].length+s.length>24000)throw Error('Bad tool');
+        if(s.trim())progress();
         call.function[k]+=s;
       }
     }
@@ -320,21 +339,27 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
     request.messages=pageTurn(selected.page).messages;
     delete request.tools;delete request.tool_choice;delete request.parallel_tool_calls;
   }
-  const upstream=await transport(url,{method:'POST',redirect:'error',signal,
-    headers:{Authorization:'Bearer '+key,'Content-Type':json},body:JSON.stringify(request)});
-  const media=upstream.headers.get('content-type')?.split(';')[0];
-  if(!upstream.ok||media!==json&&!(request.stream&&media===sse)){
-    console.warn('lord-relay upstream '+upstream.status);
-    if(!selected.probe&&[400,401,403,404,413,422,429].includes(upstream.status))
-      await query({action:'rejected',call:selected.call}).catch(()=>{});
-    await upstream.body?.cancel();throw Error('Upstream unavailable');
-  }
   let raw;
-  if(media===sse)raw=stream=await liveCompletion(upstream,res);
-  else{
-    let size=0;const chunks=[];
-    for await(const bytes of upstream.body){if((size+=bytes.length)>2097152)throw Error('Too large');chunks.push(bytes)}
-    raw=JSON.parse(Buffer.concat(chunks).toString());
+  const clock=modelDeadline(signal,!!scope);
+  try{
+    const upstream=await transport(url,{method:'POST',redirect:'error',signal:clock.signal,
+      headers:{Authorization:'Bearer '+key,'Content-Type':json},body:JSON.stringify(request)});
+    const media=upstream.headers.get('content-type')?.split(';')[0];
+    if(!upstream.ok||media!==json&&!(request.stream&&media===sse)){
+      console.warn('lord-relay upstream '+upstream.status);
+      if(!selected.probe&&[400,401,402,403,404,413,422,429].includes(upstream.status))
+        await query({action:'rejected',call:selected.call}).catch(()=>{});
+      await upstream.body?.cancel();throw Error('Upstream unavailable');
+    }
+    if(media===sse)raw=stream=await liveCompletion(upstream,res,clock.progress);
+    else{
+      let size=0;const chunks=[];
+      for await(const bytes of upstream.body){if((size+=bytes.length)>2097152)throw Error('Too large');chunks.push(bytes)}
+      raw=JSON.parse(Buffer.concat(chunks).toString());
+    }
+  }finally{
+    // Model timers never shorten a human approval window.
+    clock.close();
   }
   const choice=raw.choices?.[0],reply=choice?.message;
   if(!reply||reply.function_call||raw.error)throw Error('Unexpected response');

@@ -1,3 +1,4 @@
+import {receiveChat} from './chat-delivery.js';
 import {creativePanel} from './creative.js';
 import {voiceChat} from './voice.js';
 import {reportAnswer} from './report-answer.js';
@@ -84,8 +85,17 @@ function checkChatResponse(response){
    throw Error(challenge?'chat_verify':'chat_connection');
  }
 }
-async function readChat(payload,onUpdate,onReserved){
- const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify(payload)});
+async function readChat(payload,onUpdate,onReserved,notice){
+ const owner=state.user?.handle,id=payload.requestId;
+ return receiveChat({
+   submit:(signal,tick)=>chatStream(payload,onUpdate,onReserved,signal,tick),
+   active:()=>!!owner&&state.user?.handle===owner&&lastChat(owner)===id,
+   lookup:()=>request('/api/chat/status?id='+encodeURIComponent(id)),
+   notice
+ });
+}
+async function chatStream(payload,onUpdate,onReserved,signal,tick){
+ const response=await fetch('/api/chat',{method:'POST',signal,headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify(payload)});
  checkChatResponse(response);
  if(!response.ok||!response.headers.get('content-type')?.startsWith('application/x-ndjson')){
    const value=await response.json();
@@ -98,6 +108,7 @@ async function readChat(payload,onUpdate,onReserved){
    for(;;){
      const {value,done}=await reader.read();
      if(done)throw Error('network');
+     tick();
      buffer+=decode.decode(value,{stream:true});
      let end;
      while((end=buffer.indexOf('\n'))>=0){
@@ -183,9 +194,10 @@ async function request(path,data){
  const adLookup=path.startsWith('/api/placement?');
  if(path==='/api/talk'&&data?.op==='close')options.keepalive=true;
  const nativeRequest=['/api/talk','/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
- const bounded=path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const deliveryLookup=path.startsWith('/api/chat/status?');
+ const bounded=deliveryLookup||path.startsWith('/api/agent/run?')||path.startsWith('/api/agent/runs')||path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
- const timer=controller&&setTimeout(()=>controller.abort(),nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
+ const timer=controller&&setTimeout(()=>controller.abort(),deliveryLookup?4000:nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);
@@ -967,6 +979,11 @@ $('workForm').onsubmit=async e=>{
       if(answer||!preview.isConnected||state.user?.handle!==owner||mode!=='chat'||currentThread!==targetThread)return;
       live.textContent=t('chat_wait');
       refreshUsage();
+    },stage=>{
+      if(answer||!preview.isConnected||state.user?.handle!==owner||mode!=='chat'||currentThread!==targetThread)return;
+      live.textContent=stage==='checking'
+        ?authCopy('بنتأكد إن الرد اتحفظ، من غير إعادة الإرسال…','Checking for a saved answer without resending…')
+        :authCopy('الرد اتأخر شوية. طلبك لسه قيد المعالجة…','Still working on your reply. No need to resend.');
     });
     responseThread=response.thread;
     if(state.user?.handle===owner&&lastChat(owner)===sent.requestId){noteChatDelivery(owner,sent.requestId,null);lastChat(owner,null);}

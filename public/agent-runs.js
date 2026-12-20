@@ -196,6 +196,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
   dialog.append(header,status,content,footer,announcement);
   document.body.append(dialog);
 
+  let failedReads=0;
   let selected=null,session=null,language='',version=0,next=null,rows=[],detail=null,timer=null;
   // Only keep already-viewed turns in memory and only for the signed-in owner.
   let earlier=[],later=[],draftOwner=null;
@@ -279,7 +280,8 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
     stop();
     const pending=selected?active(detail?.state):rows.some(row=>active(row.state));
     if(!dialog.open||document.hidden||!pending||(!selected&&rows.length>20))return;
-    timer=setTimeout(()=>refresh(),selected?2000:4000);
+    if(failedReads>=3){disconnect();return}
+    timer=setTimeout(()=>refresh(),failedReads?3000*failedReads:selected?2000:4000);
   }
   function labelHeader(){
     heading.textContent=t(selected?'detail':'list');
@@ -831,17 +833,20 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
         next=data.next;if(changed)drawList();
         if(append)content.querySelectorAll('.run-title')[firstNew]?.focus();
       }
+      failedReads=0;
       status.textContent='';
     }catch(error){
       if(!current(ticket))return;
       if(error.message==='login'){dialog.close();return;}
       if(error.message==='not_found'){detail=null;rows=[];earlier=[];content.replaceChildren();footer.replaceChildren();}
-      status.textContent=t('failed');
+      failedReads++;
+      status.textContent=failedReads<3&&active(detail?.state)?
+        (lang()==='ar'?'بنتأكد من حالة المهمة من غير إعادة تشغيلها…':'Checking the task status without restarting it…'):t('failed');
     }finally{if(current(ticket))schedule();}
   }
   async function open(id=null,trail=[],parents=[]){
     if(!owner())return;
-    stop();disconnect();checkOwner();
+    failedReads=0;stop();disconnect();checkOwner();
     later=trail;earlier=parents;
     selected=id;session=owner();language=lang();detail=null;rows=[];next=null;
     labelHeader();content.replaceChildren();footer.replaceChildren();status.textContent=t('loading');announcement.textContent='';

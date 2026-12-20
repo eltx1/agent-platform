@@ -108,3 +108,47 @@ test('real route probes require the intended function and a correct numerical re
   assert.equal((await probe('helium',env,send)).tool,false);
   await assert.rejects(probe('kimi',{...env,CHAT_GATEWAY_URL:'https://example.com'},send));
 });
+test('Lightning only adds a third chat choice, after both primary routes and before Cloudflare',async()=>{
+  const current=plan(combos(),'helium').next;
+  const before=structuredClone(current);
+  let writes=0,active=false;
+  const send=async(url,opts)=>{
+    if(url.endsWith('/auth/login'))return login();
+    if(url.endsWith('/providers?provider=nvidia'))return Response.json({connections:[{provider:'nvidia',isActive:active}]});
+    if(opts.method==='GET')return Response.json({combos:current});
+    assert.equal(opts.method,'PUT');
+    assert.ok(url.endsWith('/combos/b'));
+    writes++;
+    Object.assign(current[1],JSON.parse(opts.body));
+    return Response.json({});
+  };
+  await assert.rejects(configure('lightning',null,'test',send));
+  active=true;
+  const {revision}=await configure('lightning',null,'test',send);
+  await assert.rejects(configure('lightning','stale','test',send));
+  assert.equal(writes,0);
+  await configure('lightning',revision,'test',send);
+  assert.deepEqual(current[0],before[0]);
+  const [added]=current[1].models.slice(2);
+  assert.equal(added.model,'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b');
+  assert.equal(added.providerId,'nvidia');
+  await assert.rejects(configure('lightning',revision,'test',send));
+  assert.equal(writes,1);
+  current[1].models.splice(2,1);
+  assert.deepEqual(current,before);
+  current[1].models.push(added);
+  assert.throws(()=>plan(current,'lightning'));
+});
+test('ordinary chat checks require a completed contextual Arabic answer without tools',async()=>{
+  const env={CHAT_GATEWAY_URL:'http://127.0.0.1:24128/v1/chat/completions',CHAT_GATEWAY_KEY:'fixture'};
+  const check=(content,finish_reason='stop')=>async(url,o)=>{
+    const input=JSON.parse(o.body);
+    assert.equal(input.tools,undefined);
+    assert.equal(input.messages.length,3);
+    return Response.json({choices:[{message:{content},finish_reason}]});
+  };
+  assert.equal((await probe('lightning',env,check('هتدفع ١٨٥ جنيه بالشحن.'))).answer,true);
+  assert.equal((await probe('chat',env,check('الإجمالي 185 جنيه.'))).answer,true);
+  assert.equal((await probe('chat',env,check('الإجمالي 265 جنيه.'))).answer,false);
+  assert.equal((await probe('chat',env,check('الإجمالي 185 جنيه.','length'))).answer,false);
+});

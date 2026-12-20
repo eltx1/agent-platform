@@ -14,7 +14,7 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 const gateway='http://127.0.0.1:24128/v1/chat/completions';
 const a={id:'a'},b={id:'b'},admin={id:'admin'};
 const data=(kind='image')=>({requestId:randomUUID(),kind,prompt:'A misty dawn over a river'});
-function fixture(t){
+function fixture(t,now=Date.now){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT UNIQUE);
@@ -35,7 +35,7 @@ function fixture(t){
   }};
   let request,release;
   const pending=new Promise(resolve=>{release=resolve});
-  const media=generation(db,{product,ai,provider,routing,active,capacity:async()=>({generate:1}),transport:async(url,opts)=>{
+  const media=generation(db,{product,ai,provider,routing,active,now,capacity:async()=>({generate:1}),transport:async(url,opts)=>{
     assert.equal(url.pathname,'/generate');
     const {workspaceId,ticket}=JSON.parse(opts.body);
     assert.equal(opts.headers.Authorization,'Bearer tenant');
@@ -233,7 +233,7 @@ test('automatic routing prefers an API over a web session and respects an explic
   assert.equal((await standalone.media.admin(admin)).selected.video,web);
 });
 test('auto prefers the connected GPT Image 2 over stale mini or anonymous queues and requests one economical result',async t=>{
-  const {media,provider}=fixture(t);
+  const {media,provider}=fixture(t,()=>Date.UTC(2026,11,20));
   provider.catalog=async()=>['aihorde/A','openai/dall-e-3','openai/gpt-image-1-mini','openai/gpt-image-2'];
   const route=(await media.admin(admin)).selected.image;
   assert.equal(route,'openai/gpt-image-2');
@@ -261,4 +261,21 @@ test('web video login failure cools down both aliases without retrying or blocki
   assert.equal((await media.admin(admin)).selected.video,'api/fast-video');
   await media.save(admin,{kind:'video',version:1,route:web});
   assert.equal((await media.admin(admin)).selected.video,web);
+});
+test('a stale image catalog never causes a silent switch to a volunteer queue or retired route',async t=>{
+  let clock=Date.UTC(2027,1,9);
+  const {media,provider}=fixture(t,()=>clock);
+  const routes=['aihorde/A','openai/dall-e-3','openai/gpt-image-1-mini','openai/gpt-image-1.5','openai/gpt-image-2'];
+  provider.catalog=async kind=>kind==='image'?routes:['api/t2v'];
+  assert.equal((await media.admin(admin)).selected.image,'openai/gpt-image-2');
+  clock=Date.UTC(2027,1,10);
+  assert.equal((await media.list(a)).available.image,false);
+  assert.equal((await media.list(a)).available.video,true);
+  routes.push('openai/gpt-image-2.6-flare');
+  const route=(await media.admin(admin)).selected.image;
+  assert.equal(route,'openai/gpt-image-2.6-flare');
+  await mediaProvider(gateway,'token',async(url,opts)=>{
+    assert.deepEqual(JSON.parse(opts.body),{model:route,prompt:'port',n:1,size:'1024x1024',quality:'low'});
+    return Response.json({data:[{b64_json:png.toString('base64')}]});
+  }).generate('image',route,'port',AbortSignal.timeout(3000));
 });

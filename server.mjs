@@ -543,6 +543,25 @@ async function api(req,res,path) {
       'Content-Length':Buffer.byteLength(contents)});
     return res.end(req.method==='GET'?contents:undefined);
   }
+  if(path==='/api/setup/nvidia'){
+    if(origin!=='https://lordai.net'||!user||req.url!==path)throw fail(404,'not_found');
+    if(!['GET','POST'].includes(req.method))throw fail(405,'method');
+    limit('nim-pair:'+user.id,12,60000);
+    const {pairing,exchange,page}=await import('./lib/nim-pair.mjs');
+    const id=pairing(user,token(req));
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('X-Robots-Tag','noindex, nofollow');
+    if(req.method==='POST'){
+      const message=await readBody(req,768);
+      if(principal(req)?.id!==user.id||await exchange(dirname(dbPath),id,message)!=='accepted')throw fail(403,'forbidden');
+      return json(res,200,{ok:true});
+    }
+    const {body,nonce}=page(id,await exchange(dirname(dbPath),id));
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8',
+      'Content-Security-Policy':"default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
+    return res.end(body);
+  }
   if(path==='/api/admin/google-setup'){
     if(!product.admin(user))throw fail(403,'forbidden');
     limit('google-setup:'+user.id,15,60000);

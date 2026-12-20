@@ -254,7 +254,7 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
 }
 
 // Only speculative startup is cancellable. A real request that joins a warmup
-// protects it from a later mic tap. Keep the slot until cleanup is complete.
+// protects it from later requests. Keep the slot until cleanup is complete.
 export function preparations(runtime){
   const active=new Map();
   return {
@@ -267,10 +267,12 @@ export function preparations(runtime){
       active.set(id,{scope:JSON.stringify(hosts),controller,done,claimed:false});
       try{return {ready:await done}}finally{active.delete(id)}
     },
-    async before(id,voice){
+    async before(id,voice,hosts){
       const entry=active.get(id);
       if(!entry)return;
-      if(voice&&!entry.claimed)entry.controller.abort();
+      // Match launch(): an unspecified grant can reuse the current workspace.
+      const incompatible=hosts!==undefined&&entry.scope!==JSON.stringify(hosts);
+      if((voice||incompatible)&&!entry.claimed)entry.controller.abort();
       else entry.claimed=true;
       await entry.done;
     }

@@ -57,6 +57,9 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     // Its provider alias can only cross the peer under a broker chat lease.
     config.models.providers.pilot.models.push({...config.models.providers.pilot.models[0],id:'lord-dialog'});
     entries.dialog={workspace:'/home/node/.openclaw/workspace-dialog',model:'pilot/lord-dialog',
+      // Skip the native thinking-catalog probes for this proxy-only alias.
+      // The peer strips generation options; OmniRoute chooses provider settings.
+      thinkingDefault:'off',
       // The dialog role has no tools. Keep agent workspace instructions
       // and skill catalogs out of ordinary conversation turns.
       contextInjection:'never',skills:[],tools:{deny:['*']}};

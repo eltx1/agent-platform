@@ -1,10 +1,26 @@
 // Retry only the broker's explicit transient deferral, never a generic
 // failure or privacy/resource denial. The second attempt cannot reschedule.
-export function retryPreparation(reply,{retried,eligible,run,schedule=setTimeout,random=Math.random}){
-  if(retried||reply?.ready!==false||reply.retry!==true||!eligible())return;
-  schedule(()=>{
-    if(eligible())run();
-  },8000+Math.floor(random()*4000));
+export function retryPreparation(reply,{retried,eligible,run,schedule=setTimeout,random=Math.random,now=Date.now}){
+  if(retried||reply?.ready!==false||reply.retry!==true)return;
+  // A deferral may arrive before the composer gains focus. Keep the original
+  // backoff when typing starts, and never arm a timer per keystroke.
+  const due=now()+8000+Math.floor(random()*4000);
+  let pending=false,used=false;
+  function retry(){
+    pending=false;
+    if(used||!eligible())return;
+    used=true;
+    run();
+  }
+  function wake(){
+    if(used||pending||!eligible())return;
+    const delay=due-now();
+    if(delay<=0)return retry();
+    pending=true;
+    schedule(retry,delay);
+  }
+  wake();
+  return wake;
 }
 
 // Selecting Chat is enough intent to start the user's private runtime.

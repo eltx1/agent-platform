@@ -6,7 +6,7 @@ import {createServer as createSocket} from 'node:net';
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {dialogLease,configFor,networkManager} from '../infra/tenant/live/network.mjs';
+import {dialogLease,configFor,networkManager,taskHosts} from '../infra/tenant/live/network.mjs';
 import {modelPeer} from '../infra/tenant/pilot/peer.mjs';
 import {pool,preparations} from '../infra/tenant/pool.mjs';
 
@@ -22,6 +22,10 @@ test('text role has no tools or shared agent workspace and is never available wi
   const {dialog,platform}=config.agents.entries;
   assert.notEqual(dialog.workspace,platform.workspace);
   assert.equal(dialog.model,'pilot/lord-dialog');
+  assert.equal(dialog.thinkingDefault,'off');
+  for(const [name,role] of Object.entries(config.agents.entries)){
+    if(name!=='dialog')assert.equal(role.thinkingDefault,undefined);
+  }
   assert.equal(dialog.contextInjection,'never');
   assert.deepEqual(dialog.skills,[]);
   assert.equal(platform.contextInjection,undefined);
@@ -122,7 +126,7 @@ test('only the peer stamps the active chat and rejects mode changes during a req
   const call=async(model,path='/v1/chat/completions')=>{
     const r=await fetch('http://127.0.0.1:'+server.address().port+path,{method:'POST',
       headers:{authorization:'Bearer '+token,'content-type':'application/json','x-lord-owner':token,'x-lord-chat':token},
-      body:JSON.stringify({model,messages:[{role:'user',content:'hello'}],tools:[{name:'browser'}]})});
+      body:JSON.stringify({model,messages:[{role:'user',content:'hello'}],tools:[{name:'browser'}],reasoning_effort:'none'})});
     await r.text();
     return r.status;
   };
@@ -139,6 +143,7 @@ test('only the peer stamps the active chat and rejects mode changes during a req
   assert.equal(seen[0].headers['x-lord-owner'],ownerKey);
   assert.equal(seen[0].headers['x-lord-chat'],scope);
   assert.equal(seen[0].data.tools,undefined);
+  assert.equal(seen[0].data.reasoning_effort,undefined);
   assert.equal(seen[0].data.model,'lord-pilot');
   assert.equal(seen[1].headers['x-lord-chat'],undefined);
 });
@@ -170,6 +175,72 @@ test('a mic tap only cancels unclaimed preparation of its own account and waits 
   assert.equal(runtime.status('alice').mode,'off');
 });
 
+test('a grant change cancels only the owner’s speculative boot and waits for teardown before dispatch',async()=>{
+  const hosts=taskHosts('Inspect https://www.iana.org/');
+  assert.deepEqual(hosts,['www.iana.org']);
+  for(const [initial,grants] of [
+    [[],hosts],
+    [[],{repository:{job:'a'.repeat(36),attempt:1}}],
+    [[],{webSearch:true}],
+    [[],{chat:scope}],
+    [{chat:scope},[]],
+    [{chat:scope},{chat:token}]
+  ]){
+    const starting=Promise.withResolvers(),release=Promise.withResolvers();
+    const boots=[];
+    let stopped=0;
+    const runtime=pool({
+      paused:()=>false,
+      async start(key,mode,hosts,signal){
+        boots.push(hosts);
+        if(signal){
+          starting.resolve(signal);
+          await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+        }
+        return hosts;
+      },
+      async stop(){stopped++;await release.promise}
+    });
+    const registry=preparations(runtime);
+    const warm=registry.start('alice',initial);
+    const signal=await starting.promise;
+    await registry.before('bob',false,grants);
+    assert.equal(signal.aborted,false);
+    const next=registry.before('alice',false,grants).then(()=>runtime.run('alice',async value=>value,grants));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(signal.aborted,true);
+    assert.equal(stopped,1);
+    assert.deepEqual(boots,[initial]);
+    assert.throws(()=>runtime.handoff('alice'),{status:409});
+    release.resolve();
+    assert.deepEqual(await warm,{ready:false});
+    assert.deepEqual(await next,grants);
+    assert.deepEqual(boots,[initial,grants]);
+  }
+});
+
+test('an unscoped native read joins a scoped preparation and respects a subsequent private handoff',async()=>{
+  const starting=Promise.withResolvers(),release=Promise.withResolvers();
+  let paused=false;
+  const runtime=pool({
+    paused:()=>paused,pause:(_,flag)=>{paused=flag},
+    async start(key,mode,hosts,signal){starting.resolve(signal);await release.promise},
+    async stop(){}
+  });
+  const registry=preparations(runtime);
+  const warm=registry.start('alice',{chat:scope});
+  const signal=await starting.promise;
+  const read=registry.before('alice',false);
+  const task=registry.before('alice',false,[]);
+  assert.equal(signal.aborted,false);
+  release.resolve();
+  await Promise.all([read,task]);
+  assert.deepEqual(await warm,{ready:true});
+  runtime.handoff('alice');
+  await assert.rejects(runtime.run('alice',assert.fail),{status:409});
+  await assert.rejects(runtime.run('alice',assert.fail,[]),{status:409});
+});
+
 test('matching warmups join once, and a waiting real chat protects the original startup',async()=>{
   const held=Promise.withResolvers();
   let count=0,signal;
@@ -178,11 +249,12 @@ test('matching warmups join once, and a waiting real chat protects the original 
   const a=registry.start('alice',[]),b=registry.start('alice',[]);
   assert.deepEqual(await registry.start('bob',[]),{ready:false,retry:true});
   assert.deepEqual(await registry.start('alice',{chat:scope}),{ready:false,retry:true});
-  const chat=registry.before('alice',false),voice=registry.before('alice',true);
+  const chat=registry.before('alice',false,[]),voice=registry.before('alice',true);
+  const task=registry.before('alice',false,['www.iana.org']);
   assert.equal(count,1);
   assert.equal(signal.aborted,false);
   held.resolve(true);
-  await Promise.all([chat,voice]);
+  await Promise.all([chat,voice,task]);
   assert.deepEqual(await a,{ready:true});
   assert.deepEqual(await b,{ready:true});
 });

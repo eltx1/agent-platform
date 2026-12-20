@@ -5,7 +5,7 @@ import {retryPreparation,composerWarmup} from '../public/workspace-preparation.j
 function fixture(){
   const pending=[];
   let available=true,runs=0;
-  const opts={retried:false,eligible:()=>available,run:()=>{runs++},random:()=>0.5,
+  const opts={retried:false,eligible:()=>available,run:()=>{runs++},random:()=>0.5,now:()=>0,
     schedule:(fn,ms)=>pending.push({fn,ms})};
   return {opts,pending,hide:()=>{available=false},runs:()=>runs};
 }
@@ -33,6 +33,31 @@ test('no retry when the original composer is no longer eligible',()=>{
   assert.equal(a.runs(),0);
   retryPreparation({ready:false,retry:true},a.opts);
   assert.equal(a.pending.length,0);
+});
+
+test('intent after a deferred selection keeps the original backoff and only one attempt',()=>{
+  const a=fixture();
+  let focused=false,clock=100;
+  const wake=retryPreparation({ready:false,retry:true},{...a.opts,eligible:()=>focused,now:()=>clock});
+  assert.equal(a.pending.length,0);
+  clock+=4000;focused=true;
+  for(let i=0;i<60;i++)wake();
+  assert.deepEqual(a.pending.map(p=>p.ms),[6000]);
+  focused=false;
+  clock+=6000;
+  a.pending.pop().fn();
+  assert.equal(a.runs(),0);
+  focused=true;
+  wake();wake();
+  assert.equal(a.runs(),1);
+  assert.equal(a.pending.length,0);
+});
+
+test('late focus cannot revive denied, failed or exhausted preparations',()=>{
+  const {opts}=fixture();
+  for(const reply of [null,{}, {ready:false}, {ready:true,retry:true}])
+    assert.equal(retryPreparation(reply,opts),undefined);
+  assert.equal(retryPreparation({ready:false,retry:true},{...opts,retried:true}),undefined);
 });
 
 test('Chat selection schedules one early preparation but yields to voice, focus and account changes',t=>{

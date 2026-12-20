@@ -457,7 +457,10 @@ async function prepareWorkspace(retried=false){
  chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
  const thread=mode==='chat'?currentThread:null,owner=state.user.handle;
- if(preparation?.owner===owner&&preparation.mode===mode&&preparation.thread===thread&&preparation.until>Date.now())return;
+ if(preparation?.owner===owner&&preparation.mode===mode&&preparation.thread===thread&&preparation.until>Date.now()){
+   preparation.wake?.();
+   return;
+ }
  const prepareId=crypto.randomUUID();
  const x=preparation={owner,mode,thread,prepareId,until:Date.now()+150000};
  preparationView();
@@ -466,13 +469,17 @@ async function prepareWorkspace(retried=false){
  try{result=await request('/api/prepare-workspace',{mode,thread,prepareId})}catch{}
  x.ready=result?.ready===true;x.skip=!x.ready;
  if(preparation===x)preparationView();
- retryPreparation(result,{retried,
+ x.wake=retryPreparation(result,{retried,
    eligible:()=>preparation===x&&mode==='chat'&&x.mode===mode&&owner===state.user?.handle&&
-     thread===currentThread&&x.until>Date.now()&&mayPrepareWorkspace()&&document.activeElement===$('prompt'),
+     thread===currentThread&&x.until>Date.now()&&mayPrepareWorkspace()&&document.activeElement===$('prompt')&&
+     !document.querySelector('dialog[open]'),
    run:()=>{preparation=null;prepareWorkspace(true)}
  });
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());
+$('prompt').addEventListener('input',()=>{
+ if(mode==='chat'&&document.activeElement===$('prompt')&&!document.querySelector('dialog[open]'))prepareWorkspace();
+});
 const creativeUI=creativePanel({owner:()=>state.user?.handle,request,lang:()=>language,refresh:refreshUsage,explain:t});
 const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:t,
   liveTalk:()=>state.talk,thread:()=>currentThread,request,

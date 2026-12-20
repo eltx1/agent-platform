@@ -152,3 +152,73 @@ test('ordinary chat checks require a completed contextual Arabic answer without 
   assert.equal((await probe('chat',env,check('الإجمالي 265 جنيه.'))).answer,false);
   assert.equal((await probe('chat',env,check('الإجمالي 185 جنيه.','length'))).answer,false);
 });
+
+function expandedCombos(){
+  const routes=plan(combos(),'helium').next;
+  routes[0].models.push(step('agy/gemini-helium-medium'),step('openai/gpt-5.4-mini'));
+  routes[1].models.splice(2,0,step('nvidia/nvidia/nemotron-3.5-lightning-30b-a3b'));
+  routes[1].models[0].weight=7;
+  routes[1].models.at(-6).connectionId='fixture';
+  return routes;
+}
+test('chat priorities are reversible with expanded agent fallbacks and retain provider metadata',()=>{
+  const routes=expandedCombos(),before=structuredClone(routes);
+  const preview=plan(routes,'chat-helium');
+  const [agent,chat]=preview.next;
+  assert.deepEqual(routes,before);
+  assert.deepEqual(agent,routes[0]);
+  assert.deepEqual(chat.models[0],before[1].models.at(-6));
+  assert.deepEqual(chat.models[1],before[1].models[1]);
+  assert.deepEqual(chat.models[2],before[1].models[2]);
+  const luna=plan(preview.next,'chat-luna').next;
+  assert.deepEqual(luna[1].models[0],routes[1].models[1]);
+  assert.deepEqual(luna[1].models[1],chat.models[0]);
+  assert.deepEqual(plan(luna,'chat-flash').next,before);
+  for(const name of ['unknown','chat-kimi','constructor'])assert.throws(()=>plan(routes,name));
+  routes[1].models.unshift(step('other/untested'));
+  assert.throws(()=>plan(routes,'chat-luna'));
+  routes[1].models.shift();
+  routes[1].models.push({...chat.models[0],id:'duplicate'});
+  assert.throws(()=>plan(routes,'chat-helium'));
+});
+test('status never writes and applying a current plan changes chat once, without rewriting agent',async()=>{
+  const routes=expandedCombos(),old=structuredClone(routes);
+  let writes=0;
+  const send=async(url,opts)=>{
+    if(url.endsWith('login'))return login();
+    if(opts.method==='GET')return Response.json({combos:routes});
+    assert.equal(opts.method,'PUT');
+    assert.ok(url.endsWith('/combos/b'));
+    Object.assign(routes[1],JSON.parse(opts.body));
+    writes++;
+    return Response.json({});
+  };
+  const run=(mode,rev)=>configure(mode,rev,'fixture',send);
+  const {revision,current}=await run('status');
+  assert.equal(current[0][2],4);
+  assert.equal(current[1][3],'agy/gemini-3-flash');
+  await assert.rejects(run('status',revision));
+  await assert.rejects(run('chat-luna','stale'));
+  assert.equal(writes,0);
+  const saved=await run('chat-helium',revision);
+  assert.deepEqual((await run('status')).current,saved.saved);
+  await run('chat-helium',saved.revision);
+  assert.equal(writes,1);
+  assert.deepEqual(routes[0],old[0]);
+  await run('chat-flash',saved.revision);
+  assert.deepEqual(routes,old);
+});
+
+test('Kimi selection needs a verified active NVIDIA connection even at preview',async()=>{
+  const routes=plan(combos(),'helium').next;
+  let active=false;
+  const send=async(url,opts)=>{
+    if(url.endsWith('login'))return login();
+    assert.equal(opts.method,'GET');
+    if(url.endsWith('/providers?provider=nvidia'))return Response.json({connections:[{provider:'nvidia',isActive:active}]});
+    return Response.json({combos:routes});
+  };
+  await assert.rejects(configure('kimi',null,'fixture',send));
+  active=true;
+  assert.equal((await configure('kimi',null,'fixture',send)).preview[0][4],'nvidia/moonshotai/kimi-k3.1-pro');
+});

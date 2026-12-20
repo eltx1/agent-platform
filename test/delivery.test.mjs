@@ -67,3 +67,14 @@ test('only useful text or tool data can renew the model timer',async()=>{
   await liveCompletion(new Response(body),{headersSent:true,write(){}},()=>n++);
   assert.equal(n,1);
 });
+
+test('broken JSON triggers only read-only recovery, and a busy thread is not a missing send',async()=>{
+  let posts=0,reads=0;
+  const reply=await receiveChat({active:()=>true,submit:async()=>{posts++;JSON.parse('<html>')},
+    lookup:async()=>{reads++;return {state:'complete',thread:'t',id:'saved'}}});
+  assert.equal(reply.id,'saved');
+  await assert.rejects(receiveChat({active:()=>true,submit:async()=>{posts++;throw Error('inference_pending')},
+    lookup:async()=>{reads++;return {state:'missing'}}}),/inference_pending/);
+  assert.equal(posts,2);
+  assert.equal(reads,2);
+});

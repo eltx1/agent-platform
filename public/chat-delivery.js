@@ -2,7 +2,7 @@
 export async function receiveChat({submit,lookup,active,notice=()=>{},pause=ms=>new Promise(r=>setTimeout(r,ms))}){
   const controller=new AbortController();
   const abort=()=>controller.abort();
-  let idle,slow;
+  let idle,slow,busy=false;
   const tick=()=>{
     clearTimeout(idle);
     idle=setTimeout(abort,32000);
@@ -13,7 +13,10 @@ export async function receiveChat({submit,lookup,active,notice=()=>{},pause=ms=>
   try{
     return await submit(controller.signal,tick);
   }catch(error){
-    if(!controller.signal.aborted&&!(error instanceof TypeError)&&
+    // A busy thread may reject a new id before creating its reservation.
+    busy=error.message==='inference_pending';
+    // The proxy can close with HTML or a partial NDJSON line after admission.
+    if(!controller.signal.aborted&&!(error instanceof TypeError)&&!(error instanceof SyntaxError)&&
        !['network','inference_pending','provider_failed'].includes(error.message))throw error;
   }finally{
     clearTimeout(hard);clearTimeout(idle);clearTimeout(slow);
@@ -34,7 +37,7 @@ export async function receiveChat({submit,lookup,active,notice=()=>{},pause=ms=>
       return {type:'done',id:record.id,thread:record.thread};
     if(record.state==='rejected')throw Error('provider_rejected');
     if(record.state==='uncertain')throw Error('inference_uncertain');
-    if(record.state==='missing')throw Error('chat_missing');
+    if(record.state==='missing')throw Error(busy?'inference_pending':'chat_missing');
     pending=record.state==='reserved';
     if(!pending)break;
   }

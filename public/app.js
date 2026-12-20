@@ -195,7 +195,7 @@ async function request(path,data){
  if(path==='/api/talk'&&data?.op==='close')options.keepalive=true;
  const nativeRequest=['/api/talk','/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
  const deliveryLookup=path.startsWith('/api/chat/status?');
- const bounded=deliveryLookup||path.startsWith('/api/agent/run?')||path.startsWith('/api/agent/runs')||path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const bounded=deliveryLookup||path.startsWith('/api/conversation?')||path.startsWith('/api/agent/run?')||path.startsWith('/api/agent/runs')||path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),deliveryLookup?4000:nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
@@ -327,7 +327,7 @@ async function threadView(){
    rail.append(toggle);setExpanded(false);
  }
  const owner=state.user?.handle,latest=owner&&lastChat(owner);
- if(latest){const check=chatButton(t('chat_check'),()=>checkChat(owner,latest));check.className='chat-check-send';rail.append(check);}
+ if(latest){const check=chatButton(t('chat_check'),()=>lastChat(owner)&&checkChat(owner,lastChat(owner)));check.className='chat-check-send';rail.append(check);}
  if(state.user){
    const search=node('form','','chat-search');const input=document.createElement('input');input.type='search';input.maxLength=160;input.required=true;input.placeholder=ar?'ابحث في محادثاتك':'Search your chats';input.setAttribute('aria-label',input.placeholder);
    const go=node('button',ar?'بحث':'Find');search.append(input,go);rail.append(search);

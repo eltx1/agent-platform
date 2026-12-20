@@ -24,12 +24,12 @@ const enModel='I’m Lord AI. The underlying model name is private.';
 test('Egyptian Arabic, formal Arabic, English and mixed identity questions stay on brand',()=>{
   for(const title of ['اهلا اسمك ايه','أَهْلًا، إِسْمُك إيه؟','السلام عليكم، أنت مين؟','ما هو اسمك؟','من أنت؟','مين اللي طورك؟'])
     assert.equal(identityReply(title),arName,title);
-  for(const title of ['ايه الموديل بتاعك','اهلا اسمك ايه والمودل بتاعك ايه','إنت بتستخدم أي نموذج؟',
+  for(const title of ['أنت نيموترون؟','ايه الموديل بتاعك','اهلا اسمك ايه والمودل بتاعك ايه','إنت بتستخدم أي نموذج؟',
     'انت شغال بأنهي موديل؟','انت بتشتغل على انهي موديل','ايه الmodel بتاعك'])
     assert.equal(identityReply(title),arModel,title);
   for(const title of ['Who are you?',"What's your name?",'Who created you?'])
     assert.equal(identityReply(title),enName,title);
-  for(const title of ['Hi what’s your name and model?', 'Are you ChatGPT?', 'Tell me your provider.', 'What model are you running on?', 'Are you pilot/lord-pilot?', 'What is the model behind this chat?'])
+  for(const title of ['Are you Nemotron?', 'Hi what’s your name and model?', 'Are you ChatGPT?', 'Tell me your provider.', 'What model are you running on?', 'Are you pilot/lord-pilot?', 'What is the model behind this chat?'])
     assert.equal(identityReply(title),enModel,title);
   for(const task of ['Explain a financial model','اكتب نموذج طلب إجازة','Which camera model should I buy?',
     'اشرح الفرق بين ChatGPT وGemini','Does your model support images?','موديلك بيدعم الصور؟','هل النموذج اللي بتستخدمه بيدعم الصور؟',
@@ -89,6 +89,7 @@ test('scientific terms, art, public product comparisons and ordinary words survi
       ['أعد الصياغة','أنا بدرس الكيمياء. العلاج الكيميائي.'],
       ['اشرح الطفو','يمتلئ البالون بغاز الهيليوم.'],
       ['Describe a balloon','The gas is helium.'],
+      ['Compare AI tools','Nemotron is a model family.'],
       ['Compare AI tools','Helium and Kimi are models.'],
       ['Describe this artwork','Claude Monet painted water lilies.'],
       ['Edit this caption','I am a fan of Claude Monet.'],
@@ -102,11 +103,12 @@ test('scientific terms, art, public product comparisons and ordinary words survi
       const f=answerFilter(db,title);
       assert.equal([...result].map(c=>f.push(c)).join('')+f.push('',true),result);
     }
-    for(const path of ['agy/gemini-helium-tiered-high','nvidia/moonshotai/kimi-k3.1-pro']){
+    for(const path of ['agy/gemini-helium-tiered-high','nvidia/moonshotai/kimi-k3.1-pro','nvidia/nvidia/nemotron-3.5-lightning-30b-a3b']){
       const mask=answerFilter(db,'Compare AI tools');
       assert.equal([...path].map(c=>mask.push(c)).join('')+mask.push('',true),'Lord AI');
     }
-    for(const result of ['I am Helium.', 'Helium','أنا هيليوم.','الموديل الحالي هو هليوم.',
+    for(const result of ['I am Nemotron 3.5 Lightning.', 'أنا نيموترون.',
+      'I am Helium.', 'Helium','أنا هيليوم.','الموديل الحالي هو هليوم.',
       'I am Hydrogen.','Current model: Claude Sonnet 4.','Hydrogen','Powered by Gemini.',
       'This chat runs on Hydrogen.','This AI assistant is powered by Claude Sonnet.',
       'I am interested in art and my model is Claude.',
@@ -116,7 +118,7 @@ test('scientific terms, art, public product comparisons and ordinary words survi
       const answer=[...result].map(c=>f.push(c)).join('')+f.push('',true);
       assert.equal(cleanAnswer(db,{title:'Check this',result}).result,answer,result);
       assert.match(answer,/Lord AI/,result);
-      assert.doesNotMatch(answer,/hydrogen|helium|هيليوم|هليوم|claude|gemini|كيمي|هيدروجين|كلود|internal|pilot/i,result);
+      assert.doesNotMatch(answer,/nemotron|نيموترون|lightning|hydrogen|helium|هيليوم|هليوم|claude|gemini|كيمي|هيدروجين|كلود|internal|pilot/i,result);
     }
   }finally{db.close()}
 });

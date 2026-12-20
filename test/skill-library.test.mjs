@@ -246,3 +246,14 @@ test('ClawHub search resolves omitted release identities without changing publis
   assert.deepEqual(await index.search('@writer/writing-guide'),expected);
   assert.equal(calls.length,6);
 });
+
+test('release rejections distinguish files, verification, size, and dependencies before requesting approval',async()=>{
+  for(const [reason,patch] of [
+    ['files',{files:[]}],
+    ['scan',{security:null}],
+    ['warnings',{security:{...release.security,hasWarnings:true}}],
+    ['size',{files:[{...release.files[0],size:20000}]}],
+    ['digest',{files:[{...release.files[0],sha256:'3'.repeat(64)}]}]
+  ])await assert.rejects(registry({version:{...release,...patch}}).inspect(descriptor),
+    e=>e.status===409&&e.code==='skill_ineligible_'+reason);
+});

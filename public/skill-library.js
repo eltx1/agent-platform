@@ -23,17 +23,25 @@ function helpers({request,tr:t,active},section,admin=false){
     if(!current())throw Error('stale');
     return response;
   };
-  function button(label,handler,primary=false){
+  function button(label,handler,primary=false,feedback=notice){
     const b=el('button',label,primary?'primary':'');b.type='button';
     b.onclick=async()=>{
       if(!current()||busy||!b.isConnected)return;
-      b.disabled=busy=true;notice.textContent=t('جارٍ التحقق…','Checking…');
+      b.disabled=busy=true;notice.textContent='';feedback.textContent=t('جارٍ التحقق…','Checking…');
       try{
         const message=await handler();
-        if(current())notice.textContent=typeof message==='string'?message:'';
+        if(current())feedback.textContent=typeof message==='string'?message:'';
       }catch(e){
         if(!current())return;
         const errors={
+          skill_ineligible_files:t('الإصدار لازم يحتوي على ملف SKILL.md واحد فقط. اختار إصدارًا من غير مرفقات.','Choose a release containing only SKILL.md. This one has a different file layout.'),
+          skill_ineligible_size:t('حجم ملف المهارة خارج النطاق المسموح من بايت واحد إلى ١٨ ألف بايت.','The file must be between 1 and 18,000 bytes.'),
+          skill_ineligible_digest:t('تعذّر التحقق من تطابق الملف مع البصمة والحجم المنشورين.','The file could not be verified against its published size and checksum.'),
+          skill_ineligible_registry:t('حالة الإصدار أو مصدر التثبيت في السجل لا يسمحان باستخدامه هنا.','The registry status or installation source is unsupported.'),
+          skill_ineligible_scan:t('لم يؤكد السجل اكتمال فحص هذا الإصدار بنتيجة سليمة.','The registry has not confirmed a completed clean scan for this version.'),
+          skill_ineligible_warnings:t('لم يؤكد السجل خلوّ هذا الإصدار من التحذيرات.','The registry has not confirmed that this version is free of warnings.'),
+          skill_ineligible_format:t('يلزم نص صالح مع بيانات تعريف المهارة في أول الملف.','The file must contain valid text and a skill metadata header.'),
+          skill_ineligible_requirements:t('المهارة تطلب أدوات أو إعدادات تشغيل إضافية. اختار مهارة نصية مستقلة.','This skill declares additional tools or runtime requirements. Choose a standalone text skill.'),
           skill_ineligible:t('المتاح ملفات SKILL.md منفردة بفحص سليم دون برامج أو متطلبات إضافية.','Only single, cleanly scanned SKILL.md files without dependencies are supported.'),
           stale:t('تغيّر الإصدار أو الطلب. حدّث القائمة.','The version or request changed. Refresh the list.'),
           library_full:t('احذف مهارة أو طلبًا لإضافة غيره.','Remove a request or skill to free a slot.'),
@@ -42,7 +50,7 @@ function helpers({request,tr:t,active},section,admin=false){
           forbidden:t('راجع صلاحيات الحساب.','Check your account permissions.'),
           invalid:t('راجع النص والطول المسموح به.','Check your input and its length.')
         };
-        notice.textContent=Object.hasOwn(errors,e.message)?errors[e.message]:t('تعذّر إتمام الطلب. راجع الحصة والصلاحيات.','Could not complete the request. Check your balance and permissions.');
+        feedback.textContent=Object.hasOwn(errors,e.message)?errors[e.message]:t('تعذّر إتمام الطلب. راجع الحصة والصلاحيات.','Could not complete the request. Check your balance and permissions.');
       }finally{b.disabled=busy=false}
     };
     return b;
@@ -124,10 +132,16 @@ export function skillPanels(opts){
     for(const {slug,publisher,version,summary} of items){
       const pane=el('div','','work-source'),details=el('div','','suite-panel');
       const descriptor={slug,publisher,version};
+      const feedback=el('small');feedback.setAttribute('role','status');
       pane.append(el('strong','@'+publisher+'/'+slug+' · '+version),el('small',summary),
         button(t('فحص الإصدار','Inspect release'),async()=>{
           details.replaceChildren();
-          const item=await api({action:'inspect',...descriptor});
+          let item;
+          try{item=await api({action:'inspect',...descriptor})}
+          catch(error){
+            if(pass!==rev)return;
+            throw error;
+          }
           if(pass!==rev)return;
           preview(details,item);
           if(!access.executeSkills)return;
@@ -137,7 +151,7 @@ export function skillPanels(opts){
             return t('تابع الموافقة من مهاراتي وطلباتي.','Track approval under My skills and requests.');
           });
           details.append(submit);
-        }),details);
+        },false,feedback),feedback,details);
       hits.append(pane);
     }
   }),hits);

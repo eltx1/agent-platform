@@ -304,6 +304,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     data=reply.json()
     data['engine']['enabled']=True
     data['engine']['work']=True
+    data['engine']['python']=True
     data['projects']=[{'id':'demo','name':'Sandbox'}]
     route.fulfill(response=reply,json=data)
    page.route('**/api/studio',studio_caps)
@@ -331,6 +332,19 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    tools=page.locator('dialog.suite-dialog')
    def pick(name):
     tools.get_by_role('button',name=name,exact=True).click()
+   pick('Run code')
+   tools.get_by_label('Runtime',exact=True).select_option('py')
+   expect(tools.get_by_label('Python 3',exact=True)).to_have_value('from statistics import mean\nvalues = [4, 8, 12]\nprint(mean(values))')
+   def python_cell(route):
+    assert list(route.request.post_data_json.keys())==['code']
+    route.fulfill(json={'state':'done','output':'8'})
+   page.route('**/api/code/python',python_cell)
+   pick('Run isolated')
+   expect(tools.locator('pre')).to_have_text('8')
+   pick('Review with coding specialist')
+   expect(tools.get_by_label('Task instructions',exact=True)).to_have_value(re.compile('print.*mean'))
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   print('PASS Python cell UI, isolated API and explicit hand-off to an unsent specialist draft')
    def work_response(route):
     action=route.request.post_data_json['action']
     if action=='memory':return route.fulfill(json={'matches':['Selected project note']})

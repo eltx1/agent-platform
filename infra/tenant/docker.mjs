@@ -277,3 +277,89 @@ export async function dockerPool(){
   setInterval(()=>runtime.sweep().catch(()=>console.error('Runtime cleanup pending')),10000).unref();
   return runtime;
 }
+
+// A code cell never executes in an OpenClaw tenant. Use only the preloaded
+// immutable runtime image and its system Python. No agent volumes, profiles,
+// tokens, model proxy, network peers or Docker socket are mounted or inherited.
+// timeout is PID 1. Even loss of the broker cannot leave a sleeping job behind.
+const cellPrelude=String.raw`
+import os, sys, resource
+def read_limit(name):
+    with open('/sys/fs/cgroup/' + name) as f:
+        return f.read().strip()
+try:
+    quota,period = map(int,read_limit('cpu.max').split())
+    ok = (os.geteuid() == 1000 and os.getpid() > 1 and
+          0 < int(read_limit('memory.max')) <= 96*1024**2 and
+          int(read_limit('memory.swap.max')) == 0 and
+          int(read_limit('pids.max')) == 2 and 0 < quota <= period//2 and
+          resource.getrlimit(resource.RLIMIT_CPU) == (2,2) and
+          os.statvfs('/').f_flag & os.ST_RDONLY and
+          os.listdir('/sys/class/net') == ['lo'])
+except Exception:
+    ok=False
+if not ok:
+    sys.exit(125)
+source = sys.stdin.buffer.read(24001).decode('utf-8')
+if not source or len(source.encode('utf8')) > 24000:
+    sys.exit(125)
+# Acknowledge the resource checks before decoding any user output.
+sys.stdout.write('CELL/1\n')
+sys.stdout.flush()
+exec(compile(source,'<cell>','exec'),{'__name__':'__main__'})
+`;
+export function cellArgs(id){
+  if(!/^lord-cell-[a-f0-9]{32}$/.test(id))throw Error('Invalid cell');
+  return ['run','--rm','-i','--pull=never','--name',id,'--user=1000:1000','--network=none',
+    '--hostname=cell','--workdir=/tmp','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges',
+    '--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777','--ipc=none','--pids-limit=2',
+    '--memory=96m','--memory-swap=96m','--cpus=0.5','--ulimit=cpu=2:2','--ulimit=nofile=48:48',
+    '--ulimit=fsize=1048576:1048576','--ulimit=core=0:0','--log-driver=none',
+    '--entrypoint=/usr/bin/timeout',image,'-s','KILL','5','/usr/bin/env','-i','/usr/bin/python3',
+    '-I','-B','-S','-u','-X','utf8','-c',cellPrelude];
+}
+export function validCell(code){
+  return typeof code==='string'&&code.isWellFormed()&&code.trim().length>0&&
+    !code.includes('\0')&&code.length<=12000&&Buffer.byteLength(code)<=24000;
+}
+export async function runCell(code){
+  if(!validCell(code))throw Error('Invalid cell');
+  const id='lord-cell-'+randomBytes(16).toString('hex');
+  const env={PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST};
+  const child=spawn('docker',cellArgs(id),{env,stdio:['pipe','pipe','pipe']});
+  const chunks={stdout:[],stderr:[]};
+  let bytes=0,stopped='';
+  function stop(reason){
+    if(stopped)return;
+    stopped=reason;
+    child.kill('SIGKILL');
+  }
+  const timer=setTimeout(()=>stop('timeout'),11000);
+  for(const key of Object.keys(chunks))child[key].on('data',buf=>{
+    if(stopped)return;
+    bytes+=buf.length;
+    if(bytes>32768)return stop('output_limit');
+    chunks[key].push(buf);
+  });
+  child.stdin.on('error',()=>{}); // An early exit is handled by the close listener.
+  const closed=new Promise((resolve,reject)=>{
+    child.once('error',reject);
+    child.once('close',resolve);
+  });
+  try{
+    child.stdin.end(code);
+    const status=await closed;
+    if(stopped)return {state:stopped,output:''};
+    const stdout=Buffer.concat(chunks.stdout).toString('utf8');
+    if(!stdout.startsWith('CELL/1\n'))throw Error('Sandbox unavailable');
+    if([124,137,152].includes(status))return {state:'limit',output:''};
+    const stderr=Buffer.concat(chunks.stderr).toString('utf8').replace(/^  File "<string>", line \d+, in <module>\n/m,'');
+    const text=stdout.slice(7)+(stderr&&stdout.length>7?'\n':'')+stderr;
+    if(text.length>16000)return {state:'output_limit',output:''};
+    return {state:status===0?'done':'error',output:text};
+  }finally{
+    clearTimeout(timer);
+    // Only a locally generated, unguessable disposable container name.
+    if(stopped)await execute('docker',['rm','-f',id],{timeout:3000,env}).catch(()=>{});
+  }
+}

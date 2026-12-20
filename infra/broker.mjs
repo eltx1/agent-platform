@@ -18,6 +18,8 @@ const withTaskTabs=live?(await import('./tenant/native-tabs.mjs')).withTaskTabs:
 const work=live?await import('./tenant/native-work.mjs'):null;
 const running=work?.runRegistry();
 const talks=live?(await import('./tenant/gateway.mjs')).talkRegistry(runtime):null;
+const cells=live?await import('./tenant/docker.mjs'):null;
+const cellOwners=new Set();
 const warming=live?(await import('./tenant/pool.mjs')).preparations(runtime):null;
 const native=live?await import('./tenant/native.mjs'):null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
@@ -30,7 +32,7 @@ const server=createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm','/generate','/talk'].includes(req.url)))) return send(404, {});
+  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm','/generate','/talk','/python'].includes(req.url)))) return send(404, {});
   if (!authorized(req)) return send(401, {});
   let dispatched=false;
   try {
@@ -43,8 +45,17 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,python:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
     if(!allowed(job?.workspaceId))return send(403,{});
+    if(live&&req.url==='/python'){
+      if(!cells.validCell(job.code)||Object.keys(job).length!==2)return send(400,{});
+      const owner=job.workspaceId,state=runtime.status(owner),cap=runtime.capacity();
+      if(cellOwners.has(owner)||cellOwners.size>=2||state.paused||!['off','agent'].includes(state.mode)||
+         cap.draining||cap.cpuPressure||!cap.shared||!cap.canStartPrivate)return send(409,{});
+      cellOwners.add(owner);
+      try{return send(200,await cells.runCell(job.code))}
+      finally{cellOwners.delete(owner)}
+    }
     if(live&&req.url==='/warm'){
       const {workspaceId:id,scope}=job;
       if(scope!==null&&(typeof scope!=='string'||!/^[a-f0-9]{64}$/.test(scope)))return send(400,{});

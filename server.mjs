@@ -16,7 +16,7 @@ import {agentPolicy,jobAllowed} from './lib/agent-policy.mjs';
 import {liveRooms} from './lib/live.mjs';
 import {studio,sensitive} from './lib/studio.mjs';
 import {connections} from './lib/connections.mjs';
-import {codeCell} from './lib/code-cell.mjs';
+import {codeCell,pythonCells} from './lib/code-cell.mjs';
 import {monitor} from './lib/monitor.mjs';
 import {adSettings} from './lib/ad-settings.mjs';
 import {checkPage,probeStatus} from './lib/placement-health.mjs';
@@ -222,6 +222,8 @@ const repository=githubWorkspace(db,workAccounts.repository);
 const agentAccess=agentPolicy(db,{output,repository,blockedTurn:jobs.blockedTurn,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
+const python=pythonCells({routing,authorized:id=>engineLink.canUse(id,'coding')&&
+  product.entitlement(id,Date.now(),false).agent>0&&!readPolicy(db).paused});
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository});
@@ -878,6 +880,11 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  if(path==='/api/code/python'){
+    limit('python:'+user.id,6,60000);
+    limit('python:all',45,60000);
+    return json(res,200,await python(user,data,()=>principal(req)?.id===user.id));
+  }
   if(path==='/api/talk')return json(res,200,await talkRequest(req,user,data));
   if(path==='/api/admin/creative'){
     limit('operator:'+user.id,45,60000);

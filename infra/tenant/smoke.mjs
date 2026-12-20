@@ -8,13 +8,26 @@ import {verifyTalk} from './native-talk.mjs';
 import {mkdtempSync,writeFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
-import {options,sandbox,desktop,agentFrame} from './docker.mjs';
+import {options,sandbox,desktop,agentFrame,runCell} from './docker.mjs';
 import {checkViewer} from './smoke-viewer.mjs';
 import {waitForGateway,inferMedia} from './gateway.mjs';
 import {checkLimits,checkVolume,checkNetworks,ownerLabel} from './guards.mjs';
 import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:120000}).trim();
+assert.deepEqual(await runCell('from statistics import mean\nprint(mean([4,8,12]))'),{state:'done',output:'8\n'});
+assert.deepEqual(await runCell(`import os
+assert not os.getenv("OPENCLAW_GATEWAY_TOKEN")
+assert not os.path.exists("/opt/lord/lord.json")
+assert not os.path.exists("/var/run/docker.sock")
+assert os.listdir("/sys/class/net") == ["lo"]
+open("/tmp/only-this-cell","w").close()
+print("private")`),{state:'done',output:'private\n'});
+assert.equal((await runCell('import os\nassert not os.path.exists("/tmp/only-this-cell")')).state,'done');
+assert.equal((await runCell('print(1 / 0)')).state,'error');
+assert.equal((await runCell('print("x" * 40000)')).state,'output_limit');
+assert.equal((await runCell('import time; time.sleep(60)')).state,'limit');
+console.log('PASS Python 3 in disposable tenant image, no network or shared files, time and output limits');
 const keys=[keyOf('first'),keyOf('second')];
 const name=k=>'lord-tenant-'+k;
 const path=resolve('infra/tenant/openclaw.example.json');

@@ -49,6 +49,19 @@ with sync_playwright() as p:
     section.get_by_role('button', name='Reports', exact=True).click()
     expect(section.get_by_text('No open reports.')).to_be_visible()
     visitor=browser.new_page(viewport={'width':360,'height':740},locale='en-US')
+    # Store reviewers can read both notices without credentials or scripts.
+    policy=browser.new_page(viewport={'width':320,'height':720}, java_script_enabled=False)
+    assert policy.goto(origin+'/privacy.html').status==200
+    expect(policy.locator('h1')).to_have_text('Privacy Policy')
+    expect(policy.locator('.shortcuts a[href*="delete-account"]')).to_be_visible()
+    assert policy.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    policy.locator('.lang').click()
+    expect(policy.locator('h1')).to_have_text('سياسة الخصوصية')
+    expect(policy.locator('html')).to_have_attribute('dir','rtl')
+    assert policy.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    policy.close()
+    visitor.goto(origin+'/')
+    expect(visitor.locator('#privacyLink')).to_have_attribute('href','/privacy.html')
     visitor.goto(origin+'/delete-account.html?lang=ar')
     expect(visitor.locator('#signIn')).to_be_visible()
     expect(visitor.get_by_text('memoapps2027@gmail.com', exact=True)).to_be_visible()
@@ -62,6 +75,7 @@ with sync_playwright() as p:
     assert user.get('/api/admin/user-requests').status==403
     visitor.context.add_cookies(user.storage_state()['cookies'])
     visitor.goto(origin+'/')
+    expect(visitor.locator('#privacyLink')).to_be_visible()
     visitor.locator('#deletionLink').click()
     expect(visitor.locator('#deletion')).to_be_visible()
     visitor.locator('#confirmHandle').fill(owner)

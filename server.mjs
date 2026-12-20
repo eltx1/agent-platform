@@ -86,6 +86,9 @@ for (const file of ['creative.js','creative.css','voice.js','voice-pcm.js','work
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
+staticFiles.set('/privacy.html',['privacy.html','text/html']);
+staticFiles.set('/privacy-ar.html',['privacy-ar.html','text/html']);
+staticFiles.set('/privacy.css',['privacy.css','text/css']);
 for(const file of ['user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 staticFiles.set('/language.js',['language.js','text/javascript']);

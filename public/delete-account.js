@@ -13,6 +13,8 @@ function render(){
     'The team reviews each request before deletion. Sending a request does not immediately erase your data. Records required for security, fraud prevention or accounting may be retained where legally necessary.');
   $('lostAccess').textContent=t('مش قادر تدخل حسابك؟ راسل الدعم عشان يساعدك في إثبات ملكيتك للحساب. ما تبعتش كلمة السر أو أكواد التحقق.',
     "Can't sign in? Contact support for help verifying ownership. Never send passwords or verification codes.");
+  $('privacyLink').textContent=t('سياسة الخصوصية','Privacy Policy');
+  $('privacyLink').href=t('/privacy-ar.html','/privacy.html');
   $('back').textContent=t('العودة إلى Lord AI','Back to Lord AI');
   $('signIn').textContent=t('تسجيل الدخول','Sign in to Lord AI');
   $('retry').textContent=t('إعادة المحاولة','Retry');

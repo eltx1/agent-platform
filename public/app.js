@@ -181,7 +181,8 @@ async function request(path,data){
  const browserRequest=path==='/api/browser';
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
  const adLookup=path.startsWith('/api/placement?');
- const nativeRequest=['/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
+ if(path==='/api/talk'&&data?.op==='close')options.keepalive=true;
+ const nativeRequest=['/api/talk','/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
  const bounded=path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
@@ -454,11 +455,12 @@ async function prepareWorkspace(retried=false){
 $('prompt').addEventListener('focus',()=>prepareWorkspace());
 const creativeUI=creativePanel({owner:()=>state.user?.handle,request,lang:()=>language,refresh:refreshUsage,explain:t});
 const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:t,
-  async turn(title,delta){
+  liveTalk:()=>state.talk,thread:()=>currentThread,request,
+  async turn(title,delta,talkId){
     const owner=state.user?.handle,thread=currentThread;
     if(!owner||!state.voice||mode!=='chat'||$('submit').disabled)throw Error('inference_pending');
     const requestId=crypto.randomUUID();
-    const sent={title,thread,requestId,voice:true};
+    const sent={title,thread,requestId,voice:true,...(talkId?{talkId}:{})};
     if(preparation?.owner===owner&&preparation.mode==='chat'&&preparation.thread===thread)sent.prepareId=preparation.prepareId;
     preparation=null;preparationView();lastChat(owner,requestId);
     $('submit').disabled=true;
@@ -476,7 +478,7 @@ const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:
     }finally{$('submit').disabled=false;refreshUsage()}
   }
 });
-$('voiceOpen').onclick=()=>{if(!$('submit').disabled){prepareWorkspace();voiceUI.open()}};
+$('voiceOpen').onclick=()=>{if(!$('submit').disabled){if(!state.talk)prepareWorkspace();voiceUI.open()}};
 $('imageOpen').onclick=()=>creativeUI.open('image');
 $('videoOpen').onclick=()=>creativeUI.open('video');
 function composer(){

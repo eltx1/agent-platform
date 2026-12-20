@@ -35,3 +35,7 @@ dialog.creation-dialog{width:min(94vw,540px);max-height:90dvh;overflow-y:auto;ov
 #mediaList a{color:var(--teal);font-weight:650}
 #mediaList button{font-size:.85rem}
 .creative-admin :is(select,label,form){min-width:0;max-width:100%;overflow-wrap:anywhere}
+#bargeOption:not([hidden]){display:flex;gap:9px;align-items:center;text-align:start;font-size:.87rem;margin:16px auto;max-width:40ch}
+#bargeVoice{accent-color:var(--teal);flex-shrink:0;width:18px;height:18px}
+#checkVoice{font-size:.86rem;color:var(--teal)}
+#voiceDialog[data-phase=connecting] .voice-orb{filter:saturate(.42)}

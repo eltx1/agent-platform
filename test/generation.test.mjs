@@ -144,3 +144,38 @@ test('parallel generation allows separate owners but limits videos and duplicate
   assert.equal((await media.list(b)).items.length,1);
   await finish();
 });
+
+test('provider failures are classified once, with no response data in member or operator history',async t=>{
+  const {media,db,provider,start,relay,finish}=fixture(t);
+  let invoked=0;
+  provider.generate=async()=>{
+    invoked++;
+    throw Object.assign(Error('sensitive provider message'),{problem:'credit'});
+  };
+  await start(data());await assert.rejects(relay());await finish();
+  const list=await media.list(a),report=await media.admin(admin);
+  assert.equal(invoked,1);
+  assert.equal(list.remaining.image,1);
+  assert.equal(list.items[0].failure,'credit');
+  assert.equal(report.failures[0].reason,'credit');
+  assert.ok(!JSON.stringify([list,report]).includes('sensitive'));
+  db.exec('DELETE FROM creation_errors');
+  assert.equal((await media.list(a)).items[0].failure,'unconfirmed');
+  db.exec('DELETE FROM token_calls');
+  assert.equal((await media.list(a)).items[0].failure,'no_reservation');
+});
+test('only text-capable media routes are selected and inline provider files are verified',async()=>{
+  let status=200;
+  const provider=mediaProvider(gateway,'token',async(url,{method})=>{
+    if(method==='GET')return Response.json({data:[{id:'a/img2img'},{id:'a/x',input_modalities:['image']},
+      {id:'b/edit-photo'},{id:'a/image',media_capabilities:{image_required:true}},
+      {id:'c/fast',input_modalities:['text','image']}]});
+    return Response.json({data:[{b64_json:'data:image/png;base64,'+png.toString('base64')}]},{status});
+  });
+  assert.deepEqual(await provider.catalog('image'),['c/fast']);
+  const run=()=>provider.generate('image','c/fast','sunrise',AbortSignal.timeout(2000));
+  assert.deepEqual((await run()).bytes,png);
+  for(const [code,problem] of [[403,'authorization'],[402,'credit'],[429,'rate'],[422,'rejected'],[500,'provider']]){
+    status=code;await assert.rejects(run(),{problem});
+  }
+});

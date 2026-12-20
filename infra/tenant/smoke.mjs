@@ -3,6 +3,9 @@ import {execFileSync} from 'node:child_process';
 import {randomBytes,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {installTalk} from './gateway.mjs';
+import {verifyTalk} from './native-talk.mjs';
+import {mkdtempSync,writeFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
 import {options,sandbox,desktop,agentFrame} from './docker.mjs';
@@ -26,7 +29,11 @@ async function run(key,mode,before,after,test){
     docker('volume','create','--label',ownerLabel+'='+key,'--label','net.lordai.kind='+kind,v);
     checkVolume(JSON.parse(docker('volume','inspect',v))[0],key,kind);
   }
-  const args=options(key,mode,path);
+  const talk=mode==='agent'&&key===keys[0]&&before==='guest'&&after==='alpha';
+  const temp=talk?mkdtempSync('/tmp/lord-talk-'):null;
+  if(talk)writeFileSync(temp+'/lord.json',JSON.stringify(installTalk(temp+'/provider',JSON.parse(readFileSync(path)))));
+  const args=options(key,mode,talk?temp+'/lord.json':path,undefined,talk?{talk:true}:undefined);
+  if(talk)args.splice(1,0,'--mount','type=bind,src='+temp+'/provider,dst=/opt/lord/talk,readonly');
   args.splice(1,0,sandbox(),'-e','LORD_EMPTY_CI_FIXTURE=1');
   args[args.indexOf('--log-driver=none')]='--log-driver=local';
   docker(...args);
@@ -40,6 +47,7 @@ async function run(key,mode,before,after,test){
       const target=await waitForGateway(key);
       assert.match(await agentFrame(key),/^iVBORw0KGgo/);
       assert.equal(typeof target.complete,'function');
+      if(talk)await verifyTalk(key);
       if(before==='guest'&&key===keys[0]){
         for(const [kind,mime,bytes] of [
           ['image','image/png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')],
@@ -81,6 +89,7 @@ async function run(key,mode,before,after,test){
     assert.notEqual(docker('inspect','-f','{{.State.ExitCode}}',n),'137','Forced shutdown');
   }catch(e){
     if(mode==='private')console.error(docker('logs','--tail','15',n));
+    if(talk)console.error(docker('logs','--tail','60',n).split('\n').filter(x=>/lord-device|talk\.|plugin failed/i.test(x)).map(x=>x.slice(0,230)).slice(-7));
     throw e;
   }finally{docker('rm','-f',n)}
 }

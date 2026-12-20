@@ -17,6 +17,7 @@ const taskHosts=live?(await import('./tenant/live/network.mjs')).taskHosts:null;
 const withTaskTabs=live?(await import('./tenant/native-tabs.mjs')).withTaskTabs:null;
 const work=live?await import('./tenant/native-work.mjs'):null;
 const running=work?.runRegistry();
+const talks=live?(await import('./tenant/gateway.mjs')).talkRegistry(runtime):null;
 const warming=new Map();
 const native=live?await import('./tenant/native.mjs'):null;
 if (!BROKER_KEY || (!isolated&&!GATEWAY_TOKEN)) throw new Error('Missing broker credentials');
@@ -29,7 +30,7 @@ const server=createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm','/generate'].includes(req.url)))) return send(404, {});
+  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm','/generate','/talk'].includes(req.url)))) return send(404, {});
   if (!authorized(req)) return send(401, {});
   let dispatched=false;
   try {
@@ -42,7 +43,7 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1});
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),native:1,work:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
     if(!allowed(job?.workspaceId))return send(403,{});
     if(live&&req.url==='/warm'){
       const {workspaceId:id,scope}=job;
@@ -52,8 +53,9 @@ const server=createServer(async (req, res) => {
       warming.set(id,attempt);
       try{return send(200,{ready:await attempt})}finally{warming.delete(id)}
     }
-    if(live&&['/chat','/run','/native','/generate'].includes(req.url)&&warming.has(job.workspaceId))
+    if(live&&['/chat','/run','/native','/generate','/talk'].includes(req.url)&&warming.has(job.workspaceId))
       await warming.get(job.workspaceId);
+    if(live&&req.url==='/talk')return send(200,await talks.control(job));
     if(live&&req.url==='/generate'){
       const {workspaceId,kind,prompt,ticket}=job;
       if(typeof ticket!=='string'||!/^[a-f0-9]{64}$/.test(ticket))return send(400,{});
@@ -86,15 +88,18 @@ const server=createServer(async (req, res) => {
         res.write('data: '+JSON.stringify(data)+'\n\n');
       };
       const quick=job.dialog===true;
-      await runtime.run(workspaceId,async({complete,dialog})=>{
+      const output=content=>frame({choices:[{delta:{content}}]});
+      const invoke=async({complete,dialog},stream=output)=>{
         const start=()=>{
           dispatched=true;
           return complete({model:quick?'openclaw/dialog':'openclaw/platform',user:scope,messages},null,
-            content=>frame({choices:[{delta:{content}}]}));
+            stream);
         };
         if(quick)return dialog(scope,start);
         return start();
-      },quick?[]:{chat:scope});
+      };
+      if(job.talk)await talks.turn(job,invoke,output);
+      else await runtime.run(workspaceId,invoke,quick?[]:{chat:scope});
       frame({choices:[{delta:{},finish_reason:'stop'}]});
       return res.end('data: [DONE]\n\n');
     }
@@ -231,6 +236,7 @@ if(runtime){
   (await import('./tenant/viewer.mjs')).installViewer(server,runtime,req=>authorized(req)&&allowed(req.headers['x-owner']));
   process.once('SIGTERM',()=>{
     server.close();
+    talks?.shutdown();
     runtime.drain().then(()=>process.exit(0),()=>process.exit(1));
   });
 }

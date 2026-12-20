@@ -4,6 +4,7 @@ import {checkAllowance} from './lib/token-budget.mjs';
 import {release,serviceBuild,releaseBuild} from './lib/worker-release.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
 import {releaseReceiptPublicKey} from './lib/release-receipt-pin.mjs';
+import {skillLibrary} from './lib/skill-library.mjs';
 import {workTools} from './lib/work-tools.mjs';
 import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
@@ -91,6 +92,7 @@ staticFiles.set('/privacy-ar.html',['privacy-ar.html','text/html']);
 staticFiles.set('/privacy.css',['privacy.css','text/css']);
 for(const file of ['user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
+staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
@@ -226,6 +228,7 @@ const python=pythonCells({routing,authorized:id=>engineLink.canUse(id,'coding')&
   product.entitlement(id,Date.now(),false).agent>0&&!readPolicy(db).paused});
 const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const links=connections(db,{origin});
+const memberSkills=skillLibrary(db,{jobs,desk,engine:engineLink,product});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository});
 setInterval(()=>{try{tools.expire();output.clean();product.budget.sweep()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
@@ -953,6 +956,12 @@ async function api(req,res,path) {
     return json(res,200,rewards.write(path,user,data));
   }
   limit('write:'+user.id,90,60000);
+  if(path==='/api/skill-library'||path==='/api/admin/skill-library'){
+    limit('library:'+user.id,36,60000);
+    if(path==='/api/admin/skill-library')return json(res,200,memberSkills.admin(user,data));
+    if(['search','inspect','request'].includes(data.action))limit('registry:'+user.id,15,60000);
+    return json(res,200,await memberSkills.action(user,data,()=>principal(req)?.id===user.id));
+  }
   if(path==='/api/admin/engine'){
     if(!(await engineLink.status(user,true)).enabled)throw fail(503,'upgrade_pending');
     if(principal(req)?.id!==user.id)throw fail(403,'forbidden');

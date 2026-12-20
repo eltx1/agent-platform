@@ -1,0 +1,172 @@
+// Registry text is displayed with textContent only. Do not parse Markdown,
+// embed remote resources, or place registry instructions in the task draft.
+const el=(tag,text='',style='')=>{
+  const n=document.createElement(tag);n.className=style;n.textContent=text;return n;
+};
+function box(parent,title){
+  const area=el('details','','workspace-section'),inside=el('div','','engine-panel');
+  area.append(el('summary',title),inside);parent.append(area);return inside;
+}
+function field(parent,label,max,short=false){
+  const wrap=el('label',label),input=el(short?'input':'textarea');
+  if(short)input.type='search';else input.rows=5;
+  input.maxLength=max;input.dir='auto';wrap.append(input);parent.append(wrap);return input;
+}
+function helpers({request,tr:t,active},section,admin=false){
+  const notice=el('small');notice.setAttribute('role','status');section.append(notice);
+  const path=admin?'/api/admin/skill-library':'/api/skill-library';
+  let busy=false;
+  const current=()=>active()&&section.isConnected;
+  const api=async body=>{
+    if(!current())throw Error('stale');
+    const response=await request(path,body);
+    if(!current())throw Error('stale');
+    return response;
+  };
+  function button(label,handler,primary=false){
+    const b=el('button',label,primary?'primary':'');b.type='button';
+    b.onclick=async()=>{
+      if(!current()||busy||!b.isConnected)return;
+      b.disabled=busy=true;notice.textContent=t('جارٍ التحقق…','Checking…');
+      try{
+        const message=await handler();
+        if(current())notice.textContent=typeof message==='string'?message:'';
+      }catch(e){
+        if(!current())return;
+        const errors={
+          skill_ineligible:t('المتاح ملفات SKILL.md منفردة بفحص سليم دون برامج أو متطلبات إضافية.','Only single, cleanly scanned SKILL.md files without dependencies are supported.'),
+          stale:t('تغيّر الإصدار أو الطلب. حدّث القائمة.','The version or request changed. Refresh the list.'),
+          library_full:t('احذف مهارة أو طلبًا لإضافة غيره.','Remove a request or skill to free a slot.'),
+          upgrade_pending:t('هذه الميزة تحتاج تحديث مشغّل المهام.','The task runtime needs an update.'),
+          registry_unavailable:t('تعذّر الوصول للسجل أو قراءة الإصدار. حاول لاحقًا.','Could not read the registry or release. Try again later.'),
+          forbidden:t('راجع صلاحيات الحساب.','Check your account permissions.'),
+          invalid:t('راجع النص والطول المسموح به.','Check your input and its length.')
+        };
+        notice.textContent=Object.hasOwn(errors,e.message)?errors[e.message]:t('تعذّر إتمام الطلب. راجع الحصة والصلاحيات.','Could not complete the request. Check your balance and permissions.');
+      }finally{b.disabled=busy=false}
+    };
+    return b;
+  }
+  return {button,api};
+}
+function preview(area,item){
+  area.replaceChildren();
+  const code=el('textarea');
+  code.readOnly=true;code.rows=9;code.dir='auto';code.value=item.body;code.setAttribute('aria-label','SKILL.md');
+  area.append(el('strong','@'+item.publisher+'/'+item.slug+' · '+item.version),
+    el('small','SHA-256 · '+item.sha),code);
+}
+function launcher(opts,parent,actions,item){
+  const {tr:t,launch,open}=opts,{api,button}=actions;
+  const form=box(parent,item?t('تشغيل المهارة','Run skill'):t('مهمة برمجية','Coding task'));
+  const title=field(form,t('تعليمات المهمة','Task instructions'),1500);
+  const source=item?null:field(form,t('مقتطف كود اختياري بدون أسرار، حتى ٢٠ ألف بايت','Optional code without secrets, up to 20,000 bytes'),20000);
+  if(source)source.spellcheck=false;
+  let stamp,request;
+  form.append(el('small',t('يُحتسب التشغيل من رصيد الإيجنت. يظهر الناتج في مهامي.','Uses your agent balance. Results appear in My tasks.')),
+    button(t('تشغيل الآن','Run now'),async()=>{
+      if(!title.value.trim())return title.focus();
+      if(source&&new TextEncoder().encode(source.value).length>20000)throw Error('invalid');
+      const data=item?{action:'run',title:title.value,id:item.id}:{action:'acp',title:title.value,source:source.value};
+      const next=JSON.stringify(data);
+      if(stamp!==next){stamp=next;request=crypto.randomUUID()}
+      const result=await api({...data,request});
+      if(result.review)await open('reviews');else await launch(result.id);
+    },true));
+}
+export function skillPanels(opts){
+  const {root,tr:t,engine}=opts,{access}=engine;
+  if(access.coding){
+    const area=box(root,t('وكيل البرمجة عبر ACP','Coding agent via ACP'));
+    area.append(el('small',t('يراجع وكيل البرمجة المعزول الكود ويقترح تعديلات واختبارات نصية. لا يشغّل أوامر ولا يغيّر ملفاتك.','Your isolated coding agent can review code and propose patches and tests as text. No commands or file edits.')));
+    if(engine.acp)launcher(opts,area,helpers(opts,area));
+    else area.append(el('small',t('بانتظار تفعيل جسر ACP على مشغّل المهام.','Waiting for the ACP bridge on the task runtime.')));
+  }
+  if(!access.skills)return;
+  const area=box(root,t('مكتبة ClawHub','ClawHub library'));
+  const actions=helpers(opts,area),{api,button}=actions;
+  const state={pending:t('بانتظار مراجعة الأدمن','Awaiting admin review'),approved:t('جاهزة للتثبيت','Ready to install'),
+    installed:t('مثبتة','Installed'),declined:t('مرفوضة','Declined'),revoked:t('سُحب الإذن','Revoked')};
+  const list=el('div','','suite-panel'),hits=el('div','','suite-panel');
+  async function refresh(){
+    const response=await api({action:'list'});
+    list.replaceChildren();
+    if(!response.items.length)list.append(el('small',t('ما عندكش طلبات أو مهارات مثبّتة.','No requests or installed skills yet.')));
+    for(const item of response.items){
+      const pane=box(list,'@'+item.publisher+'/'+item.slug+' · '+item.version+' · '+state[item.state]);
+      const details=el('div','','suite-panel');
+      pane.append(button(t('اعرض الملف','View file'),async()=>preview(details,await api({action:'read',id:item.id}))),details);
+      if(access.executeSkills&&item.state==='approved')pane.append(button(t('تثبيت هذا الإصدار','Install this version'),async()=>{
+        await api({action:'install',id:item.id,sha:item.sha});await refresh();
+        return t('تم التثبيت في مكتبتك الخاصة.','Installed in your private library.');
+      },true));
+      if(access.executeSkills&&item.state==='installed')launcher(opts,pane,actions,item);
+      pane.append(button(t('إزالة من مكتبتي','Remove from library'),async()=>{
+        if(!confirm(t('إزالة المهارة أو الطلب؟ لن تتأثر النتائج المحفوظة.','Remove this skill or request? Saved results will remain.')))return;
+        await api({action:'remove',id:item.id});await refresh();
+      }));
+    }
+  }
+  area.append(el('small',t('ثبّت إصدارًا نصيًا في مكتبتك الخاصة بعد مراجعة الأدمن. لا تُثبّت برامج أو إضافات على النظام.','Install a text skill in your private library after admin review. No software or plugins are installed on the system.')),
+    button(t('مهاراتي وطلباتي','My skills and requests'),refresh),list,
+    el('small',t('تُرسل عبارة البحث فقط إلى سجل ClawHub العام.','Your search phrase goes to the public ClawHub registry.')));
+  const query=field(area,t('ابحث عن مهارة','Find a skill'),100,true);
+  let rev=0;
+  query.oninput=()=>{rev++;hits.replaceChildren()};
+  area.append(button(t('بحث في ClawHub','Search ClawHub'),async()=>{
+    if(!query.value.trim())return query.focus();
+    const pass=++rev;
+    hits.replaceChildren();
+    const {items}=await api({action:'search',query:query.value});
+    if(pass!==rev)return;
+    if(!items.length)return t('لم نجد إصدارات مطابقة.','No matching releases.');
+    for(const {slug,publisher,version,summary} of items){
+      const pane=el('div','','work-source'),details=el('div','','suite-panel');
+      const descriptor={slug,publisher,version};
+      pane.append(el('strong','@'+publisher+'/'+slug+' · '+version),el('small',summary),
+        button(t('فحص الإصدار','Inspect release'),async()=>{
+          details.replaceChildren();
+          const item=await api({action:'inspect',...descriptor});
+          if(pass!==rev)return;
+          preview(details,item);
+          if(!access.executeSkills)return;
+          const submit=button(t('طلب موافقة الأدمن','Request admin approval'),async()=>{
+            await api({action:'request',...descriptor,sha:item.sha});
+            submit.remove();await refresh();
+            return t('تابع الموافقة من مهاراتي وطلباتي.','Track approval under My skills and requests.');
+          });
+          details.append(submit);
+        }),details);
+      hits.append(pane);
+    }
+  }),hits);
+}
+export function skillApprovals(opts){
+  const {root,tr:t}=opts;
+  const area=box(root,t('مراجعة مهارات ClawHub','ClawHub skill reviews'));
+  const {api,button}=helpers(opts,area,true),list=el('div','','suite-panel');
+  async function page(after){
+    const data=await api({action:'queue',after});
+    list.replaceChildren();
+    if(!data.items.length)list.append(el('small',t('لا توجد طلبات نشطة.','No active requests.')));
+    for(const row of data.items){
+      const pane=el('div','','work-source'),details=el('div','','suite-panel');
+      pane.append(el('small',row.state==='pending'?t('طلب جديد','New request'):t('سبق اعتماده','Previously approved')),
+        button('@'+row.publisher+'/'+row.slug+' · '+row.version,async()=>{
+          const item=await api({action:'review',id:row.id});
+          preview(details,item);
+          for(const [action,label] of item.state==='pending'?[['approve',t('اعتماد','Approve')],['decline',t('رفض','Decline')]]:
+            ['approved','installed'].includes(item.state)?[['revoke',t('سحب الإذن','Revoke')]]:[]){
+            details.append(button(label,async()=>{
+              if(!confirm(label+' · @'+item.publisher+'/'+item.slug+' · '+item.version+'?'))return;
+              await api({action,id:item.id,sha:item.sha});await page(after);
+            }));
+          }
+        }),details);
+      list.append(pane);
+    }
+    if(data.after!==null)list.append(button(t('التالي','Next'),()=>page(data.after)));
+  }
+  area.append(el('small',t('راجع التعليمات كاملة قبل اعتماد هذا الإصدار لصاحب الطلب وحده. ارفض طلبات الأسرار والبرامج والأوامر الخارجية.','Review every instruction before approving this version for the requester alone. Reject requests for credentials, software or external actions.')),
+    button(t('عرض الطلبات والصلاحيات','View requests and approvals'),()=>page(null)),list);
+}

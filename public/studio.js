@@ -222,7 +222,7 @@ export function taskStudio({request,video,lang,user,refresh,show,report}){
    if(tab==='workspace'){
      const {workspacePanel}=await import('./engine-panel.js');
      if(!current())return;
-     workspacePanel({runSkill:work.skill,root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
+     workspacePanel({launch,runSkill:work.skill,root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
        compose:(id,text)=>{if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}}});
      if(d.build){
        const panel=add('details','','work-source');

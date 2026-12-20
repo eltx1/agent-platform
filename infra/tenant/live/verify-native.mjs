@@ -14,6 +14,7 @@ import {configFor} from './network.mjs';
 import {withMemoryReservations} from '../guards.mjs';
 import {keyOf} from '../pool.mjs';
 import {waitForGateway} from '../gateway.mjs';
+import {codingACP} from '../native-skills.mjs';
 import {queryNative} from '../native.mjs';
 import {closeTaskTabs} from '../native-tabs.mjs';
 
@@ -314,6 +315,12 @@ async function run(){
     assert.equal(await turn(role,'FIXTURE_FIRST'),'PILOT READY');
     assert.equal(await turn(role,'FIXTURE_SECOND'),'CONTEXT FOUND');
     assert.equal(await turn('coding','FIXTURE_SECOND'),'CONTEXT CLEAR');
+  });
+  await test('ACP coding bridge with a separate session',async()=>{
+    verify();
+    const reply=await codingACP({workspaceId,session:random(),prompt:'FIXTURE_SECOND'});
+    verify();
+    assert.equal(reply.trim(),'CONTEXT CLEAR');
   });
   await test('project inspection',async()=>{
     const session=await ask('session.status',{role,sessionGroup});

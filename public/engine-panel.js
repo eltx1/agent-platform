@@ -1,3 +1,4 @@
+import {skillPanels,skillApprovals} from './skill-library.js';
 import {identity} from './agent-identity.js';
 import {diagnostics} from './agent-diagnostics.js';
 import {insights} from './agent-insights.js';
@@ -86,6 +87,7 @@ export function workspacePanel(opts){
   section('memory',t('الذاكرة الدائمة','Persistent memory'),memory);
   section('inspect',t('الاستخدام والاتصالات','Usage and connections'),insights);
   section('skills',t('استكشاف المهارات','Explore skills'),skills);
+  skillPanels(opts);
 }
 export async function engineAdmin({root,request,tr:t,active}){
   const panel=node('div','','engine-panel'),notice=node('p','','muted');
@@ -97,6 +99,7 @@ export async function engineAdmin({root,request,tr:t,active}){
     notice.textContent=d.enabled?t('المضيف يدعم الربط المباشر. الفحص يخص مساحة الأدمن وحدها.','Direct integration supported. Inspection covers only your own admin workspace.'):
       t('الربط المباشر غير متاح حاليًا. يظهر الفحص بعد ترقية المضيف وعودة الاتصال.','Direct checks require a connected and upgraded host.');
     if(d.state)panel.append(stats([[t('بيئات نشطة','Active runtimes'),d.state.agents],[t('جلسات خاصة','Private sessions'),d.state.privateSessions],[t('قيد التشغيل','Starting'),d.state.starting]]));
+    skillApprovals({root:panel,request,tr:t,active:current});
     const names=labels(t),picker=node('select'),wrap=node('label',t('باقة الإيجنت','Agent plan')),rules=node('div','','engine-rules');
     const saveNote=node('small');saveNote.setAttribute('role','status');
     const history=node('details');

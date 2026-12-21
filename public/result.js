@@ -43,7 +43,9 @@ async function load(){
   if(!/^[\w-]{43}$/.test(key))return clear();
   const current=++sequence;
   try{
-    const r=await fetch('/api/public-result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key}),credentials:'omit',cache:'no-store',redirect:'error'});
+    const r=await fetch('/api/public-result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key}),credentials:'same-origin',referrerPolicy:'same-origin',cache:'no-store',redirect:'error'});
+    if(current!==sequence)return;
+    if(r.status===404||r.status===410)return clear();
     if(!r.ok)throw Error();
     const {result,expires}=await r.json();
     if(current!==sequence)return;
@@ -51,7 +53,15 @@ async function load(){
     body.replaceChildren(render(result)??document.createTextNode(result));
     foot.textContent=(ar?'متاح حتى ':'Available until ')+new Date(expires).toLocaleString();
     timer=setTimeout(()=>document.hidden||Date.now()>=expires?clear():load(),Math.min(60000,expires-Date.now()));
-  }catch{if(sequence===current)clear()}
+  }catch{
+    if(sequence!==current)return;
+    clear();
+    body.textContent=ar?'تعذر تحميل النتيجة الآن. ':'The result could not be loaded. ';
+    const retry=document.createElement('button');
+    retry.type='button';retry.textContent=ar?'إعادة المحاولة':'Try again';
+    retry.addEventListener('click',()=>{retry.disabled=true;load()},{once:true});
+    body.append(retry);
+  }
 }
 addEventListener('pagehide',()=>{clearTimeout(timer);clear()});
 addEventListener('pageshow',e=>{if(e.persisted)load()});

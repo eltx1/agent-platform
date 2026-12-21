@@ -119,6 +119,26 @@ with tempfile.TemporaryDirectory() as tmp:
    assert identity_prompts[1] not in reader.locator('body').inner_text()
    assert all(link.split('#')[1] not in x and x.startswith(origin+'/') for x in observed)
    assert not reader.context.cookies()
+   # Simulate the same-origin front proxy on a second visit. A temporary refusal
+   # must clear private output, allow retry and never be labelled as expiry.
+   reader.context.add_cookies([{'url':origin,'name':'edge_fixture','value':'ok','httpOnly':True}])
+   attempts=[]
+   def edge(route):
+    request=route.request
+    attempts.append(request.all_headers().get('cookie',''))
+    if len(attempts)==1 or 'edge_fixture=ok' not in attempts[-1]:
+     route.fulfill(status=403,content_type='text/plain',body='Transient proxy error')
+    else:
+     route.continue_()
+   reader.route('**/api/public-result',edge)
+   reader.goto('about:blank')
+   reader.goto(link)
+   expect(reader.locator('article')).to_contain_text('could not be loaded')
+   assert expected[1] not in reader.locator('body').inner_text()
+   reader.get_by_role('button',name='Try again',exact=True).click()
+   expect(reader.locator('article')).to_have_text(expected[1])
+   assert len(attempts)>=2 and all('edge_fixture=ok' in cookie for cookie in attempts)
+   assert all(link.split('#')[1] not in x and x.startswith(origin+'/') for x in observed)
    studio.get_by_role('button',name='Revoke link',exact=True).click()
    expect(studio.get_by_role('button',name='Revoke link',exact=True)).to_have_count(0)
    reader.goto('about:blank')

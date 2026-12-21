@@ -581,6 +581,14 @@ async function api(req,res,path) {
   if(req.method==='POST'&&path==='/api/integrations/subscriptions')return json(res,200,await billing(req));
   if(req.method==='POST'&&['/api/integrations/dm/telegram','/api/integrations/dm/slack'].includes(path))
     return json(res,200,await privateDM.webhook(path.split('/').at(-1),req));
+  // The same-origin browser can carry edge cookies. Never read or renew an
+  // account session for this route. Only the result capability authorizes it.
+  if(path==='/api/public-result'){
+    if(req.method!=='POST')throw fail(404,'not_found');
+    limit('public-result:'+req.socket.remoteAddress,90,60000);
+    const {key}=await readBody(req,512);
+    return json(res,200,personal.view(key));
+  }
   const user=principal(req);
   if((req.method==='GET'||req.method==='HEAD')&&['/ads.txt','/app-ads.txt'].includes(path)){
     const contents=ads.file(path.slice(1));
@@ -884,10 +892,6 @@ async function api(req,res,path) {
   }
   if(req.method!=='POST')throw fail(404,'not_found');
   const data=await readBody(req,user&&path==='/api/chat'?2150000:user&&path==='/api/lord'?320000:path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
-  if(path==='/api/public-result'){
-    limit('public-result:'+req.socket.remoteAddress,90,60000);
-    return json(res,200,personal.view(data.key));
-  }
   if(path==='/api/auth/google') {
     if(user)throw fail(409,'google_failed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);

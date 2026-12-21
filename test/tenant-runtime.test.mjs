@@ -271,3 +271,20 @@ test('browser control accepts only server identity and rejects arbitrary request
   assert.deepEqual(await access.control({},res,u,{action:'status',binding}),{mode:'off',paused:true});
   assert.equal(fetch.mock.calls.length,1);
 });
+test('only a used, unscoped workspace gets extra idle time when another launch still fits',async()=>{
+  const {driver,p,advance,log}=setup({max:5,usedPlainIdle:120000});
+  let room=true;
+  driver.memoryStatus=()=>({canStartAgent:room});
+  await p.run('active',()=>1,[]);
+  await p.run('granted',()=>1,['example.org']);
+  assert.equal(await p.warm('speculative',[]),true);
+  advance(60000);await p.sweep();
+  assert.equal(p.capacity().agents,1);
+  await p.run('active',()=>2,[]);
+  assert.equal(log.filter(([m,k])=>m==='agent'&&k===keyOf('active')).length,1);
+  advance(60000);room=false;await p.sweep();
+  assert.equal(p.capacity().agents,0);
+  room=true;await p.run('active',()=>3,[]);
+  advance(120000);await p.sweep();assert.equal(p.capacity().agents,0);
+  await p.drain();
+});

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readyForDispatch,probeCore} from '../infra/tenant/gateway.mjs';
-import {prepareVolumes,startupCheck} from '../infra/tenant/docker.mjs';
+import {prepareVolumes,startupCheck,coldDeadline,startProbeArgs} from '../infra/tenant/docker.mjs';
 const k='f'.repeat(64),container='b'.repeat(64);
 test('initial cold start can recover a single confirmed exit without a second dispatch',async()=>{
   let state='running',starts=0,verified=0;
@@ -81,4 +81,13 @@ test('the embedded health client polls for real readiness and yields to host rec
   assert.equal(calls,4);
   await assert.rejects(poll(readyForDispatch,send,sleep,()=>elapsed),/Core not ready/);
   assert.ok(elapsed>=4400&&elapsed<4700);
+});
+test('the OVH cold deadline counts setup, allows a slow first boot and keeps Docker health checks',()=>{
+  assert.equal(coldDeadline(true,1000,3500),85000);
+  assert.equal(coldDeadline(true,1000,30000),85000);
+  assert.equal(coldDeadline(false,1000,3500),63500);
+  for(const versions of ['','1.43 1.50','1.51 1.42','1.5 1.49','1.44 x','1.50 1.51 1.52']){
+    assert.deepEqual(startProbeArgs(versions),[]);
+  }
+  assert.deepEqual(startProbeArgs('1.44 1.50'),['--health-start-period=84s','--health-start-interval=30s']);
 });

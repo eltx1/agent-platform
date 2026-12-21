@@ -11,12 +11,12 @@ const monotonic=()=>Math.trunc(performance.now());
 
 // One broker owns the runtime store. An admission is never queued across a
 // privacy boundary. A slot remains occupied through startup and shutdown.
-export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
+export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}={}){
   // Only the guarded live driver may use resource-based admission without a
   // count ceiling. The legacy pilot still runs in its single isolated slot.
   const validMax=max===null?typeof driver.canFit==='function'&&typeof driver.memoryStatus==='function':
     Number.isSafeInteger(max)&&max>=1;
-  if(!validMax||!Number.isSafeInteger(idle)||idle<1000)throw Error('Bad limits');
+  if(!validMax||!Number.isSafeInteger(idle)||idle<1000||!Number.isSafeInteger(usedPlainIdle)||usedPlainIdle<idle)throw Error('Bad limits');
   const entries=new Map(),locks=new Map();
   let draining=false,drainWork;
   async function lock(key,fn){
@@ -31,7 +31,14 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
   }
   function expired(e){
     if(!e.live)return true;
-    if(e.mode==='agent')return now()-e.touched>=idle;
+    if(e.mode==='agent'){
+      const elapsed=now()-e.touched;
+      if(elapsed<idle)return false;
+      // Never retain an idle private viewer, expanded network grant or
+      // speculative-only preparation on the extended interval.
+      if(!e.usedPlain||elapsed>=usedPlainIdle||driver.cpuPressure?.())return true;
+      return driver.memoryStatus?.().canStartAgent!==true;
+    }
     return remaining(e)===0||Boolean(e.ticket&&now()-e.started>=ticketMs);
   }
   function revoke(e){
@@ -152,7 +159,9 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
         try{
           if(draining||driver.paused(k))busy();
           entry.running=true;
-          return await fn(entry.target);
+          const result=await fn(entry.target);
+          if(entry.scope==='[]')entry.usedPlain=true;
+          return result;
         }catch(e){await stop(k);throw e}
         finally{
           entry.running=false;entry.touched=now();

@@ -1,4 +1,4 @@
-import {receiveChat} from './chat-delivery.js';
+import {receiveChat,possibleStatusOnly} from './chat-delivery.js';
 import {creativePanel} from './creative.js';
 import {voiceChat} from './voice.js';
 import {reportAnswer} from './report-answer.js';
@@ -385,11 +385,13 @@ async function threadView(){
     if(item.result){
       const reply=node('div','','bubble');reply.append(node('small','Lord AI'),chatText(item.result));
       if(item.tokenUsage)reply.append(node('small',tokens(item.tokenUsage),'usage-note'));
-      if(item.truncated){
-        reply.append(node('small',t('chat_truncated'),'muted'));
-        if(item===data.entries.at(-1)&&!focusEntry)reply.append(chatButton(t('chat_continue'),()=>{
+      const statusOnly=item.mode==='reply'&&!item.truncated&&possibleStatusOnly(item.result);
+      if(item.truncated||statusOnly){
+        const warning=ar?'الرد انتهى وقد يكون مجرد تحديث للحالة. طلب الإجابة هيستهلك توكنات لو أرسلته.':'The reply ended with what may be a status update. Sending a follow-up uses tokens.';
+        reply.append(node('small',statusOnly?warning:t('chat_truncated'),'muted'));
+        if(item===data.entries.at(-1)&&!focusEntry)reply.append(chatButton(statusOnly?(ar?'تجهيز طلب الإجابة':'Draft a follow-up'):t('chat_continue'),()=>{
           if($('prompt').value)return $('prompt').focus();
-          $('prompt').value=ar?'كمّل آخر رد من مكان ما وقف من غير ما تعيد اللي اتكتب.':'Continue the last reply where it stopped, without repeating the earlier text.';
+          $('prompt').value=statusOnly?(ar?'جاوب على سؤالي السابق بالنتيجة النهائية مباشرة، من غير رسالة انتظار.':'Give the final answer to my previous question directly, without a progress update.'):ar?'كمّل آخر رد من مكان ما وقف من غير ما تعيد اللي اتكتب.':'Continue the last reply where it stopped, without repeating the earlier text.';
           $('prompt').focus();
         }));
       }

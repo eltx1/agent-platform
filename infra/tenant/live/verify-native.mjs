@@ -151,7 +151,7 @@ async function bootstrap(reply){
 }
 
 const workspaceId=randomUUID(),key=keyOf(workspaceId),name='lord-tenant-'+key;
-const label='net.lordai.native-check',nonce=randomUUID(),image='lord-tenant:2026.12.6';
+const label='net.lordai.native-check',nonce=randomUUID(),image='lord-tenant:2026.12.16';
 const random=()=>randomBytes(32).toString('hex');
 let id,home,policy,stopped=false,stage='preflight',failures=0;
 function browserPolicy(){

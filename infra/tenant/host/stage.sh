@@ -115,7 +115,7 @@ checkStorage(process.argv[1],info.DockerRootDir,true);
 case "$1" in
   image)
     [[ $(awk '/MemAvailable:/{print $2}' /proc/meminfo) -gt 4194304 ]]
-    asuser env DOCKER_BUILDKIT=0 docker build -t lord-tenant:2026.12.6 "$src"
+    asuser env DOCKER_BUILDKIT=0 docker build -t lord-tenant:2026.12.16 "$src"
     (( $(available "$home") >= 2*1024**3 ))
     df -h "$home" "$base"
     ;;

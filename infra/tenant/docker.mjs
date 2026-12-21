@@ -14,7 +14,7 @@ import {claimStore,checkDaemon,checkStorage,checkNetworks,checkVolume,checkLimit
   runtimeMemoryMiB,withMemoryReservations,dockerMemoryReader,ownerLabel as label} from './guards.mjs';
 
 const execute=promisify(execFile);
-const image='lord-tenant:2026.12.6';
+const image='lord-tenant:2026.12.16';
 const name=k=>'lord-tenant-'+k;
 
 const volume=(k,v)=>name(k)+'-'+v;

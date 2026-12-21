@@ -59,7 +59,7 @@ export async function smokeLookup(docker){
       '--env','OPENCLAW_GATEWAY_TOKEN','--env','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json',
       '--env','OPENCLAW_DISABLE_BONJOUR=1','--env','NODE_EXTRA_CA_CERTS=/run/fixture/cert',
       '--env','NODE_USE_ENV_PROXY=1','--env','HTTPS_PROXY=http://127.0.0.1:13128','--env','NO_PROXY=127.0.0.1,localhost',
-      '--entrypoint','/bin/sh','lord-tenant:2026.12.6','-ec',
+      '--entrypoint','/bin/sh','lord-tenant:2026.12.16','-ec',
       'umask 077; cp -R /run/fixture/search /opt/lord/runtime/search; cp /run/fixture/config.json /opt/lord/runtime/openclaw.json; node /run/fixture/fixture.cjs & exec node dist/index.js gateway --bind loopback --port 18789');
     await waitForGateway(k,()=>assert.equal(docker('inspect','-f','{{.State.Status}}',name),'running'));
     const invoke=(mode,query)=>queryNative({run:(_id,call)=>call()},{role:'research',workspaceId:owner,action:'research.'+mode,query});

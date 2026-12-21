@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {checkDaemon,checkNetworks} from '../guards.mjs';
 
 const source=dirname(fileURLToPath(import.meta.url));
-const image='lord-tenant:2026.12.6',roles=['agent','private'];
+const image='lord-tenant:2026.12.16',roles=['agent','private'];
 const label='net.lordai.pilot';
 const ci=process.env.LORD_PILOT_CI==='1';
 const socket=process.env.LORD_PILOT_MODEL_SOCKET;

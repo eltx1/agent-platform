@@ -6,12 +6,13 @@ Android uses `new.ai.lordai.net`. The iOS bundle ID remains `app.superintelligen
 
 Build new apps to use the native Google account picker. Older wrappers can
 continue to use their existing password accounts. They show a browser or
-update prompt for Google. Keep password registration available until the
-new builds and Google sign-in have been tested on supported devices.
+update prompt for Google. Closing password registration does not affect
+existing password accounts. Only an administrator can change enrollment.
 
-1. In a single Google Cloud project, register a Web application client for the
-   exact HTTPS origin. Configure `GOOGLE_CLIENT_ID` on the server with this
-   public Web client ID. This is the expected audience on all three platforms.
+1. The canonical server provides the Firebase project's public Web client ID.
+   Keep it as the native token audience. A direct `GOOGLE_CLIENT_ID` override
+   changes the expected audience and selects direct identity services on web.
+   See [Google configuration](../docs/google-signin.md).
 2. Register an Android OAuth client for `new.ai.lordai.net` with the SHA-1
    fingerprint of the **Play app signing** certificate. For local builds,
    register each actual test signing certificate separately. Configure test
@@ -115,7 +116,11 @@ and [iOS UMP guide](https://developers.google.com/ad-manager/mobile-ads-sdk/ios/
 
 ## Lord AI Android release
 
-Version 1.1.3 (7) uses a new Play listing. This creates a separate install,
+Version 1.1.4 (8) includes the Google Credential Manager bridge.
+The release check inspects its code and the Play Services provider in the
+bundle alongside the Firebase app ID, package, shortcut and ad configuration.
+Use the same upload certificate as 1.1.3 (7) and verify both signed outputs.
+The Play listing introduced in 1.1.3 creates a separate install,
 WebView profile and notification permission. Keep the previous registration
 for earlier builds. Use `net.lordai.mobile` only for Java classes and generated
 resources because `new` is a Java keyword. Android intents target the installed

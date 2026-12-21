@@ -389,11 +389,13 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
     }
   }
   function skill(target,role,id){
-    if(!ready||!rights.executeSkills||!['creative-project','diagram-maker','summarize','visualize','spike','skill-creator'].includes(id))return;
+    if(!ready||!rights.executeSkills||!['creative-project','diagram-maker','summarize','visualize','spike','skill-creator','python-debugpy','node-inspect-debugger','create-blobster','meme-maker'].includes(id))return;
     const info=add('details'),box=panel();target.append(info);
     info.append(add('summary',t('تشغيل المهارة','Run approved skill')),box);
     box.append(add('small',t('الرد نصّي فقط. لو طلبت الإيقاف أثناء التجهيز، استنى تأكيد التوقف قبل الاستئناف.','Text response only. If you request a stop during preparation, wait for confirmation before resuming.')));
     const title=field(box,t('طلبك للمهارة','Skill instructions'),'','area');
+    if(['python-debugpy','node-inspect-debugger'].includes(id))box.append(add('small',t('الصق رسالة الخطأ أو مقتطفًا منزوع الأسرار. تحصل على تشخيص واختبار مقترح دون الاتصال بالعملية.','Paste a redacted error or snippet for diagnosis and a test case. No process attachment.')));
+    if(['create-blobster','meme-maker'].includes(id))box.append(add('small',t('اكتب الفكرة والجمهور. تحصل على وصف وتوزيع للنصوص أو الألوان، دون إنشاء صورة أو رفعها.','Describe the idea and audience. Get a written design or captions without creating or uploading an image.')));
     if(id==='skill-creator')box.append(add('small',t('صف المهارة أو ألصق نصًا قصيرًا لمراجعته. تحصل على مسودة فقط دون تثبيت أو تشغيل برامج.','Describe a skill or paste a short guide to review. Draft only. No installation or scripts.')));
     runButton(box,()=>title.value.trim()?{title:title.value,role,skill:id}:title.focus());
     return true;

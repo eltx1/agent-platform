@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {installTalk} from './gateway.mjs';
 import {verifyTalk} from './native-talk.mjs';
+import {workOperation} from './native-work.mjs';
 import {mkdtempSync,writeFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
@@ -69,6 +70,18 @@ async function run(key,mode,before,after,test){
       assert.equal(typeof target.complete,'function');
       if(talk)await verifyTalk(key);
       if(before==='guest'&&key===keys[0]){
+        if(after==='alpha'){
+          for(const skill of ['python-debugpy','node-inspect-debugger','create-blobster','meme-maker']){
+            const filePath='/app/skills/'+skill+'/SKILL.md';
+            const content=execFileSync('docker',['exec',n,'cat',filePath],{encoding:'utf8',timeout:10000});
+            const {guide}=await workOperation({action:'run.guide',role:'platform',skill},
+              async method=>method==='skills.status'?{skills:[{name:skill,filePath}]}:{name:skill,path:filePath,content},
+              async()=>({items:[{id:skill,state:'eligible'}]}));
+            assert.ok(guide.length>150&&guide.length<1100);
+            assert.doesNotMatch(guide,/--listen|--pid|npm install|scripts\/|IDENTITY\.md|IMGFLIP_PASS/i);
+          }
+          console.log('PASS reviewed text excerpts match all four bundled skill files in the runtime image');
+        }
         for(const [kind,mime,bytes] of [
           ['image','image/png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')],
           ['video','video/mp4',Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex')]]){

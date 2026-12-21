@@ -124,7 +124,17 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    for(const r of d.stages)view.append(el('p',[titles[r.stage]?tr(...titles[r.stage]):r.stage,'n='+r.count,'p50 '+seconds(r.median),'p95 '+seconds(r.p95),tr('فشل أو تخطٍّ ','Failed or skipped ')+r.failed].join(' · ')));
    const audit=section(tr('مقارنة مسارات الشات والإيجنت','Chat and agent routing audit'),true);
    const status=ok=>ok==null?tr('بيانات غير كافية','Insufficient data'):ok?tr('منفصلة','Distinct'):tr('تداخل','Overlap');
-   for(const x of d.routingAudit)audit.append(el('p',[x.plan,'Chat '+(x.chat||'—'),'Agent '+(x.agent||'—'),tr('الإعداد ','Configured ')+status(x.configured),tr('الإيصالات ','Receipts ')+status(x.observed)].join(' · ')));
+   for(const x of d.routingAudit){
+     const item=el('article');
+     item.append(el('strong',[x.plan,'Chat '+(x.chat||'—'),'Agent '+(x.agent||'—'),tr('الإعداد ','Configured ')+status(x.configured),tr('إيصالات الشهر ','Month receipts ')+status(x.observed)].join(' · ')));
+     for(const [label,stats] of [[tr('آخر ساعة','Last hour'),x.hour],[tr('آخر ٢٤ ساعة','Last 24 hours'),x.day]]){
+       if(!stats)continue;
+       item.append(el('p',[label,status(stats.distinct),'Chat × '+stats.chat,'Agent × '+stats.agent,
+         tr('مختلفة عن إعداد الباقة ','Off current plan route ')+(stats.different??'—')].join(' · ')));
+     }
+     audit.append(item);
+   }
+   audit.append(el('small',tr('آخر ساعة وآخر ٢٤ ساعة من الوقت الحالي، حتى عند اختيار شهر سابق. اختلاف المسار قد يكون استثناءً مسموحًا به.','Live windows run back from now regardless of the selected month. An account override can intentionally differ from its plan.')));
    audit.append(el('small',tr('تشمل الإيصالات الاستثناءات وتغييرات الشهر. لا تكشف الأسماء المستعارة المزوّد النهائي.','Receipts include overrides and changes during the month. Aliases do not identify the final upstream model.')));
  }
  const unpriced=section(tr('مسارات بتكلفة غير معروفة','Routes with unknown cost'),t.unpriced>0);

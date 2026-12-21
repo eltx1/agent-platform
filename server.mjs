@@ -99,6 +99,9 @@ staticFiles.set('/privacy-ar.html',['privacy-ar.html','text/html']);
 staticFiles.set('/privacy.css',['privacy.css','text/css']);
 for(const file of ['user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
+// The production vhost redirects extensionless paths outside /api/ to the
+// legacy blog. Never let a browser carry a result capability to that host.
+staticFiles.set('/api/shared-result',['result.html','text/html']);
 staticFiles.set('/result',['result.html','text/html']);
 staticFiles.set('/result.js',['result.js','text/javascript']);
 staticFiles.set('/research-evidence.js',['research-evidence.js','text/javascript']);
@@ -1204,7 +1207,7 @@ const server=http.createServer(async(req,res)=>{
     )){
       res.writeHead(303,{'Cache-Control':'no-store',Location:'/'});return res.end();
     }
-    if(path==='/result'){
+    if(path==='/result'||path==='/api/shared-result'){
       res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");

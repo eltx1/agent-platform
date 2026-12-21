@@ -69,6 +69,9 @@ http {{
   }}
 }}
 ''')
+    # Simulate the TLS-terminated vhost on the local HTTP runner. Keep the
+    # production routing table and its legacy 404 fallback unchanged.
+    conf.write_text(conf.read_text().replace('if ($scheme = http)', 'if ($scheme = off)'))
     name = 'lord-routes-' + secrets.token_hex(5)
     subprocess.run(['docker', 'run', '-d', '--network=host', '--name', name,
                     '-v', f'{conf}:/etc/nginx/nginx.conf:ro', 'nginx:stable-alpine'], check=True)
@@ -101,6 +104,16 @@ http {{
     del files['/ads.txt']
     assert get('/ads.txt') == (200, old_web)
     assert get('/app-ads.txt') == (200, app)
+    files['/api/shared-result'] = b'public reader'
+    assert get('/api/shared-result') == (200, b'public reader')
+    del files['/api/shared-result']
+    conn = HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        conn.request('GET', '/api/shared-result', headers={'Host':'lordai.net'})
+        res = conn.getresponse()
+        assert res.status == 404 and res.getheader('Location') is None
+    finally:
+        conn.close()
     assert blog_requests == [('blog.lordai.net', '/ads.txt')] * 2
     assert get('/publisher-slot.html?surface=web&slot=rail', 'www.lordai.net') == (200, b'www.lordai.net')
     print('PASS managed web and mobile sellers, legacy web fallback and separate frame host')

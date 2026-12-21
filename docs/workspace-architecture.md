@@ -30,6 +30,7 @@ All actions below require the current session except the public reader. POST bod
 | POST /api/account/sessions | List device families or revoke other sessions with confirmation |
 | POST /api/lord | List, search, read, save, delete, recent, result, estimate, share, links and revoke |
 | GET /api/lord/file | Download an owned draft using its id and revision |
+| GET /api/shared-result | Read-only HTML viewer on the application proxy. The link key stays in the fragment until the viewer reads it. The legacy blog must never receive a redirect for this path. |
 | POST /api/public-result | Validate the capability and return result and expiration only |
 | POST /api/work-tools | Search, fetch selected evidence, recall, connect and run |
 | POST /api/skill-library | Discover, inspect, request, install, preview or run a guide, or start ACP |

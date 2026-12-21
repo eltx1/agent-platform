@@ -16,3 +16,13 @@
 .lord-public header{font-weight:800;letter-spacing:-.03em;font-size:1.35rem}.lord-public b{color:#3869d5}
 .lord-public header span,.lord-public footer{color:#58697d;font-size:.86rem;letter-spacing:0;font-weight:500}
 .lord-public article{white-space:pre-wrap;overflow-wrap:anywhere;padding:30px 0;margin:28px 0;border-block:1px solid #dae1ed}
+.lord-public{background:#f4f7fb}
+.lord-public main{background:white;border:1px solid #e3e9f2;border-radius:20px;padding:clamp(16px,4vw,40px);box-shadow:0 16px 52px #1329490a}
+.lord-public header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.lord-public header span{background:#eaf2ff;color:#2753a2;padding:3px 12px;border-radius:24px}
+.lord-public article{overflow-x:auto}
+.lord-public table{width:100%;border-collapse:collapse;font-size:.94rem;font-variant-numeric:tabular-nums;text-align:start}
+.lord-public th,.lord-public td{padding:10px 12px;white-space:normal;overflow-wrap:normal;min-width:3rem;text-align:start;border-block-end:1px solid #e7edf6}
+.lord-public th{background:#eef4fc;color:#22487b}
+.lord-public tr:nth-child(even){background:#f8fafd}
+@media print{.lord-public{background:white;padding:0}.lord-public main{border:0;box-shadow:none;padding:0}.lord-public table{font-size:10pt}}

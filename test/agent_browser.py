@@ -384,7 +384,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
      assert mode=='web'
      return route.fulfill(json={'items':[{'title':'IANA','text':'Source','url':'https://www.iana.org/','date':''}],'via':'gateway'})
     assert action=='research'
-    route.fulfill(json={'ticket':'preview','checked':'2026-12-18','items':[
+    route.fulfill(json={'ticket':'preview','checked':'2026-12-18','via':['native','crossref'],'items':[
       {'title':'Study '+str(i),'url':'https://source'+str(i)+'.org','text':'Abstract','date':'2025'} for i in [1,2]]})
    # Search the actual saved tasks, before any work-tools fixture is installed.
    pick('Memory')
@@ -448,6 +448,15 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.get_by_text('Choose at least two distinct domains.',exact=False)).to_be_visible()
    tools.get_by_label('Study 1',exact=True).check()
    expect(compare).to_be_enabled()
+   expect(tools.get_by_text('2025 · Crossref',exact=True)).to_be_visible()
+   tools.get_by_label('Deep search & editable plan',exact=True).check()
+   pick('Find sources')
+   pick('Clear source selection')
+   expect(compare).to_be_disabled()
+   pick('Balance dates and domains')
+   expect(compare).to_be_enabled()
+   expect(tools.get_by_label('Study 1',exact=True)).to_be_checked()
+   print('PASS per-result origin, editable deep plan and manual source balancing')
    tools.get_by_label('Search terms',exact=True).fill('Selected')
    pick('Search notes')
    expect(tools.get_by_text('Selected project note',exact=True)).to_be_visible()

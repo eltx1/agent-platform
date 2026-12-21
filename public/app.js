@@ -15,7 +15,7 @@ import {videoComposer} from './social-video.js';
 import {welcome} from './landing.js';
 import {languageCookie, preferredLanguage, supportedLanguage} from './language.js';
 import {center} from './center.js';
-import {retryPreparation,composerWarmup,lowAgentBalance} from './workspace-preparation.js';
+import {retryPreparation,composerWarmup,lowAgentBalance,workspaceArrival} from './workspace-preparation.js';
 const $ = id => document.getElementById(id);
 function stored(key){
  try{return localStorage.getItem(key);}catch{return null;}
@@ -468,7 +468,17 @@ function preparationView(){
 function mayPrepareWorkspace(){
  return Boolean(state.user&&state.privateBrowserLive&&!tool&&!document.hidden&&!$('desk').hidden&&!$('submit').disabled);
 }
-const chatWarmup=composerWarmup();
+const chatWarmup=composerWarmup(),arrived=workspaceArrival();
+function onWorkspaceEntry(){
+ const owner=state.user?.handle,intent=mode,thread=currentThread;
+ const visible=!document.hidden&&!$('desk').hidden&&location.hash==='#agent';
+ if(!arrived(owner,visible))return;
+ const eligible=()=>owner===state.user?.handle&&intent===mode&&thread===currentThread&&
+   location.hash==='#agent'&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
+   !navigator.connection?.saveData&&!preparation&&!lastChat(owner)&&
+   (intent==='chat'?state.inference:state.agentReady)&&state.user.membership?.tokens?.remaining!==0;
+ chatWarmup.plan(eligible,()=>prepareWorkspace());
+}
 function prepareConversation(){
  if(!state.talk||!state.voice)return prepareWorkspace();
  const owner=state.user?.handle,thread=currentThread;
@@ -505,6 +515,7 @@ async function prepareWorkspace(retried=false,intent=mode){
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());
 function resumeComposer(){
+ onWorkspaceEntry();
  if(!document.hidden&&state.user&&!$('desk').hidden&&document.activeElement===$('prompt')&&
     !document.querySelector('dialog[open]')&&mayPrepareWorkspace())prepareWorkspace();
 }
@@ -633,6 +644,7 @@ function route(){
    $('auth').showModal();
    $('handle').focus();
  }else if(!modal&&$('auth').open)$('auth').close();
+ onWorkspaceEntry();
 }
 function authLabels(){
  renderGoogleButton();

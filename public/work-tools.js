@@ -1,4 +1,4 @@
-import {evidence} from './research-evidence.js';
+import {evidence,diverseSelection} from './research-evidence.js';
 import {estimateBox} from './lord.js';
 export function workPanel({prepareTask,root,d,field,button,add,row,request,launch,open,current,tr:t,roles,status}){
   const rights=d.engine?.access||{},ready=d.engine?.work;
@@ -164,11 +164,15 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         result.append(add('small',t('يعتمد التحليل على المقتطفات المعروضة. افتح المصدر لقراءة النص الكامل.','Analysis uses the excerpts below. Open a source to read the full text.')));
         let fetching=false,submitting=false;
         const fetchers=[];
+        const initial=diverseSelection(r.items,period.value==='all');
+        const origins={native:t('بحث OpenClaw','OpenClaw search'),brave:'Brave',parallel:'Parallel',wiki:'Wikipedia',crossref:'Crossref',datacite:'DataCite',pmc:'Europe PMC'};
+        if(deep.checked)result.append(add('small',t('اختيار مبدئي ينوّع النطاقات. في الترتيب المتوازن يُراعى أقدم وأحدث تاريخ معروف.','Initial selection favors distinct domains. Balanced mode includes the earliest and latest known years.')));
         const boxes=r.items.map((item,index)=>{
           const card=add('div','','work-source'),link=add('a',new URL(item.url).hostname);
           link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
-          const b=choice(card,item.title,index<8||!deep.checked);
-          const passage=add('small',item.text),actions=row(link,add('small',item.date));
+          const b=choice(card,item.title,initial.has(index)||!deep.checked);
+          const via=origins[r.via?.[index]];
+          const passage=add('small',item.text),actions=row(link,add('small',[item.date,via].filter(Boolean).join(' · ')));
           card.append(passage,actions);
           if(deep.checked){
             const state=add('small');
@@ -196,28 +200,48 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         controls.append(count);result.append(controls);
         const selected=()=>boxes.flatMap((b,i)=>b.checked?[i]:[]);
         const hosts=indices=>new Set(indices.map(i=>new URL(r.items[i].url).hostname.replace(/^www\.(?=[^.]+\.)/,''))).size;
+        if(deep.checked){
+          const setPicks=picks=>{
+            if(fetching||submitting||rev!==serial)return;
+            boxes.forEach((b,i)=>{b.checked=picks.has(i)});update();
+          };
+          controls.append(row(
+            button(t('نوّع التواريخ والنطاقات','Balance dates and domains'),()=>setPicks(diverseSelection(r.items,true))),
+            button(t('إلغاء اختيارات المصادر','Clear source selection'),()=>setPicks(new Set()))));
+        }
         const budget=add('div');result.append(budget);
-        estimateBox({root:budget,add,button,field,tr:t,request,current,read:()=>({
-          text:[q.value,deep.checked?report.value:'',evidence(selected().map(i=>r.items[i])).content].join('\n'),
-          channel:'agent'
-        })});
-        const clearPrice=()=>{budget.querySelector('p').textContent=''};
+        let revision=0;
+        const brief=()=>[q.value,deep.checked?report.value.trim():''].filter(Boolean).join('\n');
+        const readPaper=async()=>{
+          const file=deep.checked&&pdf.files[0],range=pages.value.trim();
+          if(!file)return;
+          const {documentFile}=await import('./documents.js');
+          return documentFile(file,false,range);
+        };
+        estimateBox({root:budget,add,button,field,tr:t,request,current:()=>current()&&rev===serial,
+          read:()=>({text:brief(),revision,channel:'agent'}),
+          prepareEstimate:async()=>{
+            const rows=selected().map(i=>r.items[i]);
+            const pack=evidence(rows,await readPaper());
+            if(pack.bytes>24000)throw Error('too_large');
+            return pack.bytes+new TextEncoder().encode(brief()).length;
+          }});
+        const clearPrice=()=>{revision++;budget.querySelector('p').textContent=''};
         report.oninput=pages.oninput=pdf.onchange=clearPrice;
         const compare=runButton(controls,async()=>{
           const picks=selected();
           if(rev!==serial||hosts(picks)<2||fetching||submitting)return;
-          const title=[q.value,deep.checked?report.value.trim():''].filter(Boolean).join('\n');
+          const title=brief(),stamp=revision;
           let paper;
           if(deep.checked&&pdf.files[0]){
-            const {documentFile}=await import('./documents.js');
-            try{paper=await documentFile(pdf.files[0],false,pages.value.trim())}
+            try{paper=await readPaper()}
             catch(e){
               count.textContent=e.message==='vision_unavailable'?t('اختر صفحات تحتوي نصًا قابلاً للاستخراج.','Choose PDF pages with selectable text.'):
                 t('راجع ملف PDF وحدد نطاقًا قصيرًا، مثل ٢-٣.','Check the PDF and use a short page range such as 2-3.');
               return;
             }
           }
-          if(rev!==serial||fetching||selected().join()!==picks.join())return;
+          if(rev!==serial||stamp!==revision||!current()||fetching||selected().join()!==picks.join())return;
           try{
             const size=evidence(picks.map(i=>r.items[i]),paper).bytes;
             if(size>24000){count.textContent=smaller(size);return}

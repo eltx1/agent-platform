@@ -49,3 +49,18 @@ export function composerWarmup(schedule=setTimeout,cancel=clearTimeout){
     }
   };
 }
+
+// Crossing into the signed-in workspace counts once. Renders, balance updates
+// and short tab switches should not extend the life of an idle container.
+export function workspaceArrival(now=Date.now){
+  let inside=null,previous,blockedUntil=0;
+  return (owner,visible)=>{
+    if(!owner){inside=previous=null;blockedUntil=0;return false}
+    if(!visible){inside=null;return false}
+    if(owner===inside)return false;
+    inside=owner;
+    if(previous===owner&&now()<blockedUntil)return false;
+    previous=owner;blockedUntil=now()+150000;
+    return true;
+  };
+}

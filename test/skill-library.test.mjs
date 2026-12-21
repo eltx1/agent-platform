@@ -66,6 +66,19 @@ test('only one verified guide crosses the registry boundary even when documentat
   }
   assert.deepEqual(reads,['SKILL.md','skill.md']);
 });
+test('ClawHub skill cards are excluded from the preview and never fetched as a guide',async()=>{
+  const reads=[];
+  const card={path:'skill-card.md',size:50000};
+  const files=[card,...release.files];
+  const catalog=registry({version:{...release,files},reads});
+  assert.deepEqual(await catalog.inspect(descriptor),{...descriptor,sha,body:guide,omitted:1});
+  for(const bad of [[card],[...files,{path:'SKILL-CARD.md'}],[...files,{path:'contents/skill-card.md'}],
+    [...files,{path:'skill-card.md.js'}],[...files,{path:'postinstall.sh'}]]){
+    await assert.rejects(registry({version:{...release,files:bad},reads}).inspect(descriptor),/skill_ineligible/);
+  }
+  assert.deepEqual(reads,['SKILL.md']);
+});
+
 test('ambiguous guides, scripts, nested files and unverified bundles remain ineligible',async()=>{
   const reads=[];
   for(const extra of ['skill.md','SKILL.md','../README.md','bin/run.sh','lib/a.py','setup.json','README.md.exe','docs/SKILL.md','README.md/../payload']){

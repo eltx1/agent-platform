@@ -1,3 +1,4 @@
+import {mediaEditor} from './media-editor.js';
 const $=id=>document.getElementById(id);
 const el=(name,content,cls)=>{
   const n=document.createElement(name);
@@ -38,7 +39,9 @@ export function creativePanel({owner,request,lang,refresh,explain}){
   const list=$('mediaList'),status=$('mediaStatus');
   let session,timer;
   function reset(){
-    session=null;clearTimeout(timer);list.replaceChildren();
+    session=null;clearTimeout(timer);
+    for(const item of list.children)item.dispose?.();
+    list.replaceChildren();
     prompt.value='';info.textContent=status.textContent='';
     if(dialog.open)dialog.close();
   }
@@ -76,16 +79,18 @@ export function creativePanel({owner,request,lang,refresh,explain}){
         const remove=el('button',tr('حذف','Delete'));remove.type='button';
         remove.onclick=async()=>{
           if(!live(s)||!confirm(tr('حذف الملف من سجلّك؟','Delete this file from your history?')))return;
-          try{await request('/api/creations',{action:'remove',id:x.id});if(live(s)){item.remove();await update(s)}}
+          try{await request('/api/creations',{action:'remove',id:x.id});if(live(s)){item.dispose?.();item.remove();await update(s)}}
           catch(e){if(live(s))status.textContent=error(e.message)}
         };
         const actions=el('div',null,'creation-actions');actions.append(download,remove);
-        item.append(preview,actions);
+        const editor=mediaEditor({source:preview,kind:x.kind,el,tr,live:()=>live(s)});
+        item.dispose=editor.dispose;
+        item.append(preview,editor.box,actions);
       }else item.append(el('strong',x.state==='running'?tr('جاري التوليد… تقدر تقفل النافذة وترجع هنا.','Generating… You can close this window and come back.'):
         problem(x.failure,tr)+tr(' ما أعدناش الطلب تلقائيًا.',' No automatic retry was made.')));
-      if(card)card.replaceWith(item);else list.append(item);
+      if(card){card.dispose?.();card.replaceWith(item)}else list.append(item);
     }
-    for(const item of [...list.children])if(!data.items.some(x=>x.id===item.dataset.item))item.remove();
+    for(const item of [...list.children])if(!data.items.some(x=>x.id===item.dataset.item)){item.dispose?.();item.remove()}
     if(data.items.length&&list.firstElementChild?.dataset.item!==data.items[0].id)
       list.prepend(list.querySelector('[data-item="'+data.items[0].id+'"]'));
     if(busy)timer=setTimeout(()=>update(s),3000);
@@ -101,6 +106,7 @@ export function creativePanel({owner,request,lang,refresh,explain}){
     }catch(e){if(live(s))status.textContent=error(e.message)}
   }
   function open(kind){
+    if(session)reset();
     const s=session={account:owner(),kind,sequence:0,sending:false};
     $('mediaTitle').textContent=kind==='image'?tr('إنشاء صورة','Create an image'):tr('إنشاء فيديو','Create a video');
     $('mediaLabel').textContent=tr('وصف المشهد','Describe your scene');

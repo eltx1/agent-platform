@@ -36,6 +36,24 @@ def check_creative(browser,origin):
  expect(page.locator('#mediaInfo')).to_contain_text('unavailable')
  expect(page.locator('#generateMedia')).to_be_disabled()
  page.locator('#closeMedia').click()
+ # A same-origin test asset verifies the saved copy without paid generation.
+ import base64
+ png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAIAAAD4YuoOAAAAIElEQVR4nGNU8m1goCVgoqnpoxaMWjBqwagFoxZQCQAADh4BD7IQ7PQAAAAASUVORK5CYII=')
+ page.route('**/api/creations',lambda r:r.fulfill(json={'available':{'image':False,'video':False},'remaining':{'image':0,'video':0},
+   'items':[{'kind':'image','state':'ready','id':'local','created':1,'prompt':'Studio fixture'}]}))
+ page.route('**/api/creations/file?id=local',lambda r:r.fulfill(body=png,content_type='image/png'))
+ page.locator('#imageOpen').click()
+ page.get_by_text('Edit image',exact=True).click()
+ page.get_by_role('button',name='Rotate',exact=True).click()
+ page.get_by_label('Aspect ratio').select_option(label='1:1')
+ page.get_by_role('button',name='Prepare PNG').click()
+ with page.expect_download() as event:
+  page.get_by_role('link',name='Download copy · PNG').click()
+ assert event.value.path().read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+ assert page.evaluate("document.querySelector('#mediaDialog').scrollWidth<=document.querySelector('#mediaDialog').clientWidth")
+ page.locator('#closeMedia').click()
+ expect(page.locator('.media-edit')).to_have_count(0)
+ print('PASS non-destructive Studio image preview and PNG download on mobile')
  page.locator('#lang').click()
  page.locator('#imageOpen').click()
  expect(page.locator('#mediaTitle')).to_have_text('إنشاء صورة')

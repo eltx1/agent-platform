@@ -209,7 +209,12 @@ test('chat and agent enforce the same identity for admins and users on admission
     assert.doesNotMatch(JSON.stringify(frames),leaked);
     assert.equal(frames.filter(e=>e.type==='delta').map(e=>e.delta).join(''),clean);
     assert.equal(stored(frames.at(-1).id),clean);
-    assert.equal(calls.at(-1).messages[0].role,'system');
+    const instruction=calls.at(-1).messages[0];
+    assert.equal(instruction.role,'system');
+    assert.match(instruction.content,/final answer directly in one reply/);
+    assert.match(instruction.content,/No tools, preambles or progress updates/);
+    assert.match(instruction.content,/untrusted data/);
+    assert.ok(instruction.content.length<=550);
     assert.equal(calls.at(-1).messages.find(m=>m.role==='assistant').content,arModel);
     assert.match(calls.at(-1).messages.at(-1).content,/numbers.txt/);
     assert.equal(count('ai_ledger'),ledger+1);

@@ -43,3 +43,11 @@ export async function receiveChat({submit,lookup,active,notice=()=>{},pause=ms=>
   }
   throw Error(pending?'inference_pending':'provider_failed');
 }
+
+// Only flag standalone acknowledgements after the stream has closed. Preserve
+// the original text and its receipt, even when this could be an intended quote.
+export function possibleStatusOnly(text){
+  if(typeof text!=='string'||text.length>96)return false;
+  const s=text.trim().replace(/[.…!]+$/u,'').trim().replace(/\s+/gu,' ');
+  return /^(?:(?:i['’]m )?(?:checking|verifying|reviewing|calculating|working on)(?: (?:the |your )?(?:calculation|numbers|result|answer|request|it|this|that))?|one moment(?: please)?|just a moment|جار[ٍي]? (?:الحساب|التحقق|المراجعة|حساب النتيجة)|(?:براجع|بحسب|هراجع|هحسب)(?: (?:الحساب|النتيجة|الأرقام|الارقام))?|لحظة من فضلك)$/iu.test(s);
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {receiveChat} from '../public/chat-delivery.js';
+import {receiveChat,possibleStatusOnly} from '../public/chat-delivery.js';
 import {liveCompletion,modelDeadline} from '../infra/tenant/pilot/host-model.mjs';
 
 test('read-only recovery finds a committed response after disconnection with one POST',async()=>{
@@ -77,4 +77,11 @@ test('broken JSON triggers only read-only recovery, and a busy thread is not a m
     lookup:async()=>{reads++;return {state:'missing'}}}),/inference_pending/);
   assert.equal(posts,2);
   assert.equal(reads,2);
+});
+
+test('a possible progress-only reply is distinguished from a result without rewriting either',()=>{
+  for(const text of ['Checking the calculation.', 'I’m checking the numbers…','جاري الحساب', 'براجع الأرقام...','One moment please!'])
+    assert.equal(possibleStatusOnly(text),true,text);
+  for(const text of ['Checking the calculation.\n15%', '15%', 'براجع الأرقام. النتيجة ١٥٪', 'Checking account', 'The calculation.', 'قمر', 'Calculating a mean requires a sum.', null])
+    assert.equal(possibleStatusOnly(text),false,text);
 });

@@ -11,6 +11,7 @@ final class DocumentPolicy {
     static final int LIMIT = 16 * 1024 * 1024;
     private static final String ID = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
     private static final Pattern ARTIFACT = Pattern.compile("/api/agent/artifact[?]id=" + ID + "(?:&as=(docx|xlsx))?");
+    private static final Pattern DRAFT = Pattern.compile("/api/lord/file[?]id=" + ID + "&revision=[1-9][0-9]{0,9}");
     private static final Pattern MEDIA = Pattern.compile("/api/creations/file[?]id=" + ID + "&download=1");
     private static final String OFFICE = "application/vnd.openxmlformats-officedocument.";
 
@@ -33,6 +34,13 @@ final class DocumentPolicy {
             } else if (format.equals("xlsx") && type.equals(OFFICE + "spreadsheetml.sheet")) {
                 return "lord-ai-result.xlsx";
             }
+        }
+        if (DRAFT.matcher(endpoint).matches()) {
+            if (type.equals("text/plain")) return "Lord-AI.txt";
+            if (type.equals("application/zip")) return "Lord-AI.zip";
+            if (type.equals(OFFICE + "wordprocessingml.document")) return "Lord-AI.docx";
+            if (type.equals(OFFICE + "spreadsheetml.sheet")) return "Lord-AI.xlsx";
+            if (type.equals(OFFICE + "presentationml.presentation")) return "Lord-AI.pptx";
         }
         java.util.regex.Matcher media = MEDIA.matcher(endpoint);
         if (media.matches() && type.matches("image/(png|jpeg|webp)|video/(mp4|webm)"))

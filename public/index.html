@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/monitor.css">
 <link rel="stylesheet" href="/ad-manager.css">
 <link rel="stylesheet" href="/placements.css">
-<link rel="stylesheet" href="/creative.css">
+<link rel="stylesheet" href="/creative.css"><link rel="stylesheet" href="/lord.css">
 <script type="module" src="/app.js"></script></head>
 <body class="guest intro-page">
 <button class="skip-link" type="button" data-copy="skip">Skip to content</button>
@@ -115,6 +115,7 @@
           <div id="agentReference" hidden><span dir="auto"></span><button id="removeReference" type="button">×</button></div>
           <label for="prompt" id="promptLabel" class="composer-label"></label>
           <textarea id="prompt" rows="2" maxlength="2000" required dir="auto"></textarea>
+          <div id="tokenPlan"></div>
           <div class="creative-tools" id="creativeTools" hidden>
             <button id="voiceOpen" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-9v14m5-17v20m5-15v10m4-7v4"/></svg><span></span></button>
             <button id="imageOpen" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg><span></span></button>
@@ -229,5 +230,5 @@
 </dialog>
 <dialog id="auth" aria-labelledby="authTitle"></dialog><dialog id="accountSecurity" aria-labelledby="securityTitle">
 <div class="dialog-head"><h2 id="securityTitle"></h2><button type="button" id="securityClose">×</button></div>
-<p id="securityHelp"></p><form id="linkPasswordForm"><label><span id="securityPassLabel"></span><input id="securityPass" type="password" minlength="10" maxlength="160" autocomplete="current-password" required></label>
+<section id="sessionList" class="suite-panel" aria-live="polite"></section><p id="securityHelp"></p><form id="linkPasswordForm"><label><span id="securityPassLabel"></span><input id="securityPass" type="password" minlength="10" maxlength="160" autocomplete="current-password" required></label>
 <button id="linkContinue" class="primary"></button></form><div id="linkGoogleButton"></div><p id="linkGoogleStatus" role="status" aria-live="polite"></p></dialog><div id="notice" role="status" aria-live="polite"></div></body></html>

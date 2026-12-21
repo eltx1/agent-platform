@@ -194,6 +194,7 @@ function authFailure(error){
  return t(error.message);
 }
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
+import {estimateBox} from './lord.js';
 async function request(path,data){
  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
  const authRequest=['/api/register','/api/login','/api/auth/google'].includes(path);
@@ -252,7 +253,7 @@ function report(error){
 function displayAccount(){
  $('account').textContent=state.user?'@'+state.user.handle:(language==='ar'?'تسجيل الدخول':'Sign in');
  $('account').title=state.user?t('signOut'):t('signIn');
- $('securityAccess').hidden=!(webGoogleAllowed()&&state.user&&state.googleLink);
+ $('securityAccess').hidden=!state.user;
  $('securityAccess').textContent=language==='ar'?'أمان الحساب':'Account security';
 }
 function history(){
@@ -299,7 +300,7 @@ const runs=agentRuns({
    if(!mayReplace())return false;
    resetForm();task.follow(job);$('prompt').value=text;mode='agent';location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());return true;
  },
- openSource:openChatSource,review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,refreshUsage,report});
+ editResult:id=>studioUI.open('files',id),openSource:openChatSource,review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,refreshUsage,report});
 const video=videoComposer($('postOptions'),()=>language);
 let sourceEntry=null;
 const pages=center({request,refreshUsage,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
@@ -392,7 +393,8 @@ async function threadView(){
           $('prompt').focus();
         }));
       }
-      if(item.mode==='reply')reply.append(reportAnswer(request,()=>language,item.id));
+      if(item.mode==='reply')reply.append(reportAnswer(request,()=>language,item.id),
+        chatButton(ar?'تحرير أو مشاركة':'Edit or share',()=>studioUI.open('files',item.id)));
       frag.append(reply);
     }
    const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id,item.filename,item.title));move.className='chat-to-task';if(body.length<=2000||state.agentExtended)frag.append(move);
@@ -496,6 +498,7 @@ async function prepareWorkspace(retried=false){
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());
 $('prompt').addEventListener('input',()=>{
+ const out=$('tokenPlan').querySelector('p');if(out)out.textContent='';
  if(mode==='chat'&&document.activeElement===$('prompt')&&!document.querySelector('dialog[open]'))prepareWorkspace();
 });
 const creativeUI=creativePanel({owner:()=>state.user?.handle,request,lang:()=>language,refresh:refreshUsage,explain:t});
@@ -526,8 +529,20 @@ const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:
 $('voiceOpen').onclick=()=>{if(!$('submit').disabled){chatWarmup.stop();if(!state.talk)prepareWorkspace();else{preparation=null;preparationView()}voiceUI.open()}};
 $('imageOpen').onclick=()=>creativeUI.open('image');
 $('videoOpen').onclick=()=>creativeUI.open('video');
+let budgetKey='';
 function composer(){
  preparationView();
+ const budgetState=[language,mode,state.user?.handle,tool,currentThread].join('|');
+ const box=$('tokenPlan');box.hidden=!state.user||!state.inference||!!tool;
+ if(budgetKey!==budgetState){
+   budgetKey=budgetState;box.replaceChildren();
+   if(!box.hidden)estimateBox({root:box,add:node,request,tr:(ar,en)=>language==='ar'?ar:en,
+     current:()=>budgetKey===budgetState,read:()=>({text:$('prompt').value,channel:mode}),
+     button:(label,fn)=>chatButton(label,()=>fn().catch(report)),
+     field:(parent,text)=>{const wrap=node('label',text),item=node('input','');item.maxLength=10;wrap.append(item);parent.append(wrap);return item}
+   });
+ }
+
  const agent=mode==='agent',cmp=agent&&tool==='compare';
  $('creativeTools').hidden=!state.user||!state.inference||(agent&&!!tool);
  $('voiceOpen').hidden=agent||!state.voice;
@@ -815,7 +830,7 @@ function resetGoogleLink(){
  $('linkPasswordForm').hidden=state.googleLink!=='available';
 }
 $('securityAccess').onclick=()=>{
- if(!state.user||!state.googleLink)return;
+ if(!state.user)return;
  resetGoogleLink();securityStatus('','');
  $('securityTitle').textContent=securityText('أمان الحساب','Account security');
  $('securityClose').setAttribute('aria-label',securityText('إغلاق','Close'));
@@ -824,7 +839,30 @@ $('securityAccess').onclick=()=>{
  $('securityHelp').textContent=state.googleLink==='linked'
    ? securityText('حساب Google مربوط بالفعل. كلمة مرور Lord AI ما زالت تعمل لو كان الحساب اتعمل بيها.','Google is connected. Your Lord AI password still works if this account was created with one.')
    : securityText('اربط Google بحسابك الحالي عشان ترجع لنفس محادثاتك. مش هنضم حسابين لبعض.','Link Google to this account to keep the same workspace. Separate accounts are not merged.');
+ const google=webGoogleAllowed()&&state.googleLink;
+ $('securityHelp').hidden=!google;
+ $('linkPasswordForm').hidden=!google||google!=='available';
+ const generation=linkRevision,owner=state.user.handle,area=$('sessionList');
+ area.replaceChildren();
  $('accountSecurity').showModal();
+ async function sessions(action='list'){
+   const {items}=await request('/api/account/sessions',{action,confirm:action==='revokeOthers'});
+   if(generation!==linkRevision||owner!==state.user?.handle||!$('accountSecurity').open)return;
+   area.replaceChildren();
+   for(const x of items){
+     const p=document.createElement('p');
+     p.textContent=x.device+' · '+(x.current?securityText('الجهاز الحالي','This device'):x.last_seen?new Date(x.last_seen).toLocaleString():'')+
+       securityText(' · انتهاء الجلسة ',' · Expires ')+new Date(x.expires).toLocaleDateString();
+     area.append(p);
+   }
+   if(items.length>1){
+     const b=document.createElement('button');b.type='button';
+     b.textContent=securityText('الخروج من الأجهزة الأخرى','Sign out other devices');
+     b.onclick=()=>{if(confirm(b.textContent+'?'))sessions('revokeOthers').catch(report)};
+     area.append(b);
+   }
+ }
+ sessions().catch(report);
 };
 $('securityClose').onclick=()=>$('accountSecurity').close();
 $('accountSecurity').addEventListener('close',resetGoogleLink);

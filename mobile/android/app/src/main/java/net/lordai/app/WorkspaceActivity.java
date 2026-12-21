@@ -153,7 +153,7 @@ public final class WorkspaceActivity extends Activity {
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); policy.refresh(); if (ads != null) ads.resume(); }
     @Override protected void onPause() { if (ads != null) ads.pause(); web.onPause(); super.onPause(); }
-    @Override protected void onStop() { voice.stop(); if (ads != null) ads.clear(); super.onStop(); }
+    @Override protected void onStop() { android.webkit.CookieManager.getInstance().flush(); voice.stop(); if (ads != null) ads.clear(); super.onStop(); }
     @Override protected void onDestroy() {
         if (ads != null) {
             ads.destroy();

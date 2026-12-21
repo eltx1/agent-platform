@@ -46,7 +46,13 @@ function inspector({root,request,tr:t,active,admin=false,access,show}){
         result.append(group);
       }
       result.append(node('small',t('الأرقام تخص مساحتك فقط. ظهور مهارة في الفحص لا يضمن إتاحة أدواتها في باقتك. الرمز — يعني أن القيمة غير متاحة.','Counts are for your workspace. Skills may require tools outside your plan. A dash means the value was unavailable.')));
-      if(!admin)return;
+      if(!admin){
+        if(d.runtimeBuild)result.append(node('small','OpenClaw · '+d.runtimeBuild));
+        if(typeof d.distinctReceipts==='boolean')result.append(node('small',d.distinctReceipts?
+          t('آخر إيصال للشات وآخر إيصال للإيجنت بمسارين مختلفين.','Latest chat and agent receipts used distinct routes.'):
+          t('آخر إيصال للشات والإيجنت استخدما نفس المسار.','Latest chat and agent receipts used the same route.')));
+        return;
+      }
       result.append(stats([['OpenClaw',d.engineVersion],[t('مهارات مضمّنة','Bundled skills'),d.skills?.bundled],
         [t('أجهزة متصلة','Connected nodes'),d.nodes?.connected],[t('الأجهزة المقترنة','Paired nodes'),d.nodes?.paired],
         [t('مهام المجدول الداخلي','Native cron jobs'),d.cron?.jobs],[t('توكنات آخر ٣٠ يومًا','Tokens over 30 days'),d.tokens]]));

@@ -479,7 +479,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
       line.append(element('span',e.kind?message(e):t(e.state)),time(e.created,true));
       return line;
     }));
-    announcement.textContent=latest.hidden?t(job.state):latest.textContent;
+    announcement.textContent=latest.hidden?(content.querySelector('.run-limit-review')?.textContent||t(job.state)):latest.textContent;
   }
   function userMessage(job,prior=false){
     const user=element('section',undefined,'run-user');
@@ -580,7 +580,19 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
       if(note.textContent!==message)note.textContent=message;
       note.setAttribute('data-error',String(Boolean(draft.error)));
     }
+    let continuation;
+    if(job.control?.parts?.some(p=>p.replyLimitReached&&!job.control.team.includes(p.role))){
+      continuation=button(lang()==='ar'?'تجهيز طلب استكمال الرد':'Draft a continuation',()=>{
+        if(!selectedJob()||draft.busy||input.value||!canReply(detail))return;
+        input.value=lang()==='ar'?'أكمل الإجابة من آخر جملة غير مكتملة فقط، من غير أدوات.':
+          'Continue from the last incomplete sentence only. No tools.';
+        input.dispatchEvent(new Event('input'));input.focus();
+      });
+      continuation.hidden=Boolean(input.value||draft.busy);
+      form.prepend(continuation);
+    }
     input.oninput=()=>{
+      if(continuation)continuation.hidden=Boolean(input.value||draft.busy);
       draft.text=input.value;draft.error=null;
       if(draft.text||draft.request)drafts.set(job.id,draft);
       else drafts.delete(job.id);
@@ -651,6 +663,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
         const name=roles[p.role]+(leader?tr(' (القائد)',' (lead)'):'');
         const stalled=['paused','uncertain','cancelled'].includes(job.state)&&['waiting','running','settled'].includes(p.state);
         line.append(element('strong',name+' · '+labels[stalled?'failed':p.state]));
+        if(p.replyLimitReached)line.append(element('small',tr('بلغ حد الرد الفعلي · ','Effective reply limit reached · ')+number(p.replyLimitReached),'attention'));
         if(p.delivery&&Number.isSafeInteger(p.elapsedMs)){
           const method=p.delivery==='subagent'?tr('وكيل فرعي','Subagent'):p.delivery==='lead'?tr('دمج النتائج','Synthesis'):tr('جلسة مستقلة','Independent session');
           line.append(element('small',method+' · '+(p.elapsedMs/1000).toFixed(1)+tr(' ثانية',' s')));
@@ -896,7 +909,13 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     if(job.state==='queued')answer.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
     if(job.state==='cancelled'&&!job.control?.resumes)answer.append(element('p',t('cancelled'),'muted'));
     if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
-    if(job.state==='complete'){answer.append(resultView(job));repositoryReview(job,answer)}
+    if(job.state==='complete'){
+      if(job.control?.parts?.some(p=>p.replyLimitReached)){
+        answer.append(element('p',lang()==='ar'?'بلغ رد واحد على الأقل حد الطول. راجع النتيجة لاحتمال نقصها. إرسال متابعة يستهلك توكنات.':
+          'At least one reply reached its limit. Check for missing content. Sending a follow-up uses tokens.','attention run-limit-review'));
+      }
+      answer.append(resultView(job));repositoryReview(job,answer)
+    }
     taskOptions(job,answer);
     turn.append(references(job),log);
     content.replaceChildren(thread);paintPreview();

@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix='lord-google-') as folder, sync_playwrig
                     }
                     if(navigator.userAgent.includes('IOS'))window.webkit={messageHandlers:{LordGoogle:{postMessage:reply}}};
                     else window.LordGoogle={async postMessage(payload){
-                      if(JSON.parse(payload).action==='clear'){window.didClear=true;return}
+                      if(JSON.parse(payload).action==='clear'){document.documentElement.dataset.didClear='true';return}
                       this.onmessage({data:await reply(payload)});
                     }};
                 """)
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix='lord-google-') as folder, sync_playwrig
             if platform == 'android':
                 page.on('dialog', lambda dialog: dialog.accept())
                 page.locator('#account').click()
-                page.wait_for_function('window.didClear === true')
+                expect(page.locator('html')).to_have_attribute('data-did-clear', 'true')
             page.close()
         owner = visitor('web')
         owner.locator('#account').click()

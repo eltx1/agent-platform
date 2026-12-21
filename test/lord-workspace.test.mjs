@@ -79,3 +79,35 @@ test('deep mode broadens the live queries, interleaves scholarly providers, pres
   assert.ok(hosts.includes('api.crossref.org'));
   await assert.rejects(research({query:'q',deep:true,angles:['a','b','c']},native),/invalid/);
 });
+
+import {evidence} from '../public/research-evidence.js';
+test('research byte estimate matches UTF-8 delivery, with selected page numbers and immutable order',()=>{
+  const items=[{title:'دراسة',text:'أرقام',url:'https://one.org/'},{title:'Data',text:'42',url:'https://example.org/'}];
+  const paper={name:'private.pdf.txt',content:'\n[Page 4]\nأولاً\n[Page 5]\nالتالي'};
+  const report=evidence(items,paper);
+  assert.equal(report.bytes,Buffer.byteLength(report.content));
+  assert.deepEqual(JSON.parse(report.content).map(r=>[r.index,r.page]),[[1,undefined],[2,undefined],[3,4],[4,5]]);
+  assert.equal(report.items[2].url,'file:page/4');
+  assert.equal(items.length,2);
+  for(const content of ['no numbers','[Page 0]\ntext','[Page 2]\na\n[Page 2]\nb','[Page 1]\nb\n[Page 5]\nb',Array.from({length:9},(_,i)=>'[Page '+(i+1)+']\nx').join('\n')])
+    assert.throws(()=>evidence(items,{...paper,content}));
+  assert.ok(evidence(items,{...paper,content:'[Page 1]\n'+'و'.repeat(12000)}).bytes>24000);
+});
+test('research draft retains references while share is preview-bound, expires, and excludes file names',t=>{
+  const db=fixture(t);let now=40000;
+  db.exec("CREATE TABLE ai_providers(name TEXT);INSERT INTO work VALUES('r','a','Question','Answer [1]','agent',1),('x','a','Other','Unused','agent',1);INSERT INTO agent_jobs VALUES('r','a','complete'),('x','a','paused');INSERT INTO agent_options VALUES('r','txt')");
+  const desk={present:x=>x},jobs={artifact:(owner,id)=>{assert.equal(owner,'a');assert.equal(id,'r');return {result:'Answer [1]\n[1] private.pdf · p. 4'}}};
+  const ws=workspace(db,{canUse:()=>true,desk,jobs,now:()=>now});
+  const item=ws.action('a',{action:'result',id:'r'});
+  assert.match(item.draft,/private.pdf/);
+  assert.equal(item.result,'Answer [1]');
+  const save={action:'save',kind:'template',name:'Reusable',body:'Analyze this',category:'task',source:'r'};
+  assert.throws(()=>ws.action('a',{...save,source:'x'}),/not_found/);
+  assert.throws(()=>ws.action('b',save),/not_found/);
+  const saved=ws.action('a',save);
+  assert.equal(ws.action('a',{action:'read',kind:'template',id:saved.id}).body,'Analyze this');
+  const link=ws.action('a',{action:'share',id:'r',confirm:true,preview:item.result,hours:1});
+  assert.deepEqual({...ws.view(link.key)},{result:'Answer [1]',expires:now+3600000});
+  now=link.expires;
+  assert.throws(()=>ws.view(link.key),/not_found/);
+});

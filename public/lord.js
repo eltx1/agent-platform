@@ -24,7 +24,7 @@ export function estimateBox({root,add,button,field,tr:t,request,read,current}){
   return ()=>{out.textContent='';goal.value='';box.open=false};
 }
 
-export async function lordPanel({tab,focus,d,root,field,button,add,row,request,launch,open,current,tr:t,status,close}){
+export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,row,request,launch,open,current,tr:t,status,close}){
   const api=async(action,body={})=>{
     if(!current())throw Error('stale');
     const value=await request('/api/lord',{action,...body});
@@ -57,7 +57,11 @@ export async function lordPanel({tab,focus,d,root,field,button,add,row,request,l
     const {items}=await call({action:'catalog'});
     if(!current())return;
     const text=field(panel,t('أدخل طلبك ثم اضغط تشغيل بجوار المهارة','Enter the brief, then run a skill'),'','area');
+    if(prepareTask&&d.engine.access.executeSkills)text.addEventListener('focus',prepareTask);
     const query=field(panel,t('تصفية المهارات','Filter skills'),'','search',100);
+    const budget=add('div');panel.append(budget);
+    estimateBox({root:budget,add,button,field,tr:t,request,current,read:()=>({text:text.value,channel:'agent'})});
+    text.addEventListener('input',()=>{budget.querySelector('p').textContent=''});
     const grid=add('div','','lord-grid');panel.append(grid);
     function render(){
       grid.replaceChildren();
@@ -205,7 +209,7 @@ export async function lordPanel({tab,focus,d,root,field,button,add,row,request,l
     if(order!==serial)return;
     const title=item.title.slice(0,100);
     if(templates){edit({name:title,body:item.title.slice(0,1500)},id);return}
-    edit({name:title,category:item.format==='csv'?'xlsx':item.format==='site'?'site':'docx',body:item.result});
+    edit({name:title,category:item.format==='csv'?'xlsx':item.format==='site'?'site':'docx',body:item.draft??item.result});
     const block=add('details','','work-source');
     block.append(add('summary',t('مشاركة نسخة من النتيجة الأصلية','Share the original result')),
       add('p',t('أي شخص معه الرابط هيقدر يقرأ النص التالي. راجع أي معلومات خاصة داخله. التعديلات في المحرر لا تظهر هنا.','Anyone with the link can read the text below. Check for private information. Edits in the draft are excluded.')),

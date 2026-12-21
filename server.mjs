@@ -102,6 +102,7 @@ for(const file of ['user-requests.css','delete-account.js','report-answer.js','c
 staticFiles.set('/result',['result.html','text/html']);
 staticFiles.set('/result.js',['result.js','text/javascript']);
 staticFiles.set('/research-evidence.js',['research-evidence.js','text/javascript']);
+staticFiles.set('/media-editor.js',['media-editor.js','text/javascript']);
 staticFiles.set('/lord.js',['lord.js','text/javascript']);
 staticFiles.set('/lord.css',['lord.css','text/css']);
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);

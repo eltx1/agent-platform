@@ -39,3 +39,13 @@ dialog.creation-dialog{width:min(94vw,540px);max-height:90dvh;overflow-y:auto;ov
 #bargeVoice{accent-color:var(--teal);flex-shrink:0;width:18px;height:18px}
 #checkVoice{font-size:.86rem;color:var(--teal)}
 #voiceDialog[data-phase=connecting] .voice-orb{filter:saturate(.42)}
+
+#mediaList .media-edit{padding:12px;margin-block:10px;border:1px solid var(--line);border-radius:14px;min-width:0;overflow-wrap:anywhere}
+#mediaList .media-edit summary{color:var(--teal);cursor:pointer;font-weight:650}
+#mediaList .media-edit canvas{width:auto;max-width:100%;max-height:320px;display:block;margin:12px auto}
+#mediaList .media-edit small{display:block;margin:8px 0;line-height:1.45}
+#mediaList .media-edit .creation-actions{justify-content:flex-start}
+#mediaList .media-edit :is(select,input){min-width:0;max-width:100%;padding:6px;border:1px solid var(--line);color:inherit;background:var(--card);border-radius:8px}
+#mediaList .media-edit input{display:block;width:6.5rem}
+#mediaList .media-edit button{margin-block:4px}
+#mediaList .media-edit a[hidden]{display:none}

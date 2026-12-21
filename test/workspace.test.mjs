@@ -99,11 +99,19 @@ test('accounts, private results, public posts and origin checks', async t => {
     assert.equal((await call({...share,preview:'unseen'})).status,409);
     const r=await call(share);assert.equal(r.status,200);
     const link=await r.json();
-    const view=()=>post('/api/public-result',{key:link.key});
-    assert.deepEqual(await (await view()).json(),{result:'integration result',expires:link.expires});
+    const view=(cookie='')=>post('/api/public-result',{key:link.key},cookie);
+    for(const cookie of ['',a,b,'workspace=invalid; edge=verified']){
+      const answer=await view(cookie);
+      assert.equal(answer.headers.has('set-cookie'),false);
+      assert.equal(answer.headers.get('cache-control'),'no-store');
+      assert.deepEqual(await answer.json(),{result:'integration result',expires:link.expires});
+    }
+    assert.equal((await post('/api/public-result',{key:link.key},b,'https://elsewhere.invalid')).status,403);
+    assert.equal((await post('/api/public-result',{key:link.key,extra:'x'.repeat(550)},a)).status,413);
     assert.equal((await call({action:'revoke',id:link.id},b)).status,404);
     assert.equal((await call({action:'revoke',id:link.id})).status,200);
     assert.equal((await view()).status,404);
+    assert.equal((await view(a)).status,404);
     const doc={kind:'draft',action:'save',name:'Report',category:'pptx',body:'First slide\nAn idea\n---\nثاني شريحة\nهنا'};
     const out=await call(doc);assert.equal(out.status,200);
     const saved=await out.json();

@@ -57,7 +57,7 @@ function templates(t){
   };
 }
 
-export function skills({root,request,tr:t,active,access,compose,runSkill}){
+export function skills({root,request,tr:t,active,access,compose,runSkill,open}){
   if(!active()||access?.skills!==true)return;
   const catalog=templates(t);
   // Other entries can describe privileged integrations. Their examples are
@@ -89,6 +89,10 @@ export function skills({root,request,tr:t,active,access,compose,runSkill}){
   const agent=field(picker,t('مهارات الإيجنت','Skills for agent'),visible);
   const load=el('button',t('عرض المهارات','Check skills'));load.type='button';picker.append(load);
   const current=()=>active()&&panel.isConnected;
+  if(typeof open==='function'){
+    const library=el('button',t('مكتبة لورد والمهارات المعتمدة','Open Lord Skills & approved guides'));
+    library.type='button';library.onclick=()=>{if(current())open('skills')};picker.append(library);
+  }
   function display({role,items}){
     if(role!==agent.value||!Array.isArray(items)||items.length>Object.keys(catalog).length||
       new Set(items.map(x=>x.id)).size!==items.length||items.some(x=>typeof x.id!=='string'||!Object.hasOwn(catalog,x.id)||

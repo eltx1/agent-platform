@@ -85,7 +85,7 @@ function launcher(opts,parent,actions,item){
     },true));
 }
 export function skillPanels(opts){
-  const {root,tr:t,engine}=opts,{access}=engine;
+  const {root,tr:t,engine,active}=opts,{access}=engine;
   if(access.coding){
     const area=box(root,t('وكيل البرمجة عبر ACP','Coding agent via ACP'));
     area.append(el('small',t('يراجع وكيل البرمجة المعزول الكود ويقترح تعديلات واختبارات نصية. لا يشغّل أوامر ولا يغيّر ملفاتك.','Your isolated coding agent can review code and propose patches and tests as text. No commands or file edits.')));

@@ -332,3 +332,23 @@ test('curated guides and operator distribution run through the same scoped broke
   await assert.rejects(call(run(shared.id),b),/stale/);
   denied.add('executeSkills');await assert.rejects(call(run(item.id)),/forbidden/);
 });
+
+test('a root version declaration must identify the same registry release, including during a re-check',async()=>{
+  const check=field=>{
+    const file=guide.replace('description:',field+'\ndescription:');
+    const files=[{path:'SKILL.md',size:Buffer.byteLength(file),sha256:createHash('sha256').update(file).digest('hex')}];
+    return registry({file,version:{...release,files}}).inspect(descriptor);
+  };
+  for(const line of ['version: 1.0.2','version: "v1.0.2" # current','metadata:\n  version: 9.0.0'])
+    assert.equal((await check(line)).version,'1.0.2');
+  for(const line of ['version: 0.1.0',"'version': '2.0.0'",'version: 1.0.2\nversion: 1.0.2','version: '])
+    await assert.rejects(check(line),/skill_ineligible_version/);
+});
+
+test('bilingual labels are specific to each catalog publisher and cannot endorse a namesake',async()=>{
+  const {guideLabels}=await import('../public/lord.js');
+  assert.match(guideLabels({publisher:'mike47512',slug:'release-notes'})[0],/الإصدار/);
+  assert.match(guideLabels({publisher:'terrycarter1985',slug:'markdown-table-generator'})[0],/جداول/);
+  assert.deepEqual(guideLabels({publisher:'another',slug:'release-notes'}),['release-notes','release-notes']);
+  assert.deepEqual(guideLabels({ar:'اختبار',en:'Test'}),['اختبار','Test']);
+});

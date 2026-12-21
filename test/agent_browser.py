@@ -483,9 +483,9 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.route('**/api/skill-library',registry_response)
    tools.get_by_text('ClawHub library',exact=True).click()
    skill_search=tools.get_by_label('Find a skill',exact=True)
-   for slug in ['markdown-table-generator','note-formatter']:
+   for publisher,slug in [('terrycarter1985','markdown-table-generator'),('mike47512','release-notes')]:
     pick(slug)
-    expect(skill_search).to_have_value('@terrycarter1985/'+slug)
+    expect(skill_search).to_have_value('@'+publisher+'/'+slug)
    skill_search.fill('writing')
    pick('Search ClawHub')
    bundle=tools.locator('.work-source').filter(has_text='@fixture/bundle')

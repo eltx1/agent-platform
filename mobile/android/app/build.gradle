@@ -2,11 +2,11 @@ plugins {
     id 'com.android.application' version '8.13.2'
 }
 
-def lordPackage = 'net.lordai.app'
-def firebaseAppId = '1:480979524885:android:21702a105bbd57df3a1d1c'
+def lordPackage = 'new.ai.lordai.net'
+def firebaseAppId = '1:480979524885:android:0767631c6dd200183a1d1c'
 def firebaseFile = file('src/release/google-services.json')
-// Both Lord AI registrations share the project's Android key. Read it only
-// from the protected build input. The app ID always belongs to net.lordai.app.
+// Lord AI registrations share the project's Android key. Read it only
+// from the protected build input. The app ID always belongs to new.ai.lordai.net.
 def releaseFirebase = {
     if (!firebaseFile.isFile()) throw new GradleException('Missing Lord AI Android google-services.json in app/src/release')
     def cfg = new groovy.json.JsonSlurper().parse(firebaseFile)
@@ -16,7 +16,7 @@ def releaseFirebase = {
         throw new GradleException('Incorrect Lord AI Firebase project')
     def clients = cfg.client.findAll { it.client_info?.android_client_info?.package_name == lordPackage }
     if (clients.size() > 1 || (clients && clients[0].client_info.mobilesdk_app_id != firebaseAppId))
-        throw new GradleException('Mismatched Firebase registration for net.lordai.app')
+        throw new GradleException('Mismatched Firebase registration for new.ai.lordai.net')
     // Older CI configuration contains only the first Android registration.
     // Use its verified shared project key until that input is refreshed.
     if (clients.isEmpty()) {
@@ -55,7 +55,7 @@ if (liveApp && (!(liveApp ==~ /ca-app-pub-[0-9]{16}~[0-9]{10}/) || liveApp.start
     throw new GradleException('Set gamAppId to the Android GAM application ID, or remove it')
 }
 android {
-    namespace 'net.lordai.app'
+    namespace 'net.lordai.mobile'
     compileSdk 36
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -65,8 +65,8 @@ android {
         applicationId lordPackage
         minSdk 26
         targetSdk 36
-        versionCode 6
-        versionName '1.1.2'
+        versionCode 7
+        versionName '1.1.3'
         resValue 'string', 'workspace_origin', uri.toASCIIString()
     }
     // No real ad traffic in debug builds. A build without a GAM app ID

@@ -1,4 +1,4 @@
-package net.lordai.app;
+package net.lordai.mobile;
 
 import android.app.Activity;
 import android.content.ClipData;

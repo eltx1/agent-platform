@@ -91,6 +91,34 @@ def verify_files(image, files):
     return [line.split()[0] for line in hashes.splitlines()]==[hashlib.sha256(files[x]).hexdigest() for x in FILES]
 
 
+def approved_storage(key, mounts):
+    """Only the original named volumes or the fixed standalone admin state."""
+    dest,volume = MOUNTS[key]
+    direct = [m for m in mounts if m.get('Destination')==dest]
+    require(len(direct)==1 and direct[0].get('RW') is True, 'Unknown storage mount')
+    mount = direct[0]
+    if key=='openclaw' and mount.get('Type')=='bind':
+        source = ENGINES/'claw-admin'
+        require(mount.get('Source')==str(source) and mount.get('Propagation')=='rprivate'
+                and len(mounts)==1, 'Unknown admin storage mount')
+        # Docker's runtime state and the next Compose recreation must agree.
+        # Never emit the resolved configuration, which can contain credentials.
+        spec = json.loads(compose('config','--format','json'))['services'][key]['volumes']
+        require(len(spec)==1 and spec[0].get('type')=='bind' and
+                spec[0].get('source')==str(source) and spec[0].get('target')==dest
+                and not spec[0].get('read_only'), 'Admin storage differs from Compose')
+        for parent in source.parents:
+            meta = parent.stat()
+            require(meta.st_uid==0 and not meta.st_mode & 0o022, 'Unsafe admin storage parent')
+    else:
+        name = 'agent-platform-engines_'+volume
+        source = Path('/var/lib/docker/volumes')/name/'_data'
+        require(mount.get('Type')=='volume' and mount.get('Name')==name
+                and mount.get('Source')==str(source), 'Unknown storage mount')
+    require(source.is_dir() and source.resolve()==source, 'Unknown storage path')
+    return str(source)
+
+
 def inspect_service(key, old):
     cid = compose('ps','-q',key)
     if not cid and key=='openclaw':
@@ -100,14 +128,8 @@ def inspect_service(key, old):
     actual = cmd('docker','inspect','--format','{{.Config.Image}} {{.Image}}',cid)
     require(actual==image+' '+cmd('docker','image','inspect','--format','{{.Id}}',image),
             'Running image differs from local release for '+key)
-    dest,volume = MOUNTS[key]
-    name = 'agent-platform-engines_'+volume
-    source = '/var/lib/docker/volumes/'+name+'/_data'
     mounts = json.loads(cmd('docker','inspect','--format','{{json .Mounts}}',cid))
-    require(any(m.get('Type')=='volume' and m.get('Destination')==dest and m.get('Name')==name
-                and m.get('Source')==source for m in mounts), 'Unknown storage mount')
-    require(Path(source).is_dir() and Path(source).resolve()==Path(source), 'Unknown storage path')
-    return source
+    return approved_storage(key,mounts)
 
 
 def prepare(rev):
@@ -178,6 +200,8 @@ def activate(plan, snapshot):
         for key in plan['services']:
             (snapshot/(key+'.switching')).touch()
             restart(key)
+            require(inspect_service(key, versions(plan['compose'])[key])==plan['services'][key],
+                    'Updated service did not retain the approved storage')
     if 'tenant' in plan:
         tenant('tag',*plan['tenant'][:2])
 

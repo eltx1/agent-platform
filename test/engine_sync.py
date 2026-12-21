@@ -1,5 +1,6 @@
 """Exercise release and volume recovery without Docker permissions or real credentials."""
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -102,6 +103,53 @@ class Deployment(unittest.TestCase):
                 images.tenant('version')
                 self.assertIn('DOCKER_HOST=unix:///run/user/1008/docker.sock', cmd.call_args.args)
 
+    def test_fixed_admin_bind_requires_exact_compose_and_secure_parent_chain(self):
+        from types import SimpleNamespace
+        source = '/opt/agent-platform/engines/claw-admin'
+        target = '/home/node/.openclaw'
+        mount = dict(Type='bind',Source=source,Destination=target,RW=True,Propagation='rprivate')
+        spec = dict(type='bind',source=source,target=target)
+        def config(**kw):
+            return json.dumps({'services':{'openclaw':{'volumes':[dict(spec,**kw)]}}})
+        with patch.object(images,'compose',return_value=config()) as compose, \
+             patch.object(Path,'stat',return_value=SimpleNamespace(st_uid=0,st_mode=0o40700)) as stat, \
+             patch.object(Path,'resolve',return_value=Path(source)) as resolve:
+            self.assertEqual(images.approved_storage('openclaw',[mount]),source)
+            for item in [dict(mount,Source='/tmp/state'),dict(mount,RW=False),dict(mount,Propagation='shared'),
+                         dict(mount,Destination='/app/data'),dict(mount,Type='volume')]:
+                self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[item])
+            self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount,{}])
+            self.assertRaises(RuntimeError,images.approved_storage,'omniroute',[dict(mount,Destination='/app/data')])
+            for unsafe in [config(source='/opt/other'),config(read_only=True),config(type='volume')]:
+                compose.return_value=unsafe
+                self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount])
+            compose.return_value=config()
+            stat.return_value=SimpleNamespace(st_uid=1000,st_mode=0o40700)
+            self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount])
+            stat.return_value=SimpleNamespace(st_uid=0,st_mode=0o40777)
+            self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount])
+            stat.return_value=SimpleNamespace(st_uid=0,st_mode=0o40700)
+            resolve.return_value=Path('/elsewhere')
+            self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount])
+
+    def test_admin_rollback_when_recreated_mount_changes(self):
+        data=self.tmp/'claw-admin'
+        data.mkdir()
+        (data/'settings').write_text('saved')
+        backup=self.tmp/'recovery'
+        backup.mkdir()
+        original=Path('infra/compose.yml').read_text()
+        (self.tmp/'compose.yml').write_text(original)
+        plan={'services':{'openclaw':str(data)},'compose':original}
+        with patch.object(images,'ENGINES',self.tmp),patch.object(images,'compose'), \
+             patch.object(images,'inspect_service',return_value='/other'):
+            with self.assertRaisesRegex(RuntimeError,'retain'):
+                images.activate(plan,backup)
+            (data/'settings').write_text('changed')
+            images.restore(plan,backup)
+        self.assertEqual((data/'settings').read_text(),'saved')
+        self.assertEqual((backup/'openclaw.failed/settings').read_text(),'changed')
+
     def test_recover_router_data_and_tag(self):
         volume = self.tmp/'data'
         backup = self.tmp/'backup'
@@ -110,10 +158,10 @@ class Deployment(unittest.TestCase):
         (volume/'db').write_text('v1')
         (self.tmp/'compose.yml').write_text('original')
         (self.tmp/'.env').write_text('unchanged')
-        plan={'services':{'omniroute':str(volume)},'compose':'upgrade','tenant':['candidate','new','backup','prior']}
-        with patch.object(images,'ENGINES',self.tmp),patch.object(images,'compose') as compose,patch.object(images,'tenant') as tenant:
+        plan={'services':{'omniroute':str(volume)},'compose':Path('infra/compose.yml').read_text(),'tenant':['candidate','new','backup','prior']}
+        with patch.object(images,'ENGINES',self.tmp),patch.object(images,'compose') as compose,patch.object(images,'tenant') as tenant,patch.object(images,'inspect_service',return_value=str(volume)):
             images.activate(plan,backup)
-            self.assertEqual((self.tmp/'compose.yml').read_text(),'upgrade')
+            self.assertEqual((self.tmp/'compose.yml').read_text(),plan['compose'])
             (volume/'db').write_text('v2')
             (volume/'migrated').touch()
             images.restore(plan,backup)

@@ -692,6 +692,20 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   db.prepare("UPDATE token_plans SET cap=160 WHERE plan='Starter'").run();
   await a.call('chat',{title:request.title,requestId:randomUUID()},429);
   await a.call('work',{mode:'agent',title:request.title,requestId:randomUUID(),run:true},429);
+  // Increase only the fixture account. Never change the plan or the other owner's balance.
+  db.prepare("INSERT OR REPLACE INTO token_overrides VALUES(?,'Starter',300000)").run(owner);
+  const retry={mode:'agent',title:'LORD_BUDGET_TRIAL_REPLENISHED',requestId:randomUUID(),run:true};
+  const next=await a.call('work',retry,201);
+  const deadline=Date.now()+180000;
+  for(;;){
+    const task=await a.call('agent/run?id='+next.id);
+    if(task.state==='complete'){assert.equal(task.tokenUsage.tokens,40);break}
+    assert.ok(['queued','running'].includes(task.state)&&Date.now()<deadline,'Replenished task '+task.state);
+    await wait(900);
+  }
+  const topup=(await a.call('usage')).membership.tokens;
+  assert.equal(topup.used,200);assert.equal(topup.held,0);
+  console.log('PASS test-only allowance raised to 300000, blocked user completed a new task, 40 tokens');
   db.close();
   console.log('PASS real prepared OpenClaw chat and task share one allowance. Fixture startup ms',sent-before,'first text ms',latency.first_ms);
 }

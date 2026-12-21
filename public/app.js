@@ -497,6 +497,12 @@ async function prepareWorkspace(retried=false){
  });
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());
+function resumeComposer(){
+ if(!document.hidden&&state.user&&!$('desk').hidden&&document.activeElement===$('prompt')&&
+    !document.querySelector('dialog[open]')&&mayPrepareWorkspace())prepareWorkspace();
+}
+document.addEventListener('visibilitychange',resumeComposer);
+window.addEventListener('pageshow',resumeComposer);
 $('prompt').addEventListener('input',()=>{
  const out=$('tokenPlan').querySelector('p');if(out)out.textContent='';
  if(mode==='chat'&&document.activeElement===$('prompt')&&!document.querySelector('dialog[open]'))prepareWorkspace();
@@ -526,7 +532,10 @@ const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:
     }finally{$('submit').disabled=false;refreshUsage()}
   }
 });
-$('voiceOpen').onclick=()=>{if(!$('submit').disabled){chatWarmup.stop();if(!state.talk)prepareWorkspace();else{preparation=null;preparationView()}voiceUI.open()}};
+$('voiceOpen').onclick=()=>{if(!$('submit').disabled){chatWarmup.stop();if(!state.talk)prepareWorkspace();else{
+   preparation=null;preparationView();
+   request('/api/prepare-workspace',{mode:'voice',thread:currentThread,prepareId:crypto.randomUUID()}).catch(()=>{});
+ }voiceUI.open()}};
 $('imageOpen').onclick=()=>creativeUI.open('image');
 $('videoOpen').onclick=()=>creativeUI.open('video');
 let budgetKey='';

@@ -105,7 +105,9 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   // agent and its existing data, and let OpenClaw allocate each agentDir.
   const entries={platform:{default:true,workspace:'/home/node/.openclaw/workspace'}};
   for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
-  config.agents={defaults:{model:{primary:'pilot/lord-pilot'}},entries};
+  // The managed workspace has short identity, role and memory files.
+  // Cap automatic bootstrap separately from deliberate file / memory reads.
+  config.agents={defaults:{model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
   if(dialog){
     ensure(!chat&&!search&&!repo&&!hosts.length);
     // Only a zero-grant workspace can host this internal, tool-free role.

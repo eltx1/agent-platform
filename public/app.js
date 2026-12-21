@@ -294,7 +294,7 @@ function openChatSource(thread,entry){
  resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
  return true;
 }
-const runs=agentRuns({
+const runs=agentRuns({prepareTask,
  canFollowUp:()=>state.agentExtended,
  followUp(job,text=''){
    if(!mayReplace())return false;
@@ -473,25 +473,30 @@ function prepareConversation(){
  chatWarmup.plan(()=>mode==='chat'&&owner===state.user?.handle&&thread===currentThread&&
    !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),()=>prepareWorkspace());
 }
-async function prepareWorkspace(retried=false){
+function prepareTask(event){
+ const target=event.currentTarget;
+ if(!target?.isConnected||!target.closest('dialog[open]')||!state.agentReady)return;
+ return prepareWorkspace(false,'agent');
+}
+async function prepareWorkspace(retried=false,intent=mode){
  chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
- const thread=mode==='chat'?currentThread:null,owner=state.user.handle;
- if(preparation?.owner===owner&&preparation.mode===mode&&preparation.thread===thread&&preparation.until>Date.now()){
+ const thread=intent==='chat'?currentThread:null,owner=state.user.handle;
+ if(preparation?.owner===owner&&preparation.mode===intent&&preparation.thread===thread&&preparation.until>Date.now()){
    preparation.wake?.();
    return;
  }
  const prepareId=crypto.randomUUID();
- const x=preparation={owner,mode,thread,prepareId,until:Date.now()+150000};
+ const x=preparation={owner,mode:intent,thread,prepareId,until:Date.now()+150000};
  preparationView();
  setTimeout(()=>{if(preparation===x){preparation=null;preparationView()}},150000);
  let result;
- try{result=await request('/api/prepare-workspace',{mode,thread,prepareId})}catch{}
+ try{result=await request('/api/prepare-workspace',{mode:intent,thread,prepareId})}catch{}
  x.ready=result?.ready===true;x.skip=!x.ready;
  if(preparation===x)preparationView();
  x.wake=retryPreparation(result,{retried,
-   eligible:()=>preparation===x&&mode==='chat'&&x.mode===mode&&owner===state.user?.handle&&
-     thread===currentThread&&x.until>Date.now()&&mayPrepareWorkspace()&&document.activeElement===$('prompt')&&
+   eligible:()=>preparation===x&&x.mode===mode&&owner===state.user?.handle&&
+     (mode==='agent'||thread===currentThread)&&x.until>Date.now()&&mayPrepareWorkspace()&&document.activeElement===$('prompt')&&
      !document.querySelector('dialog[open]'),
    run:()=>{preparation=null;prepareWorkspace(true)}
  });
@@ -505,7 +510,7 @@ document.addEventListener('visibilitychange',resumeComposer);
 window.addEventListener('pageshow',resumeComposer);
 $('prompt').addEventListener('input',()=>{
  const out=$('tokenPlan').querySelector('p');if(out)out.textContent='';
- if(mode==='chat'&&document.activeElement===$('prompt')&&!document.querySelector('dialog[open]'))prepareWorkspace();
+ if(document.activeElement===$('prompt')&&!document.querySelector('dialog[open]'))prepareWorkspace();
 });
 const creativeUI=creativePanel({owner:()=>state.user?.handle,request,lang:()=>language,refresh:refreshUsage,explain:t});
 const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:t,
@@ -646,7 +651,7 @@ function authLabels(){
  $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
-const studioUI=taskStudio({request,video,openChatSource,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
+const studioUI=taskStudio({prepareTask,request,video,openChatSource,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
 const showBrowser=privateBrowser({request,language:()=>language,owner:()=>state.user?.handle});
 function render(){
  showBrowser(state);studioUI.sync();

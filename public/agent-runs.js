@@ -175,7 +175,7 @@ function documentView(text){
   return article;
 }
 
-export function agentRuns({review,editResult,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
+export function agentRuns({prepareTask,review,editResult,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
   const dialog=element('dialog',undefined,'agent-runs');
   const heading=element('h2');
   heading.id='agentRunHeading';heading.tabIndex=-1;
@@ -665,11 +665,12 @@ export function agentRuns({review,editResult,request,lang,owner,enabled,reload,r
       for(const item of c.sources){
         const a=element('a',item.title),li=element('li');
         if(item.page&&item.url==='file:page/'+item.page){
-          li.append(element('span',item.title+' · '+tr('صفحة ','Page ')+item.page));list.append(li);continue;
+          li.append(element('span',item.title+' · '+tr('صفحة ','Page ')+item.page));
+        }else{
+          if(!item.url.startsWith('https://'))continue;
+          a.href=item.url;a.rel='noopener noreferrer';a.target='_blank';
+          li.append(a,element('small',' · '+[item.date,item.checked&&tr('تاريخ البحث ','Retrieved ')+item.checked].filter(Boolean).join(' · ')));
         }
-        if(!item.url.startsWith('https://'))continue;
-        a.href=item.url;a.rel='noopener noreferrer';a.target='_blank';
-        li.append(a,element('small',' · '+[item.date,item.checked&&tr('تاريخ البحث ','Retrieved ')+item.checked].filter(Boolean).join(' · ')));
         if(item.excerpt){
           const details=element('details'),body=element('p',item.excerpt);
           body.dir='auto';
@@ -725,6 +726,10 @@ export function agentRuns({review,editResult,request,lang,owner,enabled,reload,r
     };
     if(running)box.append(button(tr('إيقاف المهمة','Stop task'),()=>act('stop'),'run-cancel'));
     if(c.resumes<3&&c.canResume!==false){
+      if(!running&&prepareTask){
+        box.addEventListener('focusin',prepareTask);
+        box.addEventListener('pointerenter',prepareTask,{once:true});
+      }
       box.append(element('small',tr('الاستئناف للتحليل فقط. التوجيه يوقف الدور الحالي ويكمل بعد تأكيد التوقف.','Resumes are analysis only. Redirect stops this turn and continues after confirmation.')),input,
         button(running?tr('إيقاف وتوجيه','Stop and redirect'):tr('استئناف المهمة','Resume task'),()=>act(running?'steer':'resume'),'primary'));
     }

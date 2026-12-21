@@ -20,7 +20,7 @@ function runCell(code,target){
     frame.src='/api/code-cell';target.append(frame);
   });
 }
-export function taskStudio({request,video,openChatSource,lang,user,refresh,show,report}){
+export function taskStudio({prepareTask,request,video,openChatSource,lang,user,refresh,show,report}){
  const tr=(ar,en)=>lang()==='ar'?ar:en;
  const trigger=document.getElementById('openStudio');
  const modal=add('dialog','','suite-dialog'),status=add('p','','muted'),content=add('section','','suite-panel');
@@ -221,12 +221,12 @@ export function taskStudio({request,video,openChatSource,lang,user,refresh,show,
    const access=d.engine?.access??{};
    const allowedAgents=agents.filter(([key])=>access[key]!==false);
    const current=()=>serial===token&&owner===user()?.handle;
-   const work=workPanel({root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
+   const work=workPanel({prepareTask,root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
    if(tab==='explore')work.explore();
    if(['files','skills','memory','computer'].includes(tab)){
      const {lordPanel}=await import('./lord.js');
      if(!current())return;
-     await lordPanel({tab,focus,d,root:content,field,button,add,row,request,launch,open,current,tr,status,close:()=>modal.close()});
+     await lordPanel({prepareTask,tab,focus,d,root:content,field,button,add,row,request,launch,open,current,tr,status,close:()=>modal.close()});
      if(!current())return;
    }
    if(tab==='memory'&&access.memory){

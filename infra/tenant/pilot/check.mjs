@@ -61,7 +61,7 @@ for(const role of ['private','agent']){
       '--memory=1024m','--memory-swap=1024m','--shm-size=192m','--pids-limit=256','--cpus=1',
       '--log-driver=none','--tmpfs','/tmp:rw,nosuid,nodev,size=128m',...pilotMounts(root),
       ...(role==='agent'&&mode==='fixture'?['--mount','type=bind,src='+config+',dst=/opt/lord/lord.json,readonly']:[]),
-      '--entrypoint','node','lord-tenant:2026.12.16','-e',probe,role,mode);
+      '--entrypoint','node','lord-tenant:2026.12.17','-e',probe,role,mode);
     console.log(role+' '+result);
   }finally{
     // Only remove a disposable check still running after the bounded client timeout.

@@ -48,7 +48,7 @@ services:
       start_period: 40s
   openclaw:
     <<: *runtime
-    image: ghcr.io/openclaw/openclaw:2026.12.16
+    image: ghcr.io/openclaw/openclaw:2026.12.17
     init: true
     mem_limit: 1536m
     cpus: 1

@@ -39,4 +39,4 @@
 - `node --test test/search-integration.test.mjs test/web-lookup.test.mjs test/x-lookup.test.mjs test/tenant-live-peer.test.mjs` يفحص حدود الصلاحيات، وصحة المدخلات، ومصدر النتائج، وحدود الاتصال.
 - ضمن فحوص CI، يُشغّل `test/tenant-web-lookup.mjs` بوابة المحرك المثبّتة في حاوية بلا شبكة. توفر محاكاة HTTPS محلية صفحة وخدمة بحث اصطناعيتين. لا يستهلك الفحص رصيدًا ولا يثبت توفر الخدمة العامة وقت التشغيل.
 - يشغّل `smokeX(docker)` في `test/tenant-x-lookup.mjs` بوابة المحرك في حاوية منفصلة بلا شبكة، مع شهادة محلية ومفتاح اصطناعي. يفحص طلب البحث والروابط الراجعة دون الاتصال بالمزوّد الحقيقي.
-- [دليل البحث](https://docs.openclaw.ai/tools/web) و[دليل قراءة الصفحات](https://docs.openclaw.ai/tools/web-fetch) و[تنفيذ الإصدار المثبّت](https://github.com/openclaw/openclaw/tree/v2026.12.16).
+- [دليل البحث](https://docs.openclaw.ai/tools/web) و[دليل قراءة الصفحات](https://docs.openclaw.ai/tools/web-fetch) و[تنفيذ الإصدار المثبّت](https://github.com/openclaw/openclaw/tree/v2026.12.17).

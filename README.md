@@ -2,6 +2,17 @@
 
 A bilingual workspace with private chat threads, bounded model context, agent drafts and jobs, Social feeds and private messages, memberships and an operator console. The product plan is in [docs/product-plan.ar.md](docs/product-plan.ar.md). The display name uses BRAND_NAME.
 
+## Start here
+
+| Goal | Entry point |
+| --- | --- |
+| Get a workspace running | [Local development](#local-development) and [architecture, application boundaries and tests](docs/workspace-architecture.md) |
+| Use the product in Arabic | [دليل لورد](docs/lord-workspace.ar.md) |
+| Operate or update a live installation | [Deployment and verification](docs/operations.md) |
+| Find an API, an engine capability or a troubleshooting guide | [Documentation index](docs/README.md) |
+
+The web app and the Android and iOS wrappers share a single workspace. Lord handles permissions, jobs, files, budgets and result display. OpenClaw owns model sessions and supported tools. OmniRoute resolves the selected inference route. Release pins and live verification are separate checks.
+
 ## Lord AI identity and release
 
 The platform, PWA and mobile display names are Lord AI. The launcher artwork uses the supplied orange and sand mark. Both native wrappers target https://lordai.net by default. Their existing application identifiers are retained for update compatibility. The brand is applied to shared web screens, including RTL, dark mode, chat, social, billing and admin.
@@ -89,7 +100,7 @@ Open Admin → Operations for the enrollment count, worker acknowledgement, agen
 
 The live broker measures host memory, the dedicated rootless cgroup, launch reservations and CPU pressure. Containers retain safety ceilings. The group has one shared memory ceiling. The broker reclaims idle agents before refusing a new start and protects running jobs and private sessions. Open browser requests wait in a session-bound queue while the tab is active. A web restart or 30 seconds without renewal ends a pending browser wait. Agent queue state persists in SQLite.
 
-For a host already using all-account isolation, extract the tested revision of infra, lib, public and server.mjs under a new root-owned directory in /opt/agent-platform. After web promotion, run the staged infra/tenant/live/upgrade-shared.sh with the exact current release SHA using its absolute path. It gates on idle work, compares the web release, snapshots changed runtime files, applies the dedicated resource control and verifies the worker and broker. Keep the recovery directory. Use the staged rollout.mjs with the shared subcommand and tenant UID on an idle host to verify three synthetic desktops, two agent requests and cleanup. Never repeat the initial activation.
+For a manual maintenance window on a host already using all-account isolation, extract the tested revision of infra, lib, public and server.mjs under a new root-owned directory in /opt/agent-platform. After web promotion, run the staged infra/tenant/live/upgrade-shared.sh with the exact current release SHA using its absolute path. It gates on idle work, compares the web release, snapshots changed runtime files, applies the dedicated resource control and verifies the worker and broker. Keep the recovery directory. Use the staged rollout.mjs with the shared subcommand and tenant UID on an idle host to verify three synthetic desktops, two agent requests and cleanup. Never repeat the initial activation.
 
 ## OVH deployment
 

@@ -86,3 +86,21 @@ test('Chat selection schedules one early preparation but yields to voice, focus 
   t.mock.timers.tick(3000);
   assert.equal(started,1);
 });
+
+import {workspaceArrival} from '../public/workspace-preparation.js';
+test('visible workspace starts once per arrival with bounded return and no hidden or guest preparation',()=>{
+  let ms=0;
+  const enter=workspaceArrival(()=>ms);
+  assert.equal(enter(undefined,true),false);
+  assert.equal(enter('one',false),false);
+  assert.equal(enter('one',true),true);
+  assert.equal(enter('one',true),false);
+  enter('one',false);
+  ms=8000;assert.equal(enter('one',true),false);
+  ms=200000;assert.equal(enter('one',true),false);
+  enter('one',false);
+  assert.equal(enter('one',true),true);
+  assert.equal(enter('two',true),true);
+  assert.equal(enter(null,true),false);
+  assert.equal(enter('two',true),true);
+});

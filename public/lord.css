@@ -3,7 +3,7 @@
 #tokenPlan{grid-column:1/-1;width:100%}
 .lord-budget summary{cursor:pointer;font-weight:550;color:var(--muted);padding:5px 0}
 .lord-budget[open]{padding:9px;border:1px solid var(--line);border-radius:14px}
-.lord-budget input{box-sizing:border-box;display:block;border:1px solid var(--line);border-radius:8px;max-width:100%;background:var(--card);color:inherit;padding:7px;margin:5px 0}
+.lord-budget select,.lord-budget input{box-sizing:border-box;display:block;border:1px solid var(--line);border-radius:8px;max-width:100%;background:var(--card);color:inherit;padding:7px;margin:5px 0}
 .lord-budget p,.lord-preview,.lord-panel pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .lord-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
 .lord-panel .lord-card{display:flex;flex-direction:column;gap:6px;justify-content:space-between;padding:16px}

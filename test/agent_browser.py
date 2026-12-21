@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
  origin = f"http://127.0.0.1:{port}"
  env = {**os.environ, "PORT": str(port), "APP_ORIGIN": origin, "DB_PATH": str(Path(temp) / "test.sqlite"),
         "AGENT_BROKER_URL": f"http://127.0.0.1:{broker.server_port}/run", "AGENT_BROKER_KEY": "test",
-        "AGENT_WORKER_MODE": "external", "AGENT_EXTENDED_PROTOCOL": "1", "CHAT_GATEWAY_KEY": ""}
+        "AGENT_WORKER_MODE": "external", "AGENT_EXTENDED_PROTOCOL": "1", "CHAT_GATEWAY_KEY": "", "CHAT_MODEL": ""}
  web = subprocess.Popen(["node", "server.mjs"], env=env)
  worker = None
  try:
@@ -350,6 +350,24 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.locator('.lord-card')).to_have_count(1)
    pick('Instructions')
    expect(tools.locator('.lord-card pre')).to_contain_text('timeline')
+   tools.get_by_text('Estimate cost & plan',exact=True).click()
+   tools.get_by_label('Include skill instructions in estimate').select_option(label='Incident review')
+   tools.get_by_label('Optional token target',exact=True).fill('١٠')
+   with page.expect_request(lambda req: req.url.endswith('/api/lord') and req.method=='POST' and req.post_data_json.get('action')=='estimate') as quote:
+    pick('Estimate')
+   assert quote.value.post_data_json['bytes']==len(tools.locator('.lord-card pre').text_content().encode())
+   assert 'text' not in quote.value.post_data_json
+   # This offline fixture has no enabled model. Check the actual denial, then
+   # supply a deterministic quote for the UI. The live API is covered in workspace.test.
+   expect(tools.locator('.lord-budget')).to_contain_text('Estimates are unavailable for this route')
+   def quote_response(route):
+    assert route.request.post_data_json==quote.value.post_data_json
+    return route.fulfill(json={'input':240,'output':60,'usd':None,'remaining':500})
+   page.route('**/api/lord',quote_response)
+   pick('Estimate')
+   expect(tools.locator('.lord-budget')).to_contain_text('Above target')
+   expect(tools.locator('.lord-budget')).to_contain_text('≈ 300')
+   page.unroute('**/api/lord',quote_response)
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    pick('Lord Computer')
    expect(tools.get_by_role('button',name='Code & Python',exact=True)).to_be_visible()
@@ -384,7 +402,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
      assert mode=='web'
      return route.fulfill(json={'items':[{'title':'IANA','text':'Source','url':'https://www.iana.org/','date':''}],'via':'gateway'})
     assert action=='research'
-    route.fulfill(json={'ticket':'preview','checked':'2026-12-18','items':[
+    route.fulfill(json={'ticket':'preview','checked':'2026-12-18','via':['native','crossref'],'items':[
       {'title':'Study '+str(i),'url':'https://source'+str(i)+'.org','text':'Abstract','date':'2025'} for i in [1,2]]})
    # Search the actual saved tasks, before any work-tools fixture is installed.
    pick('Memory')
@@ -448,6 +466,15 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.get_by_text('Choose at least two distinct domains.',exact=False)).to_be_visible()
    tools.get_by_label('Study 1',exact=True).check()
    expect(compare).to_be_enabled()
+   expect(tools.get_by_text('2025 · Crossref',exact=True)).to_be_visible()
+   tools.get_by_label('Deep search & editable plan',exact=True).check()
+   pick('Find sources')
+   pick('Clear source selection')
+   expect(compare).to_be_disabled()
+   pick('Balance dates and domains')
+   expect(compare).to_be_enabled()
+   expect(tools.get_by_label('Study 1',exact=True)).to_be_checked()
+   print('PASS per-result origin, editable deep plan and manual source balancing')
    tools.get_by_label('Search terms',exact=True).fill('Selected')
    pick('Search notes')
    expect(tools.get_by_text('Selected project note',exact=True)).to_be_visible()
@@ -483,7 +510,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.route('**/api/skill-library',registry_response)
    tools.get_by_text('ClawHub library',exact=True).click()
    skill_search=tools.get_by_label('Find a skill',exact=True)
-   for publisher,slug in [('terrycarter1985','markdown-table-generator'),('mike47512','release-notes')]:
+   for publisher,slug in [('terrycarter1985','markdown-table-generator'),('mike47512','release-notes'),('huajianjiu000','professional-email-writer')]:
     pick(slug)
     expect(skill_search).to_have_value('@'+publisher+'/'+slug)
    skill_search.fill('writing')

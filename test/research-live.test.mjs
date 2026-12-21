@@ -100,3 +100,57 @@ test('unusable web results cannot turn an index-only search into a success for g
   assert.equal(data.items.length,1);
   assert.equal(data.parallelUsed,false);
 });
+
+import {diverseSelection,citationReview} from '../public/research-evidence.js';
+test('deep research preserves early work, a late recent result, and individual retrieval labels without adding model context',async()=>{
+  const native=async()=>[
+    ...[2012,2015,2019,2025].map(date=>({title:'Update '+date,url:'https://one.org/p'+date,date,text:'publication'})),
+    {url:'https://two.org/memo?utm_source=a',title:'one copy',text:'findings'},
+    {url:'https://www.two.org/memo?utm_source=b',title:'same work',text:'summary'}
+  ];
+  const seen=[];
+  const read=period=>research({...opt,parallel:false,deep:true,period},native,
+    {key:'',measure:async(name,fn)=>{seen.push(name);return fn()}});
+  const recent=await read('recent'),old=await read('archive');
+  assert.equal(recent.items[0].date,'2025');
+  assert.equal(old.items[0].date,'2012');
+  assert.equal(recent.items.length,4);
+  assert.ok(recent.via.every(x=>x==='native'));
+  assert.ok(!recent.items.some(x=>'via' in x));
+  assert.deepEqual(seen,['research.native','research.native']);
+});
+test('opted-in Parallel starts while a slow scholarly response is pending and the last authorization check still wins',async()=>{
+  let active=true;
+  const gate=Promise.withResolvers(),terms=[],seen=[];
+  const external=mcp(terms,id=>{
+    gate.resolve();
+    return Response.json({id,jsonrpc:'2.0',result:{structuredContent:{results:items}}});
+  });
+  const transport=async(url,opts)=>{
+    if(url.includes('mcp.parallel.ai'))return external(url,opts);
+    if(url.includes('crossref.org'))await gate.promise;
+    return Response.json({});
+  };
+  const out=await research({query:'topic',deep:true,parallel:true},async()=>[],{
+    key:'',transport,allowed:()=>active,measure:async(name,fn)=>{seen.push(name);return fn()}
+  });
+  assert.ok(out.parallelUsed);
+  assert.deepEqual(out.via,['parallel','parallel','parallel']);
+  assert.ok(['native','crossref','pmc','datacite','parallel'].every(x=>seen.includes('research.'+x)));
+  assert.equal(terms.length,3);
+  await assert.rejects(research({query:'topic',deep:true,parallel:true},async()=>{active=false;return []},
+    {key:'',transport,allowed:()=>active}),/forbidden/);
+  assert.equal(terms.length,3);
+});
+test('balanced selection and Arabic citation review are deterministic, bounded and preserve original indices',()=>{
+  const sources=[{url:'https://one.org',date:'1990'},{url:'https://www.one.org',date:'2000'},{url:'https://two.org',date:''},
+    {url:'https://three.org',date:'2024-12-12'},{url:'https://four.org',date:'2025'}];
+  assert.deepEqual([...diverseSelection(sources,true,3)],[0,4,2]);
+  assert.deepEqual([...diverseSelection(sources,false,3)],[0,2,3]);
+  const out=citationReview('# تقرير\nمقارنة النسب [١، ۲] [1]\nThis sentence lacks any numbered evidence.\nClaim [99]\nملاحظة [٥]',sources);
+  assert.equal(out.tagged,2);
+  assert.deepEqual(out.invalid,[{id:99,line:4}]);
+  assert.deepEqual(out.missing.map(x=>x.line),[3]);
+  assert.deepEqual(out.hits.map(x=>x.length),[1,1,0,0,1]);
+  assert.equal(out.hits[4][0].line,5);
+});

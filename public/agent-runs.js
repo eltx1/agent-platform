@@ -1,3 +1,4 @@
+import {citationReview} from './research-evidence.js';
 import {reportAnswer} from './report-answer.js';
 const labels={
   list:['مهامي','My tasks'],detail:['المحادثة','Conversation'],back:['كل المهام','All tasks'],
@@ -662,7 +663,8 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     if(c.direction)answer.append(element('p',tr('آخر توجيه','Latest direction')+' · '+c.direction));
     if(c.sources?.length){
       const list=element('ol',undefined,'work-links');
-      for(const item of c.sources){
+      const review=job.state==='complete'&&job.result?citationReview(job.result,c.sources):null;
+      for(const [n,item] of c.sources.entries()){
         const a=element('a',item.title),li=element('li');
         if(item.page&&item.url==='file:page/'+item.page){
           li.append(element('span',item.title+' · '+tr('صفحة ','Page ')+item.page));
@@ -670,6 +672,14 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
           if(!item.url.startsWith('https://'))continue;
           a.href=item.url;a.rel='noopener noreferrer';a.target='_blank';
           li.append(a,element('small',' · '+[item.date,item.checked&&tr('تاريخ البحث ','Retrieved ')+item.checked].filter(Boolean).join(' · ')));
+        }
+        if(review?.hits[n]?.length){
+          const uses=element('details');
+          uses.append(element('summary',tr('مواضع الإحالة في التقرير','Cited in the report')));
+          for(const hit of review.hits[n]){
+            const line=element('p',hit.line+' · '+hit.text);line.dir='auto';uses.append(line);
+          }
+          li.append(uses);
         }
         if(item.excerpt){
           const details=element('details'),body=element('p',item.excerpt);
@@ -680,9 +690,18 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
         list.append(li);
       }
       answer.append(element('strong',tr('مصادر البحث','Search sources')),list);
-      if(job.state==='complete'&&job.result){
-        const refs=[...job.result.matchAll(/\[(\d+)\]/g)].map(m=>Number(m[1]));
-        if(!refs.length||refs.some(i=>i<1||i>c.sources.length))
+      if(review){
+        if(review.missing.length||review.invalid.length){
+          const flags=element('details');
+          flags.append(element('summary',tr('أسطر تحتاج مراجعة المراجع','Lines to check for citations')),
+            element('small',tr('الفحص يطابق الأرقام فقط. راجع النص الأصلي للتأكد من دقة الاستدلال.','This checks reference numbers only. Read the evidence to verify each claim.')));
+          for(const hit of review.invalid)flags.append(element('p',tr('سطر ','Line ')+hit.line+' · ['+hit.id+']'));
+          for(const hit of review.missing){
+            const line=element('p',hit.line+' · '+hit.text);line.dir='auto';flags.append(line);
+          }
+          answer.append(flags);
+        }
+        if(!review.tagged||review.invalid.length)
           answer.append(element('p',tr('راجع الاستشهادات. بعض أرقام المراجع غير موجودة أو لم يذكر التقرير إحالات رقمية.','Review citations. Numbered references are missing or out of range.')));
       }
     }

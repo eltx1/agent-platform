@@ -16,7 +16,7 @@ import {videoComposer} from './social-video.js';
 import {welcome} from './landing.js';
 import {languageCookie, preferredLanguage, supportedLanguage} from './language.js';
 import {center} from './center.js';
-import {retryPreparation,composerWarmup,lowAgentBalance,workspaceArrival} from './workspace-preparation.js';
+import {retryPreparation,composerWarmup,lowAgentBalance,workspaceArrival,workspaceRoute,changesWorkspace} from './workspace-preparation.js';
 const $ = id => document.getElementById(id);
 function stored(key){
  try{return localStorage.getItem(key);}catch{return null;}
@@ -199,6 +199,11 @@ function authFailure(error){
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 import {estimateBox} from './lord.js';
 async function request(path,data){
+ if(changesWorkspace(path,data)){
+   chatWarmup.stop();
+   preparation=null;
+   preparationView();
+ }
  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
  const authRequest=['/api/register','/api/login','/api/auth/google','/api/auth/google/start'].includes(path);
  const browserRequest=path==='/api/browser';
@@ -479,10 +484,10 @@ function mayPrepareWorkspace(){
 const chatWarmup=composerWarmup(),arrived=workspaceArrival();
 function onWorkspaceEntry(){
  const owner=state.user?.handle,intent=mode,thread=currentThread;
- const visible=!document.hidden&&!$('desk').hidden&&location.hash==='#agent';
+ const visible=!document.hidden&&!$('desk').hidden&&workspaceRoute(location.hash);
  if(!arrived(owner,visible))return;
  const eligible=()=>owner===state.user?.handle&&intent===mode&&thread===currentThread&&
-   location.hash==='#agent'&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
+   workspaceRoute(location.hash)&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
    !navigator.connection?.saveData&&!preparation&&!lastChat(owner)&&
    (intent==='chat'?state.inference:state.agentReady)&&state.user.membership?.tokens?.remaining!==0;
  chatWarmup.plan(eligible,()=>prepareWorkspace(),intent);

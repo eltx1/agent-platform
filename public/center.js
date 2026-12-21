@@ -293,6 +293,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
         [tr('الإيجنت','Agent'),b.agent],[tr('محجوز مؤقتًا','Reserved'),b.held]])
         breakdown.append(group('token-cell',el('small',label),el('bdi',number(value))));
       const body=group('token-usage',main,breakdown);
+      if(b.supplement)body.append(el('small',tr('منها رصيد إضافي حتى التجديد · ','Includes extra tokens until reset · ')+number(b.supplement)));
       if(b.estimated)body.append(el('small',tr('استهلاك تقديري غير مخصوم من الرصيد · ','Estimated usage excluded from the balance · ')+number(b.estimated)+tr(' توكن لطلبات بدون تقرير نهائي.',' tokens for calls without final usage.')));
       body.append(el('small',tr('كل استدعاء بيحسب المدخلات والمخرجات، بما فيها سياق المحادثة وخطوات المهمة.','Each call includes input and output, including conversation context and task steps.')));
       return body;
@@ -701,7 +702,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
     }
     const valid=(...fields)=>fields.every(field=>field.reportValidity());
     if(tab==='audit'){
-      const actions={'erasure-start':tr('بدء مراجعة طلب حذف','Deletion review started'),'flag-read':tr('عرض رد مُبلّغ عنه','Reported answer opened'),'flag-review':tr('مراجعة بلاغ رد','Answer reviewed'),android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
+      const actions={'erasure-start':tr('بدء مراجعة طلب حذف','Deletion review started'),'flag-read':tr('عرض رد مُبلّغ عنه','Reported answer opened'),'flag-review':tr('مراجعة بلاغ رد','Answer reviewed'),android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),supplement:tr('رصيد مؤقت','Temporary tokens'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
       const list=section(tr('آخر ١٠ تعديلات إدارية','Last 10 admin changes'));
       for(const a of data.audit){
         let target=a.target;
@@ -710,6 +711,10 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
           const policy=JSON.parse(a.target);
           target=[number(policy.memoryMiB)+' MiB',number(policy.waitSeconds)+tr(' ث',' s'),
             number(policy.errorLimit)+tr(' أخطاء في الدقيقة',' errors/min')].join(' · ');
+        }catch{target='—'}
+        if(a.action==='supplement')try{
+          const log=JSON.parse(a.target);
+          target='@'+log.handle+' · '+number(log.from)+' → '+number(log.to)+' · '+when(log.resetAt);
         }catch{target='—'}
         const memberAction=['member','release','quota','decline'].includes(a.action);
         const destination={android:'android',ads:'ads',plan:'plans',dispatch:'operations',placement:'ads','alert-settings':'alerts','alert-ack':'alerts',moderate:'reports'}[a.action];
@@ -784,6 +789,21 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
           tr('حذف الحدود المخصّصة لحساب ','Remove all custom limits for ')+'@'+m.handle+'?',
           'quota',{handle:m.handle,chat:null,agent:null,outputTokens:null,tokenCap:null}));
         row.append(group('filterbar',assign,quotaButton,inherit));
+        if(m.tokens?.enabled&&m.tokens.cap>0&&Number.isInteger(m.tokens.supplementVersion)){
+          const b=m.tokens,base=b.cap-b.supplement;
+          const extra=capInput(b.supplement);
+          extra.max=String(10000000000-base);extra.min='0';extra.required=true;
+          const apply=button(tr('حفظ الرصيد المؤقت','Save temporary tokens'),()=>{
+            if(!valid(extra))return;
+            const amount=Number(extra.value);
+            if(amount===b.supplement)return;
+            return checkedSave(tr('تغيير إجمالي توكنات ','Set total tokens for ')+'@'+m.handle+' · '+number(b.cap)+' → '+number(base+amount)+' · '+
+              tr('حتى التجديد فقط ','only until reset ')+when(b.resetAt)+'?', 'supplement',
+              {handle:m.handle,plan:m.code,base,amount,version:b.supplementVersion,resetAt:b.resetAt});
+          });
+          row.append(group('fields',linkField(tr('توكنات إضافية حتى التجديد','Extra tokens until reset'),extra),apply),
+            el('small',tr('ينتهي الرصيد المؤقت تلقائيًا عند التجديد. اكتب صفرًا لإلغائه.','Temporary tokens expire at reset. Enter zero to remove them.')));
+        }
         if(m.assigned)row.append(button(tr('إنهاء التفعيل اليدوي','End manual assignment'),()=>checkedSave(
           tr('إنهاء التفعيل اليدوي لحساب ','End the manual assignment for ')+'@'+m.handle+'?',
           'release',{handle:m.handle}),'admin-danger'));

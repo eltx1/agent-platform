@@ -198,3 +198,32 @@ test('speculative startup reuses only the exact scope and cannot evict another u
   assert.equal(await p.warm('a',scope),false);
   await p.drain();
 });
+
+test('operator-only supplement expires on reset, cannot stack on retry and preserves restrictions, reservations and plan caps',t=>{
+  const {db,b,product,set,balance}=fixture(t);set(50000);
+  const path='/api/admin/supplement',resetAt=balance().resetAt;
+  const request={handle:'member',plan:'Starter',base:50000,amount:250000,resetAt,version:0};
+  const apply=(data={},actor=admin)=>product.write(path,actor,{...request,...data});
+  assert.throws(()=>apply({},user),/forbidden/);
+  assert.throws(()=>apply({amount:-1}),/invalid/);
+  assert.throws(()=>apply({resetAt:resetAt-1}),/stale/);
+  assert.throws(()=>apply({plan:'Business'}),/stale/);
+  b.hold('task','a',agent,200,800);
+  apply();
+  assert.equal(balance().remaining,299000);
+  assert.equal(balance().custom,null);
+  assert.equal(balance('b').cap,50000);
+  assert.throws(()=>apply(),/stale/);
+  assert.equal(balance().cap,300000);
+  const audit=db.prepare("SELECT * FROM audit WHERE action='supplement'").all();
+  assert.equal(audit.length,1);assert.equal(audit[0].actor,'op');
+  assert.equal(JSON.parse(audit[0].target).to,250000);
+  assert.equal(balance('a','Starter',resetAt).cap,50000);
+  assert.equal(balance('a','Starter',resetAt).supplement,0);
+  apply({version:1,amount:0});
+  assert.equal(balance().remaining,49000);
+  assert.throws(()=>apply({amount:50000}),/stale/);
+  set(0);
+  assert.equal(balance().remaining,0);
+  assert.throws(()=>apply({version:2,base:0}),/stale/);
+});

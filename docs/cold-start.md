@@ -60,3 +60,24 @@ A separate gateway check with a local synthetic provider returned HTTP 200 for o
 Run cold, warm, idle-expired and changed-grant cases on the same isolated test account and host. Compare a plain task, a host-scoped page read and a return to the plain task. Confirm same-scope reuse, grant revocation, local speech, native skill listing, memory reads, tool access and private handoff. Record success and failure counts alongside median and p95 from enough samples under similar host load. Never lower the readiness threshold, replay paid actions or recycle a privileged runtime to improve a measurement.
 
 References include [OpenClaw multi-agent routing](https://docs.openclaw.ai/concepts/multi-agent) and [gateway startup diagnostics](https://docs.openclaw.ai/cli/gateway/restart-and-supervision).
+
+## December 21 baseline before the change
+
+The admin dashboard reported 5 successful cold starts, a median of 46.678 s overall and 44.461 s waiting for OpenClaw readiness. Median network setup was 1.495 s. Separately, 35 agent relay samples had a 0 ms median queue, 35 ms policy time, 1.897 s to first output and 2.433 s to completion. The 95th percentile for completion was 4.880 s. These windows have different sample counts and cannot be paired by rank.
+
+The long team trial spent about 30 s in the first attempt, 31 s awaiting manual resumption and 14 s in the resumed attempt. The first three relay completions took 2.765, 2.856 and 3.195 s respectively and did not hit the reply cap. Three further receipts followed resumption. The next team trial completed in about 11 s with four receipts and no pause. Receipt verification now emits a reason at the boundary described in the [team guide](parallel-team.ar.md). Historical rows do not record enough detail to assign a specific rejected field retroactively.
+
+When the workspace is visible, task mode can prepare after 260 ms. Chat retains a 1.4 s window to prioritize a microphone tap. Selecting team roles and focusing the brief share the same preparation. No text is sent until submission. Measure from submission as well as from entry to avoid attributing work hidden by preparation to faster inference.
+
+## Page extraction comparison
+
+The same isolated probe with `configFor(token,[],undefined,'fetch')` in place of the browser grant gave these additional pairs. The old configuration loaded 17 plugins and rewrote the config in all three launches. The new configuration loaded one plugin and never rewrote the config. There were no plugin loading errors.
+
+| Run | Previous readiness in ms | Current readiness in ms |
+| --- | ---: | ---: |
+| 1 | 25,186 | 16,647 |
+| 2 | 19,557 | 16,990 |
+| 3 | 18,808 | 16,282 |
+| Median | 19,557 | 16,647 |
+
+The median fell by 14.9%. The probe stops at readiness, so these figures exclude page retrieval, shutdown of an existing sandbox and user-facing request time.

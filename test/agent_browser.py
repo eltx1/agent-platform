@@ -347,12 +347,16 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    tools.get_by_label('Task instructions',exact=True).fill('')
    print('PASS Python cell UI, isolated API and explicit hand-off to an unsent specialist draft')
+   x_requests=[]
    def work_response(route):
     action=route.request.post_data_json['action']
     if action=='memory':return route.fulfill(json={'matches':['Selected project note']})
     if action=='lookup':
      mode=route.request.post_data_json['mode']
      if mode=='xcheck':return route.fulfill(json={'configured':False})
+     if mode=='x':
+      x_requests.append(route.request.post_data_json)
+      return route.fulfill(json={'text':'Fixture posts','truncated':False,'urls':[]})
      if mode=='fetch':
       assert route.request.post_data_json['query']=='https://www.iana.org/'
       return route.fulfill(json={'url':'https://www.iana.org/','title':'IANA','text':'Verified extract <img src=x onerror=alert(1)>','truncated':True})
@@ -397,6 +401,19 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    tools.get_by_label('X search query',exact=True).fill('Registry')
    pick('Search on X')
    expect(tools.get_by_text('Confirm this search first.',exact=True)).to_be_visible()
+   consent=tools.get_by_role('checkbox',name='I agree to send this query')
+   consent.check()
+   tools.get_by_label('X search query',exact=True).fill('طاقة الرياح')
+   expect(consent).not_to_be_checked()
+   consent.check()
+   pick('Search on X')
+   expect(tools.get_by_text('Fixture posts',exact=True)).to_be_visible()
+   expect(consent).not_to_be_checked()
+   pick('Search on X')
+   expect(tools.get_by_text('Confirm this search first.',exact=True)).to_be_visible()
+   assert len(x_requests)==1 and x_requests[0]['consent'] and x_requests[0]['query']=='طاقة الرياح'
+   assert re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',x_requests[0]['request'])
+   print('PASS X search clears consent on edits and sends one confirmation ID per approved search')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    tools.get_by_text('Web search · Read a page · Search X',exact=True).click()
    tools.get_by_label('Research question',exact=True).fill('Energy')
@@ -435,6 +452,32 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.get_by_text('Google Drive',exact=False).first).to_be_visible()
    expect(tools.get_by_text('Gmail',exact=False).first).to_be_visible()
    pick('Workspace')
+   def registry_response(route):
+    data=route.request.post_data_json
+    items=[dict(slug=s,publisher='fixture',version='1.0.0',summary='Local guide') for s in ['bundle','writing']]
+    if data['action']=='search':return route.fulfill(json={'items':items})
+    assert data['action']=='inspect'
+    if data['slug']=='bundle':return route.fulfill(status=409,json={'error':'skill_ineligible_files'})
+    route.fulfill(json=dict(**items[1],sha='a'*64,body='---\nname: writing\n---\nGuide <b>literal text</b>'))
+   page.route('**/api/skill-library',registry_response)
+   tools.get_by_text('ClawHub library',exact=True).click()
+   skill_search=tools.get_by_label('Find a skill',exact=True)
+   skill_search.fill('writing')
+   pick('Search ClawHub')
+   bundle=tools.locator('.work-source').filter(has_text='@fixture/bundle')
+   guide=tools.locator('.work-source').filter(has_text='@fixture/writing')
+   bundle.get_by_role('button',name='Inspect release').click()
+   expect(bundle.get_by_role('status')).to_contain_text('containing only SKILL.md')
+   guide.get_by_role('button',name='Inspect release').click()
+   expect(guide.get_by_label('SKILL.md',exact=True)).to_have_value(re.compile('<b>literal text</b>'))
+   expect(guide.get_by_role('button',name='Request admin approval')).to_be_visible()
+   expect(bundle.get_by_role('button',name='Request admin approval')).to_have_count(0)
+   expect(bundle.get_by_role('status')).to_contain_text('containing only SKILL.md')
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   skill_search.fill('changed')
+   expect(tools.get_by_role('button',name='Inspect release')).to_have_count(0)
+   tools.get_by_text('ClawHub library',exact=True).click()
+   print('PASS ClawHub keeps inspection feedback and approval scoped to the matching release')
    tools.get_by_text('Language and response style',exact=True).click()
    pick('Load preferences')
    tools.get_by_label('Reply language').select_option('ar')

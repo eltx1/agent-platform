@@ -113,6 +113,7 @@ class Deployment(unittest.TestCase):
             return json.dumps({'services':{'openclaw':{'volumes':[dict(spec,**kw)]}}})
         with patch.object(images,'compose',return_value=config()) as compose, \
              patch.object(Path,'stat',return_value=SimpleNamespace(st_uid=0,st_mode=0o40700)) as stat, \
+             patch.object(Path,'is_dir',return_value=True) as directory, \
              patch.object(Path,'resolve',return_value=Path(source)) as resolve:
             self.assertEqual(images.approved_storage('openclaw',[mount]),source)
             for item in [dict(mount,Source='/tmp/state'),dict(mount,RW=False),dict(mount,Propagation='shared'),
@@ -129,6 +130,9 @@ class Deployment(unittest.TestCase):
             stat.return_value=SimpleNamespace(st_uid=0,st_mode=0o40777)
             self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount])
             stat.return_value=SimpleNamespace(st_uid=0,st_mode=0o40700)
+            directory.return_value=False
+            self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount])
+            directory.return_value=True
             resolve.return_value=Path('/elsewhere')
             self.assertRaises(RuntimeError,images.approved_storage,'openclaw',[mount])
 

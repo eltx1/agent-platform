@@ -1,14 +1,23 @@
 import {readCsv} from './agent-csv.js';
 
-export function estimateBox({root,add,button,field,tr:t,request,read,current,prepareEstimate}){
+export function estimateBox({root,add,button,field,tr:t,request,read,current,prepareEstimate,guides}){
   const box=add('details','','lord-budget'),out=add('p'),rev=()=>JSON.stringify(read());
   box.append(add('summary',t('تقدير التكلفة وخطة التنفيذ','Estimate cost & plan')));
+  const guide=guides?.length?field(box,t('أضف تعليمات مهارة للتقدير','Include skill instructions in estimate'),'',
+    [['',t('الطلب وحده','Brief only')],...guides.map(x=>[x.id,t(...guideLabels(x))])]):null;
+  if(guide)guide.onchange=()=>{out.textContent=''};
   const goal=field(box,t('هدف اختياري بالتوكنات','Optional token target'),'','text',10);
   goal.inputMode='numeric';goal.dir='ltr';out.setAttribute('role','status');
   box.append(button(t('احسب تقديرًا','Estimate'),async()=>{
     const initial=rev(),{text,channel,calls=1}=read(),targetText=goal.value;
     out.textContent='';
+    const skill=guides?.find(x=>x.id===guide?.value);
+    const fresh=()=>current()&&initial===rev()&&targetText===goal.value&&(skill?.id||'')===(guide?.value||'');
     let bytes=new TextEncoder().encode(text).length;
+    if(skill){
+      if(!Number.isSafeInteger(skill.bytes)||skill.bytes<1){out.textContent=t('حدّث قائمة المهارات أولًا.','Refresh the skill catalog first.');return}
+      bytes+=skill.bytes;
+    }
     if(prepareEstimate){
       try{bytes=await prepareEstimate()}
       catch{
@@ -16,11 +25,11 @@ export function estimateBox({root,add,button,field,tr:t,request,read,current,pre
         return;
       }
     }
-    if(!current()||initial!==rev()||targetText!==goal.value)return;
+    if(!fresh())return;
     const stats=await request('/api/lord',{action:'estimate',bytes,calls,channel});
-    if(!current()||initial!==rev()||targetText!==goal.value)return;
+    if(!fresh())return;
     const amount=stats.input+stats.output,target=Number(goal.value.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)).replace(/[,٬\s]/g,''));
-    out.textContent=[prepareEstimate?t('مراجعة الأدلة ← المقارنة ← كتابة التقرير بالإحالات','Review evidence → compare → report with citations'):channel==='chat'?t('مراجعة السياق ← الرد','Read context → respond'):
+    out.textContent=[skill?t(...guideLabels(skill))+' · '+t('مراجعة الطلب ← تطبيق التعليمات ← تسليم النتيجة','Read brief → apply instructions → deliver result'):prepareEstimate?t('مراجعة الأدلة ← المقارنة ← كتابة التقرير بالإحالات','Review evidence → compare → report with citations'):channel==='chat'?t('مراجعة السياق ← الرد','Read context → respond'):
       calls>1?t('تقسيم المهمة ← تنفيذ متوازٍ ← مراجعة القائد','Divide brief → parallel work → lead review'):
       t('تحليل الطلب ← تنفيذ ← مراجعة النتيجة','Assess brief → execute → review'),
       t('تقدير النص الأساسي','Base text estimate')+' · '+stats.input+' '+t('دخول','in')+' + '+stats.output+' '+t('خروج','out')+' ≈ '+amount,
@@ -40,6 +49,8 @@ export function guideLabels(x){
   if(x.en)return [x.ar,x.en];
   if(x.publisher==='terrycarter1985'&&x.slug==='markdown-table-generator')
     return ['تنسيق جداول ماركداون','Markdown table generator'];
+  if(x.publisher==='huajianjiu000'&&x.slug==='professional-email-writer')
+    return ['كتابة البريد الإلكتروني ورسائل الأعمال','Professional email writer'];
   if(x.publisher==='mike47512'&&x.slug==='release-notes')
     return ['كتابة ملاحظات الإصدار وسجل التغييرات','Release notes and changelog'];
   return [x.slug,x.slug];
@@ -81,7 +92,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     if(prepareTask&&d.engine.access.executeSkills)text.addEventListener('focus',prepareTask);
     const query=field(panel,t('تصفية المهارات','Filter skills'),'','search',100);
     const budget=add('div');panel.append(budget);
-    estimateBox({root:budget,add,button,field,tr:t,request,current,read:()=>({text:text.value,channel:'agent'})});
+    estimateBox({root:budget,add,button,field,tr:t,request,current,guides:items,read:()=>({text:text.value,channel:'agent'})});
     text.addEventListener('input',()=>{budget.querySelector('p').textContent=''});
     const grid=add('div','','lord-grid');panel.append(grid);
     function render(){

@@ -322,6 +322,7 @@ test('curated guides and operator distribution run through the same scoped broke
   const item=items[0];
   const doc=await call({action:'guide',id:item.id});
   assert.equal(createHash('sha256').update(doc.body).digest('hex'),item.sha);
+  assert.equal(item.bytes,Buffer.byteLength(doc.body));assert.equal(item.body,undefined);
   const run=id=>({action:'run',id,request:randomUUID(),title:'Review the figures'});
   await call(run(item.id));await tick();
   assert.equal(tasks[0].context.attachment.content,doc.body);
@@ -332,6 +333,7 @@ test('curated guides and operator distribution run through the same scoped broke
   assert.throws(()=>admin(publish,a),/forbidden/);
   admin(publish);
   const shared=(await call({action:'catalog'},b)).items.at(-1);
+  assert.equal(shared.bytes,Buffer.byteLength(guide));assert.equal(shared.body,undefined);
   assert.equal(shared.sha,sha);assert.equal(shared.owner,undefined);assert.notEqual(shared.id,id);
   await call(run(shared.id),b);await tick();
   assert.equal(tasks.at(-1).context.attachment.content,guide);
@@ -354,6 +356,7 @@ test('a root version declaration must identify the same registry release, includ
 
 test('bilingual labels are specific to each catalog publisher and cannot endorse a namesake',async()=>{
   const {guideLabels}=await import('../public/lord.js');
+  assert.match(guideLabels({publisher:'huajianjiu000',slug:'professional-email-writer'})[0],/البريد/);
   assert.match(guideLabels({publisher:'mike47512',slug:'release-notes'})[0],/الإصدار/);
   assert.match(guideLabels({publisher:'terrycarter1985',slug:'markdown-table-generator'})[0],/جداول/);
   assert.deepEqual(guideLabels({publisher:'another',slug:'release-notes'}),['release-notes','release-notes']);

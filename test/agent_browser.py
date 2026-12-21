@@ -350,6 +350,14 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.locator('.lord-card')).to_have_count(1)
    pick('Instructions')
    expect(tools.locator('.lord-card pre')).to_contain_text('timeline')
+   tools.get_by_text('Estimate cost & plan',exact=True).click()
+   tools.get_by_label('Include skill instructions in estimate').select_option(label='Incident review')
+   tools.get_by_label('Optional token target',exact=True).fill('١٠')
+   with page.expect_request(lambda req: req.url.endswith('/api/lord') and req.method=='POST' and req.post_data_json.get('action')=='estimate') as quote:
+    pick('Estimate')
+   assert quote.value.post_data_json['bytes']==len(tools.locator('.lord-card pre').text_content().encode())
+   assert 'text' not in quote.value.post_data_json
+   expect(tools.locator('.lord-budget')).to_contain_text('Above target')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    pick('Lord Computer')
    expect(tools.get_by_role('button',name='Code & Python',exact=True)).to_be_visible()
@@ -492,7 +500,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.route('**/api/skill-library',registry_response)
    tools.get_by_text('ClawHub library',exact=True).click()
    skill_search=tools.get_by_label('Find a skill',exact=True)
-   for publisher,slug in [('terrycarter1985','markdown-table-generator'),('mike47512','release-notes')]:
+   for publisher,slug in [('terrycarter1985','markdown-table-generator'),('mike47512','release-notes'),('huajianjiu000','professional-email-writer')]:
     pick(slug)
     expect(skill_search).to_have_value('@'+publisher+'/'+slug)
    skill_search.fill('writing')

@@ -129,7 +129,7 @@ export function skillPanels(opts){
   let rev=0;
   query.oninput=()=>{rev++;hits.replaceChildren()};
   area.append(el('small',t('اقتراحات للفحص قبل التثبيت','Suggested releases to inspect')));
-  for(const [publisher,slug] of [['terrycarter1985','markdown-table-generator'],['mike47512','release-notes']]){
+  for(const [publisher,slug] of [['terrycarter1985','markdown-table-generator'],['mike47512','release-notes'],['huajianjiu000','professional-email-writer']]){
     const b=el('button',slug);b.type='button';
     b.onclick=()=>{if(active()){query.value='@'+publisher+'/'+slug;query.oninput();query.focus()}};
     area.append(b);

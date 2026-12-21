@@ -197,7 +197,7 @@ export function taskStudio({request,video,openChatSource,lang,user,refresh,show,
    }
    return clear;
  }
- async function open(section='start'){
+ async function open(section='start',focus=''){
    if(!user()||owner!==user().handle)return;
    const token=++serial;tab=section;
    const d=await request('/api/studio');
@@ -207,7 +207,7 @@ export function taskStudio({request,video,openChatSource,lang,user,refresh,show,
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
    tabs.classList.add('tools-navigation');
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['explore',tr('البحث والفريق','Research & team')],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['explore',tr('البحث والفريق','Research & team')],['files','Lord Studio'],...(d.engine?.access?.skills?[['skills','Lord Skills']]:[]),['computer','Lord Computer'],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
    if(d.engine?.access?.memory){
@@ -223,6 +223,12 @@ export function taskStudio({request,video,openChatSource,lang,user,refresh,show,
    const current=()=>serial===token&&owner===user()?.handle;
    const work=workPanel({root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
    if(tab==='explore')work.explore();
+   if(['files','skills','memory','computer'].includes(tab)){
+     const {lordPanel}=await import('./lord.js');
+     if(!current())return;
+     await lordPanel({tab,focus,d,root:content,field,button,add,row,request,launch,open,current,tr,status,close:()=>modal.close()});
+     if(!current())return;
+   }
    if(tab==='memory'&&access.memory){
      const {memorySearch}=await import('./memory-search.js');
      if(!current())return;

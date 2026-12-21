@@ -306,3 +306,29 @@ test('an inspection is not a grant when the publisher changes the file list befo
   assert.deepEqual(reads,['SKILL.md']);
   assert.deepEqual(admin({action:'queue',after:null}).items,[]);
 });
+
+test('curated guides and operator distribution run through the same scoped broker with separate revocation',async t=>{
+  const {call,admin,a,b,tasks,tick,denied}=fixture(t);
+  const {items}=await call({action:'catalog'});
+  assert.equal(items.length,18);
+  assert.equal(new Set(items.map(x=>x.sha)).size,items.length);
+  const item=items[0];
+  const doc=await call({action:'guide',id:item.id});
+  assert.equal(createHash('sha256').update(doc.body).digest('hex'),item.sha);
+  const run=id=>({action:'run',id,request:randomUUID(),title:'Review the figures'});
+  await call(run(item.id));await tick();
+  assert.equal(tasks[0].context.attachment.content,doc.body);
+  const {id}=await call({action:'request',...descriptor,sha});
+  const publish={id,sha,action:'publish'};
+  assert.throws(()=>admin(publish),/stale/);
+  admin({action:'approve',id,sha});
+  assert.throws(()=>admin(publish,a),/forbidden/);
+  admin(publish);
+  const shared=(await call({action:'catalog'},b)).items.at(-1);
+  assert.equal(shared.sha,sha);assert.equal(shared.owner,undefined);assert.notEqual(shared.id,id);
+  await call(run(shared.id),b);await tick();
+  assert.equal(tasks.at(-1).context.attachment.content,guide);
+  admin({action:'unpublish',id:shared.id,sha});
+  await assert.rejects(call(run(shared.id),b),/stale/);
+  denied.add('executeSkills');await assert.rejects(call(run(item.id)),/forbidden/);
+});

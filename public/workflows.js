@@ -3,6 +3,8 @@
 export function workflowPanel({root,field,button,add,row,request,launch,open,current,tr:t,status,enabled}){
   const recipes={
     editorial:[t('كتابة مستند','Write a document'),t('المخطط','Outline'),t('المسودة','Draft'),t('التحرير النهائي','Final edit')],
+    launch:[t('حملة تسويق','Marketing campaign'),t('الجمهور والهدف','Audience & objective'),t('المواد والتجربة','Assets & test'),t('مراجعة الحملة','Campaign review')],
+    release:[t('خطة إصدار برمجي','Software release plan'),t('النطاق','Scope'),t('خطة التنفيذ','Implementation plan'),t('التسليم والتراجع','Handover & rollback')],
     decision:[t('اتخاذ قرار','Make a decision'),t('المعايير','Criteria'),t('المقارنة','Comparison'),t('التوصية','Recommendation')]
   };
   const labels={

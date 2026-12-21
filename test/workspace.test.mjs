@@ -91,6 +91,37 @@ test('accounts, private results, public posts and origin checks', async t => {
   assert.equal((await post('/api/chat',{...turn,requestId:randomUUID()},a)).status,429);
   assert.equal(called,1);
   assert.equal((await state(a)).work[0].result,'integration result');
+  {
+    const call=(obj,cookie=a)=>post('/api/lord',obj,cookie);
+    const id=(await state(a)).work[0].id;
+    const share={action:'share',confirm:true,preview:'integration result',id,hours:1};
+    assert.equal((await call(share,b)).status,404);
+    assert.equal((await call({...share,preview:'unseen'})).status,409);
+    const r=await call(share);assert.equal(r.status,200);
+    const link=await r.json();
+    const view=()=>post('/api/public-result',{key:link.key});
+    assert.deepEqual(await (await view()).json(),{result:'integration result',expires:link.expires});
+    assert.equal((await call({action:'revoke',id:link.id},b)).status,404);
+    assert.equal((await call({action:'revoke',id:link.id})).status,200);
+    assert.equal((await view()).status,404);
+    const doc={kind:'draft',action:'save',name:'Report',category:'pptx',body:'First slide\nAn idea\n---\nثاني شريحة\nهنا'};
+    const out=await call(doc);assert.equal(out.status,200);
+    const saved=await out.json();
+    const download=cookie=>fetch(url+'/api/lord/file?id='+saved.id+'&revision=1',{headers:{Cookie:cookie}});
+    assert.equal((await download(b)).status,404);
+    const deck=await download(a);
+    assert.equal(deck.status,200);
+    assert.match(deck.headers.get('content-type'),/presentationml/);
+    assert.ok(Buffer.from(await deck.arrayBuffer()).includes('ppt/slides/slide2.xml'));
+    assert.equal((await call({...doc,...saved})).status,200);
+    assert.equal((await download(a)).status,409);
+    assert.equal((await call({...doc,...saved})).status,409);
+    const estimate=await (await call({action:'estimate',channel:'chat',bytes:30,calls:1})).json();
+    assert.ok(estimate.input>0&&estimate.output>0);assert.equal(estimate.usd,null);
+    assert.equal(estimate.route,undefined);assert.equal(called,1);
+    const page=await fetch(url+'/result');assert.equal(page.status,200);
+    assert.match(await page.text(),/noindex/);
+  }
   assert.equal((await state(b)).work.length,0);
   assert.equal((await post('/api/posts',{body:'wrong origin'},a,'https://elsewhere.invalid')).status,403);
   assert.equal((await post('/api/posts',{body:'test'},'')).status,401);

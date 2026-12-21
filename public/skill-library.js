@@ -123,6 +123,12 @@ export function skillPanels(opts){
   const query=field(area,t('ابحث عن مهارة','Find a skill'),100,true);
   let rev=0;
   query.oninput=()=>{rev++;hits.replaceChildren()};
+  area.append(el('small',t('اقتراحات للفحص قبل التثبيت','Suggested releases to inspect')));
+  for(const slug of ['markdown-table-generator','note-formatter']){
+    const b=el('button',slug);b.type='button';
+    b.onclick=()=>{if(active()){query.value='@terrycarter1985/'+slug;query.oninput();query.focus()}};
+    area.append(b);
+  }
   area.append(button(t('بحث في ClawHub','Search ClawHub'),async()=>{
     if(!query.value.trim())return query.focus();
     const pass=++rev;
@@ -174,6 +180,11 @@ export function skillApprovals(opts){
         button('@'+row.publisher+'/'+row.slug+' · '+row.version,async()=>{
           const item=await api({action:'review',id:row.id});
           preview(details,item);
+          if(['approved','installed'].includes(item.state))details.append(button(t('إتاحة هذا النص لكل المشتركين','Publish guide to all eligible members'),async()=>{
+            if(!confirm(t('إتاحة النسخة المعروضة للجميع بعد مراجعتها؟','Make this reviewed text available to all eligible members?')))return;
+            await api({action:'publish',id:item.id,sha:item.sha});await page(after);
+            return t('أُضيف لمكتبة لورد','Published to Lord Skills');
+          }));
           for(const [action,label] of item.state==='pending'?[['approve',t('اعتماد','Approve')],['decline',t('رفض','Decline')]]:
             ['approved','installed'].includes(item.state)?[['revoke',t('سحب الإذن','Revoke')]]:[]){
             details.append(button(label,async()=>{
@@ -186,6 +197,16 @@ export function skillApprovals(opts){
     }
     if(data.after!==null)list.append(button(t('التالي','Next'),()=>page(data.after)));
   }
+  area.append(button(t('المهارات المشتركة','Published guides'),async()=>{
+    const show=async()=>{
+      const {items}=await api({action:'published'}); list.replaceChildren();
+      for(const x of items)list.append(el('strong','@'+x.publisher+'/'+x.slug+' · '+x.version),button(t('سحب من الجميع','Unpublish for everyone'),async()=>{
+        if(!confirm(t('سحب هذه النسخة من المكتبة المشتركة؟','Remove this version from the shared library?')))return;
+        await api({action:'unpublish',id:x.id,sha:x.sha});await show();
+      }));
+      if(!items.length)list.append(el('small',t('لا توجد إصدارات مشتركة','No shared releases.')));
+    };await show();
+  }));
   area.append(el('small',t('اعتمادك يخص النص المعروض وحده لصاحب الطلب. ارفض أي تعليمات تتطلب ملفات إضافية أو أسرارًا أو برامج أو إجراءات خارجية.','Approval covers only the displayed guide for this requester. Reject instructions requiring other files, credentials, software or external actions.')),
     button(t('عرض الطلبات والصلاحيات','View requests and approvals'),()=>page(null)),list);
 }

@@ -1,3 +1,4 @@
+import {estimateBox} from './lord.js';
 export function workPanel({root,d,field,button,add,row,request,launch,open,current,tr:t,roles,status}){
   const rights=d.engine?.access||{},ready=d.engine?.work;
   const api=async data=>{
@@ -15,7 +16,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
   function runButton(target,options,label,expired,choices=[]){
     let stamp,id;
     const submit=button(label||t('تشغيل المهمة','Run task'),async()=>{
-      const data=options();
+      const data=await options();
       if(!data)return;
       const next=JSON.stringify(data);
       if(next!==stamp){stamp=next;id=crypto.randomUUID()}
@@ -113,20 +114,40 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     if(ready&&rights.webSearch&&rights.research){
       lookupTools();
       const box=panel(),result=panel();root.append(box);
-      box.append(add('h3',t('بحث متعدد المصادر','Multi-source research')),
-        add('small',t('هتتبعت عبارة البحث فقط لمحركات البحث. اختار المصادر قبل التحليل.','Only the query and domain filters go to search providers. Select sources before analysis.')));
+      box.append(add('h3','Lord Deep Research'),add('strong',t('بحث متعدد المصادر','Multi-source research')),
+        add('small',t('هنبعت السؤال ومحاور البحث والنطاقات فقط لمحركات البحث. راجع المصادر قبل التحليل.','Only the question, search angles and domain filters go to search providers. Review evidence before analysis.')));
       const q=field(box,t('موضوع البحث','Research question'),'','text',250);
       const domains=field(box,t('نطاقات اختيارية، حتى ٥','Optional domains, up to 5'),'','text',500);
       domains.placeholder='who.int, un.org';
-      const parallel=choice(box,t('وسّع البحث عبر Parallel لو نتائج الويب قليلة. هنبعت عبارة البحث والنطاقات فقط.','Include Parallel if web results are sparse. Only the query and domains are shared.'));
+      const deep=choice(box,t('توسيع البحث وإعداد خطة','Deep search & editable plan'));
+      const plan=panel();plan.hidden=true;box.append(plan);
+      const topic=field(plan,t('المحور الأول','First search angle'),'','text',140);
+      const counter=field(plan,t('المحور التاني','Second search angle'),'','text',140);
+      const period=field(plan,t('ترتيب المراجع','Source priority'),'all',[['all',t('تنويع المصادر','Balanced')],['recent',t('الأحدث','Newest first')],['archive',t('الأقدم','Oldest first')]]);
+      const report=field(plan,t('خطة التقرير','Report outline'),t('حدّد السؤال والنطاق، وقارن النتائج الحديثة بالسابقة. اشرح الخلافات وحدود الأدلة، واختم بخلاصة عملية.','Define the scope, compare current and historical evidence, explain conflicts and gaps, then give an actionable conclusion.'),'area',980);
+      const draftPlan=()=>{
+        const subject=q.value.trim().slice(0,95);
+        if(!subject)return q.focus();
+        topic.value=subject+t(' دراسات حديثة وبيانات أصلية',' primary data recent studies');
+        counter.value=subject+t(' تاريخ الأدلة ومراجعات نقدية',' history systematic review limitations');
+        topic.oninput();
+      };
+      plan.append(button(t('توليد محاور من السؤال','Draft search angles from question'),draftPlan));
+      const pdf=field(plan,t('ملف PDF اختياري للتحليل فقط','Optional PDF for analysis only'),'','file');pdf.accept='.pdf';
+      const pages=field(plan,t('صفحات محددة، حتى ٨','Page range, up to 8'),'','text',24);
+      pages.placeholder='1-3,5';
+      plan.append(add('small',t('تُستخرج الصفحات على جهازك. اختار صفحات قصيرة ومصادر أقل لو تجاوزت الأدلة ٢٤ كيلوبايت.','Pages are extracted locally. Use short page ranges and fewer sources if the combined evidence exceeds 24 KB.')));
+      const parallel=choice(box,t('استخدم Parallel أيضًا. في البحث السريع يُستخدم عند قلة النتائج.','Include Parallel. Quick searches use it when results are sparse.'));
       let serial=0;
-      parallel.onchange=q.oninput=domains.oninput=()=>{serial++;result.replaceChildren()};
+      const reset=()=>{serial++;result.replaceChildren()};
+      parallel.onchange=q.oninput=domains.oninput=topic.oninput=counter.oninput=period.onchange=reset;
+      deep.onchange=()=>{reset();plan.hidden=!deep.checked;if(deep.checked&&!topic.value)draftPlan()};
       box.append(button(t('ابحث عن مصادر','Find sources'),async()=>{
         if(!q.value.trim())return q.focus();
         const rev=++serial;
         result.replaceChildren(add('p',t('بجمع المصادر…','Finding sources…')));
         let r;
-        try{r=await api({action:'research',query:q.value,domains:domains.value,parallel:parallel.checked})}
+        try{r=await api({action:'research',query:q.value,domains:domains.value,parallel:parallel.checked,...(deep.checked?{deep:true,angles:[topic.value.trim(),counter.value.trim()].filter(Boolean),period:period.value}:{})})}
         catch(error){
           if(rev!==serial||!current())return;
           result.textContent=error.message==='invalid'
@@ -140,11 +161,16 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
         if(r.limited)result.append(add('small',t('البحث العام غير متاح. النتائج المتاحة من الموسوعات والفهارس البحثية.','General web search unavailable. Showing encyclopedia and publication indexes.')));
         else result.append(add('small',r.parallelUsed?t('النتائج تشمل بحث الويب عبر Parallel.','Includes web results from Parallel.'):t('النتائج تشمل بحث الويب.','Includes web search results.')));
         result.append(add('small',t('يعتمد التحليل على المقتطفات المعروضة. افتح المصدر لقراءة النص الكامل.','Analysis uses the excerpts below. Open a source to read the full text.')));
-        const boxes=r.items.map(item=>{
+        const boxes=r.items.map((item,index)=>{
           const card=add('div','','work-source'),link=add('a',new URL(item.url).hostname);
           link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
-          const b=choice(card,item.title,true);
-          card.append(add('small',item.text),row(link,add('small',item.date)));
+          const b=choice(card,item.title,index<8||!deep.checked);
+          const passage=add('small',item.text),actions=row(link,add('small',item.date));
+          card.append(passage,actions);
+          if(deep.checked)actions.append(button(t('قراءة الصفحة','Fetch page'),async()=>{
+            const updated=await api({action:'enrich',ticket:r.ticket,index});
+            if(rev===serial){passage.textContent=updated.text;item.text=updated.text;b.checked=true;update()}
+          }));
           result.append(card);return b;
         });
         const controls=add('div','','work-selection'),count=add('small');
@@ -152,17 +178,25 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
         controls.append(count);result.append(controls);
         const selected=()=>boxes.flatMap((b,i)=>b.checked?[i]:[]);
         const hosts=indices=>new Set(indices.map(i=>new URL(r.items[i].url).hostname.replace(/^www\.(?=[^.]+\.)/,''))).size;
-        const compare=runButton(controls,()=>{
+        const compare=runButton(controls,async()=>{
           const picks=selected();
           if(rev!==serial||hosts(picks)<2)return;
-          return {role:'research',title:q.value,ticket:r.ticket,selected:picks};
+          const title=[q.value,deep.checked?report.value.trim():''].filter(Boolean).join('\n');
+          let paper;
+          if(deep.checked&&pdf.files[0]){
+            const {documentFile}=await import('./documents.js');
+            paper=await documentFile(pdf.files[0],false,pages.value.trim());
+          }
+          if(rev!==serial)return;
+          return {role:'research',title,ticket:r.ticket,selected:picks,...(paper?{paper}:{})};
         },t('قارن المصادر مع الإحالات','Compare with citations'),()=>{
           if(rev===serial)result.textContent=t('انتهت صلاحية الاختيار. ابحث عن المصادر مجددًا لتحديث المقتطفات.','This selection expired. Find sources again to refresh the excerpts.');
         },boxes);
         const update=()=>{
           const picks=selected(),n=hosts(picks);
-          compare.disabled=n<2;
+          compare.disabled=n<2||picks.length>12;
           count.textContent=t('المصادر المختارة '+picks.length+' · النطاقات '+n,'Selected sources '+picks.length+' · Domains '+n);
+          if(picks.length>12)count.textContent+=t(' · أقصى عدد ١٢',' · Maximum 12');
           if(n<2)count.textContent+=' · '+t('اختر مصدرين من نطاقين مختلفين على الأقل.','Choose at least two distinct domains.');
         };
         for(const b of boxes)b.onchange=update;
@@ -171,7 +205,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
     }
     if(ready&&rights.team&&roles.length>1){
       const box=panel();root.append(box);
-      box.append(add('h3',t('فريق لمهمة واحدة','One task, multiple specialists')),
+      box.append(add('h3','Lord AI Teams'),add('strong',t('فريق لمهمة واحدة','One task, multiple specialists')),
         add('small',t('كل متخصص يراجع الطلب بشكل مستقل، والقائد يجمع النتيجة. كل استدعاء بيستهلك من رصيد الباقة.','Each specialist reviews the brief independently. The lead combines their findings. Each call uses the plan allowance.')));
       const lead=field(box,t('قائد المهمة','Lead specialist'),roles[0][0],roles),others=panel();
       box.append(others);
@@ -180,7 +214,7 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
       const together=d.engine.parallelTeam?choice(box,t('تشغيل أجزاء مستقلة بالتوازي','Run independent parts in parallel'),true):null;
       const settings=panel(),details=new Map();
       if(together){
-        box.append(add('small',t('يعمل المختصون معًا حسب السعة المتاحة، ثم يلخّص القائد. الحد يشمل تقدير الإدخال والرد، وقد يختلف الاستهلاك الفعلي. كل رد له حد مستقل.','Specialists work concurrently as capacity allows. The lead combines replies. Admission limits count estimated input plus output. Actual usage can differ.')));
+        box.append(add('small',t('يعمل المختصون بالتوازي حسب السعة، ويراجع القائد النتائج. حد طول الرد لكل متخصص مستقل عن تقدير التكلفة.','Specialists work concurrently as capacity allows. The lead checks and combines results. Each response length limit is separate from the advisory estimate.')));
         for(const [key,label] of roles){
           const group=add('section','','work-source');
           group.append(add('strong',label));
@@ -188,7 +222,16 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
           const fields=add('div','','suite-row');
           group.append(fields);
           const select=(name,value,limits)=>field(fields,name+' · '+label,String(value),limits.map(n=>[String(n),n.toLocaleString()]));
-          const limit=select(t('ميزانية التوكنات التقديرية','Estimated token budget'),16384,[8192,16384,32768,65536]);
+          const target=select(t('ميزانية التوكنات التقديرية','Estimated token budget'),16384,[8192,16384,32768,65536]);
+          const limit={value:'65536'};
+          const advice=add('small');group.append(advice);
+          target.onchange=async()=>{
+            advice.textContent=t('هدف استرشادي فقط · ','Advisory target only · ')+target.value;
+            try{
+              const stats=await request('/api/lord',{action:'estimate',channel:'agent',bytes:new TextEncoder().encode(title.value+' '+focus.value).length});
+              if(current())advice.textContent=t('تقدير تقريبي · ','Estimate · ')+(stats.input+stats.output)+' / '+target.value+t(' توكن، استرشادي فقط',' tokens, advisory only');
+            }catch{}
+          };
           const output=select(t('أقصى توكنات للرد','Reply token limit'),1024,[256,512,1024,2048,4096]);
           details.set(key,{group,focus,limit,output});
         }
@@ -208,6 +251,12 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
           settings.append(group);
         }
       };
+      if(together)box.append(button(t('تجهيز كل التخصصات','Use all specialists'),()=>{
+        together.checked=true;
+        for(const [key,b] of boxes)b.checked=key!==lead.value;
+        update();title.focus();
+      }));
+      estimateBox({root:box,add,button,field,tr:t,request,current,read:()=>({text:title.value+' '+selected().map(key=>details.get(key)?.focus.value||'').join(' '),calls:1+selected().length,channel:'agent'})});
       lead.onchange=update;
       for(const [,b] of boxes)b.onchange=update;
       if(together)together.onchange=update;

@@ -175,7 +175,7 @@ function documentView(text){
   return article;
 }
 
-export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
+export function agentRuns({review,editResult,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
   const dialog=element('dialog',undefined,'agent-runs');
   const heading=element('h2');
   heading.id='agentRunHeading';heading.tabIndex=-1;
@@ -405,6 +405,7 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
     }
     assets.append(download(site?'zip':job.format));
     if(job.office&&!site)assets.append(download(csv?'xlsx':'docx',true));
+    if(editResult&&!job.summary)assets.append(button(lang()==='ar'?'تحرير أو مشاركة':'Edit or share',()=>{dialog.close();return editResult(job.id)}));
     if(job.summary)block.append(element('h4',t('comparison')),summaryView(job.summary));
     if(job.csv){
       const {before,after,columns}=job.csv;
@@ -663,6 +664,9 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
       const list=element('ol',undefined,'work-links');
       for(const item of c.sources){
         const a=element('a',item.title),li=element('li');
+        if(item.page&&item.url==='file:page/'+item.page){
+          li.append(element('span',item.title+' · '+tr('صفحة ','Page ')+item.page));list.append(li);continue;
+        }
         if(!item.url.startsWith('https://'))continue;
         a.href=item.url;a.rel='noopener noreferrer';a.target='_blank';
         li.append(a,element('small',' · '+[item.date,item.checked&&tr('تاريخ البحث ','Retrieved ')+item.checked].filter(Boolean).join(' · ')));
@@ -675,6 +679,11 @@ export function agentRuns({review,request,lang,owner,enabled,reload,refreshUsage
         list.append(li);
       }
       answer.append(element('strong',tr('مصادر البحث','Search sources')),list);
+      if(job.state==='complete'&&job.result){
+        const refs=[...job.result.matchAll(/\[(\d+)\]/g)].map(m=>Number(m[1]));
+        if(!refs.length||refs.some(i=>i<1||i>c.sources.length))
+          answer.append(element('p',tr('راجع الاستشهادات. بعض أرقام المراجع غير موجودة أو لم يذكر التقرير إحالات رقمية.','Review citations. Numbered references are missing or out of range.')));
+      }
     }
     if(!c.attempt||!['running','paused','uncertain'].includes(job.state))return;
     if(job.state==='running'&&c.stopping){

@@ -114,6 +114,19 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    if(p.unknown)card.append(el('small',p.unknown+tr(' طلب غير مسعر',' unpriced calls')));
    finance.append(card);
  }
+ if(d.stages){
+   const view=section(tr('مراحل التنفيذ','Execution stages'),true);
+   const titles={'agent.queue':['انتظار العامل','Queue wait'],'agent.start':['تشغيل الإيجنت حتى أول طلب','Start to first admission'],'agent.attempt':['المحاولة حتى تغيير الحالة','Attempt to next state'],
+     'relay.chat':['طلب الشات حتى الإيصال','Chat reservation to receipt'],'relay.agent':['طلب الإيجنت حتى الإيصال','Agent reservation to receipt'],
+     'prepare.agent':['تجهيز المهمة','Prepare agent'],'prepare.chat':['تجهيز الشات','Prepare chat'],'prepare.voice':['تجهيز الصوت','Prepare voice'],
+     'voice.open':['فتح الاتصال الصوتي','Open voice connection'],python:['تشغيل بايثون','Python'],research:['جمع المصادر','Research'],lookup:['بحث أو قراءة','Lookup'],enrich:['استخراج الصفحة','Fetch page'],recall:['استدعاء الذاكرة','Memory recall']};
+   view.append(el('small',tr('قياسات التشغيل ٣٠ يومًا حسب الشهر المختار. قياسات الإيصالات والأحداث من السجل، وبعض المراحل متداخلة.','Operation samples retained for 30 days. Ledger and event timings follow the selected month. Stages can overlap.')));
+   for(const r of d.stages)view.append(el('p',[titles[r.stage]?tr(...titles[r.stage]):r.stage,'n='+r.count,'p50 '+seconds(r.median),'p95 '+seconds(r.p95),tr('فشل أو تخطٍّ ','Failed or skipped ')+r.failed].join(' · ')));
+   const audit=section(tr('مقارنة مسارات الشات والإيجنت','Chat and agent routing audit'),true);
+   const status=ok=>ok==null?tr('بيانات غير كافية','Insufficient data'):ok?tr('منفصلة','Distinct'):tr('تداخل','Overlap');
+   for(const x of d.routingAudit)audit.append(el('p',[x.plan,'Chat '+(x.chat||'—'),'Agent '+(x.agent||'—'),tr('الإعداد ','Configured ')+status(x.configured),tr('الإيصالات ','Receipts ')+status(x.observed)].join(' · ')));
+   audit.append(el('small',tr('تشمل الإيصالات الاستثناءات وتغييرات الشهر. لا تكشف الأسماء المستعارة المزوّد النهائي.','Receipts include overrides and changes during the month. Aliases do not identify the final upstream model.')));
+ }
  const unpriced=section(tr('مسارات بتكلفة غير معروفة','Routes with unknown cost'),t.unpriced>0);
  const grouped=new Map();
  for(const x of d.usage){

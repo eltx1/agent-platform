@@ -12,6 +12,7 @@ import {jobAllowed} from '../lib/agent-policy.mjs';
 import {validatePlan} from '../lib/task-controls.mjs';
 import {skillLibrary,publicSkills} from '../lib/skill-library.mjs';
 import {codingACP} from '../infra/tenant/native-skills.mjs';
+import {teamTicketOf} from '../infra/tenant/pilot/host-model.mjs';
 import {keyOf} from '../infra/tenant/pool.mjs';
 
 const guide='---\nname: writing-guide\ndescription: Organize text.\n---\nWrite a short summary.';
@@ -166,6 +167,12 @@ test('ACP requires runtime and role, fixed task binding, normal approvals, no al
   const first=await call(input);assert.deepEqual(await call(input),first);
   await tick();assert.equal(tasks.length,1);assert.equal(tasks[0].specialist,'coding');
   assert.deepEqual(tasks[0].extra,{acp:true});
+  assert.equal(tasks[0].version,3);
+  const wire=[{role:'user',content:JSON.stringify([{role:'user',content:JSON.stringify({task:tasks[0].prompt})}])}];
+  const ticket=teamTicketOf(wire);
+  assert.match(ticket,/^[a-f0-9]{64}$/);
+  assert.equal(JSON.parse(JSON.parse(wire[0].content)[0].content).task,input.title);
+  assert.ok(!JSON.stringify(jobs.detail(a,first.id)).includes(ticket));
   assert.equal(tasks[0].context.attachment.content,input.source);
   assert.equal(jobs.detail(a,first.id).state,'complete');
   const r=await call({...input,request:randomUUID(),title:'Deploy this code'});

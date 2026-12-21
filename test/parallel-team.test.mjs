@@ -34,7 +34,7 @@ test('gateway bootstrap reminders never hide a turn ticket and the upstream neve
   assert.equal(body[0].content[0].text,'hello ');
   assert.equal(teamTicketOf(body),undefined);
 });
-function fixture(t){
+function fixture(t,plan=make()){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT UNIQUE);
@@ -59,7 +59,6 @@ function fixture(t){
       const p=JSON.parse(options.body);
       return Response.json({stopped:await registry.stop(p.workspaceId,p.taskId,p.attempt,p.part)});
     }});
-  const plan=make();
   ctl.bind('j',plan);
   const grants=ctl.claim({id:'j',updated:2});
   const api=agentPolicy(db,{product,live:true,key,readerKey,ai,canUse:()=>true});
@@ -166,4 +165,25 @@ test('whole-team pause keeps the owner lock until all outstanding turns settle',
   await assert.rejects(f.registry.during('a','other',3,()=>false,()=>{}),/Busy/);
   release.resolve();assert.deepEqual(await run,{paused:true});
   assert.deepEqual(f.statuses(),['done','done','waiting']);
+});
+
+test('an unrelated owner callback cannot reserve against an ACP claim or reuse its receipt',async t=>{
+  const f=fixture(t,{acp:true});
+  const {acpTicket}=f.grants;
+  assert.match(acpTicket,/^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(f.ctl.info('j')).includes(acpTicket));
+  await assert.rejects(f.select(undefined),/forbidden/);
+  await assert.rejects(f.select('f'.repeat(64)),/forbidden/);
+  await assert.rejects(f.signed({owner:keyOf('b'),action:'select',teamTicket:acpTicket,estimatedInput:80}));
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM token_calls').get().n,0);
+  const {call,browserEnabled}=await f.select(acpTicket);
+  assert.equal(browserEnabled,false);
+  await assert.rejects(f.select(acpTicket),/forbidden/);
+  await f.settle(call);
+  await assert.rejects(f.select(acpTicket),/forbidden/);
+  assert.deepEqual({...f.db.prepare('SELECT count(*) AS n,sum(charged) AS total FROM token_calls').get()},{n:1,total:120});
+  const next=f.ctl.claim({id:'j',updated:3});
+  assert.notEqual(next.acpTicket,acpTicket);
+  await assert.rejects(f.select(acpTicket),/forbidden/);
+  assert.ok((await f.select(next.acpTicket)).call);
 });

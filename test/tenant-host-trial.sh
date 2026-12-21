@@ -108,6 +108,9 @@ createServer(async(q,r)=>{
       choices:[{index:0,message:{role:'assistant',content},finish_reason:'stop'}]}));
   }
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content??'').includes('LORD_BUDGET_TRIAL'))){
+    // Neither the local turn grant nor any tool schema may enter the ACP model request.
+    if(JSON.stringify(payload.messages).includes('LORD_BUDGET_TRIAL_ACP')&&
+       (payload.tools?.length||JSON.stringify(payload.messages).includes('[[lord-team-')))return r.writeHead(422).end();
     if(JSON.stringify(payload.messages).includes('LORD_BUDGET_TRIAL_FRESH')&&
        (payload.tools?.length||JSON.stringify(payload.messages).includes('BUDGET RECEIPT')||
        JSON.stringify(payload.messages).includes('LORD_BUDGET_TRIAL_PRIOR')))return r.writeHead(422).end();
@@ -552,6 +555,8 @@ console.log('PASS two new registrations, private handoff, selective reset and an
     assert.ok(['queued','running'].includes(run.state)&&Date.now()<acpLimit,'ACP reply '+run.state);
     await wait(1000);
   }
+  assert.equal(db.prepare('SELECT count(*) n FROM task_acp_turns WHERE job=?').get(task.id).n,0);
+  assert.equal(db.prepare("SELECT count(*) n FROM agent_activity WHERE job=? AND kind='agent-request'").get(task.id).n,1);
   assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+206);
   console.log('PASS isolated OpenClaw ACP coding session, one receipt and no duplicate task');
   {

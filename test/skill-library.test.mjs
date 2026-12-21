@@ -66,6 +66,19 @@ test('only one verified guide crosses the registry boundary even when documentat
   }
   assert.deepEqual(reads,['SKILL.md','skill.md']);
 });
+test('ClawHub skill cards are excluded from the preview and never fetched as a guide',async()=>{
+  const reads=[];
+  const card={path:'skill-card.md',size:50000};
+  const files=[card,...release.files];
+  const catalog=registry({version:{...release,files},reads});
+  assert.deepEqual(await catalog.inspect(descriptor),{...descriptor,sha,body:guide,omitted:1});
+  for(const bad of [[card],[...files,{path:'SKILL-CARD.md'}],[...files,{path:'contents/skill-card.md'}],
+    [...files,{path:'skill-card.md.js'}],[...files,{path:'postinstall.sh'}]]){
+    await assert.rejects(registry({version:{...release,files:bad},reads}).inspect(descriptor),/skill_ineligible/);
+  }
+  assert.deepEqual(reads,['SKILL.md']);
+});
+
 test('ambiguous guides, scripts, nested files and unverified bundles remain ineligible',async()=>{
   const reads=[];
   for(const extra of ['skill.md','SKILL.md','../README.md','bin/run.sh','lib/a.py','setup.json','README.md.exe','docs/SKILL.md','README.md/../payload']){
@@ -293,3 +306,29 @@ test('an inspection is not a grant when the publisher changes the file list befo
   assert.deepEqual(reads,['SKILL.md']);
   assert.deepEqual(admin({action:'queue',after:null}).items,[]);
 });
+
+// One-time public contract check on the integration branch. No grant, saved content or run.
+if(process.env.GITHUB_HEAD_REF==='openclaw-card-metadata'){
+  test('ClawHub public release metadata smoke test', {timeout:52000}, async()=>{
+    for(const query of ['@yiping3/anti-hallucination','@skyzer/deslop-the-copy','@gavinlinasd/self-preserve','@seanford/summarize']){
+      const catalog=publicSkills(async (url,opts)=>{
+        const response=await fetch(url,opts);
+        if(response.ok && url.pathname.includes('/versions/')){
+          const {version:v}=await response.clone().json();
+          const paths=v.files.map(f=>/^[a-z0-9._-]{1,48}$/i.test(f.path)?f.path:'nested-or-other').slice(0,12);
+          console.log('Public trial',query,JSON.stringify({paths,clean:v.security?.status==='clean',warnings:v.security?.hasWarnings,scan:v.security?.hasScanResult}));
+        }
+        return response;
+      });
+      try{
+        const [descriptor]=(await catalog.search(query)).items;
+        if(!descriptor){console.log('Public trial',query,'unlisted');continue}
+        const data=await catalog.inspect(descriptor);
+        console.log('Public trial',query,'verified',data.omitted||0);
+      }catch(e){
+        if(!/^(registry_unavailable|stale|skill_ineligible_\w+)$/.test(e.code))throw e;
+        console.log('Public trial',query,e.code);
+      }
+    }
+  });
+}

@@ -35,7 +35,9 @@ function fixture(t){
 
 test('only explicit owner text instructions opt out of browser, with no approval or navigation grant',async t=>{
   const f=fixture(t);
-  for(const title of ['Return only READY. No tools.','Answer without tools','NO TOOLS: say OK','رد بدون أدوات','من غير أدوات، رد بكلمة','اكتب فقط (من غير ادوات)']){
+  for(const title of ['Return only READY. No tools.','Answer without tools','NO TOOLS: say OK','رد بدون أدوات','من غير أدوات، رد بكلمة','اكتب فقط (من غير ادوات)',
+    'اختبار حسابي بدون أي أدوات. اشترينا ٣ وحدات بسعر ١٧ جنيهًا للوحدة وخصم ٦ جنيهات. ما الإجمالي؟',
+    'رد دون استخدام أي أدوات','من غير اي ادوات، رد بكلمة','Calculate 4+5 without any tools.']){
     const {call,browserEnabled}=await f.select(title);
     assert.equal(browserEnabled,false,title);
     assert.equal(f.holds.at(-1),120);
@@ -43,7 +45,8 @@ test('only explicit owner text instructions opt out of browser, with no approval
     await assert.rejects(f.signed({action:'finishOpen',call}),/forbidden/);
   }
   assert.equal(f.db.prepare('SELECT count(*) n FROM task_reviews').get().n,0);
-  for(const title of ['Check this','Translate “no tools”','Explain no toolshed','No tools are installed','اشرح "بدون أدوات"']){
+  for(const title of ['Check this','Translate “no tools”','Explain no toolshed','No tools are installed','اشرح "بدون أدوات"',
+    'اشرح «بدون أي أدوات»','طريقة بدون أي أدوات كهربائية','How do I fix a desk without any tools at home?','بدون أدواتنا تقدر تقرأ الصفحة؟']){
     const result=await f.select(title,{prompt:'No tools.',browserEnabled:false});
     assert.equal(result.browserEnabled,undefined,title);
     assert.equal(f.holds.at(-1),902);

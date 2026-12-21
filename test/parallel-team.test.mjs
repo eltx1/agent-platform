@@ -124,6 +124,23 @@ test('independent OpenClaw calls overlap, then combine once with metered and sco
   assert.deepEqual(f.ctl.info('j').control.parts.map(x=>x.used),[120,120,120]);
   assert.deepEqual(f.ctl.info('j').control.parts.map(x=>x.delivery),['session','session','lead']);
 });
+test('review flags are based on granted output for each role, never input, estimates or a second call',async t=>{
+  const f=fixture(t),calls=[];
+  const result=await f.invoke(async(role,_,msgs)=>{
+    calls.push(role);
+    const {call,limit}=await f.select(teamTicketOf(msgs),role==='data'?8100:500);
+    const usage=role==='marketing'?{estimated_tokens:900}:{prompt_tokens:600,completion_tokens:limit};
+    await f.signed({action:'result',call,detail:'',usage});
+    return role===lead?'short reply ending in and':'note';
+  });
+  assert.deepEqual(result,{result:'short reply ending in and'});
+  const parts=()=>f.ctl.info('j').control.parts;
+  assert.deepEqual(parts().map(p=>p.replyLimitReached),[92,undefined,512]);
+  assert.ok(parts().every(p=>!('input' in p)&&!('receipt' in p)));
+  f.db.exec('UPDATE task_team_turns SET input=NULL');
+  assert.deepEqual(parts().map(p=>p.replyLimitReached),[undefined,undefined,512]);
+  assert.deepEqual(calls,[...team,lead]);
+});
 test('cancel a single role, never a sibling or a different attempt, retain the other assessment',async t=>{
   const f=fixture(t),release=Promise.withResolvers(),stops=[];
   const result=f.invoke(async(role,user,msgs)=>{

@@ -254,6 +254,30 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.keyboard.press('Escape')
    expect(runs).not_to_be_visible()
    page.unroute("**/api/agent/run?id=*",timeline)
+   def capped_team(route):
+    response=route.fetch()
+    task=response.json()
+    task['control']={'team':['data'],'parts':[
+      dict(role='data',state='done',used=1300,limit=65536,output=1024),
+      dict(role='coding',state='done',used=5500,limit=65536,output=1024,replyLimitReached=1024)]}
+    route.fulfill(response=response,json=task)
+   page.route("**/api/agent/run?id=*",capped_team)
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="Export a table").click()
+   expect(runs.locator(".run-limit-review")).to_be_visible()
+   continuation=runs.get_by_role('button',name='Draft a continuation')
+   expect(continuation).to_be_visible()
+   assert runs.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   follow=runs.locator(".run-reply textarea")
+   follow.fill('personal draft')
+   expect(continuation).to_be_hidden()
+   follow.fill('')
+   continuation.click()
+   expect(follow).to_have_value('Continue from the last incomplete sentence only. No tools.')
+   assert len(broker.calls)==3
+   follow.fill('')
+   page.keyboard.press('Escape')
+   page.unroute("**/api/agent/run?id=*",capped_team)
    # Re-open the real task. Replay the same receipt after a lost HTTP answer.
    page.locator("#runsButton").click()
    runs.get_by_role("button",name="اكتب ملخص المبيعات").click()
@@ -552,6 +576,12 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    budget=tools.get_by_label('Estimated token budget · Data analysis',exact=True)
    budget.select_option('32768')
    tools.get_by_label('Reply token limit · Marketing',exact=True).select_option('512')
+   chair=tools.get_by_label('Lead specialist',exact=True)
+   expect(tools.get_by_label('Reply token limit · Programming',exact=True)).to_have_value('2048')
+   expect(tools.get_by_label('Reply token limit · Data analysis',exact=True)).to_have_value('1024')
+   chair.select_option('marketing')
+   expect(tools.get_by_label('Reply token limit · Marketing',exact=True)).to_have_value('512')
+   chair.select_option('coding')
    together.uncheck()
    expect(focus).to_have_count(0)
    together.check()

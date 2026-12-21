@@ -323,7 +323,9 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
             }catch{}
           };
           const output=select(t('أقصى توكنات للرد','Reply token limit'),1024,[256,512,1024,2048,4096]);
-          details.set(key,{group,focus,limit,output});
+          const fieldsForRole={group,focus,limit,output,customReply:false};
+          output.onchange=()=>{fieldsForRole.customReply=true};
+          details.set(key,fieldsForRole);
         }
         box.append(settings);
       }
@@ -341,7 +343,9 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         settings.replaceChildren();
         if(!together.checked)return;
         for(const role of [...selected(),lead.value]){
-          const {group,focus}=details.get(role);
+          const {group,focus,output,customReply}=details.get(role);
+          // The lead performs its own specialty and synthesis in one turn.
+          if(!customReply)output.value=role===lead.value?'2048':'1024';
           focus.parentNode.hidden=role===lead.value;
           if(role===lead.value)settings.append(add('strong',t('إعدادات القائد','Synthesis settings')));
           settings.append(group);

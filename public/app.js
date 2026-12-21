@@ -599,6 +599,9 @@ function composer(){
  task.render({agent,tool,source:sourceEntry,sourceFile:agentSourceFile});
 }
 const broadcast=livePanel({request,lang:()=>language,report});
+function enrollmentPaused(){
+ return state.passwordSignup===false&&!state.googleClientId;
+}
 function route(){
  pages.invalidate();walletView.invalidate();stopRewardObservers();
  const guest=!state.user;
@@ -639,7 +642,7 @@ function route(){
    googleLocale='';
    container.append(form,$('authTools'));
  }
- const signingUp=authPage?location.hash==='#signup':inline;
+ const signingUp=authPage?location.hash==='#signup':inline&&!enrollmentPaused();
  if(register!==signingUp){
    $('authError').textContent='';
    $('authStatus').textContent='';
@@ -655,6 +658,15 @@ function route(){
  onWorkspaceEntry();
 }
 function authLabels(){
+ const paused=enrollmentPaused();
+ const launch=document.querySelector('.pitch-actions .launch');
+ launch.setAttribute('href',paused?'#login':'#signup');
+ launch.querySelector('[data-copy]').textContent=paused?authCopy('تسجيل الدخول','Sign in'):authCopy('إنشاء حساب','Create account');
+ document.querySelector('.guest-signup').hidden=paused;
+ document.querySelector('.welcome-actions').hidden=paused&&!register;
+ $('authSwitch').hidden=paused&&!register;
+ $('enrollmentNotice').hidden=!paused||register;
+ $('enrollmentNotice').textContent=authCopy('التسجيل متوقف مؤقتًا. ادخل بحسابك الحالي.','New registrations are paused. Sign in with your existing account.');
  const closed=register&&(!stateReady||state.passwordSignup===false);
  $('authPasswordFields').hidden=$('authGo').hidden=closed;
  $('handle').disabled=$('password').disabled=closed;
@@ -732,7 +744,7 @@ document.addEventListener('click',event=>{
 $('auth').addEventListener('cancel',event=>{event.preventDefault();dismissAuth();});
 $('auth').addEventListener('close',()=>{$('authForm').reset();$('authError').textContent='';});
 
-$('useExample').onclick=()=>auth('signup',guestExperience.example());
+$('useExample').onclick=()=>auth(enrollmentPaused()?'login':'signup',guestExperience.example());
 function startExample(example){
  if(!example)return;
  const {kind,prompt,left,right}=example;

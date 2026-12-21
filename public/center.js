@@ -102,8 +102,13 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
     const visitor=!state().user;
     document.getElementById('postForm').hidden=visitor||privatePanel||stream==='saved'||Boolean(author)||Boolean(threadPost);
     document.getElementById('socialGuestAccess').hidden=!visitor;
-    document.getElementById('socialGuestNote').textContent=tr('تقدر تتصفح المجتمع. لو حابب تنشر أو ترد، اعمل حساب.','Browse the community freely. Create an account to post or reply.');
-    document.getElementById('socialJoin').textContent=tr('انضم للمجتمع','Join the community');
+    const paused=state().passwordSignup===false&&!state().googleClientId;
+    document.getElementById('socialGuestNote').textContent=paused
+      ?tr('تقدر تتصفح المجتمع. سجّل الدخول للنشر والرد.','Browse the community freely. Sign in to post or reply.')
+      :tr('تقدر تتصفح المجتمع. لو حابب تنشر أو ترد، اعمل حساب.','Browse the community freely. Create an account to post or reply.');
+    const join=document.getElementById('socialJoin');
+    join.setAttribute('href',paused?'#login':'#signup');
+    join.textContent=paused?tr('تسجيل الدخول','Sign in'):tr('انضم للمجتمع','Join the community');
     document.getElementById('feedTitle').textContent=({inbox:tr('الرسائل الخاصة','Private messages'),activity:tr('الإشعارات','Notifications'),saved:tr('المحفوظات','Bookmarks')})[stream]||(author?'@'+author:tr('المجتمع','Community'));
     if(threadPost)document.getElementById('feedTitle').textContent=tr('المنشور','Post');
     const socialView=threadPost?'thread':author?'profile':stream;

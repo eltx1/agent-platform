@@ -10,7 +10,8 @@ For release acceptance, use [the private-account test sequence](operations.md#re
 | --- | --- | --- |
 | Workspace tools | [Feature map](openclaw-features.ar.md) · [OpenClaw work](openclaw-work.ar.md) | [Studio](../public/studio.js) · [Workspace](../public/lord.js) |
 | Studio and sharing | [Editing, guest access and revocation](studio-sharing.md) | [Guest view](../public/result.js) · [Previews](../public/studio-preview.js) |
-| Account and devices | [Member sessions](lord-workspace.ar.md) | [Session lifecycle](../lib/member-sessions.mjs) |
+| Account and devices | [Member sessions](lord-workspace.ar.md) · [Google login and enrollment](google-signin.md) | [Registration switch](../lib/registration-policy.mjs) · [Session lifecycle](../lib/member-sessions.mjs) |
+| Latency | [Cold-start diagnostics and benchmark](cold-start.md) | [Timing report](../lib/stage-timings.mjs) · [Workspace preparation](../public/workspace-preparation.js) |
 | Research | [Web, files and research](openclaw-research.ar.md) | [Search](../lib/work-research.mjs) · [Evidence](../lib/work-tools.mjs) |
 | Teams | [Parallel tasks](parallel-team.ar.md) | [Signed turns](../lib/team-turns.mjs) · [Native calls](../infra/tenant/native-work.mjs) |
 | Memory | [Search semantics](memory-search.ar.md) | [Ranking](../lib/memory-rank.mjs) · [Personal items](../lib/personal-memory.mjs) |

@@ -159,6 +159,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         }
         if(rev!==serial)return;
         result.replaceChildren(add('small',t('تاريخ البحث','Retrieved')+' · '+r.checked));
+        result.append(add('small',t('المعاينة متاحة لعشر دقائق وتنتهي عند فتح معاينة جديدة أو إعادة تشغيل الخدمة.','This preview expires in 10 minutes, when you open another preview or when the service restarts.')));
         if(r.limited)result.append(add('small',t('البحث العام غير متاح. النتائج المتاحة من الموسوعات والفهارس البحثية.','General web search unavailable. Showing encyclopedia and publication indexes.')));
         else result.append(add('small',r.parallelUsed?t('النتائج تشمل بحث الويب عبر Parallel.','Includes web results from Parallel.'):t('النتائج تشمل بحث الويب.','Includes web search results.')));
         result.append(add('small',t('يعتمد التحليل على المقتطفات المعروضة. افتح المصدر لقراءة النص الكامل.','Analysis uses the excerpts below. Open a source to read the full text.')));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {alignAgent,editChat,reorder} from '../lib/operator-routing.mjs';
+import {alignAgent,editChat,reorder,inspectCombos} from '../lib/operator-routing.mjs';
 import {aiControl,answerFilter} from '../lib/ai-control.mjs';
 
 const combo=()=>({id:'test',name:'chat',strategy:'cost-optimized',
@@ -83,4 +83,25 @@ test('abort on an admin change or failed audit with no partial routing writes',t
   assert.throws(()=>alignAgent(db,'apply'));
   assert.equal(ai.select('c','agent').route,'chat');
   assert.equal(db.prepare("SELECT count(*) n FROM ai_models WHERE route='agent'").get().n,0);
+});
+test('loopback combo inventory reports overlap without exposing any route member or connection',async()=>{
+  const chat=combo(),agent={...combo(),name:'agent',id:'test2',strategy:'priority'};
+  agent.models.reverse();
+  const combos=[chat,agent];
+  const send=async(url,opt)=>{
+    assert.equal(opt.redirect,'error');
+    if(url==='http://127.0.0.1:20128/api/auth/login'){
+      assert.equal(opt.method,'POST');
+      return new Response('',{headers:{'Set-Cookie':'auth_token=session; HttpOnly'}});
+    }
+    assert.equal(url,'http://127.0.0.1:20128/api/combos');
+    assert.equal(opt.method,'GET');
+    return Response.json({combos});
+  };
+  const data=await inspectCombos('test-only',send);
+  assert.deepEqual(data,{distinct:true,chat:{strategy:'cost-optimized',entries:6,direct:6,pinned:6},
+    agent:{strategy:'priority',entries:6,direct:6,pinned:6},sameFirst:false,sharedDirect:6});
+  combos.push(chat);
+  await assert.rejects(inspectCombos('test-only',send));
+  await assert.rejects(editChat('test-only',['inventory'],send));
 });

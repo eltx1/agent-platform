@@ -38,6 +38,11 @@ All actions below require the current session except the public reader. POST bod
 | POST /api/code/python | Run code in the configured isolated Python runner |
 | GET /api/admin/ai | UTC monthly ledger, stage timing, plans, access rules and routing comparison |
 
+## Live routing evidence
+
+- In the admin AI report select the UTC month and compare the current chat and agent aliases with signed use. An overlap can reflect a changed rule or a specific account override. Separate aliases can still select the same upstream provider. Verify membership, order, weights and provider health in the private router. The live one-hour and 24-hour counts are independent of the selected month. A call off the current plan route may reflect a rule change or override. A window with a missing channel cannot prove separation.
+- For a read-only check inside the running OmniRoute container, pipe the reviewed `lib/operator-routing.mjs` to `node --input-type=module - inventory` on stdin with its existing local configuration. This signs in on the container loopback, reads the two combos, and prints strategy, entry and connection-pin counts, shared direct model count and whether the first entries coincide. No key or session value should appear on the command line. Nested entries and failovers require separate provider evidence.
+
 ## Local verification
 
 Use Node 24, FFmpeg, ffprobe and Python 3. Run the following from the repository root.

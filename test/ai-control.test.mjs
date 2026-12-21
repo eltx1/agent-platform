@@ -82,3 +82,24 @@ test('identity filter handles split tokens, unicode, completed artifacts and pri
   assert.equal(a.clean('member',{result:'Hi Kimi!'}).result,'Hi Lord AI!');
   assert.equal(a.clean({id:'op'},{result:'Hi Kimi!'}).result,'Hi Kimi!');
 });
+test('operator compares separate live windows with a selected month and counts mismatched calls',async t=>{
+  const {routeAudit}=await import('../lib/stage-timings.mjs');
+  const {a,save}=fixture(),op={id:'op'},plan='Starter';
+  const clock=t.mock.method(Date,'now',()=>Date.parse('2026-11-30T22:15Z'));
+  const chat=a.select(plan,'chat');
+  a.meter('before','a',a.select(plan,'agent'));
+  a.meter('early','a',chat);
+  save({action:'model',route:'worker',vision:false,provider:'Gateway',enabled:true,input:null,output:null});
+  save({action:'access',plan,channel:'agent',route:'worker',enabled:true});
+  clock.mock.mockImplementation(()=>Date.parse('2026-12-01T00:05Z'));
+  a.meter('later','a',a.select(plan,'agent'));
+  a.meter('vision','a',a.select(plan,'vision'));
+  const row=()=>routeAudit(a.read(op,'2026-11')).find(x=>x.plan===plan);
+  assert.equal(row().observed,false);
+  assert.deepEqual(row().hour,{distinct:null,chat:0,agent:1,different:0});
+  a.meter('current','a',chat);
+  assert.deepEqual(row().hour,{distinct:true,chat:1,agent:1,different:0});
+  assert.deepEqual(row().day,{distinct:false,chat:2,agent:2,different:1});
+  clock.mock.mockImplementation(()=>Date.parse('2026-12-03T00:05Z'));
+  assert.equal(row().day.distinct,null);
+});

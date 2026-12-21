@@ -185,3 +185,21 @@ html[lang=en] #desk:not(.conversation-mode) .hero h1 {letter-spacing:-.054em}
   #quickFind {min-width:38px}
   #desk .workspace-toolbar :is(#openStudio,#openBrowser,#runsButton) {border-radius:16px}
 }
+/* Keep sign-in reachable when the focused example reflows below the pitch. */
+@media(max-width:745px) and (min-height:540px) {
+  html:has(body.guest.intro-page){scroll-padding-top:74px}
+  body.guest.intro-page>header {
+    position:sticky;top:0;z-index:15;background:var(--bg);
+    border-bottom:1px solid var(--line)
+  }
+  body.guest .brand b {font-size:1rem}
+  .guest.intro-page .arrival {overflow-anchor:none}
+}
+@media(max-width:500px) {
+  .guest .pitch-actions :is(.launch,#previewScroll){font-size:.8rem;padding-inline:.77rem}
+  .guest .product-type {letter-spacing:normal}
+  .guest .pitch .lead {line-height:1.52}
+  .guest .pitch .pitch-actions {gap:.35rem}
+  .guest .pitch #quickAccess {padding:10px}
+  .guest #authForm label span {font-size:.76rem}
+}

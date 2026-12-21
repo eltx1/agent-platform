@@ -89,6 +89,15 @@ createServer(async(q,r)=>{
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
+  if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('LORD_HUB_TRIAL'))){
+    const input=JSON.stringify(payload.messages.filter(m=>m.role==='user'));
+    // Require the reviewed bytes to pass all the way through OpenClaw.
+    if(payload.tools?.length||!input.includes('fixture-guide-SKILL.md')||!input.includes('GUIDE_MARKER_427'))
+      return r.writeHead(422).end();
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',
+      usage:{prompt_tokens:37,completion_tokens:3,total_tokens:40},
+      choices:[{index:0,message:{role:'assistant',content:'GUIDE RECEIVED'},finish_reason:'stop'}]}));
+  }
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('LORD_TEAM_TRIAL'))){
     const user=JSON.stringify(payload.messages.filter(m=>m.role==='user'));
     if(user.includes('[[lord-team-')||payload.tools||payload.max_tokens!==256)return r.writeHead(422).end();
@@ -545,6 +554,47 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   }
   assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+206);
   console.log('PASS isolated OpenClaw ACP coding session, one receipt and no duplicate task');
+  {
+    // Seed only the public registry response. No network access, real
+    // publisher, operator login or new permissions on the web service.
+    const {skillLibrary}=await import('./lib/skill-library.mjs');
+    const reviewer={id:randomUUID()},owner={id:coldOwner};
+    const descriptor={slug:'fixture-guide',publisher:'local-fixture',version:'1.0.0'};
+    const body='---\nname: fixture-guide\ndescription: Test guide.\n---\nUse the label GUIDE_MARKER_427.';
+    const sha=createHash('sha256').update(body).digest('hex');
+    const lib=skillLibrary(db,{
+      product:{admin:u=>u===reviewer,entitlement:()=>({agent:1})},
+      engine:{canUse:id=>id===coldOwner},
+      catalog:{inspect:async()=>({...descriptor,sha,body})}
+    });
+    const {id}=await lib.action(owner,{action:'request',...descriptor,sha},()=>true);
+    const install={action:'install',id,sha};
+    await c.call('skill-library',install,409);
+    assert.equal(lib.admin(reviewer,{action:'review',id}).body,body);
+    lib.admin(reviewer,{action:'approve',id,sha});
+    await b.call('skill-library',install,409);
+    assert.equal((await c.call('skill-library',install)).state,'installed');
+    const request={action:'run',id,request:randomUUID(),title:'Use the guide to format LORD_HUB_TRIAL'};
+    await b.call('skill-library',request,409);
+    const task=await c.call('skill-library',request);
+    assert.equal((await c.call('skill-library',request)).id,task.id);
+    await b.call('agent/run?id='+task.id,null,404);
+    const end=Date.now()+120000;
+    for(;;){
+      const run=await c.call('agent/run?id='+task.id);
+      if(run.state==='complete'){
+        assert.equal(run.result.trim(),'GUIDE RECEIVED');
+        assert.equal(run.tokenUsage.tokens,40);
+        break;
+      }
+      assert.ok(['queued','running'].includes(run.state)&&Date.now()<end,'Text skill '+run.state);
+      await wait(1000);
+    }
+    lib.admin(reviewer,{action:'revoke',id,sha});
+    await c.call('skill-library',{...request,request:randomUUID()},409);
+    assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+246);
+    console.log('PASS ClawHub fixture review, owner installation, real OpenClaw delivery, single receipt and revocation');
+  }
   assert.equal((await c.browser('stop')).mode,'off');
   console.log('PASS cold native inspection to chat reuses the gateway and settles one token receipt');
   const otherBefore=(await b.call('usage')).membership.tokens.used;

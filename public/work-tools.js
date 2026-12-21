@@ -68,11 +68,12 @@ export function workPanel({root,d,field,button,add,row,request,launch,open,curre
         let r;
         try{
           r=await api(check?{action:'lookup',mode:'xcheck',query:'status'}:
-            {action:'lookup',mode:key,query:query.value.trim(),...(x?{consent:true}:{})});
+            {action:'lookup',mode:key,query:query.value.trim(),...(x?{consent:true,request:crypto.randomUUID()}:{})});
         }catch(e){
           if(revision!==serial||!current())return;
           result.textContent=e.message==='invalid'?t('راجع المدخلات. استخدم رابطًا عامًا مباشرًا للقراءة.','Check your input. Page reading needs a public direct link.'):
             e.message==='workspace_busy'?t('مساحتك مشغولة الآن، جرّب بعد انتهاء المهمة.','Your workspace is busy. Try again after the current task.'):
+            e.message==='x_duplicate'?t('استلمنا الطلب ده قبل كده. ما بعتناش بحث تاني.','This request was already received. No second search was sent.'):
             e.message==='x_limit'?t('وصلت لحد محاولات X اليوم.','Daily X search attempt limit reached.'):
             page?t('تعذّر قراءة الصفحة. تأكد من الرابط النهائي، قد تتطلب الصفحة متصفحًا أو تسجيل دخول.','Could not read this page. Check the final URL. The site may require a browser or sign-in.'):
             t('خدمة البحث غير متاحة الآن.','Search service unavailable right now.');

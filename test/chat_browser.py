@@ -1,5 +1,7 @@
 
-import os, time, json, threading, subprocess, tempfile, socket, urllib.request
+import os, time, json, threading, subprocess, tempfile, socket, urllib.request, sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect
 calls={}
@@ -88,7 +90,8 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(rail.locator('.chat-search')).to_be_visible()
    rail.get_by_role('button',name='New chat').click()
    expect(rail.locator('.chat-search')).not_to_be_visible()
-   for n,question in enumerate(['اهلا اسمك ايه','ايه الموديل بتاعك']):
+   identity_prompts=['اهلا اسمك ايه','ايه الموديل بتاعك']
+   for n,question in enumerate(identity_prompts):
     page.locator('#prompt').fill(question)
     page.locator('#submit').click()
     expect(page.locator('#messages .chat-turns .bubble:not(.mine) p')).to_have_count(n+1)
@@ -125,7 +128,18 @@ with tempfile.TemporaryDirectory() as tmp:
    expect(page.locator('#prompt')).to_have_value('Preserve my attachment draft')
    assert calls=={'Recover from quota':2,'Reload while answering':1},calls
    state=page.request.get(origin+'/api/state').json()
-   assert state['user']['membership']['chatUsed']==4,state
+   # A UTC reset can occur between admission, reload and this state snapshot.
+   # Verify all four receipts, then check the snapshot's own daily counter.
+   with closing(sqlite3.connect(f"file:{env['DB_PATH']}?mode=ro",uri=True)) as db:
+    receipts=db.execute("""SELECT prompt,period,state FROM inference_uses
+      WHERE user=(SELECT id FROM users WHERE handle='fixturechat') AND state!='rejected'
+      ORDER BY rowid""").fetchall()
+   assert [prompt for prompt,_,status in receipts if status=='complete']==['Recover from quota','Reload while answering',*identity_prompts],receipts
+   assert len(receipts)==4,receipts
+   membership=state['user']['membership']
+   assert membership['chatPeriod']=='day'
+   day=datetime.fromtimestamp((membership['chatResetAt']-1)/1000,timezone.utc).date().isoformat()
+   assert membership['chatUsed']==sum(period==day for _,period,_ in receipts),(day,receipts,membership['chatUsed'])
    # Read-only recovery of an attachment uses the original selection, never just its name.
    prompt=page.locator('#prompt')
    attachment=page.locator('#chatFile')

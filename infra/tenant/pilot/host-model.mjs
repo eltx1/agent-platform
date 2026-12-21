@@ -269,6 +269,14 @@ export function teamTicketOf(messages){
   }
   return found;
 }
+// Reserve against the body bound to this policy, excluding unused tool
+// schemas and results before a tool-free turn enters the quota check.
+export function textTurn(request){
+  const messages=request.messages.filter(m=>m&&['system','developer','user','assistant'].includes(m.role)&&
+    !m.tool_calls&&!m.function_call&&!m.tool_call_id&&(!Array.isArray(m.content)||m.content.every(p=>p?.type==='text')));
+  const {tools,tool_choice,parallel_tool_calls,...rest}=request;
+  return {...rest,messages};
+}
 async function protectedTurn({owner,scope,key,body,signal,transport,url,res,policy,opens,tabs,now}){
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
   const request=JSON.parse(body.payload);
@@ -283,7 +291,10 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(scope!==undefined&&!/^[0-9a-f]{64}$/.test(scope))throw Error('Invalid chat');
   const query=data=>policy({...data,owner,...(scope?{scope,action:'chat.'+data.action}:{})},key,signal);
   const teamTicket=scope?undefined:teamTicketOf(request.messages);
-  const selected=await query({action:'select',bindBrowser:true,...(teamTicket?{teamTicket}:{}),estimatedInput:Math.ceil(Buffer.byteLength(body.payload)/3)+64,...(scope?{imageRelay:1}:{})});
+  const plain=textTurn(request);
+  const textInput=Math.ceil(Buffer.byteLength(JSON.stringify(plain))/3)+64;
+  const estimatedInput=scope||teamTicket?textInput:Math.ceil(Buffer.byteLength(body.payload)/3)+64;
+  const selected=await query({action:'select',bindBrowser:true,...(teamTicket?{teamTicket}:{}),estimatedInput,...(!scope?{textInput}:{}),...(scope?{imageRelay:1}:{})});
   let stream;
   let receipt;
   const deliver=(message,reason)=>stream?stream.finish(message,receipt):emitTurn(body,res,message,reason,receipt);
@@ -318,8 +329,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
     // A permission change may happen between an approved action and the
     // following completion. Keep previous tool results out of that request.
     if(selected.page)return stop();
-    request.messages=request.messages.filter(m=>m&&['system','developer','user','assistant'].includes(m.role)&&
-      !m.tool_calls&&!m.function_call&&!m.tool_call_id&&(!Array.isArray(m.content)||m.content.every(p=>p?.type==='text')));
+    request.messages=plain.messages;
     delete request.tools;delete request.tool_choice;delete request.parallel_tool_calls;
   }else if(request.tools){
     request.tools=request.tools.filter(x=>x.type==='function'&&x.function?.name==='browser');

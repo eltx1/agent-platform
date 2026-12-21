@@ -272,9 +272,12 @@ const drafts=new Map();
 setInterval(()=>{for(const [id,x] of drafts)if(x.until<Date.now())drafts.delete(id)},60000).unref();
 async function prepare(req,user,d){
   const skip={ready:false};
+  const voice=d.mode==='voice';
+  if(voice)d={...d,mode:'chat'};
   if(!routing.live||!['chat','agent'].includes(d.mode)||typeof d.prepareId!=='string'||!requestPattern.test(d.prepareId))return skip;
   limit('prepare:'+user.id,4,60000);
   const dest=routing.route(user.id),e=product.entitlement(user.id,Date.now(),false);
+  if(voice&&(!chatEnabled||!creative.voice(e.code)||readPolicy(db).paused))return skip;
   if(!dest?.isolated||!e[d.mode]||(!checkAllowance(e,d.mode)&&
      (e[d.mode+'Used']>=e[d.mode]||d.mode==='agent'&&e.agentDaily!=null&&e.agentDailyUsed>=e.agentDaily)))return skip;
   if(db.prepare("SELECT 1 FROM agent_jobs WHERE owner=? AND state IN ('queued','running')").get(user.id)||
@@ -286,7 +289,7 @@ async function prepare(req,user,d){
   try{
     const response=await fetch(new URL('/warm',dest.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),
       headers:{Authorization:'Bearer '+dest.key,'Content-Type':'application/json'},
-      body:JSON.stringify({workspaceId:user.id,dialog:d.mode==='chat'&&chatRoute(x.current)?.dialog!==0,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
+      body:JSON.stringify({workspaceId:user.id,...(voice?{voice:true}:{}),dialog:d.mode==='chat'&&chatRoute(x.current)?.dialog!==0,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
     if(!response.ok)return skip;
     const result=await response.json();
     x.ready=result?.ready===true;

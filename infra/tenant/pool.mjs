@@ -138,7 +138,8 @@ export function pool(driver,{max=1,idle=300000,now=monotonic}={}){
         }
         // A speculative request cannot close a browser, task or repository.
         // An expired plain entry can be replaced before the next sweep.
-        if(!plain&&(!hosts?.chat||!JSON.parse(entry.scope).chat))return false;
+        const voice=hosts?.talk===true&&entry.scope==='[]';
+        if(!plain&&!voice&&(!hosts?.chat||!JSON.parse(entry.scope).chat))return false;
       }else if(max!==null&&entries.size>=max||driver.canFit&&!driver.canFit('agent'))return false;
       return lock(k,async()=>{await launch(k,'agent',hosts,true,signal);return true});
     },
@@ -265,6 +266,10 @@ export function preparations(runtime){
     async start(id,hosts){
       const prior=active.get(id);
       if(prior&&prior.scope===JSON.stringify(hosts))return {ready:await prior.done};
+      if(prior&&hosts?.talk===true&&prior.scope==='[]'&&!prior.claimed){
+        prior.controller.abort();
+        await prior.done;
+      }
       if(active.size||runtime.capacity().starting)return {ready:false,retry:true};
       const controller=new AbortController();
       const done=runtime.warm(id,hosts,controller.signal).catch(()=>false);

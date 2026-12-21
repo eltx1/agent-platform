@@ -250,11 +250,17 @@ export async function subagentOperation(job,hello,rpc){
   if(result?.runId!==runId)throw Error('Wrong child run');
   if(['pending','timeout'].includes(result.status))return {pending:true};
   const receipt=result.terminalReceipt,answer=result.terminalReply;
+  // The lifecycle event and its final receipt may be published separately.
+  // An incomplete snapshot is never itself evidence of a successful turn.
+  if(result.status==='ok'&&(!receipt||!answer)&&(!receipt||receipt.runId===runId)&&
+     (!answer||answer.disposition==='visible'))return {settling:true};
   if(result.status!=='ok'||result.stopReason!=='stop'||receipt?.runId!==runId||!uuid(receipt.sessionId)||
      receipt.terminalDisposition!=='visible'||receipt.effective?.provider!=='pilot'||receipt.effective?.model!=='lord-pilot'||
      !Array.isArray(receipt.successfulToolNames)||receipt.successfulToolNames.length||
      answer?.disposition!=='visible'||typeof answer.text!=='string'||!answer.text.trim())throw Error('Unverified child response');
   const {session:s}=await rpc('sessions.describe',{key,agentId:role,includeLastMessage:false,includeDerivedTitles:false});
+  if(!s||s.key===key&&s.agentId===role&&s.sessionId===receipt.sessionId&&s.abortedLastRun===undefined)
+    return {settling:true};
   if(s?.key!==key||s.agentId!==role||s.sessionId!==receipt.sessionId||s.createdVia!=='spawn'||
      s.createdActor?.id!=='delegator'||s.subagentRole!=='leaf'||s.spawnDepth!==1||s.abortedLastRun!==false)
     throw Error('Unverified child session');
@@ -291,9 +297,23 @@ export function teamChild({role,parent,prompt,invoke,fallback,abort,now=()=>perf
     }
     mode='subagent';
     const until=now()+97000;
+    let checks=0;
     try{
       while(now()<until){
-        const r=await invoke({action:'team.wait',role,...ref});
+        let r;
+        try{r=await invoke({action:'team.wait',role,...ref})}
+        catch(e){
+          if(stopping||e.message!=='Gateway unavailable')throw e;
+          r={settling:true};
+        }
+        if(r?.settling===true){
+          // Repeat only the read of this exact child. A fresh connection
+          // must revalidate both the receipt and the published session.
+          if(stopping||checks>=3)throw Error('Child observation unavailable');
+          await new Promise(resolve=>setTimeout(resolve,250*2**checks++));
+          if(stopping)throw Error('Cancelled during observation');
+          continue;
+        }
         if(r?.pending===true){
           // OpenClaw may report 'pending' immediately when the lane is full.
           await new Promise(resolve=>setTimeout(resolve,250));

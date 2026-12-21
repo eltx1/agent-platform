@@ -333,3 +333,44 @@ test('a stop during registration aborts the exact child once and a paused team c
   await assert.rejects(f.select(f.grants[0].ticket));
   assert.equal(f.product.budget.balance('a','Starter').used,0);
 });
+
+test('delayed terminal and session publication re-read one exact run without replay or a second grant',async()=>{
+  const ref=childRef('data'),sessionId=randomUUID(),{runId,key}=ref;
+  const actions=[];
+  let calls=0;
+  const rpc=async method=>{
+    if(method==='agent.wait'){
+      const result={runId,status:'ok',stopReason:'stop'};
+      if(++calls===1)return result;
+      return {...result,terminalReceipt:{runId,sessionId,terminalDisposition:'visible',
+        effective:{provider:'pilot',model:'lord-pilot'},successfulToolNames:[]},
+        terminalReply:{disposition:'visible',text:'checked'}};
+    }
+    assert.equal(method,'sessions.describe');
+    return calls===2?{}:{session:{key,sessionId,agentId:'data',createdVia:'spawn',
+      createdActor:{id:'delegator'},subagentRole:'leaf',spawnDepth:1,abortedLastRun:false}};
+  };
+  const child=teamChild({role:'data',parent:nativeTask.parent,prompt:[{role:'user',content:nativeTask.task}],
+    abort:assert.fail,fallback:assert.fail,invoke:async job=>{
+      actions.push(job.action);
+      if(job.action==='team.spawn')return ref;
+      assert.equal(job.key,key);assert.equal(job.runId,runId);
+      if(actions.length===2)throw Error('Gateway unavailable');
+      return subagentOperation(job,teamHello,rpc);
+    }});
+  assert.equal(await child.run(),'checked');
+  assert.deepEqual(actions,['team.spawn',...Array(4).fill('team.wait')]);
+});
+
+test('persistent observation failure stops only the known child after bounded reads',async()=>{
+  const ref=childRef('data'),actions=[];
+  const child=teamChild({role:'data',parent:nativeTask.parent,prompt:[{role:'user',content:nativeTask.task}],
+    abort:assert.fail,fallback:assert.fail,invoke:async job=>{
+      actions.push(job.action);
+      if(job.action==='team.spawn')return ref;
+      assert.equal(job.key,ref.key);assert.equal(job.runId,ref.runId);
+      return job.action==='team.stop'?{stopped:true}:{settling:true};
+    }});
+  await assert.rejects(child.run(),/observation unavailable/);
+  assert.deepEqual(actions,['team.spawn',...Array(4).fill('team.wait'),'team.stop']);
+});

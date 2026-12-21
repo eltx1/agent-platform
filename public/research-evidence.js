@@ -41,7 +41,7 @@ export function citationReview(answer,sources){
   const digits=s=>s.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15));
   const page=/(?:^|[\s(،,])(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})\s*\)?$/iu;
   const tail=/^\s*(?:[،,]\s*)?\(?\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})(?!\d)/iu;
-  const citation=/\[\s*(\d{1,5}(?:\s*[,،]\s*\d{1,5})*)(?:\s*[,،]\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5}))?\s*\]/giu;
+  const citation=/\[\s*(\d{1,5}(?:\s*[-–—]\s*\d{1,5})?(?:\s*[,،]\s*\d{1,5}(?:\s*[-–—]\s*\d{1,5})?)*)(?:\s*[,،]\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5}))?\s*\]/giu;
   for(const [i,raw] of answer.split(/\r?\n/).entries()){
     const line=raw.trim();
     if(!line||/^#{1,6} |^[-| :]+$/.test(line))continue;
@@ -54,17 +54,21 @@ export function citationReview(answer,sources){
         const supplied=match[2]??tail.exec(sentence.slice(match.index+match[0].length,match.index+match[0].length+32))?.[1]
           ??page.exec(sentence.slice(Math.max(0,match.index-32),match.index))?.[1];
         for(const text of match[1].split(/[,،]/)){
-          const n=Number(text);
-          if(n<1||n>sources.length){
-            if(invalid.length<12)invalid.push({line:i+1,id:n});
+          // Validate the whole range before crediting any of its sources.
+          // A report can include up to twelve web rows and eight PDF pages.
+          const [start,end=start]=text.split(/[-–—]/u).map(Number);
+          if(start<1||end<start||end>sources.length||end-start>=20){
+            if(invalid.length<12)invalid.push({line:i+1,id:start===end?start:text.trim()});
             flagged=true;continue;
           }
-          const expected=sources[n-1].page;
-          if(expected&&Number(supplied)!==expected){
-            if(pages.length<12)pages.push({line:i+1,id:n,expected,actual:supplied==null?null:Number(supplied)});
-            flagged=true;
+          for(let n=start;n<=end;n++){
+            const expected=sources[n-1].page;
+            if(expected&&Number(supplied)!==expected){
+              if(pages.length<12)pages.push({line:i+1,id:n,expected,actual:supplied==null?null:Number(supplied)});
+              flagged=true;
+            }
+            ids.add(n);
           }
-          ids.add(n);
         }
       }
       if(!ids.size&&!flagged&&part.length<30&&!/\p{N}[%٪]|\p{L}.{3,}\p{N}/u.test(part))continue;

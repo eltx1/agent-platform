@@ -190,3 +190,43 @@ test('bilingual citations flag missing and mismatched PDF pages and uncited clai
   assert.equal(result.hits[1].length,5);
   assert.equal(result.tagged,4);
 });
+
+test('citation ranges accept bilingual and overlapping lists without expanding invalid intervals or hiding page errors',()=>{
+  const rows=Array.from({length:5},()=>({}));
+  const out=citationReview('All sources are snippets or abstracts [1–5].\nالمصادر [١-٣، ٢، ۵].\n[2 — 3,4]',rows);
+  assert.equal(out.tagged,3);
+  assert.deepEqual(out.hits.map(s=>s.length),[2,3,3,2,2]);
+  const invalid=citationReview('[0–3] [3-2] [1-99999] [1–6]',rows);
+  assert.deepEqual(invalid.invalid.map(r=>r.id),['0–3','3-2','1-99999','1–6']);
+  assert.equal(invalid.hits.flat().length,0);
+  const pdf=citationReview('تجربة [١–٣، ص. ٤].\nSources [1–2]',[{}, {page:4},{page:5}]);
+  assert.deepEqual(pdf.pages,[{line:1,id:3,expected:5,actual:4},{line:2,id:2,expected:4,actual:null}]);
+  assert.equal(pdf.tagged,0);
+});
+
+test('public Crossref list requests share one slot across searches, recover from failure and recheck consent',async()=>{
+  const starts=[],gate=Promise.withResolvers(),began=Promise.withResolvers();
+  let inflight=0,peak=0,valid=true;
+  const transport=async url=>{
+    if(url.includes('wikipedia.org'))return Response.json({query:{search:[{title:'Solar energy',snippet:'overview',pageid:111}]}});
+    if(!url.includes('crossref.org'))return Response.json({});
+    starts.push(performance.now());
+    peak=Math.max(peak,++inflight);
+    try{
+      if(starts.length===1){began.resolve();await gate.promise;return new Response(null,{status:503})}
+      return Response.json({message:{items:[]}});
+    }finally{inflight--}
+  };
+  const run=allowed=>research({query:'solar'},async()=>[],{key:'',transport,allowed});
+  const a=run();
+  await began.promise;
+  const b=run(),cancelled=assert.rejects(run(()=>valid),/forbidden/);
+  valid=false;
+  gate.resolve();
+  const [first,second]=await Promise.all([a,b,cancelled]);
+  assert.deepEqual(first.failed,['crossref']);
+  assert.deepEqual(second.failed,[]);
+  assert.equal(second.items[0].url,'https://en.wikipedia.org/wiki/Solar_energy');
+  assert.equal(peak,1);assert.equal(starts.length,2);
+  assert.ok(starts[1]-starts[0]>=1000);
+});

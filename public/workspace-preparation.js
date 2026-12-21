@@ -1,3 +1,16 @@
+// The signed-in root and #agent both show the composer. Do not speculate
+// while another page, dialog or navigation target owns the initial view.
+export const workspaceRoute=hash=>hash===''||hash==='#agent';
+
+// A capability-scoped launch can retire the plain gateway. Never retain
+// the old ready badge or suppress a subsequent preparation on that basis.
+export function changesWorkspace(path,data){
+  if(path==='/api/browser')return ['private','pause','resume','stop','erase','handoff'].includes(data?.action);
+  if(path!=='/api/work-tools')return false;
+  return ['research','enrich'].includes(data?.action)||
+    data?.action==='lookup'&&['web','fetch','x'].includes(data.mode);
+}
+
 // An advisory for low balances, not an admission gate. Only the relay
 // knows the complete input size when a workspace is prepared.
 export function lowAgentBalance(budget,mode,tool){

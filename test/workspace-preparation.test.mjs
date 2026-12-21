@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {retryPreparation,composerWarmup,lowAgentBalance} from '../public/workspace-preparation.js';
+import {retryPreparation,composerWarmup,lowAgentBalance,workspaceRoute,changesWorkspace} from '../public/workspace-preparation.js';
+test('a direct workspace visit prepares, while other routes avoid speculative launches',()=>{
+  for(const hash of ['','#agent'])assert.equal(workspaceRoute(hash),true);
+  for(const hash of ['#signup','#login','#social','#admin','#agent-workspace','#tools','#plans'])assert.equal(workspaceRoute(hash),false);
+});
+test('discard stale readiness for a changed grant without discarding it on inspection',()=>{
+  for(const mode of ['web','fetch','x'])assert.equal(changesWorkspace('/api/work-tools',{action:'lookup',mode}),true);
+  for(const action of ['research','enrich'])assert.equal(changesWorkspace('/api/work-tools',{action}),true);
+  for(const action of ['private','stop','erase','handoff'])assert.equal(changesWorkspace('/api/browser',{action}),true);
+  assert.equal(changesWorkspace('/api/browser',{action:'status'}),false);
+  assert.equal(changesWorkspace('/api/work-tools',{action:'lookup',mode:'xcheck'}),false);
+  assert.equal(changesWorkspace('/api/work-tools',{action:'run',team:['research']}),false);
+  assert.equal(changesWorkspace('/api/state'),false);
+});
 test('early budget advice is restricted to metered agent tasks and never blocks local comparisons or chat',()=>{
   const b={remaining:3737,enabled:true};
   assert.equal(lowAgentBalance(b,'agent',''),true);

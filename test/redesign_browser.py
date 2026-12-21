@@ -85,5 +85,40 @@ with sync_playwright() as p:
     capture(page, "social-desktop-en")
     page.locator("#theme").click()
     capture(page, "social-desktop-en-theme")
+    # A returning member at the site root should prepare immediately. A
+    # subsequent privileged lookup retires that readiness indication.
+    prepares = []
+    def ready_state(route):
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "privateBrowserLive": True, "agentReady": True})
+    def stub_tools(route):
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "engine": {
+            "work": True, "access": {"research": True, "webSearch": True, "team": True}}})
+    def prepare(route):
+        prepares.append(route.request.post_data_json)
+        route.fulfill(json={"ready": True})
+    page.route("**/api/state", ready_state)
+    page.route("**/api/studio", stub_tools)
+    page.route("**/api/prepare-workspace", prepare)
+    page.route("**/api/work-tools", lambda r: r.fulfill(json={
+        "url": "https://www.iana.org/", "title": "IANA", "text": "Fixture ready"}))
+    page.goto(ORIGIN + "/")
+    page.reload()
+    expect(page.locator("#prepareStatus")).to_be_visible()
+    expect(page.locator("#prepareStatus")).to_have_text("Workspace ready")
+    assert prepares and prepares[-1]["mode"] == "agent"
+    page.locator("#openStudio").click()
+    page.get_by_role("button", name="Research & team").click()
+    page.get_by_text("Web search · Read a page · Search X", exact=True).click()
+    page.get_by_label("Search tool", exact=True).select_option("fetch")
+    page.get_by_label("Public page URL").fill("https://www.iana.org/")
+    page.get_by_role("button", name="Fetch page").click()
+    expect(page.get_by_text("Fixture ready", exact=True)).to_be_visible()
+    expect(page.locator("#prepareStatus")).to_be_hidden()
+    before = len(prepares)
+    page.get_by_label("Team brief", exact=True).fill("Private text")
+    expect(page.locator("#prepareStatus")).to_have_text("Workspace ready")
+    assert len(prepares) == before + 1 and "Private text" not in str(prepares)
     assert not errors, errors
     browser.close()

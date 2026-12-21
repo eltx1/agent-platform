@@ -1,0 +1,50 @@
+name: Android 7 consent and Firebase smoke
+on:
+  push:
+    branches: [qa/android-7-measurement]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50805666889
+          name: Lord-AI-Android-release-unsigned
+          github-token: ${{ github.token }}
+      - name: Check the production APK hash and apply a disposable test signer
+        run: |
+          set -eu
+          echo '49f18bd0cf46cb5e36ad66fc3854e46419364d4fa65dac4adc1b97ab810c1cbd  app-release-unsigned.apk' | sha256sum -c -
+          export QA_PASS=$(openssl rand -hex 32)
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/trial.p12" -alias trial -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Disposable QA" -storepass:env QA_PASS
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$RUNNER_TEMP/trial.p12" --ks-pass env:QA_PASS --out app.apk app-release-unsigned.apk
+      - name: Verify consent and debug delivery on an ephemeral Google APIs emulator
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          if ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          sdkmanager --install "system-images;android-34;google_apis;x86_64" "emulator" </dev/null > "$RUNNER_TEMP/packages.log" || { tail -c 240 "$RUNNER_TEMP/packages.log"; exit 1; }
+          echo no | avdmanager create avd --name device --package 'system-images;android-34;google_apis;x86_64' --device pixel_5
+          emulator -avd device -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 > "$RUNNER_TEMP/emu.log" 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          adb start-server
+          for i in {1..100}; do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed || { tail -c 600 "$RUNNER_TEMP/emu.log"; exit 1; }
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install app.apk
+          adb shell setprop debug.firebase.analytics.app new.ai.lordai.net
+          adb shell setprop log.tag.FA VERBOSE
+          adb shell setprop log.tag.FA-SVC VERBOSE
+          adb logcat -c
+          python3 -u mobile/test-emulator.py

@@ -26,7 +26,11 @@ function helpers({request,tr:t,active},section,admin=false){
   function button(label,handler,primary=false,feedback=notice){
     const b=el('button',label,primary?'primary':'');b.type='button';
     b.onclick=async()=>{
-      if(!current()||busy||!b.isConnected)return;
+      if(!current()||!b.isConnected)return;
+      if(busy){
+        if(!b.disabled&&feedback!==notice)feedback.textContent=t('طلب آخر قيد الفحص. أعد المحاولة بعد انتهائه.','A check is in progress. Try again when it finishes.');
+        return;
+      }
       b.disabled=busy=true;notice.textContent='';feedback.textContent=t('جارٍ التحقق…','Checking…');
       try{
         const message=await handler();
@@ -42,6 +46,7 @@ function helpers({request,tr:t,active},section,admin=false){
           skill_ineligible_scan:t('لم يؤكد السجل اكتمال فحص هذا الإصدار بنتيجة سليمة.','The registry has not confirmed a completed clean scan for this version.'),
           skill_ineligible_warnings:t('لم يؤكد السجل خلوّ هذا الإصدار من التحذيرات.','The registry has not confirmed that this version is free of warnings.'),
           skill_ineligible_format:t('يلزم نص صالح مع بيانات تعريف المهارة في أول الملف.','The file must contain valid text and a skill metadata header.'),
+          skill_ineligible_version:t('رقم الإصدار في ملف المهارة لا يطابق إصدار السجل أو يصعب التحقق منه.','The version declared in the guide does not match the registry release or cannot be verified.'),
           skill_ineligible_requirements:t('المهارة تطلب أدوات أو إعدادات تشغيل إضافية. اختار مهارة نصية مستقلة.','This skill declares additional tools or runtime requirements. Choose a standalone text skill.'),
           skill_ineligible:t('المتاح ملفات SKILL.md منفردة بفحص سليم دون برامج أو متطلبات إضافية.','Only single, cleanly scanned SKILL.md files without dependencies are supported.'),
           stale:t('تغيّر الإصدار أو الطلب. حدّث القائمة.','The version or request changed. Refresh the list.'),
@@ -124,9 +129,9 @@ export function skillPanels(opts){
   let rev=0;
   query.oninput=()=>{rev++;hits.replaceChildren()};
   area.append(el('small',t('اقتراحات للفحص قبل التثبيت','Suggested releases to inspect')));
-  for(const slug of ['markdown-table-generator','note-formatter']){
+  for(const [publisher,slug] of [['terrycarter1985','markdown-table-generator'],['mike47512','release-notes']]){
     const b=el('button',slug);b.type='button';
-    b.onclick=()=>{if(active()){query.value='@terrycarter1985/'+slug;query.oninput();query.focus()}};
+    b.onclick=()=>{if(active()){query.value='@'+publisher+'/'+slug;query.oninput();query.focus()}};
     area.append(b);
   }
   area.append(button(t('بحث في ClawHub','Search ClawHub'),async()=>{

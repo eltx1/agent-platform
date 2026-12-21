@@ -2,7 +2,7 @@
 
 **مراجعة ٢١ ديسمبر ٢٠٢٦** · [دليل التشغيل](agent-tools.md) · [خطة المنتج](product-plan.ar.md) · [المحرك المثبّت في صورة التشغيل](../infra/tenant/Dockerfile)
 
-تتبع هذه المراجعة إصدار OpenClaw **2026.12.6**. تشرح الجداول ما يتيحه الكود عند نشر الويب والعامل ووسيط التنفيذ المتوافقين معًا. نشر الويب وحده لا يحدّث خدمات المضيف. يحتاج تأكيد حالة حساب محدد إلى فحص بيئته.
+نسخة التشغيل المستهدفة هي **2026.12.16**. يستخدم جرد عمليات البوابة أدناه مرجع التوافق **2026.12.6**. لا تعتمد على أعداد العمليات لمعرفة إصدار البيئة. افحص البوابة من «مساحة العمل» وراجع [دليل التشغيل والنشر](operations.md). تشرح الجداول ما يتيحه الكود عند نشر الويب والعامل ووسيط التنفيذ المتوافقين معًا. نشر الويب وحده لا يحدّث خدمات المضيف. يحتاج تأكيد حالة حساب محدد إلى فحص بيئته.
 
 ## نطاق المراجعة
 
@@ -138,7 +138,7 @@
 
 ### المصادر الرسمية
 
-- [دليل الميزات للإصدار المثبّت](https://github.com/openclaw/openclaw/blob/v2026.12.6/docs/concepts/features.md) و[وصف اختيار الوكيل والجلسة في الإصدار نفسه](https://github.com/openclaw/openclaw/blob/v2026.12.6/docs/gateway/openai-http-api.md).
+- [دليل الميزات لمرجع التوافق](https://github.com/openclaw/openclaw/blob/v2026.12.6/docs/concepts/features.md) و[وصف اختيار الوكيل والجلسة في الإصدار نفسه](https://github.com/openclaw/openclaw/blob/v2026.12.6/docs/gateway/openai-http-api.md).
 - [بروتوكول البوابة](https://docs.openclaw.ai/gateway/protocol) و[حدود الثقة](https://docs.openclaw.ai/gateway/security) و[لوحة التحكم الأصلية](https://docs.openclaw.ai/web/control-ui).
 - [التوجيه بين الوكلاء](https://docs.openclaw.ai/concepts/multi-agent) و[الذاكرة](https://docs.openclaw.ai/concepts/memory) و[الجدولة](https://docs.openclaw.ai/automation/cron-jobs).
 - [فئات الأدوات](https://docs.openclaw.ai/tools) و[المتصفح](https://docs.openclaw.ai/tools/browser) و[المهارات](https://docs.openclaw.ai/tools/skills) و[الإضافات](https://docs.openclaw.ai/tools/plugin) و[الأجهزة](https://docs.openclaw.ai/nodes).

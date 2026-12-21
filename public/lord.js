@@ -24,6 +24,17 @@ export function estimateBox({root,add,button,field,tr:t,request,read,current}){
   return ()=>{out.textContent='';goal.value='';box.open=false};
 }
 
+// These labels aid discovery only. Eligibility and revocation always come
+// from the authenticated catalog. Keep registry attribution visible.
+export function guideLabels(x){
+  if(x.en)return [x.ar,x.en];
+  if(x.publisher==='terrycarter1985'&&x.slug==='markdown-table-generator')
+    return ['تنسيق جداول ماركداون','Markdown table generator'];
+  if(x.publisher==='mike47512'&&x.slug==='release-notes')
+    return ['كتابة ملاحظات الإصدار وسجل التغييرات','Release notes and changelog'];
+  return [x.slug,x.slug];
+}
+
 export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,row,request,launch,open,current,tr:t,status,close}){
   const api=async(action,body={})=>{
     if(!current())throw Error('stale');
@@ -65,10 +76,10 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const grid=add('div','','lord-grid');panel.append(grid);
     function render(){
       grid.replaceChildren();
-      for(const x of items.filter(x=>[x.ar,x.en,x.slug,x.publisher,x.role].join(' ').toLowerCase().includes(query.value.toLowerCase().trim()))){
+      for(const x of items.filter(x=>[...guideLabels(x),x.slug,x.publisher,x.role].join(' ').toLowerCase().includes(query.value.toLowerCase().trim()))){
         const card=add('div','','work-source lord-card'),info=add('pre','','lord-preview');
         info.hidden=true;
-        const name=x.en?t(x.ar,x.en):x.slug;
+        const name=t(...guideLabels(x));
         let stamp,id;
         const controls=row(button(t('التعليمات','Instructions'),async()=>{
           if(!info.hidden){info.hidden=true;return}
@@ -80,7 +91,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
           if(stamp!==title){stamp=title;id=crypto.randomUUID()}
           await send(await call({action:'run',request:id,id:x.id,title}));
         },'primary'));
-        card.append(add('strong',name),add('small',(x.en?'Lord AI':'ClawHub · @'+x.publisher)+' · '+x.version),controls,info);
+        card.append(add('strong',name),add('small',(x.en?'Lord AI':'ClawHub · @'+x.publisher+'/'+x.slug)+' · '+x.version),controls,info);
         grid.append(card);
       }
     }

@@ -36,8 +36,8 @@
 
 ## المراجع
 
-- [إصدار OpenClaw المستهدف](https://github.com/openclaw/openclaw/releases/tag/v2026.12.16) و[تنفيذ إيقاف الجلسة](https://github.com/openclaw/openclaw/blob/v2026.12.16/src/gateway/server-methods/sessions-abort.ts)
-- [قراءة المهارات](https://github.com/openclaw/openclaw/blob/v2026.12.16/src/gateway/server-methods/skills-files.ts) و[بحث الذاكرة](https://github.com/openclaw/openclaw/blob/v2026.12.16/src/gateway/server-methods/memory-search.ts)
+- [إصدار OpenClaw المستهدف](https://github.com/openclaw/openclaw/releases/tag/v2026.12.17) و[تنفيذ إيقاف الجلسة](https://github.com/openclaw/openclaw/blob/v2026.12.17/src/gateway/server-methods/sessions-abort.ts)
+- [قراءة المهارات](https://github.com/openclaw/openclaw/blob/v2026.12.17/src/gateway/server-methods/skills-files.ts) و[بحث الذاكرة](https://github.com/openclaw/openclaw/blob/v2026.12.17/src/gateway/server-methods/memory-search.ts)
 - [تفويض Google](https://developers.google.com/identity/protocols/oauth2/web-server) و[GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens) و[Brave Search](https://api-dashboard.search.brave.com/documentation/services/web-search)
 
 ## البث الحي ومهام المستودعات

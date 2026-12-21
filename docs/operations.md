@@ -2,7 +2,7 @@
 
 ## Release tracks
 
-The stable runtime targets are [OpenClaw 2026.12.16](https://github.com/openclaw/openclaw/releases/tag/v2026.12.16) and [OmniRoute 3.8.55](https://github.com/cheaper-inference/OmniRoute/releases/tag/v3.8.55). Verify the latest stable tags against their publishers before changing pins. A release branch can precede a stable tag. The admin method inventory still uses the 2026.12.6 wire index v1 for compatibility. It is a subset reference, not a runtime version check.
+The stable runtime targets are [OpenClaw 2026.12.17](https://github.com/openclaw/openclaw/releases/tag/v2026.12.17) and [OmniRoute 3.8.55](https://github.com/cheaper-inference/OmniRoute/releases/tag/v3.8.55). Verify the latest stable tags against their publishers before changing pins. A release branch can precede a stable tag. The admin method inventory still uses the 2026.12.6 wire index v1 for compatibility. It is a subset reference, not a runtime version check.
 
 | Stage | Evidence | Recovery |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-FROM ghcr.io/openclaw/openclaw:2026.12.16
+FROM ghcr.io/openclaw/openclaw:2026.12.17
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends chromium libnss3-tools xvfb x11vnc websockify socat fonts-liberation fonts-noto-core && rm -rf /var/lib/apt/lists/* && \
     mkdir -p /home/node/.openclaw /home/node/Downloads /opt/lord/runtime/browser/openclaw/user-data /etc/chromium/policies/managed && \

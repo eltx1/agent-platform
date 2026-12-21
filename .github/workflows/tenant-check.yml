@@ -20,7 +20,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: '24' }
-      - run: docker build -t lord-tenant:2026.12.16 infra/tenant
+      - run: docker build -t lord-tenant:2026.12.17 infra/tenant
       - name: Verify the pinned Playwright Chromium sandbox policy
         run: |
           curl --fail --silent --show-error --retry 3 -o "$RUNNER_TEMP/browser.json" https://raw.githubusercontent.com/microsoft/playwright/v1.56.0/utils/docker/seccomp_profile.json

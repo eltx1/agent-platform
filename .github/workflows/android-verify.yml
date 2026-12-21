@@ -31,11 +31,21 @@ jobs:
           test -e /dev/kvm
           if ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
           sdkmanager --install "system-images;android-34;google_apis;x86_64" "emulator" </dev/null > "$RUNNER_TEMP/packages.log" || { tail -c 240 "$RUNNER_TEMP/packages.log"; exit 1; }
+          export ANDROID_USER_HOME="$RUNNER_TEMP/qa-user" ANDROID_AVD_HOME="$RUNNER_TEMP/qa-user/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name device --package 'system-images;android-34;google_apis;x86_64' --device pixel_5
+          if [ ! -s "$ANDROID_AVD_HOME/device.ini" ]; then
+            ini=$(find "$HOME" "$RUNNER_TEMP" -name 'device.ini' -type f -print -quit)
+            test -n "$ini"
+            export ANDROID_AVD_HOME=$(dirname "$ini")
+          fi
+          emulator -list-avds | grep -Fx device
           emulator -avd device -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 > "$RUNNER_TEMP/emu.log" 2>&1 &
+          pid=$!
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
           adb start-server
-          for i in {1..100}; do
+          for i in {1..96}; do
+            kill -0 "$pid" || { tail -c 1100 "$RUNNER_TEMP/emu.log"; exit 1; }
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
             sleep 2
           done
@@ -47,4 +57,7 @@ jobs:
           adb shell setprop log.tag.FA VERBOSE
           adb shell setprop log.tag.FA-SVC VERBOSE
           adb logcat -c
-          python3 -u mobile/test-emulator.py
+          outcome=0
+          python3 -u mobile/test-emulator.py || outcome=$?
+          python3 -u mobile/test-ad-device.py
+          exit "$outcome"

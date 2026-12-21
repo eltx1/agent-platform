@@ -47,7 +47,7 @@ assert pick(nodes,'Usage analytics').get('checked')=='true'
 assert pick(nodes,'Notifications').get('checked')=='false'
 tap(pick(nodes,'Save and continue'))
 print('Opted into analytics on this ephemeral test device only. No notifications or ad interactions.')
-time.sleep(20)
+time.sleep(12)
 flags()
-time.sleep(20)
+time.sleep(12)
 flags()

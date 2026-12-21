@@ -102,6 +102,32 @@ with tempfile.TemporaryDirectory() as tmp:
    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
    expect(page.locator('#notice')).not_to_be_visible(timeout=9000)
    page.screenshot(path='artifacts/chat-identity-en.png')
+   # Exercise the actual generated URL with a separate, anonymous mobile reader.
+   page.get_by_role('button',name='Edit or share',exact=True).last.click()
+   studio=page.locator('dialog.suite-dialog')
+   studio.get_by_text('Share the original result',exact=True).click()
+   studio.get_by_label('Link lifetime',exact=True).select_option('1')
+   studio.get_by_role('button',name='Create link for this text',exact=True).click()
+   link=studio.locator('[data-issued] input').input_value()
+   assert link.startswith(origin+'/api/shared-result#') and len(link.split('#')[1])==43
+   reader=browser.new_page(viewport={'width':375,'height':840},locale='en-US')
+   observed=[]
+   reader.on('request',lambda r:observed.append(r.url))
+   reader.goto(link)
+   expect(reader.locator('article')).to_have_text(expected[1])
+   assert reader.url==origin+'/api/shared-result'
+   assert identity_prompts[1] not in reader.locator('body').inner_text()
+   assert all(link.split('#')[1] not in x and x.startswith(origin+'/') for x in observed)
+   assert not reader.context.cookies()
+   studio.get_by_role('button',name='Revoke link',exact=True).click()
+   expect(studio.get_by_role('button',name='Revoke link',exact=True)).to_have_count(0)
+   reader.goto('about:blank')
+   reader.goto(link)
+   expect(reader.locator('article')).to_contain_text('unavailable')
+   assert expected[1] not in reader.locator('body').inner_text()
+   reader.close()
+   studio.get_by_role('button',name='Close',exact=True).click()
+   print('PASS shared result link opened as a guest, hid the prompt and was revoked')
    flag=page.locator('#messages .flag-reply').last
    page.once('dialog',lambda d:d.dismiss())
    flag.click()

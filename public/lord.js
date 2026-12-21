@@ -228,7 +228,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const duration=field(block,t('صلاحية الرابط','Link lifetime'),'24',[[1,t('ساعة','1 hour')],[24,t('يوم','1 day')],[168,t('أسبوع','7 days')],[720,t('٣٠ يوم','30 days')]]);
     const create=button(t('إنشاء رابط لهذا النص','Create link for this text'),async()=>{
       const r=await api('share',{id,hours:Number(duration.value),preview:item.result,confirm:true});
-      const link=add('input');link.value=location.origin+'/result#'+r.key;link.readOnly=true;link.dir='ltr';
+      const link=add('input');link.value=location.origin+'/api/shared-result#'+r.key;link.readOnly=true;link.dir='ltr';
       const issued=row(link,button(t('نسخ','Copy'),async()=>{link.select();await navigator.clipboard.writeText(link.value)}));
       issued.dataset.issued='';block.append(issued);create.remove();await refreshLinks();
     });

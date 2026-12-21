@@ -119,8 +119,13 @@ test('accounts, private results, public posts and origin checks', async t => {
     const estimate=await (await call({action:'estimate',channel:'chat',bytes:30,calls:1})).json();
     assert.ok(estimate.input>0&&estimate.output>0);assert.equal(estimate.usd,null);
     assert.equal(estimate.route,undefined);assert.equal(called,1);
-    const page=await fetch(url+'/result');assert.equal(page.status,200);
-    assert.match(await page.text(),/noindex/);
+    for(const path of ['/result','/api/shared-result']){
+      const page=await fetch(url+path,{redirect:'error'});assert.equal(page.status,200);
+      assert.match(page.headers.get('content-type'),/^text\/html/);
+      assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+      assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+      assert.match(await page.text(),/noindex/);
+    }
   }
   assert.equal((await state(b)).work.length,0);
   assert.equal((await post('/api/posts',{body:'wrong origin'},a,'https://elsewhere.invalid')).status,403);

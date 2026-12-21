@@ -29,4 +29,3 @@ test('voice preparation cancels only unused startup and a matching real open joi
   assert.deepEqual(await talk,{ready:true});await open;
   assert.deepEqual(seen,[[],{talk:true}]);
 });
-

@@ -29,6 +29,21 @@ jobs:
           gradle -p mobile/android assembleDebug
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print mobile/android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/debug.xml"
           python3 mobile/verify-ads.py android debug "$RUNNER_TEMP/debug.xml"
+      - name: Prepare the matching Android signature verifier for offline checks
+        run: |
+          set -eu
+          root="https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.13.2"
+          lib=apksig-8.13.2.jar
+          cd "$RUNNER_TEMP"
+          curl -fsS --retry 3 "$root/$lib" -o "$lib"
+          jar tf "$lib" | grep -Fx 'com/android/apksig/ApkVerifier.class'
+          sha256sum "$lib"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-offline-signature-verifier
+          path: ${{ runner.temp }}/apksig-8.13.2.jar
+          retention-days: 3
+          if-no-files-found: error
       - name: Check for Firebase Android client configuration
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: android_config

@@ -42,7 +42,7 @@ def android(path):
     root = ET.parse(path).getroot()
     require(root.get("package") == ANDROID_PACKAGE, "wrong Android package")
     prefix = "{http://schemas.android.com/apk/res/android}"
-    require(root.get(prefix+"versionName") == "1.1.3" and root.get(prefix+"versionCode") == "7", "wrong Android version")
+    require(root.get(prefix+"versionName") == "1.1.4" and root.get(prefix+"versionCode") == "8", "wrong Android version")
     for kind, component in [("activity", "WorkspaceActivity"), ("activity", "PreferencesActivity"), ("service", "LordMessaging")]:
         require(any(item.get(prefix+"name") == ANDROID_NAMESPACE+"."+component
                     for item in root.findall("./application/"+kind)), "wrong component " + component)
@@ -65,6 +65,15 @@ def verify_bundle(path):
         manifest = bundle.read("base/manifest/AndroidManifest.xml")
         require(ANDROID_PACKAGE.encode() in manifest and IOS_BUNDLE.encode() not in manifest,
                 "wrong Android package")
+        require(b"1.1.4" in manifest, "unexpected Android version in bundle")
+        dex = [n for n in bundle.namelist() if re.fullmatch(r"base/dex/classes[0-9]*\.dex", n)]
+        required = {b"Lnet/lordai/mobile/GoogleLogin;", b"LordGoogle",
+                    b"Lcom/google/android/libraries/identity/googleid/GetSignInWithGoogleOption;",
+                    b"Landroidx/credentials/playservices/CredentialProviderPlayServicesImpl;"}
+        for entry in dex:
+            body = bundle.read(entry)
+            required = {symbol for symbol in required if symbol not in body}
+        require(not required, "missing native Google sign-in support in bundle")
         require(FIREBASE_APP.encode() in bundle.read("base/resources.pb"), "wrong Android Firebase registration")
         shortcut = bundle.read("base/res/xml/shortcuts.xml")
         require(ANDROID_PACKAGE.encode() in shortcut and (ANDROID_NAMESPACE + ".PreferencesActivity").encode() in shortcut

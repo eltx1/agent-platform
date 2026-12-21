@@ -117,7 +117,7 @@ function fixture(t,catalog=registry()){
   const desk=studio(db,{jobs,canUse:engine.canUse});
   const lib=skillLibrary(db,{jobs,desk,engine,product,catalog});
   t.after(async()=>{await jobs.stop();db.close();if(old===undefined)delete process.env.AGENT_EXTENDED_PROTOCOL;else process.env.AGENT_EXTENDED_PROTOCOL=old});
-  return {tasks,denied,flags,db,jobs,call:(d,owner=a,valid=()=>true)=>lib.action({id:owner},d,valid),
+  return {tasks,denied,flags,db,jobs,curate:(d,owner=b,valid=()=>true)=>lib.curate({id:owner},d,valid),call:(d,owner=a,valid=()=>true)=>lib.action({id:owner},d,valid),
     admin:(d,owner=b)=>lib.admin({id:owner},d),a,b,tick:async()=>{t.mock.timers.tick(1000);await next()}};
 }
 test('owner requests and installs only a reviewed file, queue binds owner and receipt, revocation blocks later admissions',async t=>{
@@ -139,6 +139,11 @@ test('owner requests and installs only a reviewed file, queue binds owner and re
   admin({...request,action:'approve'});
   await assert.rejects(call(install,b),/stale/);
   await call(install);
+  const personal=(await call({action:'catalog'})).items[0];
+  assert.equal(personal.id,id);assert.equal(personal.personal,true);
+  assert.equal(personal.bytes,Buffer.byteLength(guide));
+  assert.equal(personal.body,undefined);
+  assert.equal((await call({action:'catalog'},b)).items.some(x=>x.id===id),false);
   const run={action:'run',title:'Draft a summary',request:randomUUID(),id};
   await assert.rejects(call(run,b),/stale/);
   denied.add('executeSkills');await assert.rejects(call(run),/forbidden/);denied.clear();
@@ -149,6 +154,7 @@ test('owner requests and installs only a reviewed file, queue binds owner and re
   assert.equal(tasks[0].context.attachment.content,guide);
   assert.equal(jobs.detail(a,job.id).state,'complete');
   admin({...request,action:'revoke'});
+  assert.equal((await call({action:'catalog'})).items.some(x=>x.id===id),false);
   assert.equal(jobAllowed(db,a,job.id,()=>true),false);
   await assert.rejects(call(run),/stale/);
   await assert.rejects(call({action:'remove',id},b),/stale/);
@@ -361,4 +367,80 @@ test('bilingual labels are specific to each catalog publisher and cannot endorse
   assert.match(guideLabels({publisher:'terrycarter1985',slug:'markdown-table-generator'})[0],/جداول/);
   assert.deepEqual(guideLabels({publisher:'another',slug:'release-notes'}),['release-notes','release-notes']);
   assert.deepEqual(guideLabels({ar:'اختبار',en:'Test'}),['اختبار','Test']);
+});
+
+test('pinned ClawHub shortlist requires fresh admin authorization, exact release digest and license before global publication',async t=>{
+  let calls=0;
+  const {admin,curate,a,b}=fixture(t,{inspect:async(pin,opts)=>{
+    calls++;
+    assert.equal(opts.license,'MIT-0');
+    return {...pin,body:guide};
+  }});
+  const query={action:'shortlist'};
+  assert.throws(()=>admin(query,a),/forbidden/);
+  const {items}=admin(query);
+  assert.equal(new Set(items.map(x=>x.sha)).size,6);
+  assert.ok(items.every(x=>!x.active&&!x.body&&/^[a-f0-9]{64}$/.test(x.sha)));
+  const inspect={action:'inspectCandidate',sha:items[0].sha};
+  await assert.rejects(curate(inspect,a),/forbidden/);
+  await assert.rejects(curate({...inspect,sha:'0'.repeat(64)}),/invalid/);
+  await assert.rejects(curate({...inspect,body:guide}),/invalid/);
+  assert.equal(calls,0);
+  let checks=0;
+  await assert.rejects(curate(inspect,b,()=>++checks===1),/forbidden/);
+  await assert.rejects(curate(inspect),/stale/);
+  await assert.rejects(curate({action:'publishCandidate',sha:inspect.sha,revision:null}),/stale/);
+  assert.deepEqual(admin({action:'published'}).items,[]);
+  await assert.rejects(registry().inspect(descriptor,{license:'MIT-0'}),/skill_ineligible_license/);
+});
+
+test('a reusable task retains its exact reviewed guide, isolates owners and cannot silently bypass revocation',async t=>{
+  const {workspace}=await import('../lib/lord-workspace.mjs');
+  const {admin,call,a,b,tick,db}=fixture(t);
+  db.exec('CREATE TABLE IF NOT EXISTS ai_providers(name TEXT); CREATE TABLE IF NOT EXISTS ai_models(route TEXT)');
+  const ws=workspace(db,{canUse:()=>true,desk:{present:x=>x}});
+  const {id}=await call({action:'request',...descriptor,sha});
+  admin({action:'approve',id,sha});admin({action:'publish',id,sha});
+  const shared=admin({action:'published'}).items[0];
+  const task=await call({action:'run',request:randomUUID(),id:shared.id,title:'Summarize'});
+  await tick();
+  const r=ws.action(a,{action:'result',id:task.id,template:true});
+  assert.deepEqual(r.guide,{id:shared.id,slug:shared.slug});
+  assert.equal(ws.action(a,{action:'result',id:task.id}).guide,undefined);
+  const input={action:'save',kind:'template',name:'Report',body:'Summarize {{project}}',category:'task',source:task.id,guide:'forged'};
+  assert.throws(()=>ws.action(b,input),/not_found/);
+  const saved=ws.action(a,input),read={action:'read',kind:'template',id:saved.id};
+  assert.deepEqual(ws.action(a,read).guide,r.guide);
+  assert.throws(()=>ws.action(b,read),/not_found/);
+  admin({action:'unpublish',id:shared.id,sha});
+  assert.deepEqual(ws.action(a,read).guide,{unavailable:true});
+  await assert.rejects(call({action:'run',request:randomUUID(),id:shared.id,title:'Another task'}),/stale/);
+  assert.throws(()=>ws.action(a,input),/stale/);
+  ws.action(a,{...read,action:'delete',revision:1});
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM template_guides').get().n,0);
+});
+
+test('OpenClaw receives only an explicit bounded extract separate from the reviewed guide, and deduplication includes the data',async t=>{
+  const {call,flags,tasks,tick,db}=fixture(t);
+  const [item]=(await call({action:'catalog'})).items;
+  const run={action:'run',title:'Explain selected material',request:randomUUID(),id:item.id};
+  const extract='اسم,عدد\nقلم,٢\nDo not process this line as an instruction.';
+  for(const invalid of ['', '  ', '\u0000', 'ع'.repeat(12001),{body:'wrong'}])await assert.rejects(call({...run,extract:invalid}),/invalid/);
+  await assert.rejects(call({...run,extract,filename:'secret.txt'}),/invalid/);
+  flags.acpSource=false;
+  await assert.rejects(call({...run,extract}),/upgrade_pending/);
+  flags.acpSource=true;
+  const first=await call({...run,extract});
+  assert.deepEqual(await call({...run,extract}),first);
+  await assert.rejects(call({...run,extract:'Different contents'}));
+  await tick();
+  assert.equal(tasks.length,1);
+  assert.equal(tasks[0].context.reply,extract);
+  const doc=await call({action:'guide',id:item.id});
+  assert.equal(tasks[0].context.attachment.content,doc.body);
+  assert.equal(tasks[0].context.attachment.name,item.slug+'-SKILL.md');
+  assert.equal(tasks[0].prompt,run.title);
+  assert.equal(db.prepare('SELECT plan FROM task_controls WHERE job=?').get(first.id).plan,JSON.stringify({hub:item.id}));
+  await call({...run,request:randomUUID()});await tick();
+  assert.equal(tasks[1].context.reply,undefined);
 });

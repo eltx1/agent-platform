@@ -4,6 +4,7 @@ import {voiceChat} from './voice.js';
 import {reportAnswer} from './report-answer.js';
 import {livePanel} from './live.js';
 import {taskStudio} from './studio.js';
+import {inlinePreview} from './studio-preview.js';
 import {documentFile} from './documents.js';
 import {privateBrowser} from './private-browser.js';
 import {agentComposer} from './agent-composer.js';
@@ -300,7 +301,7 @@ const runs=agentRuns({prepareTask,
    if(!mayReplace())return false;
    resetForm();task.follow(job);$('prompt').value=text;mode='agent';location.hash='#agent';composer();requestAnimationFrame(()=>$('prompt').focus());return true;
  },
- editResult:id=>studioUI.open('files',id),openSource:openChatSource,review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,refreshUsage,report});
+ editResult:(id,tab='files')=>studioUI.open(tab,id),openSource:openChatSource,review:()=>studioUI.open('reviews'),request,lang:()=>language,owner:()=>state.user?.handle,enabled:()=>state.agentReady,reload:load,refreshUsage,report});
 const video=videoComposer($('postOptions'),()=>language);
 let sourceEntry=null;
 const pages=center({request,refreshUsage,state:()=>state,lang:()=>language,reload:load,auth,report,notify,useInAgent(body){
@@ -384,6 +385,10 @@ async function threadView(){
    if(item.filename)msg.append(chatButton('📎 '+item.filename,async()=>{const f=await request('/api/chat-file?id='+encodeURIComponent(item.id));if(ticket===threadVersion){const preview=node('pre',f.content,'file-text');msg.replaceChildren(node('strong',f.name),preview);}}));
     if(item.result){
       const reply=node('div','','bubble');reply.append(node('small','Lord AI'),chatText(item.result));
+      if(item.mode==='reply'){
+        const preview=inlinePreview(item.result,ar);
+        if(preview)reply.append(preview);
+      }
       if(item.tokenUsage)reply.append(node('small',tokens(item.tokenUsage),'usage-note'));
       const statusOnly=item.mode==='reply'&&!item.truncated&&possibleStatusOnly(item.result);
       if(item.truncated||statusOnly){
@@ -873,15 +878,31 @@ $('securityAccess').onclick=()=>{
  const generation=linkRevision,owner=state.user.handle,area=$('sessionList');
  area.replaceChildren();
  $('accountSecurity').showModal();
- async function sessions(action='list'){
-   const {items}=await request('/api/account/sessions',{action,confirm:action==='revokeOthers'});
-   if(generation!==linkRevision||owner!==state.user?.handle||!$('accountSecurity').open)return;
-   area.replaceChildren();
+ let deviceRequest=0;
+ async function sessions(action='list',deviceId){
+   const requestId=++deviceRequest;
+   const {items}=await request('/api/account/sessions',{action,deviceId,confirm:action==='revokeOthers'||action==='revoke'});
+   if(requestId!==deviceRequest||generation!==linkRevision||owner!==state.user?.handle||!$('accountSecurity').open)return;
+   area.replaceChildren(node('strong',securityText('الأجهزة المسجّل عليها الدخول','Signed-in devices')));
    for(const x of items){
-     const p=document.createElement('p');
-     p.textContent=x.device+' · '+(x.current?securityText('الجهاز الحالي','This device'):x.last_seen?new Date(x.last_seen).toLocaleString():'')+
-       securityText(' · انتهاء الجلسة ',' · Expires ')+new Date(x.expires).toLocaleDateString();
-     area.append(p);
+     const card=node('article','','work-source'),title=node('strong',x.device+(x.current?securityText(' · الجهاز الحالي',' · This device'):''));
+     card.append(title);
+     if(x.started)card.append(node('small',securityText('تسجيل الدخول ','Signed in ')+new Date(x.started).toLocaleString()));
+     if(!x.current&&x.last_seen)card.append(node('small',securityText('آخر نشاط تقريبي ','Last active around ')+new Date(x.last_seen).toLocaleString()));
+     card.append(node('small',securityText('انتهاء الجلسة ','Expires ')+new Date(x.expires).toLocaleString()));
+     if(!x.current&&x.deviceId){
+       const one=node('button',securityText('الخروج من هذا الجهاز','Sign out this device'));
+       one.type='button';
+       one.onclick=async()=>{
+         if(!confirm(securityText('إنهاء جلسة ','End session on ')+x.device+'?'))return;
+         one.disabled=true;
+         try{await sessions('revoke',x.deviceId)}
+         catch(e){if(e.message==='not_found')sessions().catch(report);else report(e)}
+         finally{one.disabled=false}
+       };
+       card.append(one);
+     }
+     area.append(card);
    }
    if(items.length>1){
      const b=document.createElement('button');b.type='button';

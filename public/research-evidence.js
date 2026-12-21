@@ -33,27 +33,46 @@ export function diverseSelection(items,span=false,limit=8){
   items.forEach((_,i)=>take(i));
   return picks;
 }
-// A navigation aid only. This cannot determine whether a source supports a claim.
+// Review individual statements and page references. Matching a citation
+// to an evidence row does not prove that the passage supports the claim.
 export function citationReview(answer,sources){
-  const hits=sources.map(()=>[]),missing=[],invalid=[];
+  const hits=sources.map(()=>[]),missing=[],invalid=[],pages=[];
   let count=0,tagged=0;
   const digits=s=>s.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15));
+  const page=/(?:^|[\s(،,])(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})\s*\)?$/iu;
+  const tail=/^\s*(?:[،,]\s*)?\(?\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})(?!\d)/iu;
+  const citation=/\[\s*(\d{1,5}(?:\s*[,،]\s*\d{1,5})*)(?:\s*[,،]\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5}))?\s*\]/giu;
   for(const [i,raw] of answer.split(/\r?\n/).entries()){
     const line=raw.trim();
     if(!line||/^#{1,6} |^[-| :]+$/.test(line))continue;
-    const ids=new Set();
-    for(const match of digits(line).matchAll(/\[\s*(\d{1,5}(?:\s*[,،]\s*\d{1,5})*)\s*\]/g)){
-      for(const text of match[1].split(/[,،]/)){
-        const n=Number(text);
-        if(n>=1&&n<=sources.length)ids.add(n);
-        else if(invalid.length<12)invalid.push({line:i+1,id:n});
+    // Keep a trailing reference with its sentence. A page abbreviation
+    // followed by a number is not a sentence boundary.
+    for(const part of line.split(/(?<!\bp\.)(?<!ص\.)(?<=[.!?؟。])\s+(?!\[)/iu)){
+      const sentence=digits(part),ids=new Set();
+      let flagged=false;
+      for(const match of sentence.matchAll(citation)){
+        const supplied=match[2]??tail.exec(sentence.slice(match.index+match[0].length,match.index+match[0].length+32))?.[1]
+          ??page.exec(sentence.slice(Math.max(0,match.index-32),match.index))?.[1];
+        for(const text of match[1].split(/[,،]/)){
+          const n=Number(text);
+          if(n<1||n>sources.length){
+            if(invalid.length<12)invalid.push({line:i+1,id:n});
+            flagged=true;continue;
+          }
+          const expected=sources[n-1].page;
+          if(expected&&Number(supplied)!==expected){
+            if(pages.length<12)pages.push({line:i+1,id:n,expected,actual:supplied==null?null:Number(supplied)});
+            flagged=true;
+          }
+          ids.add(n);
+        }
       }
+      if(!ids.size&&!flagged&&part.length<30&&!/\p{N}[%٪]|\p{L}.{3,}\p{N}/u.test(part))continue;
+      count++;
+      if(ids.size&&!flagged)tagged++;
+      else if(!ids.size&&!flagged&&missing.length<12)missing.push({line:i+1,text:part.slice(0,180)});
+      for(const n of ids)if(hits[n-1].length<8)hits[n-1].push({line:i+1,text:part.slice(0,240)});
     }
-    if(!ids.size&&line.length<30)continue;
-    count++;
-    if(ids.size)tagged++;
-    else if(missing.length<12)missing.push({line:i+1,text:line.slice(0,180)});
-    for(const n of ids)if(hits[n-1].length<8)hits[n-1].push({line:i+1,text:line.slice(0,240)});
   }
-  return {count,tagged,missing,invalid,hits};
+  return {count,tagged,missing,invalid,pages,hits};
 }

@@ -114,10 +114,64 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    if(p.unknown)card.append(el('small',p.unknown+tr(' طلب غير مسعر',' unpriced calls')));
    finance.append(card);
  }
+ function metricTable(caption,metrics,titles){
+   const wrap=el('div',null,'cost-scroll'),table=el('table');
+   table.append(el('caption',caption));
+   function line(values,tag='td'){
+     const row=el('tr');
+     for(const value of values)row.append(el(tag,value));
+     table.append(row);
+   }
+   line([tr('القياس','Metric'),tr('العينات','Samples'),'P50','P95'],'th');
+   for(const [key,label] of Object.entries(titles)){
+     const sample=metrics[key];
+     const unit=key==='toolBytes'?tr(' بايت',' B'):tr(' مللي ثانية',' ms');
+     const format=value=>value==null?'—':value.toLocaleString()+unit;
+     line([tr(...label),sample.count,format(sample.median),format(sample.p95)]);
+   }
+   wrap.append(table);
+   return wrap;
+ }
+ if(d.router){
+   const router=section(tr('أداء OmniRoute حسب القناة','OmniRoute performance by channel'));
+   const labels={
+     queueMs:['انتظار بوابة الطلبات','Relay queue'],policyMs:['التحقق وتجهيز الطلب','Policy and request setup'],
+     headerMs:['وصول الترويسات','Response headers'],firstMs:['أول نص أو أول جزء من طلب أداة','First output or tool fragment'],
+     completeMs:['اكتمال رد الموجّه','Router completion'],toolBytes:['حجم تعريفات الأدوات المُرسلة','Tool definitions sent']
+   };
+   router.append(el('p',tr('القياسات مرتبطة بإيصالات الشهر المختار. يبدأ حساب أزمنة الرد الثلاثة من الإرسال إلى OmniRoute. في الرد غير المتدفق يُقاس أول خرج بعد قراءة الرد كاملًا.','Samples follow receipts in the selected month. All three response times start at dispatch to OmniRoute. For non-streaming calls, first output is measured after reading the full response.')));
+   if(!d.router.length)router.append(el('p',tr('لا توجد قياسات للموجّه في هذا الشهر.','No router samples this month.')));
+   const price=new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:9});
+   for(const item of d.router){
+     const channel=item.channel==='chat'?tr('الشات','Chat'):item.channel==='vision'?tr('قراءة الصور','Vision'):tr('الإيجنت','Agent');
+     const versions=item.versions.map(x=>x.version+' × '+x.count).join(' · ')||'—';
+     router.append(metricTable(channel+' · n='+item.count,item.metrics,labels));
+     router.append(el('p',[tr('إشارة كومبو في الرد ','Combo signal ')+item.combo+'/'+item.count,
+       tr('إصدارات الموجّه ','Router builds ')+versions].join(' · ')));
+     router.append(el('p',[tr('تقدير OmniRoute ','OmniRoute estimate ')+(item.nanoUSD==null?'—':price.format(item.nanoUSD/1e9)),
+       tr('طلبات لها تقدير ','Calls with estimates ')+item.estimatedCalls+'/'+item.count].join(' · ')));
+   }
+   router.append(el('small',tr('قد يغيب مؤشر الكومبو حتى مع استخدامه. تقديرات الموجّه منفصلة عن الفواتير والهامش.','Combo signals may be missing. Router estimates are excluded from billing and margin.')));
+ }
+ if('boots' in d){
+   const boot=section(tr('تشغيل البيئة بعد الخمول','Workspace cold starts'));
+   const b=d.boots;
+   boot.append(el('p',tr('آخر ٦٤ محاولة بحد أقصى منذ إعادة تشغيل خدمة البيئات، بغض النظر عن الشهر. الأزمنة تخص المحاولات الجاهزة فقط.','Up to 64 latest attempts since the broker restarted, independent of the selected month. Durations cover ready workspaces only.')));
+   if(!b)boot.append(el('p',tr('لا توجد قياسات بدء متاحة حاليًا.','No startup measurements available.')));
+   else{
+     const caption=[tr('جاهز ','Ready ')+b.ready,tr('تعذّر التشغيل ','Failed ')+b.failed].join(' · ');
+     boot.append(metricTable(caption,b.metrics,{
+       preflight_ms:['الفحص الأولي','Preflight'],volumes_ms:['تجهيز التخزين','Storage'],network_ms:['تجهيز الشبكة','Network'],
+       container_ms:['تشغيل الحاوية','Container'],verify_ms:['التحقق','Verification'],gateway_ms:['انتظار جاهزية OpenClaw','OpenClaw readiness'],
+       total_ms:['وقت التشغيل الكامل','Total startup']
+     }));
+   }
+ }
  if(d.stages){
    const view=section(tr('مراحل التنفيذ','Execution stages'),true);
    const titles={'agent.queue':['انتظار العامل','Queue wait'],'agent.start':['تشغيل الإيجنت حتى أول طلب','Start to first admission'],'agent.attempt':['المحاولة حتى تغيير الحالة','Attempt to next state'],
      'relay.chat':['طلب الشات حتى الإيصال','Chat reservation to receipt'],'relay.agent':['طلب الإيجنت حتى الإيصال','Agent reservation to receipt'],
+     'relay.vision':['طلب قراءة الصور حتى الإيصال','Vision reservation to receipt'],
      'prepare.agent':['تجهيز المهمة','Prepare agent'],'prepare.chat':['تجهيز الشات','Prepare chat'],'prepare.voice':['تجهيز الصوت','Prepare voice'],
      'research.native':['بحث OpenClaw','OpenClaw search'],'research.brave':['بحث Brave','Brave search'],
      'research.parallel':['بحث Parallel','Parallel search'],'research.wiki':['بحث الموسوعة','Wikipedia search'],

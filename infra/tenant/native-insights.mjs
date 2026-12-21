@@ -166,6 +166,28 @@ export function lookupScope(job){
 // Stringified into the isolated account process. Do not export model metadata,
 // credential errors, OpenClaw spill files, cookies or arbitrary content blocks.
 export async function readLookup(job,rpc){
+  if(job.action==='research.search'&&job.angles){
+    // The broker validates at most two extra terms. All three read-only
+    // invocations share the same restricted gateway, owner and deadline.
+    const {angles,...base}=job;
+    if(!Array.isArray(angles)||angles.length<1||angles.length>2)throw Error();
+    const results=await Promise.allSettled([job.query,...angles].map(query=>readLookup({...base,query},rpc)));
+    const streams=results.filter(x=>x.status==='fulfilled').map(x=>x.value.items);
+    if(!streams.length)throw Error();
+    const items=[],seen=new Set();
+    // Native process output is capped at 60 KB, including JSON framing.
+    let remaining=59000;
+    for(let i=0;i<10;i++)for(const stream of streams){
+      const row=stream[i];
+      if(!row?.url||!row.title||!row.text||seen.has(row.url))continue;
+      const cost=Buffer.byteLength(JSON.stringify(row))+1;
+      if(cost>remaining)continue;
+      remaining-=cost;
+      seen.add(row.url);items.push(row);
+      if(items.length===24)return {items};
+    }
+    return {items};
+  }
   const name={'research.web':'web_search','research.fetch':'web_fetch','research.x':'lord_x_search','research.search':'web_search'}[job.action];
   if(!name||job.role!=='research')throw Error();
   const args=name==='web_fetch'?{url:job.query,extractMode:'text',maxChars:9000}:
@@ -211,6 +233,69 @@ export function projectLookup(job,data){
   if(job.action==='research.x'&&Array.isArray(data.urls)&&data.urls.length<=10)
     return {text,truncated,urls:data.urls.filter(url=>link(url)&&/(^|\.)(x\.com|twitter\.com)$/.test(new URL(url).hostname))};
   throw Error('Lookup unavailable');
+}
+
+// Loaded only in an explicit research scope. The stock image excludes the
+// optional DuckDuckGo plugin. Like OpenClaw's keyless search, use its public
+// HTML results, with no browser profile, challenge retry or destination fetch.
+export function registerLordSearch(api){
+  const id='lord-search';
+  const fail=()=>{throw Error('Web search unavailable')};
+  const clean=value=>value.replace(/<[^>]{0,2048}>/g,' ')
+    .replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|amp|lt|gt|quot|apos|nbsp|ndash|mdash|hellip);/gi,(_,key)=>{
+      if(key.startsWith('#')){
+        const n=/^#x/i.test(key)?parseInt(key.slice(2),16):Number(key.slice(1));
+        return n>31&&n<=0x10ffff?String.fromCodePoint(n):' ';
+      }
+      return {amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',ndash:'–',mdash:'—',hellip:'…'}[key.toLowerCase()];
+    }).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/gu,' ').replace(/\s+/gu,' ').trim().toWellFormed();
+  async function execute({query,count=10},context){
+    if(typeof query!=='string'||!query.trim()||query.length>850||!Number.isInteger(count)||count<1||count>10)fail();
+    const deadline=AbortSignal.timeout(12500);
+    const signal=context?.signal?AbortSignal.any([deadline,context.signal]):deadline;
+    const endpoint='https://html.duckduckgo.com/html?'+new URLSearchParams({q:query,kp:'-1'});
+    const response=await fetch(endpoint,{signal,redirect:'error',credentials:'omit',
+      headers:{'User-Agent':'LordAI/1.0 (https://lordai.net)',Accept:'text/html'}});
+    if(response.status!==200||!/^text\/html\b/i.test(response.headers.get('content-type'))){
+      await response.body?.cancel();fail();
+    }
+    let html='',bytes=0;
+    const decoder=new TextDecoder();
+    for await(const chunk of response.body){
+      if((bytes+=chunk.length)>524288)fail();
+      html+=decoder.decode(chunk,{stream:true});
+    }
+    html+=decoder.decode();
+    if(/id=["']challenge-form|g-recaptcha|name=["']challenge["']/i.test(html))fail();
+    const results=[];
+    let row;
+    // Look at result anchors only. Bound each span even for malformed HTML.
+    for(const [,attrs,inner] of html.matchAll(/<a\s+([^>]{1,2048})>([\s\S]{0,8192}?)<\/a>/gi)){
+      const kind=/\bclass=["']([^"']+)["']/i.exec(attrs)?.[1]?.split(/\s+/)||[];
+      if(kind.includes('result__a')){
+        row=null;
+        const href=clean(/\bhref=["']([^"']+)["']/i.exec(attrs)?.[1]||'');
+        let url=URL.parse(href,'https://html.duckduckgo.com/');
+        if(url&&['duckduckgo.com','html.duckduckgo.com'].includes(url.hostname)&&url.pathname==='/l/')
+          url=URL.parse(url.searchParams.get('uddg'));
+        const title=clean(inner).slice(0,180).toWellFormed();
+        if(!title||url?.protocol!=='https:'||url.username||url.password||url.port||url.href.length>700)continue;
+        row={title,url:url.href};
+      }else if(row&&kind.includes('result__snippet')){
+        const snippet=clean(inner).slice(0,600).toWellFormed();
+        if(snippet)results.push({...row,snippet});
+        row=null;
+        if(results.length>=count)break;
+      }
+    }
+    return {query,provider:id,count:results.length,results};
+  }
+  api.registerWebSearchProvider({id,label:'Lord Search',hint:'Public search',envVars:[],requiresCredential:false,
+    credentialPath:'',inactiveSecretPaths:[],getCredentialValue:()=>undefined,setCredentialValue:()=>{},
+    onboardingScopes:['text-inference'],placeholder:'',signupUrl:'https://duckduckgo.com/',docsUrl:'https://docs.openclaw.ai/tools/duckduckgo-search',
+    autoDetectOrder:100,createTool:()=>({description:'Search public web results for an explicit research query.',
+      parameters:{type:'object',additionalProperties:false,required:['query'],properties:{query:{type:'string'},count:{type:'integer',minimum:1,maximum:10}}},
+      execute})});
 }
 
 // Self-contained OpenClaw provider. The pinned image leaves keyless search

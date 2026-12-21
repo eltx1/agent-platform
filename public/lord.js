@@ -1,18 +1,23 @@
-import {readCsv} from './agent-csv.js';
+import {csvTools,templateInputs,skillSource} from './skill-tools.js';
+import {studioDraft,previewNode,studioBrief,siteFields} from './studio-preview.js';
+import {studioMedia} from './media-editor.js';
+import {documentFile} from './documents.js';
 
 export function estimateBox({root,add,button,field,tr:t,request,read,current,prepareEstimate,guides}){
   const box=add('details','','lord-budget'),out=add('p'),rev=()=>JSON.stringify(read());
   box.append(add('summary',t('تقدير التكلفة وخطة التنفيذ','Estimate cost & plan')));
   const guide=guides?.length?field(box,t('أضف تعليمات مهارة للتقدير','Include skill instructions in estimate'),'',
     [['',t('الطلب وحده','Brief only')],...guides.map(x=>[x.id,t(...guideLabels(x))])]):null;
-  if(guide)guide.onchange=()=>{out.textContent=''};
+  let revision=0;
+  const clear=()=>{revision++;out.textContent=''};
+  if(guide)guide.onchange=clear;
   const goal=field(box,t('هدف اختياري بالتوكنات','Optional token target'),'','text',10);
   goal.inputMode='numeric';goal.dir='ltr';out.setAttribute('role','status');
   box.append(button(t('احسب تقديرًا','Estimate'),async()=>{
-    const initial=rev(),{text,channel,calls=1}=read(),targetText=goal.value;
+    const run=++revision,initial=rev(),{text,channel,calls=1}=read(),targetText=goal.value;
     out.textContent='';
     const skill=guides?.find(x=>x.id===guide?.value);
-    const fresh=()=>current()&&initial===rev()&&targetText===goal.value&&(skill?.id||'')===(guide?.value||'');
+    const fresh=()=>run===revision&&current()&&initial===rev()&&targetText===goal.value&&(skill?.id||'')===(guide?.value||'');
     let bytes=new TextEncoder().encode(text).length;
     if(skill){
       if(!Number.isSafeInteger(skill.bytes)||skill.bytes<1){out.textContent=t('حدّث قائمة المهارات أولًا.','Refresh the skill catalog first.');return}
@@ -21,7 +26,7 @@ export function estimateBox({root,add,button,field,tr:t,request,read,current,pre
     if(prepareEstimate){
       try{bytes=await prepareEstimate()}
       catch{
-        if(current()&&initial===rev())out.textContent=t('راجع الصفحات والمصادر أولًا. اختر حتى ٨ صفحات نصية متتالية وبحد ٢٤٠٠٠ بايت للأدلة.','Check the selection. Use up to 8 consecutive text pages and at most 24,000 evidence bytes.');
+        if(fresh())out.textContent=t('راجع الصفحات والمصادر أولًا. اختر حتى ٨ صفحات نصية متتالية وبحد ٢٤٠٠٠ بايت للأدلة.','Check the selection. Use up to 8 consecutive text pages and at most 24,000 evidence bytes.');
         return;
       }
     }
@@ -35,31 +40,55 @@ export function estimateBox({root,add,button,field,tr:t,request,read,current,pre
       return;
     }
     if(!fresh())return;
-    const amount=stats.input+stats.output,target=Number(goal.value.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)).replace(/[,٬\s]/g,''));
+    const amount=stats.input+stats.output;
+    const raw=targetText.trim().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15));
+    const target=/^(?:\d+|\d{1,3}(?:[,٬\s]\d{3})+)$/.test(raw)?Number(raw.replace(/[,٬\s]/g,'')):0;
+    const price=stats.usd==null?t('السعر غير متاح لغياب التعرفة وبيانات التكلفة.','Price unavailable. No complete tariff or recent cost data.'):
+      (stats.usd>0&&stats.usd<.00001?'< $0.00001':'≈ $'+stats.usd.toFixed(5))+
+      (stats.usdSource==='history'?t(' · سعر تقديري للتوكن من سجلّك، عدد العينات ',' · Blended token price from your history, samples ')+stats.priceSamples:
+       stats.usdSource==='configured'?t(' · بالتعرفة الحالية',' · Current tariff'):'');
+    const comparison=target>0?(
+      amount>target?t('أعلى من الهدف بمقدار ','Above target by ')+(amount-target):
+      t('ضمن الهدف، الهامش ','Within target, margin ')+(target-amount)+
+        (stats.p90>target?t(' · قد يتجاوز الاستهلاك الهدف',' · A higher-usage run may exceed your target'):'')
+    ):raw?t('اكتب رقمًا صحيحًا موجبًا لمقارنة الهدف.','Enter a positive whole number to compare your target.'):'';
     out.textContent=[skill?t(...guideLabels(skill))+' · '+t('مراجعة الطلب ← تطبيق التعليمات ← تسليم النتيجة','Read brief → apply instructions → deliver result'):prepareEstimate?t('مراجعة الأدلة ← المقارنة ← كتابة التقرير بالإحالات','Review evidence → compare → report with citations'):channel==='chat'?t('مراجعة السياق ← الرد','Read context → respond'):
-      calls>1?t('تقسيم المهمة ← تنفيذ متوازٍ ← مراجعة القائد','Divide brief → parallel work → lead review'):
+      calls>1?(read().parallel===false?t('تقسيم المهمة ← تنفيذ بالتتابع ← مراجعة القائد','Divide brief → sequential work → lead review'):
+        t('تقسيم المهمة ← تنفيذ متوازٍ ← مراجعة القائد','Divide brief → parallel work → lead review')):
       t('تحليل الطلب ← تنفيذ ← مراجعة النتيجة','Assess brief → execute → review'),
       t('تقدير النص الأساسي','Base text estimate')+' · '+stats.input+' '+t('دخول','in')+' + '+stats.output+' '+t('خروج','out')+' ≈ '+amount,
-      stats.usd==null?t('سعر الموديل غير مسجّل','Price unavailable'):'≈ $'+stats.usd.toFixed(5),
-      stats.remaining==null?'':t('المتبقي','Available')+' '+stats.remaining,
-      target>0?(amount>target?t('أعلى من الهدف','Above target'):t('ضمن الهدف','Within target')):'',
+      t('الاستدعاءات المخططة ','Planned calls ')+calls,
+      stats.samples===0?t('تقدير مبدئي من دون سجل حديث.','Initial estimate without recent history.'):
+        stats.samples>0?t('عدد العينات خلال ٣٠ يومًا ','Samples in 30 days ')+stats.samples+
+          (stats.samples<10?t(' · عيّنة صغيرة',' · Small sample'):''):'',
+      stats.p90==null?'':t('نطاق الاستهلاك من الوسيط حتى المئين ٩٠ ','Median to 90th percentile ')+amount+' – '+stats.p90+t(' توكن',' tokens'),
+      price,comparison,
+      stats.remaining==null?'':t('المتبقي','Available')+' '+stats.remaining+
+        (stats.remaining<amount?t(' · قد لا يكفي الرصيد',' · Balance may be insufficient'):''),
       t('التقدير استرشادي. الملفات والأدوات قد تزيد الاستهلاك. يظل حد الباقة ساريًا.','Advisory only. Files and tools may increase usage. Plan limits still apply.')].filter(Boolean).join('\n');
   }),out);
-  goal.oninput=()=>{out.textContent=''};
+  goal.oninput=clear;
   root.append(box);
-  return ()=>{out.textContent='';goal.value='';box.open=false};
+  return ()=>{clear();goal.value='';box.open=false};
 }
 
 // These labels aid discovery only. Eligibility and revocation always come
 // from the authenticated catalog. Keep registry attribution visible.
 export function guideLabels(x){
   if(x.en)return [x.ar,x.en];
+  if(x.personal){
+    const [ar,en]=guideLabels({...x,personal:false});
+    return [ar+' · نسختي الخاصة',en+' · Private copy'];
+  }
   if(x.publisher==='terrycarter1985'&&x.slug==='markdown-table-generator')
     return ['تنسيق جداول ماركداون','Markdown table generator'];
   if(x.publisher==='huajianjiu000'&&x.slug==='professional-email-writer')
     return ['كتابة البريد الإلكتروني ورسائل الأعمال','Professional email writer'];
   if(x.publisher==='mike47512'&&x.slug==='release-notes')
     return ['كتابة ملاحظات الإصدار وسجل التغييرات','Release notes and changelog'];
+  if(x.publisher==='harrylabsj'&&x.slug==='decision-matrix')return ['مصفوفة قرارات مرجّحة','Weighted decision matrix'];
+  if(x.publisher==='mmsample97'&&x.slug==='prd-template')return ['وثيقة متطلبات المنتج','Product requirements document'];
+  if(x.publisher==='linuszz'&&x.slug==='root-cause-analysis')return ['تحليل الأسباب الجذرية','Root cause analysis'];
   return [x.slug,x.slug];
 }
 
@@ -79,6 +108,13 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     heading('Computer');
     panel.append(add('p',t('تابع عمل المتصفح، وتولَّ التحكم لإدخال بياناتك. كل حساب له ملفات وجلسات منفصلة.','Watch the browser or take private control to sign in. Each account has separate files and sessions.')));
     if(!document.getElementById('openBrowser').hidden)panel.append(shortcut(t('فتح المتصفح المعزول','Open isolated browser'),'openBrowser'));
+    if(d.engine?.python&&d.engine.access?.coding){
+      const lab=add('div','','work-source');
+      lab.append(add('strong',t('تحليل البيانات والبرمجة','Data analysis & coding')),
+        add('small',t('حلل ملف CSV أو اختبر كود Python في حاوية مؤقتة. تختار الملف وتراجع الكود قبل كل تشغيل.','Analyze a CSV file or test Python in a disposable container. Choose the input and review the code before running.')),
+        button(t('فتح محرر Python','Open Python editor'),()=>open('code','py')));
+      panel.append(lab);
+    }
     panel.append(row(button(t('الملفات والنتائج','Files & results'),()=>open('files')),
       button(t('موافقات التنفيذ','Approvals'),()=>open('reviews')),
       button(t('تشغيل الكود وPython','Code & Python'),()=>open('code')),
@@ -89,17 +125,33 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
   const kind=tab==='memory'?'memory':tab==='skills'?'template':'draft';
   const templates=kind==='template',memory=kind==='memory',studio=kind==='draft';
   const categories=memory?[['style',t('الأسلوب','Style')],['preference',t('تفضيل','Preference')],['project',t('مشروع','Project')],['decision',t('قرار','Decision')]]:
-    templates?[['task',t('مهمة يدوية','Manual task')]]:[['docx','Word'],['xlsx','Excel · CSV'],['pptx','PowerPoint'],['site','Website · JSON'],['txt',t('نص','Text')]];
+    templates?[['task',t('مهمة يدوية','Manual task')]]:[['docx','Word'],['xlsx','Excel · CSV'],['pptx','PowerPoint'],['site',t('موقع ويب','Website')],['txt',t('نص','Text')]];
   heading(memory?'Memory':templates?'Skills':'Studio');
   if(templates){
-    const call=async data=>request('/api/skill-library',data);
+    const call=async data=>{
+      if(!current())throw Error('stale');
+      const result=await request('/api/skill-library',data);
+      if(!current())throw Error('stale');
+      return result;
+    };
     const {items}=await call({action:'catalog'});
     if(!current())return;
+    const pending=new Map();
+    async function run(x,title,extract=''){
+      const stamp=JSON.stringify([x.id,title,extract]);
+      if(!pending.has(stamp))pending.set(stamp,crypto.randomUUID());
+      const result=await call({action:'run',request:pending.get(stamp),id:x.id,title,...(extract?{extract}:{})});
+      await send(result);
+      pending.delete(stamp);
+    }
+    csvTools({panel,items,add,field,button,row,tr:t,current,run,access:d.engine.access});
     const text=field(panel,t('أدخل طلبك ثم اضغط تشغيل بجوار المهارة','Enter the brief, then run a skill'),'','area');
     if(prepareTask&&d.engine.access.executeSkills)text.addEventListener('focus',prepareTask);
+    const extract=d.engine.acpSource&&d.engine.access.executeSkills?skillSource({panel,add,field,button,tr:t,current,documentFile,
+      changed:()=>{budget.querySelector('p').textContent=''}}):()=>'';
     const query=field(panel,t('تصفية المهارات','Filter skills'),'','search',100);
     const budget=add('div');panel.append(budget);
-    estimateBox({root:budget,add,button,field,tr:t,request,current,guides:items,read:()=>({text:text.value,channel:'agent'})});
+    estimateBox({root:budget,add,button,field,tr:t,request,current,guides:items,read:()=>({text:text.value+extract(),channel:'agent'})});
     text.addEventListener('input',()=>{budget.querySelector('p').textContent=''});
     const grid=add('div','','lord-grid');panel.append(grid);
     function render(){
@@ -108,7 +160,6 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
         const card=add('div','','work-source lord-card'),info=add('pre','','lord-preview');
         info.hidden=true;
         const name=t(...guideLabels(x));
-        let stamp,id;
         const controls=row(button(t('التعليمات','Instructions'),async()=>{
           if(!info.hidden){info.hidden=true;return}
           const r=await call({action:'guide',id:x.id});
@@ -116,8 +167,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
         }));
         if(d.engine.access.executeSkills)controls.append(button(t('تشغيل','Run'),async()=>{
           const title=text.value.trim();if(!title)return text.focus();
-          if(stamp!==title){stamp=title;id=crypto.randomUUID()}
-          await send(await call({action:'run',request:id,id:x.id,title}));
+          await run(x,title,extract());
         },'primary'));
         card.append(add('strong',name),add('small',(x.en?'Lord AI':'ClawHub · @'+x.publisher+'/'+x.slug)+' · '+x.version),controls,info);
         grid.append(card);
@@ -133,28 +183,112 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
   const list=add('div','','suite-panel'),editor=add('div','','suite-panel'),sharing=add('div','','suite-panel'),links=add('div','','suite-panel');
   let source='',serial=0,dirty=false;
   const replace=()=>!dirty||confirm(t('تجاهل التعديلات غير المحفوظة؟','Discard unsaved edits?'));
+  if(studio){
+    if(d.agentReady){
+      const compose=add('details','','studio-import');
+      compose.append(add('summary',t('إنشاء ملف من وصف','Create from a brief')),
+        add('small',t('المهمة تستهلك من رصيدك. يُرسل وصفك وحده مع تعليمات التنسيق. بعد اكتمالها، افتح «تحرير أو مشاركة» للمعاينة والتعديل والتنزيل.','This task uses your allowance. It sends your brief and formatting instructions only. When it finishes, choose Edit or share to preview, revise and download.')));
+      const type=field(compose,t('نوع الملف المطلوب','Output file'),'docx',categories.filter(([k])=>d.agentExtended||!['site','xlsx'].includes(k)));
+      const brief=field(compose,t('وصف الملف','File brief'),'','area',1500);
+      if(prepareTask)brief.addEventListener('focus',prepareTask);
+      const requestBody=()=>studioBrief(type.value,brief.value,t);
+      const budget=add('div');compose.append(budget);
+      estimateBox({root:budget,add,button,field,tr:t,request,current,read:()=>({text:requestBody().title,channel:'agent'})});
+      type.onchange=brief.oninput=()=>{budget.querySelector('p').textContent=''};
+      let previous,id;
+      compose.append(button(t('إنشاء مسودة بالإيجنت','Generate draft with Agent'),async()=>{
+        if(!brief.value.trim())return brief.focus();
+        if(!replace())return;
+        const payload=requestBody(),stamp=JSON.stringify(payload);
+        if(previous!==stamp){previous=stamp;id=crypto.randomUUID()}
+        await send(await request('/api/work',{...payload,requestId:id,mode:'agent',run:true}));
+      },'primary'));
+      panel.append(compose);
+    }
+    studioMedia({root:panel,request,button,field,add,t,current});
+    const local=add('details','','studio-import');
+    local.append(add('summary',t('استيراد ملف من الجهاز','Import from device')),
+      add('small',t('نستخرج النص محليًا من Word أو PDF النصي، ونفتح CSV وMarkdown والنص العادي. راجع المحتوى قبل الحفظ. لا تُرفع النسخة الأصلية.','Extract text locally from Word or text PDFs, or open CSV, Markdown and plain text. Review before saving. The original stays on your device.')));
+    const file=add('input'),note=add('small');
+    file.type='file';file.accept='.docx,.pdf,.csv,.md,.txt';file.setAttribute('aria-label',t('ملف للاستيراد','File to import'));
+    note.setAttribute('role','status');local.append(file,note);panel.append(local);
+    file.onchange=async()=>{
+      const [source]=file.files;file.value='';
+      if(!source)return;
+      const ticket=serial;
+      file.disabled=true;note.textContent=t('جارٍ الاستخراج…','Reading…');
+      try{
+        const {content}=await documentFile(source);
+        if(!current()||ticket!==serial)return;
+        note.textContent='';
+        if(!replace())return;
+        const category=/\.csv$/i.test(source.name)?'xlsx':/\.txt$/i.test(source.name)?'txt':'docx';
+        edit({name:source.name.slice(0,100).toWellFormed(),body:content,category});
+        dirty=true;editor.scrollIntoView({block:'nearest'});
+      }catch{
+        if(current())note.textContent=t('تعذر استخراج النص. اختر ملفًا نصيًا أقصر من ٢٤٠٠٠ بايت دون تشفير.','Could not extract the text. Choose an unencrypted document with up to 24,000 bytes of text.');
+      }finally{file.disabled=false;if(ticket!==serial)note.textContent=''}
+    };
+  }
   panel.append(list,editor,sharing,links);
   const recall=memory?field(panel,t('ابحث بالمعنى في معلوماتي','Find a saved memory by meaning'),'','search',200):null;
+  let noteRequest=0;
   if(recall){
-    const filter=row(button(t('بحث في معلوماتي','Find saved notes'),()=>saved(recall.value.trim())),button(t('الكل','Show all notes'),()=>{recall.value='';return saved()}));
+    recall.autocomplete='off';recall.spellcheck=false;recall.dir='auto';
+    const find=button(t('بحث في معلوماتي','Find saved notes'),()=>saved(recall.value.trim()));
+    const showAll=button(t('الكل','Show all notes'),()=>{recall.value='';return saved()});
+    const filter=row(find,button(t('معاينة ذاكرة الشات','Preview chat memory'),()=>{
+      if(!recall.value.trim())return recall.focus();
+      return saved(recall.value.trim(),true);
+    }),showAll);
+    recall.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();find.click()}};
+    recall.oninput=()=>{
+      noteRequest++;list.replaceChildren();
+      if(!recall.value)showAll.click();
+    };
     list.before(recall.parentNode,filter);
   }
-  const saved=async(query='')=>{
-    const {items}=await api(query?'search':'list',{kind,query});
+  const saved=async(query='',preview=false)=>{
+    const ticket=++noteRequest;
+    if(query)list.replaceChildren(add('small',t('جارٍ البحث…','Searching…')));
+    let result;
+    try{result=await api(preview?'preview':query?'search':'list',{kind,query})}
+    catch(e){
+      if(ticket!==noteRequest)return;
+      if(query)list.replaceChildren();
+      throw e;
+    }
+    const {items,method,bytes}=result;
+    if(ticket!==noteRequest)return;
     list.replaceChildren();
+    if(memory&&!query)recall.value='';
+    if(preview)list.append(add('small',t('معلومات هتتضاف لو بعت النص ده للشات','Notes that would be attached to this chat text')+' · '+bytes+
+      t(' بايت من ١٢٠٠. لم يُرسل النص إلى الشات.',' of 1,200 bytes. No chat request was sent.')));
+    else if(memory&&query)list.append(add('small',method==='hybrid'?
+      t('بحث محلي مع نموذج دلالي للمعلومات المفعّلة.','Local search with neural matching for enabled notes.'):
+      method==='fallback'?t('النموذج المحلي غير متاح حاليًا. استخدمنا الكلمات والمفاهيم والسياق.','Local model unavailable. Used words, concepts and context.'):
+      t('بحث محلي بالكلمات والمفاهيم والسياق.','Local search using words, concepts and context.')));
     if(query&&!items.length)list.append(add('small',t('لا توجد معلومات مطابقة','No matching notes')));
     if(!templates)list.append(button(memory?t('إضافة معلومة','Add memory'):t('ملف جديد','New file'),()=>{if(replace()){edit({});editor.scrollIntoView({block:'nearest'})}}));
-    for(const x of items)list.append(row(button(x.name,async()=>{
+    for(const x of items){
+      const line=row(button(x.name,async()=>{
       if(!replace())return;
       const rev=++serial,record=await api('read',{kind,id:x.id});
       if(rev===serial){edit(record);editor.scrollIntoView({block:'nearest'})}
-    }),add('small',x.category+' · '+(memory?(x.enabled?t('مفعّلة','Enabled'):t('خاص','Private')):dt(x.updated))),
+    }),add('small',(memory?categories.find(([key])=>key===x.category)?.[1]||x.category:x.category)+' · '+(memory?(x.enabled?t('مفعّلة','Enabled'):t('خاص','Private')):dt(x.updated))),
       button(t('حذف','Delete'),async()=>{
-        if(!confirm(t('حذف هذا العنصر نهائيًا؟','Delete this item permanently?')))return;
+        if(!confirm(studio?t('حذف الملف وإلغاء كل روابطه؟','Delete this file and revoke all its links?'):t('حذف هذا العنصر نهائيًا؟','Delete this item permanently?')))return;
         await api('delete',{kind,id:x.id,revision:x.revision});
-        if(editor.dataset.id===x.id){editor.replaceChildren();dirty=false;serial++}
-        await saved();
-      })));
+        if(editor.dataset.id===x.id){editor.replaceChildren();sharing.replaceChildren();dirty=false;serial++}
+        await saved();if(studio)await refreshLinks();
+      }));
+      if(memory&&query){
+        const card=add('div','','work-source'),text=add('span',x.excerpt);text.dir='auto';
+        const method={literal:t('كلمات مطابقة','Keywords'),concept:t('معنى قريب','Related meaning'),
+          general:t('تفضيل عام','General preference'),context:t('سياق مشابه','Similar context'),vector:t('تشابه دلالي','Semantic similarity')};
+        card.append(line,text,add('small',method[x.match]||''));list.append(card);
+      }else list.append(line);
+    }
   };
   const site=JSON.stringify({theme:'ink',language:t('ar','en'),brand:'Lord AI',title:t('عنوان','Title'),summary:t('نبذة','Summary'),button:t('استكشف','Explore'),sections:[{title:t('القسم الأول','First section'),body:t('الوصف','Description')}]},null,2);
   function edit(x,from=''){
@@ -168,63 +302,80 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     body.dir='auto';if(studio)body.rows=11;
     const enabled=add('input');enabled.type='checkbox';enabled.checked=!!x.enabled;
     if(memory){
+      name.autocomplete=body.autocomplete='off';name.spellcheck=body.spellcheck=false;
+      editor.append(add('small',t('بلاش كلمات السر أو مفاتيح الوصول. المعلومات الخاصة تفضل خارج سياق الشات.','Leave out passwords and keys. Private notes stay out of chat context.')));
       const line=add('label','','work-choice');line.append(enabled,add('span',t('استخدمها في المحادثات القادمة','Use in future chats')));editor.append(line);
     }
     const controls=row(),preview=add('div','','lord-preview');
+    const syncSite=studio?siteFields({body,category,add,button,field,row,t}):()=>{};
     const describe=()=>{
       hint.textContent=category.value==='pptx'?t('أول سطر عنوان الشريحة. افصل الشرائح بسطر ---، بحد ١٤ سطرًا و٩٠٠ حرف للشريحة.','Start each slide with a heading. Separate slides with --- on its own line. Up to 14 lines and 900 characters per slide.'):
         category.value==='xlsx'?t('جدول CSV بعناوين وأعمدة مفصولة بفواصل.','Enter CSV with column headers and comma-separated cells.'):
-        category.value==='site'?t('حرر بيانات الصفحة بصيغة JSON.','Edit structured page content in JSON.'):''};
+        category.value==='site'?t('صفحة واحدة مع زر داخلي ومن قسم إلى ستة أقسام.','One page with internal navigation and one to six sections.'):''};
     function show(){
       preview.replaceChildren();if(!studio)return;
       try{
-        if(category.value==='xlsx'){
-          const table=add('table');
-          for(const [i,cells] of readCsv(body.value).slice(0,60).entries()){
-            const line=add('tr');for(const cell of cells.slice(0,20))line.append(add(i?'td':'th',cell));table.append(line);
-          }
-          preview.append(table);
-        }else if(category.value==='pptx'){
-          for(const slide of body.value.split(/\r?\n---[ \t]*\r?\n/).slice(0,40)){
-            const [heading,...rest]=slide.trim().split('\n'),page=add('section','','lord-slide');
-            page.append(add('h3',heading),add('p',rest.join('\n')));preview.append(page);
-          }
-        }else if(category.value==='site'){
-          const a=JSON.parse(body.value);
-          preview.append(add('b',a.brand),add('h2',a.title),add('p',a.summary));
-          for(const s of a.sections.slice(0,6))preview.append(add('h3',s.title),add('p',s.body));
-        }else preview.textContent=body.value;
-      }catch{preview.textContent=t('راجع تنسيق الملف لإظهار المعاينة.','Check the format to preview this file.')}
+        preview.append(previewNode(body.value,category.value,t));
+        return true;
+      }catch{
+        preview.textContent=t('راجع تنسيق الملف لإظهار المعاينة والتنزيل. تقدر تحفظ المسودة دلوقتي.','Check the format to preview and download. You can still save the draft.');
+        return false;
+      }
     }
-    category.onchange=()=>{if(!body.value&&category.value==='site')body.value=site;describe();show()};
-    describe();show();
-    let seq=0;
-    editor.oninput=()=>{dirty=true;seq++;show()};
+    category.onchange=()=>{if(!body.value&&category.value==='site')body.value=site;syncSite();describe();show()};
+    syncSite();describe();show();
+    let seq=0,saving=false;
+    const draftShare=add('div');
+    function reviewRevision(){
+      if(!studio||!x.id||dirty)return;
+      draftShare.replaceChildren(shareBlock(x.id,x.body,x.revision));
+    }
+    editor.oninput=event=>{
+      if(![name,category,body,enabled].includes(event.target))return;
+      dirty=true;seq++;draftShare.replaceChildren();show();
+    };
     async function save(){
       const count=seq;
       if(!body.value.trim()||!name.value.trim()){(!name.value.trim()?name:body).focus();return}
-      const r=await api('save',{id:x.id,revision:x.revision,kind,source,name:name.value,body:body.value,category:category.value,enabled:enabled.checked});
+      if(saving)return;
+      saving=true;
+      let r;
+      try{r=await api('save',{id:x.id,revision:x.revision,kind,source,name:name.value,body:body.value,category:category.value,enabled:enabled.checked})}
+      catch(e){
+        if(!memory||e.message!=='unsafe_memory')throw e;
+        if(current()&&rev===serial)status.textContent=t('احذف أي كلمات سر أو مفاتيح وصول أو رموز تحكم قبل الحفظ.','Remove credentials and special control characters before saving.');
+        return;
+      }finally{saving=false}
       if(rev!==serial)return;
       x.id=r.id;x.revision=r.revision;editor.dataset.id=x.id;dirty=seq!==count;
+      if(!dirty)x.body=body.value.trim();
       status.textContent=t('اتحفظت النسخة','Saved revision')+' '+r.revision;
-      await saved();return rev===serial&&!dirty;
+      reviewRevision();await saved();return rev===serial&&!dirty;
     }
     controls.append(button(t('حفظ','Save'),save,'primary'));
     if(studio)controls.append(button(t('حفظ وتنزيل','Save & download'),async()=>{
-      if(!await save())return;
+      if(!show()||!await save())return;
       const a=add('a');a.href='/api/lord/file?'+new URLSearchParams({id:x.id,revision:x.revision});
       a.download='Lord-AI.'+(category.value==='site'?'zip':category.value);a.click();
     }));
     if(templates){
       let previous,id;
-      controls.append(button(t('تشغيل يدوي','Run manually'),async()=>{
-        const title=body.value.trim();
-        if(!title)return body.focus();
+      const resolve=templateInputs({editor,body,hint,add,field,tr:t,guide:x.guide});
+      if(!x.guide?.unavailable&&(!x.guide||d.engine.access.executeSkills))controls.append(button(t('تشغيل يدوي','Run manually'),async()=>{
+        if(!current()||rev!==serial)return;
+        const title=resolve();
+        if(!title)return;
         if(title!==previous){id=crypto.randomUUID();previous=title}
-        await send(await request('/api/work',{title,requestId:id,mode:'agent',run:true}));
+        const result=x.guide?await request('/api/skill-library',{action:'run',title,request:id,id:x.guide.id}):
+          await request('/api/work',{title,requestId:id,mode:'agent',run:true});
+        await send(result);
       }));
     }
-    editor.append(controls);if(studio)editor.append(preview);
+    editor.append(controls);
+    if(studio){
+      editor.append(preview,draftShare);
+      reviewRevision();
+    }
   }
   await saved();
   if(memory)return;
@@ -236,31 +387,41 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const {items}=await api('links');
     links.replaceChildren();
     if(items.length)links.append(add('h4',t('روابط المشاركة النشطة','Active result links')));
-    for(const x of items)links.append(row(add('span',x.excerpt),add('small',dt(x.expires)),
+    for(const x of items)links.append(row(add('span',x.excerpt),add('small',(x.revision?t('نسخة ','Revision ')+x.revision:t('النتيجة الأصلية','Original result'))+' · '+dt(x.expires)),
       button(t('إلغاء الرابط','Revoke link'),async()=>{
-        await api('revoke',{id:x.id});sharing.querySelector('[data-issued]')?.remove();await refreshLinks();
+        await api('revoke',{id:x.id});
+        for(const issued of panel.querySelectorAll('[data-issued]'))if(issued.dataset.issued===x.id)issued.remove();
+        await refreshLinks();
       })));
   }
   async function load(id){
     if(!id||!replace())return;
     const order=++serial;
-    const item=await api('result',{id});
+    const item=await api('result',{id,...(templates?{template:true}:{})});
     if(order!==serial)return;
     const title=item.title.slice(0,100);
-    if(templates){edit({name:title,body:item.title.slice(0,1500)},id);return}
-    edit({name:title,category:item.format==='csv'?'xlsx':item.format==='site'?'site':'docx',body:item.draft??item.result});
-    const block=add('details','','work-source');
-    block.append(add('summary',t('مشاركة نسخة من النتيجة الأصلية','Share the original result')),
-      add('p',t('أي شخص معه الرابط هيقدر يقرأ النص التالي. راجع أي معلومات خاصة داخله. التعديلات في المحرر لا تظهر هنا.','Anyone with the link can read the text below. Check for private information. Edits in the draft are excluded.')),
-      add('pre',item.result,'lord-preview'));
-    const duration=field(block,t('صلاحية الرابط','Link lifetime'),'24',[[1,t('ساعة','1 hour')],[24,t('يوم','1 day')],[168,t('أسبوع','7 days')],[720,t('٣٠ يوم','30 days')]]);
-    const create=button(t('إنشاء رابط لهذا النص','Create link for this text'),async()=>{
-      const r=await api('share',{id,hours:Number(duration.value),preview:item.result,confirm:true});
+    if(templates){edit({name:title,body:item.title.slice(0,1500),guide:item.guide},id);return}
+    edit({name:title,...studioDraft(item.draft??item.result,item.format)});
+    sharing.replaceChildren(shareBlock(id,item.result));
+  }
+  function shareBlock(id,preview,revision){
+    const block=add('details','','work-source'),draft=revision!==undefined;
+    block.append(add('summary',draft?t('مشاركة النسخة المحفوظة ','Share saved revision ')+revision:t('مشاركة نسخة من النتيجة الأصلية','Share the original result')),
+      add('p',draft?t('أي شخص معه الرابط هيقدر يقرأ النص التالي بالكامل، بما فيه أي مراجع أو أسماء واردة فيه. احذف المعلومات الخاصة واحفظ من جديد قبل المشاركة. التعديلات اللاحقة لا تغيّر الرابط.','Anyone with the link can read the full text below, including any references or names in it. Remove private details and save again before sharing. Later edits do not update this link.'):t('أي شخص معه الرابط هيقدر يقرأ النص التالي. راجع أي معلومات خاصة داخله. التعديلات في المحرر لا تظهر هنا.','Anyone with the link can read the text below. Check for private information. Edits in the draft are excluded.')),
+      add('pre',preview,'lord-preview'));
+    const duration=field(block,draft?t('صلاحية رابط النسخة','Revision link lifetime'):t('صلاحية الرابط','Link lifetime'),'24',[[1,t('ساعة','1 hour')],[24,t('يوم','1 day')],[168,t('أسبوع','7 days')],[720,t('٣٠ يوم','30 days')]]);
+    const create=button(draft?t('إنشاء رابط للنسخة','Create revision link'):t('إنشاء رابط لهذا النص','Create link for this text'),async()=>{
+      if(!block.isConnected)return;
+      const r=await api(draft?'shareDraft':'share',{id,hours:Number(duration.value),preview,revision,confirm:true});
       const link=add('input');link.value=location.origin+'/api/shared-result#'+r.key;link.readOnly=true;link.dir='ltr';
       const issued=row(link,button(t('نسخ','Copy'),async()=>{link.select();await navigator.clipboard.writeText(link.value)}));
-      issued.dataset.issued='';block.append(issued);create.remove();await refreshLinks();
+      issued.dataset.issued=r.id;
+      issued.append(add('small',t('متاح حتى ','Available until ')+dt(r.expires)));
+      if(block.isConnected){block.append(issued);create.remove();duration.disabled=true}
+      else status.textContent=t('تم إنشاء الرابط. يمكنك إلغاؤه من الروابط النشطة.','Link created. You can revoke it under Active result links.');
+      await refreshLinks();
     });
-    block.append(create);sharing.replaceChildren(block);
+    block.append(create);return block;
   }
   selection.onchange=()=>load(selection.value).catch(()=>{status.textContent=t('تعذر فتح النتيجة','Could not open this result')});
   if(focus){selection.value=focus;await load(focus)}

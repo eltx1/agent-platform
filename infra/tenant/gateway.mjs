@@ -717,7 +717,7 @@ export function openPipe(key,fixture=false){
 
 // Keep the pool lease for the complete Talk call, including the space between
 // turns. Any session that stops heartbeating loses its microphone lease.
-export function talkRegistry(runtime,{pipeFor=openPipe,idle=42000,lifetime=300000}={}){
+export function talkRegistry(runtime,{pipeFor=openPipe,idle=42000,lifetime=300000,sharedDialog=false}={}){
   const sessions=new Map();
   const reject=()=>{throw Object.assign(Error('Talk unavailable'),{status:409})};
   const valid=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -753,7 +753,7 @@ export function talkRegistry(runtime,{pipeFor=openPipe,idle=42000,lifetime=30000
       }finally{clearTimeout(expiry);clearTimeout(call.lease);pipe.stop()}
     // The pool is keyed by owner and permissions. The per-call secret is
     // checked in get(), and each pipe creates a fresh Talk session.
-    },{talk:true,...(dialog?{}:{chat:scope})});
+    },dialog&&sharedDialog?[]:{talk:true,...(dialog?{}:{chat:scope})});
     run.catch(e=>start.reject(e)).finally(()=>{
       clearTimeout(call.lease);sessions.delete(owner);finished.resolve();
     });

@@ -147,3 +147,30 @@ test('pending sensitive step waits for the existing approval path',async t=>{
   f.desk.write(f.owner,{action:'approve',id:reviews[0].id});
   await f.tick();assert.equal(f.calls.length,1);
 });
+
+test('checkpoint feedback stays private, rolls back on quota failure and cannot bypass approval',async t=>{
+  const f=fixture(t),{id}=await f.call({...start(),brief:'a'.repeat(1300)});
+  await f.tick();
+  const first=await f.call(get(id)),review={...decide(first),note:'Use two examples'.padEnd(340,'!')};
+  for(const note of [true,[],null,'','\0','\ud800','b'.repeat(341)]){
+    await assert.rejects(f.call({...review,note}),/invalid/);
+  }
+  await assert.rejects(f.call({...review,action:'cancel'}),/invalid/);
+  await assert.rejects(f.call({...review,text:'replacement'}),/invalid/);
+  await assert.rejects(f.call(review,f.other),/not_found/);
+  f.config.remaining=0;
+  await assert.rejects(f.call(review),/token_cap/);
+  assert.equal((await f.call(get(id))).steps[0].note,undefined);
+  f.config.remaining=500;
+  await f.call(review);f.restart();await f.tick();
+  assert.equal(f.calls.length,2);
+  assert.ok(f.calls[1].prompt.length<=2000&&f.calls[1].prompt.endsWith(review.note));
+  assert.equal(f.calls[1].context.reply,first.steps[0].text);
+  const next=await f.call(get(id));
+  assert.equal(next.steps[0].note,review.note);
+  await assert.rejects(f.call(review),/conflict/);
+  const last=await f.call({...decide(next),note:'Do not publish.'});
+  await f.tick();assert.equal(f.calls.length,2);
+  assert.equal(last.state,'draft');
+  assert.equal(f.desk.list(f.owner).reviews[0].job,last.steps[2].job);
+});

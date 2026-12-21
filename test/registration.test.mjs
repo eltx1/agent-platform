@@ -111,3 +111,38 @@ test('failed session creation rolls back signup, and a retry creates exactly one
   assert.equal(db.prepare('SELECT count(*) n FROM account_languages').get().n,0);
   assert.deepEqual({...counts()},{users:1,sessions:1});
 });
+
+test('active editing renews a member cookie and single-device logout never discloses a session or logs out siblings',async t=>{
+  const {post,db}=await fixture(t);
+  const day=86400000;
+  const first=await post('/api/register',credentials);
+  assert.match(first.cookie,/HttpOnly; SameSite=Lax; Max-Age=7776000/);
+  const one=first.cookie.split(';')[0];
+  const when=Date.now()-20*day;
+  db.prepare('UPDATE signins SET started=?,last_seen=?').run(when,when);
+  db.prepare('UPDATE sessions SET expires=?').run(when+90*day);
+  const active=await post('/api/lord',{action:'list',kind:'memory'},{cookie:one});
+  assert.equal(active.status,200);
+  assert.ok(active.cookie.startsWith(one+';'));
+  assert.match(active.cookie,/Max-Age=7776000/);
+  const two=(await post('/api/login',credentials)).cookie.split(';')[0];
+  const three=(await post('/api/login',credentials)).cookie.split(';')[0];
+  const other=(await post('/api/register',{...credentials,handle:'second.member'})).cookie.split(';')[0];
+  const accounts=(cookie,data={action:'list'})=>post('/api/account/sessions',data,{cookie});
+  const {body:{items}}=await accounts(one);
+  assert.equal(items.length,3);
+  assert.ok(items[0].current&&!items[0].deviceId);
+  const stored=db.prepare('SELECT token FROM sessions').all().map(x=>x.token);
+  for(const raw of [one,two,three,other,...stored])assert.ok(!JSON.stringify(items).includes(raw));
+  const revoke={action:'revoke',deviceId:items[1].deviceId,confirm:true};
+  assert.equal((await accounts(other,revoke)).status,404);
+  assert.equal((await accounts(two,revoke)).status,404);
+  assert.equal((await accounts(one,{...revoke,confirm:false})).status,400);
+  assert.equal((await accounts(one,revoke)).body.items.length,2);
+  assert.equal((await accounts(one,revoke)).status,404);
+  assert.deepEqual([(await accounts(two)).status,(await accounts(three)).status].sort(),[200,401]);
+  assert.equal((await accounts(other)).body.items.length,1);
+  assert.equal((await accounts(one,{action:'revokeOthers',confirm:true})).body.items.length,1);
+  assert.equal((await accounts(two)).status,401);
+  assert.equal((await accounts(three)).status,401);
+});

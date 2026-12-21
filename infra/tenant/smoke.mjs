@@ -16,6 +16,9 @@ import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:120000}).trim();
 assert.deepEqual(await runCell('from statistics import mean\nprint(mean([4,8,12]))'),{state:'done',output:'8\n'});
+assert.deepEqual(await runCell('import csv, io\nprint(sum(int(r["n"]) for r in csv.DictReader(io.StringIO(input_text))))',
+  'label,n\n"أ",9\n"ب",7'),{state:'done',output:'16\n'});
+assert.deepEqual(await runCell('print(len(input_text))'),{state:'done',output:'0\n'});
 assert.deepEqual(await runCell(`import os
 assert not os.getenv("OPENCLAW_GATEWAY_TOKEN")
 assert not os.path.exists("/opt/lord/lord.json")

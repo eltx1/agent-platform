@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createHmac,randomUUID} from 'node:crypto';
+import {Readable} from 'node:stream';
+import {EventEmitter} from 'node:events';
+import {agentPolicy} from '../lib/agent-policy.mjs';
+import {keyOf} from '../infra/tenant/pool.mjs';
+import {modelBridge} from '../infra/tenant/pilot/host-model.mjs';
+
+function fixture(t){
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state);
+    INSERT INTO agent_jobs VALUES('job','a','running');
+    CREATE TABLE ai_tasks(job,owner);INSERT INTO ai_tasks VALUES('job','a');
+    CREATE TABLE work(id TEXT PRIMARY KEY,title);INSERT INTO work VALUES('job','');
+    CREATE TABLE task_controls(job,attempt,plan);INSERT INTO task_controls VALUES('job',1,NULL);
+    CREATE TABLE task_reviews(id,owner,job,kind,detail,state,expires,created,decided);`);
+  const key=randomUUID(),owner=keyOf('a'),holds=[],bills=[];
+  const api=agentPolicy(db,{key,live:true,repository:{},ai:{select:()=>({route:'private'}),meter:receipt=>bills.push(receipt)},
+    product:{entitlement:()=>({code:'Starter'}),budget:{live:true,
+      hold:(id,user,p,n,input)=>{holds.push(input);return n},
+      settle:(id,user,usage,record)=>{record();return true},cancel(){}}}});
+  async function signed(fields){
+    const body=JSON.stringify({owner,nonce:randomUUID(),at:Date.now(),...fields});
+    const mac=createHmac('sha256',key).update('lord-ai-relay/1\n'+body).digest('hex');
+    return api.serve(Object.assign(Readable.from([Buffer.from(body)]),{socket:{remoteAddress:'127.0.0.1'},
+      headers:{host:'127.0.0.1:24417','x-lord-signature':mac}}));
+  }
+  const set=title=>db.prepare("UPDATE work SET title=? WHERE id='job'").run(title);
+  const select=(title,other={})=>{set(title);return signed({action:'select',bindBrowser:true,textInput:120,estimatedInput:902,...other})};
+  return {db,signed,select,set,holds,bills,owner};
+}
+
+test('only explicit owner text instructions opt out of browser, with no approval or navigation grant',async t=>{
+  const f=fixture(t);
+  for(const title of ['Return only READY. No tools.','Answer without tools','NO TOOLS: say OK','رد بدون أدوات','من غير أدوات، رد بكلمة','اكتب فقط (من غير ادوات)']){
+    const {call,browserEnabled}=await f.select(title);
+    assert.equal(browserEnabled,false,title);
+    assert.equal(f.holds.at(-1),120);
+    assert.deepEqual(await f.signed({action:'result',call,browser:true,detail:'open'}),{allow:false,stopped:true});
+    await assert.rejects(f.signed({action:'finishOpen',call}),/forbidden/);
+  }
+  assert.equal(f.db.prepare('SELECT count(*) n FROM task_reviews').get().n,0);
+  for(const title of ['Check this','Translate “no tools”','Explain no toolshed','No tools are installed','اشرح "بدون أدوات"']){
+    const result=await f.select(title,{prompt:'No tools.',browserEnabled:false});
+    assert.equal(result.browserEnabled,undefined,title);
+    assert.equal(f.holds.at(-1),902);
+  }
+  for(const input of [undefined,12,999,100.5,'80']){
+    assert.equal((await f.select('Reply without tools',{textInput:input})).browserEnabled,false);
+    assert.equal(f.holds.at(-1),902);
+  }
+});
+
+test('pending and approved browser work, guided page reads, GitHub and restricted gates take precedence',async t=>{
+  const f=fixture(t);
+  const title='Summarize. No tools.';
+  await assert.rejects(f.select('Read page https://example.com/\n'+title),/forbidden/);
+  f.db.exec("INSERT INTO task_reviews VALUES('r','a','job','tool','check','pending',0,1,NULL)");
+  assert.equal((await f.select(title)).stopped,true);
+  assert.equal(f.holds.length,0);
+  f.db.exec("UPDATE task_reviews SET state='approved'");
+  const approved=await f.select(title);
+  assert.equal(approved.browserEnabled,undefined);
+  assert.equal(f.holds.at(-1),902);
+  await assert.rejects(f.signed({action:'finishOpen',call:approved.call,ticket:'r',url:'https://example.com/'}),/forbidden/);
+  f.db.exec('DELETE FROM task_reviews');
+  const plan=value=>f.db.prepare('UPDATE task_controls SET plan=?').run(JSON.stringify(value));
+  plan({repository:'owner/project',source:'github'});
+  assert.equal((await f.select(title)).repository,true);
+  assert.equal(f.holds.at(-1),902);
+  plan({acp:true});
+  await assert.rejects(f.select(title),/forbidden/);
+});
+
+test('actual relay strips schemas and stale tool results for opted-out jobs, and keeps full reservations when tools remain',async t=>{
+  const f=fixture(t),requests=[],estimates=[];
+  const server=modelBridge({CHAT_GATEWAY_URL:'http://127.0.0.1:24128/v1/chat/completions',CHAT_GATEWAY_KEY:'test',CHAT_MODEL:'base'},
+    async(_,opts)=>{
+      requests.push(JSON.parse(opts.body));
+      return Response.json({choices:[{message:{content:'ok'}}],usage:{prompt_tokens:13,completion_tokens:2}});
+    },{policy:data=>{if(data.action==='select')estimates.push(data);return f.signed(data)}});
+  for(const title of ['Reply without tools','Check this']){
+    f.set(title);
+    const body={model:'lord-pilot',messages:[{role:'assistant',tool_calls:[{id:'old'}]},
+      {role:'tool',tool_call_id:'old',content:'stale secret'},{role:'user',content:title}],
+      tools:[{type:'function',function:{name:'browser',description:'x'.repeat(1024)}}],tool_choice:'auto',parallel_tool_calls:true};
+    const req=Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]),{method:'POST',url:'/v1/chat/completions',
+      headers:{'content-type':'application/json','x-lord-owner':f.owner}});
+    const res=Object.assign(new EventEmitter(),{writeHead(status){this.status=status;return this},end(){}});
+    await server.listeners('request')[0](req,res);
+    assert.equal(res.status,200);
+  }
+  assert.doesNotMatch(JSON.stringify(requests[0]),/"tools"|"tool_calls"|"parallel_tool_calls"|"tool_choice"|stale secret/);
+  assert.equal(requests[1].tools[0].function.name,'browser');
+  assert.ok(estimates[0].textInput<estimates[0].estimatedInput);
+  assert.deepEqual(f.holds,[estimates[0].textInput,estimates[1].estimatedInput]);
+  assert.equal(f.bills.length,2);
+});

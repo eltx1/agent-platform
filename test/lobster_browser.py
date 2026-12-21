@@ -45,6 +45,8 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                     r = route.fetch()
                     data = r.json()
                     data["workflowReady"] = data["engine"]["work"] = data["engine"]["access"]["resume"] = True
+                    data["engine"].update(python=True,acp=True,acpSource=True)
+                    data["engine"]["access"]["coding"]=True
                     route.fulfill(response=r, json=data)
                 preview = {"id":"one", "stage":0, "recipe":"editorial", "state":"review",
                            "revision":"r1", "brief":"مرحلة تجريبية",
@@ -56,7 +58,8 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                     if action == "list":
                         return route.fulfill(json={"items":[preview] if len(requests)>1 else []})
                     if action == "approve":
-                        assert data == {"action":"approve","id":"one","revision":"r1"}
+                        assert data == {"action":"approve","id":"one","revision":"r1","note":"<em>Keep two examples</em>"}
+                        preview["steps"][0]["note"]=data["note"]
                         preview.update({"revision":"r2","stage":1})
                         preview["steps"].append({"job":"second","stage":1,"state":"complete","text":"second result"})
                     if action == "cancel":
@@ -77,17 +80,75 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 page.keyboard.press("Escape")
                 panel()
                 page.get_by_role("button",name=preview["brief"]).click()
+                page.get_by_label(t("توجيه اختياري للمرحلة التالية","Optional guidance for the next step")).fill("<em>Keep two examples</em>")
                 button(t("موافقة وبدء المسودة","Approve and start Draft")).click()
                 expect(page.locator(".suite-dialog[open] pre").last).to_have_text("second result")
+                expect(page.locator(".suite-dialog[open] details").first).to_contain_text("<em>Keep two examples</em>")
+                expect(page.locator(".suite-dialog[open] details em")).to_have_count(0)
                 page.once("dialog",lambda d:d.accept())
                 button(t("إنهاء المسار هنا","End workflow here")).click()
                 expect(page.get_by_text(t("انتهى المسار","Ended"),exact=True)).to_be_visible()
                 assert [d["action"] for d in requests] == ["list","start","list","get","approve","cancel"]
                 assert page.locator(".suite-dialog[open]").evaluate("e => e.scrollWidth <= e.clientWidth")
+                cells, sent = [], []
+                answer={"id":"ACP-test","title":"Review","mode":"agent","created":1,
+                        "state":"complete","format":"txt","events":[],"result":"Review\n```python\nassert 2+3==5\n```"}
+                def cell(route):
+                    cells.append(route.request.post_data_json)
+                    route.fulfill(json={"state":"done","output":"private-output"})
+                def send_code(route):
+                    sent.append(route.request.post_data_json)
+                    route.fulfill(json={"review":False, "id":answer["id"]})
+                def result(route):
+                    op=route.request.post_data_json
+                    if op["action"]=="save":
+                        assert op["kind"]=="draft" and op["category"]=="txt" and op["body"]=="private-output"
+                        assert set(op)=={"action","kind","category","name","body"}
+                        return route.continue_()
+                    assert route.request.post_data_json=={"action":"result","id":answer["id"]}
+                    route.fulfill(json=answer)
+                page.route("**/api/agent/run?id=ACP-test",lambda route:route.fulfill(json=answer))
+                page.route("**/api/lord",result)
+                page.route("**/api/code/python",cell)
+                page.route("**/api/skill-library",send_code)
+                button("Lord Computer").click()
+                button(t("فتح محرر Python","Open Python editor")).click()
+                dialog=page.locator(".suite-dialog[open]")
+                data_file=dialog.get_by_label(t("ملف بيانات اختياري","Optional data file"))
+                data_file.set_input_files({"name":"private.csv","mimeType":"text/csv","buffer":b"bad\x00data"})
+                expect(dialog).to_contain_text(t("اختار ملف UTF-8","Choose a valid UTF-8"))
+                button(t("تشغيل معزول","Run isolated")).click()
+                assert not cells
+                csv="client,qty\nPRIVATE_ROW,4\nمثال,5"
+                data_file.set_input_files({"name":"private.csv","mimeType":"text/csv","buffer":csv.encode()})
+                expect(dialog).to_contain_text(t("جاهز للتشغيل","Ready to run"))
+                button(t("إدراج كود تلخيص CSV","Insert CSV summary code")).click()
+                assert not cells
+                button(t("تشغيل معزول","Run isolated")).click()
+                expect(dialog.locator("pre")).to_have_text("private-output")
+                assert len(cells)==1 and set(cells[0])=={"code","input"}
+                assert cells[0]["input"]==csv and "input_text" in cells[0]["code"]
+                compile(cells[0]["code"], "<csv-example>", "exec")
+                page.once("dialog",lambda d:d.accept())
+                button(t("حفظ الناتج في Lord Studio","Save output to Lord Studio")).click()
+                expect(dialog).to_contain_text(t("تم حفظ الناتج في Lord Studio","Output saved to Lord Studio"))
+                dialog.get_by_text(t("تحسين الكود واختباره مع ACP","Improve and test with ACP"),exact=True).click()
+                expect(dialog.get_by_label(t("ضمّن ناتج التشغيل","Include the displayed output"))).not_to_be_checked()
+                assert not sent
+                assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
+                button(t("إرسال الكود إلى ACP","Send code to ACP")).click()
+                button(t("مراجعة في محرر Python","Review in Python editor")).click()
+                expect(dialog.get_by_label("Python 3",exact=True)).to_have_value("assert 2+3==5")
+                assert len(sent)==1 and sent[0]["action"]=="acp"
+                assert sent[0]["source"]==cells[0]["code"] and "PRIVATE_ROW" not in str(sent) and "private-output" not in str(sent)
+                assert len(cells)==1
+                button(t("تشغيل معزول","Run isolated")).click()
+                expect(dialog.locator("pre")).to_have_text("private-output")
+                assert cells[-1]=={"code":"assert 2+3==5"} and len(cells)==2
                 assert not errors, errors
                 page.close()
             browser.close()
-        print("PASS Workflows in Arabic and English, resume after close, approve, end, untrusted text")
+        print("PASS Arabic & English mobile workflow guidance, private CSV input and ACP handoff")
     finally:
         web.terminate()
         web.wait(timeout=15)

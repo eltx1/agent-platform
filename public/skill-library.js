@@ -38,6 +38,7 @@ function helpers({request,tr:t,active},section,admin=false){
       }catch(e){
         if(!current())return;
         const errors={
+          skill_ineligible_license:t('تغيّر ترخيص الإصدار أو تعذر التحقق منه.','This release license changed or could not be verified.'),
           skill_ineligible_files:t('تعذّر تحديد ملف SKILL.md واحد في المجلد الرئيسي للإصدار.','Could not identify a single SKILL.md at the top level of this release.'),
           skill_ineligible_attachments:t('الإصدار فيه ملفات إضافية غير مدعومة. اختار مهارة نصية مستقلة.','This release includes unsupported files. Choose a standalone text skill.'),
           skill_ineligible_size:t('حجم ملف المهارة خارج النطاق المسموح من بايت واحد إلى ١٨ ألف بايت.','The file must be between 1 and 18,000 bytes.'),
@@ -77,6 +78,16 @@ function launcher(opts,parent,actions,item){
   const source=item||!opts.engine.acpSource?null:field(form,t('مقتطف كود اختياري بدون أسرار، حتى ٢٠ ألف بايت','Optional code without secrets, up to 20,000 bytes'),20000);
   if(source)source.spellcheck=false;
   else if(!item)form.append(el('small',t('أضف الكود داخل التعليمات.','Include code inside the instructions.')));
+  if(!item&&opts.engine.python)form.append(button(t('أضف طلب اختبارات Python','Request Python tests'),()=>{
+    const guide=t('اعرض حلاً كاملاً مع اختبارات assert في كتلة Python واحدة محاطة بعلامات ```python. استخدم المكتبة القياسية فقط، من غير شبكة أو ملفات. لا تدّعي تشغيل الاختبارات.',
+      'Return a complete solution with assert tests in one fenced ```python block. Use only the standard library, no network or files. Do not claim to have run the tests.');
+    if(!title.value.includes(guide)){
+      const next=(title.value.trim()+'\n'+guide).trim();
+      if(next.length>1500)throw Error('invalid');
+      title.value=next;
+    }
+    title.focus();
+  }));
   let stamp,request;
   form.append(el('small',t('يُحتسب التشغيل من رصيد الإيجنت. يظهر الناتج في مهامي.','Uses your agent balance. Results appear in My tasks.')),
     button(t('تشغيل الآن','Run now'),async()=>{
@@ -94,6 +105,7 @@ export function skillPanels(opts){
   if(access.coding){
     const area=box(root,t('وكيل البرمجة عبر ACP','Coding agent via ACP'));
     area.append(el('small',t('يراجع وكيل البرمجة المعزول الكود ويقترح تعديلات واختبارات نصية. لا يشغّل أوامر ولا يغيّر ملفاتك.','Your isolated coding agent can review code and propose patches and tests as text. No commands or file edits.')));
+    if(engine.python&&engine.acp)area.append(el('small',t('افتح النتيجة في محرر Python لمراجعة الكود ثم اختباره بنفسك.','Open a single Python block from the answer in the Python editor to review and test it yourself.')));
     if(engine.acp)launcher(opts,area,helpers(opts,area));
     else area.append(el('small',t('بانتظار تفعيل جسر ACP على مشغّل المهام.','Waiting for the ACP bridge on the task runtime.')));
   }
@@ -129,7 +141,7 @@ export function skillPanels(opts){
   let rev=0;
   query.oninput=()=>{rev++;hits.replaceChildren()};
   area.append(el('small',t('اقتراحات للفحص قبل التثبيت','Suggested releases to inspect')));
-  for(const [publisher,slug] of [['terrycarter1985','markdown-table-generator'],['mike47512','release-notes'],['huajianjiu000','professional-email-writer']]){
+  for(const [publisher,slug] of [['harrylabsj','decision-matrix'],['mmsample97','prd-template'],['linuszz','root-cause-analysis'],['terrycarter1985','markdown-table-generator'],['mike47512','release-notes'],['huajianjiu000','professional-email-writer']]){
     const b=el('button',slug);b.type='button';
     b.onclick=()=>{if(active()){query.value='@'+publisher+'/'+slug;query.oninput();query.focus()}};
     area.append(b);
@@ -202,6 +214,29 @@ export function skillApprovals(opts){
     }
     if(data.after!==null)list.append(button(t('التالي','Next'),()=>page(data.after)));
   }
+  area.append(button(t('فحص المهارات المقترحة','Review selected releases'),async()=>{
+    const {items}=await api({action:'shortlist'});
+    list.replaceChildren(el('small',t('إصدارات من مجتمع ClawHub. راجع النص كاملًا. يُعاد التحقق من الترخيص والبصمة والفحص قبل الإتاحة للمشتركين.','Community releases from ClawHub. Review the full text. Publication rechecks the license, digest and scan.')));
+    for(const row of items){
+      const name='@'+row.publisher+'/'+row.slug+' · '+row.version;
+      const publication=el('small',row.active?t('متاحة بالفعل','Already published'):t('للمراجعة','For review'));
+      const panel=el('div','','work-source'),details=el('div','','suite-panel');
+      const feedback=el('small');feedback.setAttribute('role','status');
+      panel.append(button(name,async()=>{
+        details.replaceChildren();
+        const item=await api({action:'inspectCandidate',sha:row.sha});
+        preview(details,item);
+        if(item.active)return t('متاحة بالفعل','Already published');
+        details.append(button(t('اعتماد ونشر هذا النص','Approve & publish this guide'),async()=>{
+          if(!confirm(t('إتاحة النسخة المعروضة لكل المشتركين المؤهّلين؟','Publish the displayed version to all eligible members?')+' '+name))return;
+          await api({action:'publishCandidate',sha:item.sha,revision:item.revision});
+          details.replaceChildren();publication.textContent=t('متاحة بالفعل','Already published');
+          return t('تم نشر النسخة','Published this release');
+        },true,feedback));
+      },false,feedback),publication,details,feedback);
+      list.append(panel);
+    }
+  }));
   area.append(button(t('المهارات المشتركة','Published guides'),async()=>{
     const show=async()=>{
       const {items}=await api({action:'published'}); list.replaceChildren();

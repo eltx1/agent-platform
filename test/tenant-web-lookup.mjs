@@ -15,6 +15,14 @@ function fixture(){
   tls.createServer({key:ca('key'),cert:ca('cert')},async(req,res)=>{
     if(req.headers.host==='www.example.org'&&req.url==='/article'&&req.method==='GET')
       return res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'}).end('Proof of isolated page extraction.');
+    if(req.headers.host==='html.duckduckgo.com'&&req.method==='GET'){
+      const url=new URL(req.url,'https://html.duckduckgo.com');
+      const topic=url.searchParams.get('q');
+      if(url.pathname!=='/html'||!['registry','historic','newest'].includes(topic))return res.writeHead(400).end();
+      return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(
+        '<a class="result__a" href="https://www.example.org/'+topic+'">Evidence</a>'+
+        '<a class="result__snippet">Fixture '+topic+'</a>');
+    }
     if(req.headers.host!=='mcp.parallel.ai'||req.url!=='/mcp'||req.method!=='POST')return res.writeHead(403).end();
     const chunks=[];
     for await(const c of req)chunks.push(c);
@@ -26,7 +34,7 @@ function fixture(){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id,result}));
   }).listen(14443,'127.0.0.1');
   http.createServer((_,res)=>res.writeHead(403).end()).on('connect',(req,s,head)=>{
-    if(!['www.example.org:443','mcp.parallel.ai:443'].includes(req.url))return s.destroy();
+    if(!['www.example.org:443','mcp.parallel.ai:443','html.duckduckgo.com:443'].includes(req.url))return s.destroy();
     const dest=net.connect(14443,'127.0.0.1',()=>{
       s.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if(head.length)dest.write(head);
@@ -37,18 +45,22 @@ function fixture(){
 }
 
 export async function smokeLookup(docker){
+  await smokeProvider(docker,false);
+  await smokeProvider(docker,true);
+}
+async function smokeProvider(docker,discovery){
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
   const dir=mkdtempSync('/tmp/lord-search-'),owner=randomUUID(),k=keyOf(owner),name='lord-tenant-'+k;
   const token=randomBytes(32).toString('hex');
-  const cfg=configFor(token,[],null,'web');
+  const cfg=configFor(token,[],null,discovery||'web');
   // Only the offline fixture combines the tools to avoid a second cold boot.
   cfg.tools.allow.push('web_fetch');
   cfg.tools.web.fetch=configFor(token,[],null,'fetch').tools.web.fetch;
-  stageSearchProvider(dir+'/search');
+  stageSearchProvider(dir+'/search',discovery);
   writeFileSync(dir+'/fixture.cjs','('+fixture.toString()+')();');
   writeFileSync(dir+'/config.json',JSON.stringify(cfg));
   execFileSync('openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1',
-    '-nodes','-days','1','-subj','/CN=www.example.org','-addext','subjectAltName=DNS:www.example.org,DNS:mcp.parallel.ai',
+    '-nodes','-days','1','-subj','/CN=www.example.org','-addext','subjectAltName=DNS:www.example.org,DNS:mcp.parallel.ai,DNS:html.duckduckgo.com',
     '-keyout',dir+'/key','-out',dir+'/cert'],{stdio:'ignore'});
   // Make only throwaway credentials accessible to the unprivileged container.
   chmodSync(dir,0o755);
@@ -62,6 +74,13 @@ export async function smokeLookup(docker){
       '--entrypoint','/bin/sh','lord-tenant:2026.12.17','-ec',
       'umask 077; cp -R /run/fixture/search /opt/lord/runtime/search; cp /run/fixture/config.json /opt/lord/runtime/openclaw.json; node /run/fixture/fixture.cjs & exec node dist/index.js gateway --bind loopback --port 18789');
     await waitForGateway(k,()=>assert.equal(docker('inspect','-f','{{.State.Status}}',name),'running'));
+    if(discovery){
+      const results=await queryNative({run:(_id,call)=>call()},{role:'research',workspaceId:owner,action:'research.search',
+        query:'registry',angles:['historic','newest']});
+      assert.deepEqual(results.items.map(row=>row.text),['Fixture registry','Fixture historic','Fixture newest']);
+      console.log('PASS isolated OpenClaw search with concurrent primary and angle queries');
+      return;
+    }
     const invoke=(mode,query)=>queryNative({run:(_id,call)=>call()},{role:'research',workspaceId:owner,action:'research.'+mode,query});
     const page=await invoke('fetch','https://www.example.org/article');
     assert.match(page.text,/Proof of isolated page extraction/);
@@ -87,7 +106,7 @@ export async function smokeLookup(docker){
       try{console.error(docker('exec',name,'node','-e','('+diagnose+')('+withGateway+').catch(()=>console.log("diagnostic unavailable"))'))}catch{}
     }
     const logs=docker('logs','--tail','100',name);
-    console.error(logs.split('\n').filter(l=>/lord-web|web_fetch|web_search|tools-invoke|configuration invalid/i.test(l)).slice(-8).map(l=>l.slice(0,220)));
+    console.error(logs.split('\n').filter(l=>/lord-search|lord-web|web_fetch|web_search|tools-invoke|configuration invalid/i.test(l)).slice(-8).map(l=>l.slice(0,220)));
     throw error;
   }finally{
     docker('rm','-f',name);

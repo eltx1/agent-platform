@@ -18,6 +18,9 @@ class Upstream(BaseHTTPRequestHandler):
   first="First browser chunk ready" if content=="Recover from quota" else "Recovered after reload successfully"
   def send(choice):
    self.wfile.write(('data: '+json.dumps({"choices":[choice]})+'\n\n').encode());self.wfile.flush()
+  if content=='Studio table fixture':
+   send({"delta":{"content":"| Product | Units |\n| --- | --- |\n| Tea | 2 |"},"finish_reason":"stop"})
+   self.wfile.write(b'data: [DONE]\n\n');self.wfile.flush();return
   send({"delta":{"content":first}})
   if content=='Reload while answering':
    if not release_reloaded_response.wait(timeout=20):
@@ -145,7 +148,57 @@ with tempfile.TemporaryDirectory() as tmp:
    reader.goto(link)
    expect(reader.locator('article')).to_contain_text('unavailable')
    assert expected[1] not in reader.locator('body').inner_text()
+   # Import stays local until Save. The recipient sees a frozen table without
+   # private metadata, source conversation or later revisions.
+   studio.get_by_text('Import from device',exact=True).click()
+   studio.get_by_label('File to import',exact=True).set_input_files({
+     'name':'private-client-brief.csv','mimeType':'text/csv','buffer':b'Name,Count\n<img src=x>,2'})
+   expect(studio.locator('.studio-grid td').first).to_have_text('<img src=x>')
+   expect(studio.locator('.studio-grid img')).to_have_count(0)
+   with page.expect_download() as sheet:
+    studio.get_by_role('button',name='Save & download',exact=True).click()
+   assert sheet.value.suggested_filename=='Lord-AI.xlsx'
+   studio.get_by_text('Share saved revision 1',exact=True).click()
+   studio.get_by_label('Revision link lifetime',exact=True).select_option('168')
+   studio.get_by_role('button',name='Create revision link',exact=True).click()
+   snapshot=studio.locator('[data-issued] input').input_value()
+   assert snapshot.startswith(origin+'/api/shared-result#')
+   studio.get_by_label('Content',exact=True).fill('Name,Count\nPrivate update,5')
+   studio.get_by_role('button',name='Save',exact=True).click()
+   expect(studio.get_by_text('Share saved revision 2',exact=True)).to_be_visible()
+   reader.goto('about:blank')
+   reader.goto(snapshot)
+   expect(reader.locator('article td').first).to_have_text('<img src=x>')
+   expect(reader.locator('article img')).to_have_count(0)
+   for private in ['private-client-brief.csv','Private update',identity_prompts[1],expected[1]]:
+    assert private not in reader.locator('body').inner_text()
+   assert reader.evaluate("document.documentElement.scrollWidth<=innerWidth")
+   page.once('dialog',lambda d:d.accept())
+   studio.get_by_role('button',name='Delete',exact=True).click()
+   expect(studio.get_by_role('button',name='Revoke link',exact=True)).to_have_count(0)
+   reader.goto('about:blank')
+   reader.goto(snapshot)
+   expect(reader.locator('article')).to_contain_text('unavailable')
    reader.close()
+   studio.get_by_role('button',name='New file',exact=True).click()
+   studio.get_by_label('Name',exact=True).fill('Website layout')
+   studio.get_by_label('Format',exact=True).select_option('site')
+   studio.get_by_label('Page heading',exact=True).fill('Summer <offers>')
+   studio.get_by_label('Page colors',exact=True).select_option('citrus')
+   studio.get_by_role('button',name='Add section',exact=True).click()
+   studio.get_by_label('Section heading 2',exact=True).fill('Hours')
+   studio.get_by_label('Section text 2',exact=True).fill('Mon through Fri')
+   expect(studio.locator('.studio-site.studio-citrus h2')).to_have_text('Summer <offers>')
+   expect(studio.locator('.studio-site h3')).to_have_count(2)
+   with page.expect_download() as site:
+    studio.get_by_role('button',name='Save & download',exact=True).click()
+   from zipfile import ZipFile
+   with ZipFile(site.value.path()) as archive:
+    assert archive.namelist()==['index.html']
+    html=archive.read('index.html')
+    assert b'Summer &lt;offers&gt;' in html and b'Mon through Fri' in html
+   print('PASS editable site fields, theme, literal preview and ZIP export')
+   print('PASS Studio imported and exported a table, shared an inert snapshot, preserved it on edits and revoked it on deletion')
    studio.get_by_role('button',name='Close',exact=True).click()
    print('PASS shared result link opened as a guest, hid the prompt and was revoked')
    flag=page.locator('#messages .flag-reply').last

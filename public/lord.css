@@ -26,3 +26,33 @@
 .lord-public th{background:#eef4fc;color:#22487b}
 .lord-public tr:nth-child(even){background:#f8fafd}
 @media print{.lord-public{background:white;padding:0}.lord-public main{border:0;box-shadow:none;padding:0}.lord-public table{font-size:10pt}}
+.studio-inline,.studio-import,.studio-media{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.studio-inline summary,.studio-import summary,.studio-media summary{cursor:pointer;font-weight:600;color:var(--teal);padding:.6rem 0}
+.studio-inline .lord-preview{padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.studio-import small,.studio-media small{display:block;margin:.4rem 0}
+.studio-media img,.studio-media video,.studio-media canvas{display:block;margin:12px auto;max-width:100%;max-height:300px}
+.studio-media a{display:inline-block;color:var(--teal);font-weight:600}
+.studio-media a[hidden],.studio-media:empty,.lord-panel>.suite-panel:empty{display:none}
+.studio-media .creation-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.studio-grid{min-width:0;max-width:100%;overflow:auto}
+.studio-grid th,.studio-grid td{text-align:start;vertical-align:top;overflow-wrap:normal}
+.studio-grid th{background:var(--soft,#f3f6fc)}
+.studio-report{white-space:pre-wrap;line-height:1.65}
+.studio-report h2,.studio-report h3{line-height:1.35;margin:.7em 0 .3em}
+.studio-report ul,.studio-report p{margin:.5em 0}
+.studio-report li{margin-block:.25em}
+.studio-site{padding:clamp(14px,4vw,32px);border-radius:16px;background:#0d1627;color:#f4f7ff;--accent:#bad2ff}
+.studio-site.studio-citrus{background:#101e1a;color:#f5fff8;--accent:#aaf6cf}
+.studio-site.studio-clay{background:#291b16;color:#fff8ef;--accent:#ffd5b5}
+.studio-site strong,.studio-site h3{color:var(--accent)}
+.studio-site h2{margin:1em 0 .3em;line-height:1.2;color:inherit;font-size:1.7rem}
+.studio-site span{display:inline-block;margin:1.1rem 0;padding:5px 14px;border-radius:18px;background:var(--accent);color:#101822}
+.studio-site p{color:inherit}
+.lord-public .lord-slide{break-inside:avoid}
+@media print{.lord-public .studio-grid{overflow:visible}.lord-public .lord-slide{break-after:page}.lord-public .lord-slide:last-child{break-after:auto}}
+.csv-summary table{width:100%;font-variant-numeric:tabular-nums;text-align:start}
+.csv-summary th{text-align:start;font-weight:500}
+.csv-summary td{text-align:end;overflow-wrap:anywhere;color:var(--teal);font-weight:650}
+.csv-summary tr:nth-child(even){background:color-mix(in srgb,var(--teal) 5%,transparent)}
+.studio-fields[hidden],.lord-panel label[hidden]{display:none}
+.studio-fields textarea{max-height:7rem}

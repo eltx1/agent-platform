@@ -176,6 +176,20 @@ function documentView(text){
   return article;
 }
 
+// Only one complete, explicitly labelled block can be offered for review.
+// Nothing is inferred from inline prose and this never executes a response.
+export function pythonSnippet(result){
+  if(typeof result!=='string'||result.length>64000)return null;
+  const lines=result.replaceAll('\r\n','\n').split('\n');
+  const edges=[];
+  for(let i=0;i<lines.length;i++)if(/^\s*(?:```|~~~)/.test(lines[i]))edges.push(i);
+  if(edges.length!==2||!/^```(?:py|python3?)[ \t]*$/i.test(lines[edges[0]])||
+     !/^```[ \t]*$/.test(lines[edges[1]]))return null;
+  const code=lines.slice(edges[0]+1,edges[1]).join('\n');
+  return code.trim()&&code.length<=12000&&new TextEncoder().encode(code).length<=24000&&code.isWellFormed()&&
+    !/[\u0000\r\u202a-\u202e\u2066-\u2069]/u.test(code)?code:null;
+}
+
 export function agentRuns({prepareTask,review,editResult,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
   const dialog=element('dialog',undefined,'agent-runs');
   const heading=element('h2');
@@ -407,6 +421,12 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     assets.append(download(site?'zip':job.format));
     if(job.office&&!site)assets.append(download(csv?'xlsx':'docx',true));
     if(editResult&&!job.summary)assets.append(button(lang()==='ar'?'تحرير أو مشاركة':'Edit or share',()=>{dialog.close();return editResult(job.id)}));
+    if(editResult&&!job.summary&&job.format==='txt'&&pythonSnippet(job.result)){
+      assets.append(button(lang()==='ar'?'مراجعة في محرر Python':'Review in Python editor',()=>{
+        if(owner()!==session)return;
+        dialog.close();return editResult(job.id,'code');
+      }));
+    }
     if(job.summary)block.append(element('h4',t('comparison')),summaryView(job.summary));
     if(job.csv){
       const {before,after,columns}=job.csv;
@@ -614,7 +634,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     if(c.team?.length)answer.append(element('p',tr('المشاركون','Contributors')+' · '+c.team.map(x=>roles[x]).join(' + ')));
     if(c.parts?.length){
       const labels={waiting:tr('بالانتظار','Waiting'),running:tr('قيد العمل','Running'),settled:tr('تأكيد الرد','Confirming'),
-        cancelled:tr('مستبعد','Excluded'),quota:tr('الرصيد غير كافٍ','Balance too low'),limit:tr('تجاوز الميزانية','Over budget'),
+        cancelled:tr('مستبعد','Excluded'),quota:tr('الرصيد غير كافٍ','Balance too low'),limit:tr('بلغ الحد التقني للدور','Role capacity reached'),
         done:tr('اكتمل','Complete'),failed:tr('لم يكتمل','Incomplete')};
       const list=element('section',undefined,'run-approval');
       list.append(element('strong',tr('أجزاء الفريق','Parallel team')));
@@ -624,10 +644,14 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
         const name=roles[p.role]+(leader?tr(' (القائد)',' (lead)'):'');
         const stalled=['paused','uncertain','cancelled'].includes(job.state)&&['waiting','running','settled'].includes(p.state);
         line.append(element('strong',name+' · '+labels[stalled?'failed':p.state]));
+        if(p.delivery&&Number.isSafeInteger(p.elapsedMs)){
+          const method=p.delivery==='subagent'?tr('وكيل فرعي','Subagent'):p.delivery==='lead'?tr('دمج النتائج','Synthesis'):tr('جلسة مستقلة','Independent session');
+          line.append(element('small',method+' · '+(p.elapsedMs/1000).toFixed(1)+tr(' ثانية',' s')));
+        }
         if(p.focus)line.append(element('span',p.focus));
         line.append(element('small',tr('الاستهلاك ','Used ')+(p.used||0).toLocaleString()+
           (p.reserved?tr(' · محجوز أو غير مؤكد ',' · Reserved or unconfirmed ')+p.reserved.toLocaleString():'')+
-          tr(' · الميزانية التقديرية ',' · Admission budget ')+p.limit.toLocaleString()+tr(' · حد الرد ',' · Reply limit ')+p.output.toLocaleString()));
+          tr(' · الحد التقني ',' · Role capacity ')+p.limit.toLocaleString()+tr(' · حد الرد ',' · Reply limit ')+p.output.toLocaleString()));
         if(p.input)line.append(element('small',tr('تقدير الإدخال ','Estimated input ')+p.input.toLocaleString()+
           tr(' · المتاح ',' · Available ')+p.available.toLocaleString()));
         if(c.resumes<3&&c.canResume!==false&&['paused','uncertain'].includes(job.state)&&
@@ -691,18 +715,21 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
       }
       answer.append(element('strong',tr('مصادر البحث','Search sources')),list);
       if(review){
-        if(review.missing.length||review.invalid.length){
+        if(review.missing.length||review.invalid.length||review.pages.length){
           const flags=element('details');
-          flags.append(element('summary',tr('أسطر تحتاج مراجعة المراجع','Lines to check for citations')),
-            element('small',tr('الفحص يطابق الأرقام فقط. راجع النص الأصلي للتأكد من دقة الاستدلال.','This checks reference numbers only. Read the evidence to verify each claim.')));
+          flags.append(element('summary',tr('إحالات وصفحات تحتاج مراجعة','Check citations and pages')),
+            element('small',tr('نطابق أرقام المراجع وصفحات الملف ونرصد جملًا قد تحتاج إلى مصدر. راجع النص الأصلي للتحقق من الاستدلال.','We check reference and file page numbers and flag statements that may need citations. Read the evidence to verify each claim.')));
           for(const hit of review.invalid)flags.append(element('p',tr('سطر ','Line ')+hit.line+' · ['+hit.id+']'));
+          for(const hit of review.pages)flags.append(element('p',tr('سطر ','Line ')+hit.line+' · ['+hit.id+'] · '+
+            (hit.actual===null?tr('رقم الصفحة غير مذكور','Missing page number'):tr('الصفحة المذكورة ','Cited page ')+hit.actual)+
+            tr(' · صفحة المصدر ',' · Source page ')+hit.expected));
           for(const hit of review.missing){
             const line=element('p',hit.line+' · '+hit.text);line.dir='auto';flags.append(line);
           }
           answer.append(flags);
         }
-        if(!review.tagged||review.invalid.length)
-          answer.append(element('p',tr('راجع الاستشهادات. بعض أرقام المراجع غير موجودة أو لم يذكر التقرير إحالات رقمية.','Review citations. Numbered references are missing or out of range.')));
+        if(!review.tagged||review.invalid.length||review.pages.length)
+          answer.append(element('p',tr('راجع الإحالات. بعض أرقام المراجع أو الصفحات ناقصة أو غير مطابقة.','Check the report for missing or mismatched references and page numbers.')));
       }
     }
     if(!c.attempt||!['running','paused','uncertain'].includes(job.state))return;

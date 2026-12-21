@@ -18,7 +18,7 @@
 | Research | The account and the current session own one ten-minute evidence ticket. Only selected rows can reach synthesis. A fetched page is limited to a passage. Public-page restrictions apply before the native fetch. | [Evidence tests](../test/work-tools.test.mjs) |
 | Teams | Each specialist has a dedicated OpenClaw role, session and signed turn. The lead synthesizes completed role outputs. Revocation and remaining quota are checked on each call. No general remote spawn endpoint is exposed. | [Parallel execution](../test/parallel-team.test.mjs) |
 | Library | Built-in guides are versioned text. Admin-approved registry copies are pinned by publisher, version and digest. Membership, permissions and guide availability are checked before runs. Manual templates copy editable instructions only. | [Library checks](../test/skill-library.test.mjs) |
-| Results | Links carry a random capability in the URL fragment. The reader removes the fragment, fetches with cookies omitted and renders plain text. The database stores the digest and reviewed text. Revocation blocks new retrievals. Already-open pages recheck within a minute while visible. | [Sharing and exports](../test/workspace.test.mjs) |
+| Results | Links carry a random capability in the URL fragment. The reader removes it and fetches with same-origin proxy cookies. The public endpoint ignores login state. The database stores the digest and reviewed snapshot. Revocation blocks new retrievals. A visible reader polls every 45 seconds. [Studio sharing](studio-sharing.md) covers editing and deletion. | [Sharing and exports](../test/workspace.test.mjs) |
 | Performance | Anonymous timings retain operation, timestamp, duration and success for 30 days. Other metrics derive from job transitions, reservations, chat output and ledger records. | [Stage metrics](../lib/stage-timings.mjs) |
 
 ## API map
@@ -28,10 +28,10 @@ All actions below require the current session except the public reader. POST bod
 | Route | Purpose |
 | --- | --- |
 | POST /api/account/sessions | List device families or revoke other sessions with confirmation |
-| POST /api/lord | List, search, read, save, delete, recent, result, estimate, share, links and revoke |
+| POST /api/lord | List, search, read, save, delete, recent, result, estimate, share, shareDraft, links and revoke |
 | GET /api/lord/file | Download an owned draft using its id and revision |
 | GET /api/shared-result | Read-only HTML viewer on the application proxy. The link key stays in the fragment until the viewer reads it. The legacy blog must never receive a redirect for this path. |
-| POST /api/public-result | Validate the capability before any account lookup. Ignore same-origin cookies. Return result and expiration only |
+| POST /api/public-result | Validate the capability before any account lookup. Ignore same-origin cookies. Return result and expiration, plus a format for saved Studio revisions |
 | POST /api/work-tools | Search, fetch selected evidence, recall, connect and run |
 | POST /api/skill-library | Discover, inspect, request, install, preview or run a guide, or start ACP |
 | POST /api/admin/skill-library | Review, approve, revoke, publish, list shared guides or unpublish |

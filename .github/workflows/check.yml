@@ -44,6 +44,7 @@ jobs:
           python test/admin_browser.py
           python test/agent_browser.py
           python test/chat_browser.py
+          python test/lobster_browser.py
       - uses: actions/upload-artifact@v4
         with:
           name: workspace-previews

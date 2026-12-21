@@ -51,7 +51,9 @@ export function options(k,mode,config,pilotDir,link){
     '--mount','type=bind,src='+config+',dst=/opt/lord/lord.json,readonly',
     '-e','OPENCLAW_STATE_DIR=/home/node/.openclaw',
     '-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json','-e','OPENCLAW_GATEWAY_TOKEN',
-    '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint',
+    ...(link?['-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1',
+      '-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1']:[]),
+    '-e','OPENCLAW_TELEMETRY=0','-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint',
     ...(link?.search?['/bin/sh',image,'-ec',
       'umask 077; cp -R /opt/lord/search /opt/lord/runtime/search; exec /usr/local/bin/agent.sh']:
       link?.talk?['/bin/sh',image,'-ec',
@@ -136,6 +138,8 @@ export async function prepareVolumes(prepare){
   const failure=results.find(result=>result.status==='rejected');
   if(failure)throw failure.reason;
 }
+const boots=[];
+export function recentBoots(){return boots.slice()}
 function coldTiming(){
   const times={};
   const started=performance.now();
@@ -145,7 +149,10 @@ function coldTiming(){
       try{return await run()}finally{times[name]=Math.round(performance.now()-at);}
     },
     report(ready){
-      console.info('lord-runtime-cold '+JSON.stringify({ready,total_ms:Math.round(performance.now()-started),...times}));
+      const sample={ready,total_ms:Math.round(performance.now()-started),...times};
+      boots.push(sample);
+      if(boots.length>64)boots.shift();
+      console.info('lord-runtime-cold '+JSON.stringify(sample));
     }
   };
 }
@@ -316,13 +323,19 @@ except Exception:
     ok=False
 if not ok:
     sys.exit(125)
-source = sys.stdin.buffer.read(24001).decode('utf-8')
-if not source or len(source.encode('utf8')) > 24000:
+import json
+packet = sys.stdin.buffer.read(65537)
+if len(packet) > 65536:
+    sys.exit(125)
+cell = json.loads(packet)
+source, data = cell['code'], cell.get('input', '')
+if not source or len(source.encode('utf8')) > 24000 or len(data.encode('utf8')) > 24000:
     sys.exit(125)
 # Acknowledge the resource checks before decoding any user output.
 sys.stdout.write('CELL/1\n')
 sys.stdout.flush()
-exec(compile(source,'<cell>','exec'),{'__name__':'__main__'})
+# The selected data is a variable, never interpolated into program text.
+exec(compile(source,'<cell>','exec'),{'__name__':'__main__','input_text':data})
 `;
 export function cellArgs(id){
   if(!/^lord-cell-[a-f0-9]{32}$/.test(id))throw Error('Invalid cell');
@@ -334,12 +347,14 @@ export function cellArgs(id){
     '--entrypoint=/usr/bin/timeout',image,'-s','KILL','5','/usr/bin/env','-i','/usr/bin/python3',
     '-I','-B','-S','-u','-X','utf8','-c',cellPrelude];
 }
-export function validCell(code){
+export function validCell(code,input){
   return typeof code==='string'&&code.isWellFormed()&&code.trim().length>0&&
-    !code.includes('\0')&&code.length<=12000&&Buffer.byteLength(code)<=24000;
+    !code.includes('\0')&&code.length<=12000&&Buffer.byteLength(code)<=24000&&
+    (input===undefined||typeof input==='string'&&input.isWellFormed()&&!input.includes('\0')&&Buffer.byteLength(input)<=24000)&&
+    Buffer.byteLength(JSON.stringify({code,input}))<=65536;
 }
-export async function runCell(code){
-  if(!validCell(code))throw Error('Invalid cell');
+export async function runCell(code,input){
+  if(!validCell(code,input))throw Error('Invalid cell');
   const id='lord-cell-'+randomBytes(16).toString('hex');
   const env={PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST};
   const child=spawn('docker',cellArgs(id),{env,stdio:['pipe','pipe','pipe']});
@@ -363,7 +378,7 @@ export async function runCell(code){
     child.once('close',resolve);
   });
   try{
-    child.stdin.end(code);
+    child.stdin.end(JSON.stringify({code,input}));
     const status=await closed;
     if(stopped)return {state:stopped,output:''};
     const stdout=Buffer.concat(chunks.stdout).toString('utf8');

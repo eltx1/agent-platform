@@ -166,32 +166,46 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         const fetchers=[];
         const initial=diverseSelection(r.items,period.value==='all');
         const origins={native:t('بحث OpenClaw','OpenClaw search'),brave:'Brave',parallel:'Parallel',wiki:'Wikipedia',crossref:'Crossref',datacite:'DataCite',pmc:'Europe PMC'};
+        if(r.failed?.length)result.append(add('small',t('تعذّر إكمال بعض الاستعلامات لدى ','Some queries could not finish at ')+r.failed.map(id=>origins[id]).filter(Boolean).join(' · ')));
         if(deep.checked)result.append(add('small',t('اختيار مبدئي ينوّع النطاقات. في الترتيب المتوازن يُراعى أقدم وأحدث تاريخ معروف.','Initial selection favors distinct domains. Balanced mode includes the earliest and latest known years.')));
         const boxes=r.items.map((item,index)=>{
           const card=add('div','','work-source'),link=add('a',new URL(item.url).hostname);
           link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
           const b=choice(card,item.title,initial.has(index)||!deep.checked);
           const via=origins[r.via?.[index]];
-          const passage=add('small',item.text),actions=row(link,add('small',[item.date,via].filter(Boolean).join(' · ')));
+          const kind=item.kind==='abstract'?t('ملخص بحثي','Abstract'):item.kind==='metadata'?t('بيانات الفهرس','Index metadata'):'';
+          const type=add('small',kind);
+          const passage=add('small',item.text),actions=row(link,add('small',[item.date,via].filter(Boolean).join(' · ')),type);
           card.append(passage,actions);
           if(deep.checked){
             const state=add('small');
             state.setAttribute('role','status');
-            const fetcher=button(t('قراءة الصفحة','Fetch page'),async()=>{
+            let part=0;
+            const choose=async offset=>{
               if(fetching||submitting||rev!==serial)return;
               fetching=true;update();
-              state.textContent=t('جاري قراءة الصفحة في مساحة العمل…','Reading the page in your workspace…');
+              state.textContent=offset?t('جارٍ اختيار المقتطف…','Selecting passage…'):t('جاري قراءة الصفحة في مساحة العمل…','Reading the page in your workspace…');
               try{
-                const updated=await api({action:'enrich',ticket:r.ticket,index});
+                const updated=await api({ticket:r.ticket,index,...(offset?{action:'passage',part:part+offset}:{action:'enrich'})});
                 if(rev!==serial)return;
                 passage.textContent=updated.text;item.text=updated.text;item.fetched=true;b.checked=true;
-                state.textContent=t('تم تحديث المقتطف من الصفحة','Updated from the page');
+                delete item.kind;
+                r.revision=updated.revision;
+                part=updated.part||0;
+                previous.hidden=part===0;next.hidden=!(part+1<updated.total);fetcher.hidden=true;
+                type.textContent=t('مقطع من الصفحة','Page passage');
+                state.textContent=t('المقتطف المختار للتحليل ','Selected for analysis ')+(part+1)+' / '+(updated.total||1)+
+                  (updated.truncated?t(' · النص المتاح مختصر',' · Partial extract'):'');
               }catch(error){
                 state.textContent=error.message==='stale'?t('انتهت صلاحية البحث. ابحث مجددًا.','Search expired. Find sources again.'):
                   t('تعذّرت قراءة الصفحة. المقتطف السابق لم يتغير.','Could not fetch the page. The previous excerpt is unchanged.');
               }finally{fetching=false;if(rev===serial)update()}
-            });
-            fetchers.push(fetcher);actions.append(fetcher,state);
+            };
+            const fetcher=button(t('قراءة الصفحة','Fetch page'),()=>choose(0));
+            const previous=button(t('المقتطف السابق','Previous passage'),()=>choose(-1));
+            const next=button(t('المقتطف التالي','Next passage'),()=>choose(1));
+            previous.hidden=next.hidden=true;
+            fetchers.push(fetcher,previous,next);actions.append(fetcher,previous,next,state);
           }
           result.append(card);return b;
         });
@@ -248,7 +262,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           }catch{
             count.textContent=t('اختر حتى ٨ صفحات نصية متتالية.','Select up to 8 consecutive text pages.');return;
           }
-          return {role:'research',title,ticket:r.ticket,selected:picks,...(paper?{paper}:{})};
+          return {role:'research',title,ticket:r.ticket,selected:picks,...(r.revision!==undefined?{revision:r.revision}:{}),...(paper?{paper}:{})};
         },t('قارن المصادر مع الإحالات','Compare with citations'),()=>{
           if(rev===serial)result.textContent=t('انتهت صلاحية الاختيار. ابحث عن المصادر مجددًا لتحديث المقتطفات.','This selection expired. Find sources again to refresh the excerpts.');
         },[...boxes,...fetchers],v=>{submitting=v});
@@ -279,9 +293,12 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
       const title=field(box,t('طلب الفريق','Team brief'),'','area');
       if(prepareTask)title.addEventListener('focus',prepareTask);
       const together=d.engine.parallelTeam?choice(box,t('تشغيل أجزاء مستقلة بالتوازي','Run independent parts in parallel'),true):null;
+      const overview=add('small');
+      overview.setAttribute('aria-live','polite');
+      box.append(overview);
       const settings=panel(),details=new Map();
       if(together){
-        box.append(add('small',t('يعمل المختصون بالتوازي حسب السعة، ويراجع القائد النتائج. حد طول الرد لكل متخصص مستقل عن تقدير التكلفة.','Specialists work concurrently as capacity allows. The lead checks and combines results. Each response length limit is separate from the advisory estimate.')));
+        box.append(add('small',t('يعمل كل متخصص في جلسة مستقلة. يظهر نوع التنفيذ ووقته لكل دور مع النتيجة. هدف التوكنات استرشادي، وحد طول الرد منفصل.','Each specialist works in an isolated session. Results show the execution method and elapsed time for each role. Token targets are advisory. Reply limits apply separately.')));
         for(const [key,label] of roles){
           const group=add('section','','work-source');
           group.append(add('strong',label));
@@ -292,11 +309,16 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           const target=select(t('ميزانية التوكنات التقديرية','Estimated token budget'),16384,[8192,16384,32768,65536]);
           const limit={value:'65536'};
           const advice=add('small');group.append(advice);
+          let revision=0;
+          const reset=()=>{++revision;advice.textContent=''};
+          focus.oninput=reset;
+          title.addEventListener('input',reset);
           target.onchange=async()=>{
+            const rev=++revision;
             advice.textContent=t('هدف استرشادي فقط · ','Advisory target only · ')+target.value;
             try{
               const stats=await request('/api/lord',{action:'estimate',channel:'agent',bytes:new TextEncoder().encode(title.value+' '+focus.value).length});
-              if(current())advice.textContent=t('تقدير تقريبي · ','Estimate · ')+(stats.input+stats.output)+' / '+target.value+t(' توكن، استرشادي فقط',' tokens, advisory only');
+              if(current()&&rev===revision)advice.textContent=t('تقدير تقريبي · ','Estimate · ')+(stats.input+stats.output)+' / '+target.value+t(' توكن، استرشادي فقط',' tokens, advisory only');
             }catch{}
           };
           const output=select(t('أقصى توكنات للرد','Reply token limit'),1024,[256,512,1024,2048,4096]);
@@ -305,15 +327,21 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         box.append(settings);
       }
       const selected=()=>boxes.filter(([key,b])=>key!==lead.value&&b.checked).map(([k])=>k);
+      const parallel=()=>Boolean(together?.checked&&selected().length>1);
       const update=()=>{
         for(const [key,b] of boxes)b.parentNode.hidden=key===lead.value;
+        const team=selected(),names=new Map(roles);
+        overview.textContent=team.length?[
+          t('عدد الاستدعاءات المتوقع ','Expected calls ')+(team.length+1),
+          team.map(k=>names.get(k)).join(parallel()?' + ':t(' ثم ',' then ')),
+          t('الدمج بواسطة ','Synthesis by ')+names.get(lead.value)
+        ].join(' · '):t('اختر مشاركًا واحدًا على الأقل بجانب القائد.','Choose at least one specialist alongside the lead.');
         if(!together)return;
         settings.replaceChildren();
         if(!together.checked)return;
         for(const role of [...selected(),lead.value]){
           const {group,focus}=details.get(role);
-          if(role===lead.value)focus.parentNode.remove();
-          else group.insertBefore(focus.parentNode,group.lastChild);
+          focus.parentNode.hidden=role===lead.value;
           if(role===lead.value)settings.append(add('strong',t('إعدادات القائد','Synthesis settings')));
           settings.append(group);
         }
@@ -323,7 +351,9 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         for(const [key,b] of boxes)b.checked=key!==lead.value;
         update();title.focus();
       }));
-      estimateBox({root:box,add,button,field,tr:t,request,current,read:()=>({text:title.value+' '+selected().map(key=>details.get(key)?.focus.value||'').join(' '),calls:1+selected().length,channel:'agent'})});
+      estimateBox({root:box,add,button,field,tr:t,request,current,read:()=>({
+        text:title.value+(together?.checked?' '+selected().map(key=>details.get(key)?.focus.value||'').join(' '):''),
+        calls:1+selected().length,channel:'agent',parallel:parallel(),roles:[...selected(),lead.value]})});
       lead.onchange=update;
       for(const [,b] of boxes)b.onchange=update;
       if(together)together.onchange=update;
@@ -359,12 +389,14 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
     }
   }
   function skill(target,role,id){
-    if(!ready||!rights.executeSkills||!['creative-project','diagram-maker','summarize','visualize','spike'].includes(id))return;
+    if(!ready||!rights.executeSkills||!['creative-project','diagram-maker','summarize','visualize','spike','skill-creator'].includes(id))return;
     const info=add('details'),box=panel();target.append(info);
     info.append(add('summary',t('تشغيل المهارة','Run approved skill')),box);
     box.append(add('small',t('الرد نصّي فقط. لو طلبت الإيقاف أثناء التجهيز، استنى تأكيد التوقف قبل الاستئناف.','Text response only. If you request a stop during preparation, wait for confirmation before resuming.')));
     const title=field(box,t('طلبك للمهارة','Skill instructions'),'','area');
+    if(id==='skill-creator')box.append(add('small',t('صف المهارة أو ألصق نصًا قصيرًا لمراجعته. تحصل على مسودة فقط دون تثبيت أو تشغيل برامج.','Describe a skill or paste a short guide to review. Draft only. No installation or scripts.')));
     runButton(box,()=>title.value.trim()?{title:title.value,role,skill:id}:title.focus());
+    return true;
   }
   function googleCreate(box,call,mail){
     const editor=add('details','','work-source'),form=panel(),review=panel();

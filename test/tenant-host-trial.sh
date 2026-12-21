@@ -100,7 +100,7 @@ createServer(async(q,r)=>{
   }
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('LORD_TEAM_TRIAL'))){
     const user=JSON.stringify(payload.messages.filter(m=>m.role==='user'));
-    if(user.includes('[[lord-team-')||payload.tools||payload.max_tokens!==256)return r.writeHead(422).end();
+    if(JSON.stringify(payload).includes('[[lord-team-')||payload.tools||payload.max_tokens!==256)return r.writeHead(422).end();
     const content=user.includes('TEAM_ANALYSIS_A')&&user.includes('TEAM_ANALYSIS_B')?'TEAM SYNTHESIS':
       user.includes('TEAM_FOCUS_A')?'TEAM_ANALYSIS_A':user.includes('TEAM_FOCUS_B')?'TEAM_ANALYSIS_B':'MISSING ASSESSMENT';
     const usage={prompt_tokens:37,completion_tokens:3,total_tokens:40};
@@ -314,6 +314,8 @@ assert.equal((await b.browser('status')).paused,false);
 assert.equal((await b.call('studio')).engine.python,true);
 const cell=await b.call('code/python',{code:'print(sum([2,3,5]))'});
 assert.deepEqual(cell,{state:'done',output:'10\n'});
+const values=await b.call('code/python',{code:'print(sum(map(int, input_text.split(","))))',input:'12,23'});
+assert.deepEqual(values,{state:'done',output:'35\n'});
 await a.call('code/python',{code:'print(1)'},409);
 console.log('PASS rootless Python through web and broker, private control respected');
 const {id}=await b.call('work',{mode:'agent',title:'Return only PILOT READY',requestId:randomUUID(),run:true},201);
@@ -520,6 +522,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const talk=(op,args={})=>c.call('talk',{callId,op,...args});
   assert.equal((await talk('open',{language:'ar'})).ready,true);
   const voiceBoot=statSync(coldStamp,{bigint:true}).birthtimeNs;
+  assert.equal(voiceBoot,coldBoot,'Switching from a clean dialog to Talk must not restart the tenant');
   await b.call('talk',{op:'ping',callId},409);
   assert.equal((await talk('ping')).ok,true);
   const voiceTurn=thread=>c.call('chat',{voice:true,talkId:callId,thread,title:'LORD_BUDGET_TRIAL_VOICE',requestId:randomUUID()},201);
@@ -662,6 +665,8 @@ console.log('PASS two new registrations, private handoff, selective reset and an
       if(job.state==='complete'){
         assert.equal(job.result.trim(),'TEAM SYNTHESIS');
         assert.deepEqual(states,['done','done','done']);
+        assert.deepEqual(job.control.parts.map(x=>x.delivery),['subagent','subagent','lead']);
+        assert.ok(job.control.parts.every(x=>Number.isSafeInteger(x.elapsedMs)&&x.elapsedMs>=0));
         assert.deepEqual(job.control.parts.map(x=>x.used),[40,40,40]);
         assert.equal(job.tokenUsage.tokens,120);
         break;
@@ -684,15 +689,16 @@ console.log('PASS two new registrations, private handoff, selective reset and an
       assert.equal(f.steps.length,i+1);
       assert.equal(f.steps[i].text.trim(),'BUDGET RECEIPT');
       if(i<2){
-        const next={action:'approve',id:f.id,revision:f.revision};
+        const next={action:'approve',id:f.id,revision:f.revision,note:'Use plain language.'};
         f=await b.call('workflows',next);
+        assert.equal(f.steps[i].note,next.note);
         await b.call('workflows',next,409);
       }
     }
     assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+240);
     console.log('PASS OpenClaw and Lobster SDK, three real stages, two approvals, no duplicate spend');
     assert.equal((await b.browser('stop')).mode,'off');
-    console.log('PASS OpenClaw parallel team, distinct scoped assignments, lead synthesis and three signed receipts');
+    console.log('PASS OpenClaw sessions_spawn, two isolated children, lead synthesis and three signed receipts');
   }
   db.prepare("UPDATE token_plans SET cap=160 WHERE plan='Starter'").run();
   await a.call('chat',{title:request.title,requestId:randomUUID()},429);

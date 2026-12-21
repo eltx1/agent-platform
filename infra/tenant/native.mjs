@@ -1,4 +1,4 @@
-import {workOperation} from './native-work.mjs';
+import {workOperation,subagentOperation} from './native-work.mjs';
 // Runs only in the production broker and in the selected owner's isolated
 // runtime. Keep the WebSocket on loopback. Only a bounded projection may exit.
 import {spawn} from 'node:child_process';
@@ -18,8 +18,13 @@ export {lookupScope};
 export function validRequest(job){
   if(!job||typeof job!=='object'||Array.isArray(job)||typeof job.workspaceId!=='string'||
      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.workspaceId))return false;
-  if(job.action==='research.search')return Object.keys(job).length===4&&job.role==='research'&&
-    typeof job.query==='string'&&!!job.query.trim()&&job.query.length<=850;
+  if(job.action==='research.search'){
+    const term=q=>typeof q==='string'&&q.length<=850&&!!q.trim()&&q.isWellFormed()&&!/[\x00-\x1f\x7f-\x9f]/u.test(q);
+    if(job.role!=='research'||!term(job.query))return false;
+    return job.angles===undefined?Object.keys(job).length===4:
+      Object.keys(job).length===5&&Array.isArray(job.angles)&&job.angles.length>0&&job.angles.length<=2&&
+      job.angles.every(term)&&new Set([job.query,...job.angles]).size===1+job.angles.length;
+  }
   if(typeof job.action==='string'&&job.action.startsWith('research.'))return validLookup(job);
   if(job.action==='memory.search')return Object.keys(job).length===4&&['platform','coding','data','marketing','research'].includes(job.role)&&
     typeof job.query==='string'&&!!job.query.trim()&&job.query.length<=200;
@@ -96,9 +101,9 @@ export async function inspectGateway(hello,rpc,clean){
   return clean({
     engineVersion:hello.server?.version,families:Object.keys(indicators).filter(key=>methods.has(indicators[key])),
     healthy:typeof health?.ok==='boolean'?health.ok&&health.coreReady!==false:null,
-    // The internal text transport is not a user-selectable specialist.
-    agents:hasRows(agents?.agents)?agents.agents.filter(x=>x.id!=='dialog').length:null,
-    profiles:hasRows(agents?.agents)?agents.agents.map(x=>x.id).filter(id=>id!=='dialog'):null,
+    // Neither internal transport is a user-selectable specialist.
+    agents:hasRows(agents?.agents)?agents.agents.filter(x=>!['dialog','delegator'].includes(x.id)).length:null,
+    profiles:hasRows(agents?.agents)?agents.agents.map(x=>x.id).filter(id=>!['dialog','delegator'].includes(id)):null,
     skills:entries?{total:entries.length,eligible:eligible.length,bundled:entries.filter(x=>x.bundled===true).length,
       names:eligible.filter(x=>x.bundled===true).map(x=>x.name)}:null,
     tools:hasRows(tools?.groups)&&tools.groups.every(g=>hasRows(g.tools))?tools.groups.flatMap(g=>g.tools.map(t=>t.id)):null,
@@ -112,7 +117,7 @@ export async function inspectGateway(hello,rpc,clean){
 
 // Private v4 RPC transport. The bearer secret is read only inside the tenant
 // process. No generic call, client-supplied endpoint or secret can be relayed.
-export async function withGateway(socket,token,write,run){
+export async function withGateway(socket,token,write,run,launchChild=false){
   // v4 preserves this helper's requested scopes only on direct loopback.
   // Session operations can use operator.write without a gateway admin grant.
   const pairing=write==='pairing'||write==='pairing.status';
@@ -135,14 +140,16 @@ export async function withGateway(socket,token,write,run){
   function rpc(method,params){
     if(closed||seq>=24)throw Error('Request unavailable');
     const id=String(++seq),call=Promise.withResolvers();
-    const timeout=setTimeout(()=>call.reject(Error('Gateway timeout')),method==='tools.invoke'?19500:10000);
+    const spawning=launchChild&&method==='tools.invoke'&&params.name==='sessions_spawn';
+    const timeout=setTimeout(()=>call.reject(Error('Gateway timeout')),spawning?35000:method==='tools.invoke'?19500:10000);
     pending.set(id,call);
     try{socket.send(JSON.stringify({type:'req',id,method,params}))}catch{call.reject(Error('Gateway unavailable'))}
     return call.promise.finally(()=>{clearTimeout(timeout);pending.delete(id)});
   }
-  // Leave time for cleanup before the container's independent 26 s kill.
+  // The first child can wait for concurrent agent workspaces to initialize.
+  // Only registration gets the longer deadline, never a model call or retry.
   const timeout=()=>fail('Gateway timeout');
-  const handshake=setTimeout(timeout,9000),deadline=setTimeout(timeout,24000);
+  const handshake=setTimeout(timeout,9000),deadline=setTimeout(timeout,launchChild?45000:24000);
   const close=()=>fail();
   const receive=({data})=>{
     try{
@@ -216,10 +223,22 @@ async function inTenant(connect,inspect,clean,profile,skillList,session,notes,in
 // A fixed program on argv; the authenticated envelope is sent only on stdin.
 // Enforce a second deadline inside the container if the Docker client exits.
 const script='setTimeout(()=>process.exit(1),26000);('+inTenant+')('+[withGateway,inspectGateway,cleanInspection,preferences,skills,projectSession,memory,catalog,insights,identity,diagnostics,sessionMetrics,workOperation,nativePairing,pairingInput,readLookup].join(',')+').catch(()=>process.exit(1))';
-async function execute(k,job){
+// Only the broker's internal taskOperation admits these operations. Keep
+// this narrow program separate from public inspection and project reads.
+async function inTeam(connect,operate){
+  const chunks=[];
+  for await(const part of process.stdin)chunks.push(part);
+  const job=JSON.parse(Buffer.concat(chunks).toString());
+  const result=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,
+    'operator.write',(hello,rpc)=>operate(job,hello,rpc),job.action==='team.spawn');
+  process.stdout.write(JSON.stringify(result),()=>process.exit(0));
+}
+const teamScript='setTimeout(()=>process.exit(1),47000);('+inTeam+')('+withGateway+','+subagentOperation+').catch(()=>process.exit(1))';
+async function execute(k,job,program=script){
   return new Promise((resolve,reject)=>{
-    const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',script],{
-      stdio:['pipe','pipe','ignore'],timeout:28000,env:{PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST}
+    const command=spawn('docker',['exec','-i','lord-tenant-'+k,'node','-e',program],{
+      stdio:['pipe','pipe','ignore'],timeout:program===teamScript&&job.action==='team.spawn'?49000:28000,
+      env:{PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST}
     });
     const chunks=[];
     let size=0;
@@ -241,6 +260,7 @@ async function execute(k,job){
 }
 
 export async function taskOperation(job){
+  if(['team.spawn','team.wait','team.stop'].includes(job.action))return execute(keyOf(job.workspaceId),job,teamScript);
   if(!['run.stop','run.guide'].includes(job.action))throw Error();
   return execute(keyOf(job.workspaceId),job);
 }
@@ -258,14 +278,15 @@ export async function queryNative(runtime,job,invoke=execute){
   },lookupScope(job));
   if(!result)throw Error('Gateway unavailable');
   if(job.action==='research.search'){
-    if(!Array.isArray(result.items)||result.items.length>10)throw Error();
+    if(!Array.isArray(result.items)||result.items.length>(job.angles?24:10))throw Error();
     return {items:result.items.map(({title,url,text,date})=>({title,url,text,date}))};
   }
   if(job.action.startsWith('research.'))return projectLookup(job,result);
   if(job.action==='memory.search'){
     if(result.role!==job.role)throw Error('Gateway unavailable');
-    const {related,...note}=result;
-    return {...cleanMemory(note),related:related===true};
+    const {related,searchMode,...note}=result;
+    if(searchMode!==undefined&&!['hybrid','fts-only'].includes(searchMode))throw Error('Unverified search mode');
+    return {...cleanMemory(note),related:related===true,...(searchMode?{searchMode}:{})};
   }
   if(job.action==='pairing.list'||job.action==='pairing.decide')return cleanPairing(result,job);
   if(job.action==='inspect')return cleanInspection(result);

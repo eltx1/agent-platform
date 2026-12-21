@@ -104,26 +104,29 @@ export function skills({root,request,tr:t,active,access,compose,runSkill,open}){
       return;
     }
     const ready=items.filter(x=>x.state==='eligible').length;
-    status.textContent=t('المهارات المؤهلة من المجموعة المعتمدة','Eligible skills in the approved catalog')+' · '+ready+' / '+items.length;
+    const summaryText=t('المهارات المؤهلة من المجموعة المعتمدة','Eligible skills in the approved catalog')+' · '+ready+' / '+items.length;
+    status.textContent=summaryText;
     const controls=el('div','','suite-row'),list=el('div','','engine-result');
     const query=field(controls,t('ابحث عن مهارة','Search skills'));
     const filter=field(controls,t('الحالة','Status'),{all:t('الكل','All'),eligible:labels.eligible,
-      other:t('غير مؤهلة','Unavailable')});
+      ...(runSkill&&access.executeSkills?{direct:t('تشغيل مباشر','Direct run')}:{}),other:t('غير مؤهلة','Unavailable')});
     results.append(controls,list);
     function render(){
       list.replaceChildren();
       const needle=query.value.toLowerCase().trim();
-      const ordered=items.filter(x=>(filter.value==='all'||(filter.value==='eligible')===(x.state==='eligible'))&&
+      let directCount=0;
+      const ordered=items.filter(x=>(filter.value==='all'||(['eligible','direct'].includes(filter.value))===(x.state==='eligible'))&&
         (x.id+' '+catalog[x.id][0]).toLowerCase().includes(needle))
         .sort((a,b)=>Number(b.state==='eligible')-Number(a.state==='eligible'));
-      if(!ordered.length)list.append(el('small',t('لا توجد نتائج مطابقة.','No matching skills.')));
       for(const {id,state,missing} of ordered){
         const [name,example]=catalog[id];
         const row=el('div','','suite-row');
         row.append(el('strong',name),el('small',id),el('span',labels[state]));
         if(missing.length)row.append(el('small',t('المطلوب','Requires')+' · '+missing.map(k=>reasons[k]).join(' · ')));
         if(state==='eligible'){
-          runSkill?.(row,role,id);
+          const direct=runSkill?.(row,role,id)===true;
+          if(!direct&&filter.value==='direct')continue;
+          if(direct){directCount++;row.append(el('small',t('تشغيل مباشر · نص فقط','Direct run · text only')))}
           const summary=el('summary',t('اقتراح لمهمة','Task idea')),details=el('details');
           const draft=(guides.has(id)?t('استعن بمهارة '+id+' للقراءة فقط إذا سمحت الأدوات المتاحة. ','Use the '+id+' skill in read-only mode if the available tools allow it. '):
             t('راجع فقط ما أرفقته هنا دون استخدام أدوات أو الاتصال بخدمات أو أجهزة. ','Review only what I supply here. Do not use tools or connect to services or devices. '))+
@@ -158,6 +161,8 @@ export function skills({root,request,tr:t,active,access,compose,runSkill,open}){
         }
         list.append(row);
       }
+      if(filter.value==='all'&&!needle&&runSkill&&access.executeSkills)status.textContent=summaryText+' · '+t('تشغيل مباشر','Direct run')+' '+directCount;
+      if(!list.children.length)list.append(el('small',t('لا توجد نتائج مطابقة.','No matching skills.')));
     }
     query.oninput=filter.onchange=render;render();
   }

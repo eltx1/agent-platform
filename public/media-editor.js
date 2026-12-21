@@ -144,3 +144,49 @@ export function mediaEditor({source,kind,el,tr:t,live}){
   box.ontoggle=()=>{if(box.open)paint();else dispose()};
   return {box,dispose};
 }
+
+// Share the same editor between generation history and Studio. Load only the
+// selected private media and release its canvas, tracks and blob on navigation.
+export function studioMedia({root,request,button,field,add,t,current}){
+  const container=add('div','','studio-media');
+  let dispose=()=>{};
+  const browse=button(t('تحرير صوري وفيديوهاتي','Edit my images & videos'),async()=>{
+    if(container.childElementCount){dispose();container.replaceChildren();return}
+    const {items}=await request('/api/creations');
+    if(!current())return;
+    const ready=items.filter(x=>x.state==='ready'&&['image','video'].includes(x.kind));
+    if(!ready.length){
+      container.append(add('small',t('لا توجد وسائط جاهزة خلال آخر سبعة أيام.','No finished media from the last seven days.')));
+      return;
+    }
+    const pick=field(container,t('وسائطي الخاصة','My private media'),'',[
+      ['',t('اختر ملفًا','Select a file')],...ready.map(x=>[x.id,(x.kind==='image'?t('صورة','Image'):t('فيديو','Video'))+' · '+new Date(x.created).toLocaleDateString()+' · '+x.prompt.slice(0,55)])]);
+    const panel=add('div');
+    container.append(panel);
+    pick.onchange=()=>{
+      dispose();panel.replaceChildren();
+      const item=ready.find(x=>x.id===pick.value);
+      if(!item||!current())return;
+      const {kind}=item,source=add(kind==='video'?'video':'img');
+      if(kind==='video'){source.controls=true;source.playsInline=true;source.preload='metadata'}
+      else source.alt=item.prompt;
+      const url='/api/creations/file?id='+encodeURIComponent(item.id);
+      const download=add('a',t('تنزيل الأصل','Download original'));
+      download.href=url+'&download=1';download.download='';
+      const editor=mediaEditor({source,kind,el:add,tr:t,live:current});
+      panel.append(source,download,editor.box);
+      source.src=url;editor.box.open=true;
+      dispose=()=>{
+        editor.dispose();source.removeAttribute('src');
+        if(kind==='video')source.load();
+        dispose=()=>{};
+      };
+    };
+  });
+  root.append(browse,container);
+  // The outer dialog's content is replaced on tab changes, close and sign out.
+  const observer=new MutationObserver(()=>{
+    if(!container.isConnected){observer.disconnect();dispose()}
+  });
+  observer.observe(root.parentElement,{childList:true});
+}

@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
  origin = f"http://127.0.0.1:{port}"
  env = {**os.environ, "PORT": str(port), "APP_ORIGIN": origin, "DB_PATH": str(Path(temp) / "test.sqlite"),
         "AGENT_BROKER_URL": f"http://127.0.0.1:{broker.server_port}/run", "AGENT_BROKER_KEY": "test",
-        "AGENT_WORKER_MODE": "external", "AGENT_EXTENDED_PROTOCOL": "1", "CHAT_GATEWAY_KEY": ""}
+        "AGENT_WORKER_MODE": "external", "AGENT_EXTENDED_PROTOCOL": "1", "CHAT_GATEWAY_KEY": "", "CHAT_MODEL": ""}
  web = subprocess.Popen(["node", "server.mjs"], env=env)
  worker = None
  try:
@@ -357,7 +357,17 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     pick('Estimate')
    assert quote.value.post_data_json['bytes']==len(tools.locator('.lord-card pre').text_content().encode())
    assert 'text' not in quote.value.post_data_json
+   # This offline fixture has no enabled model. Check the actual denial, then
+   # supply a deterministic quote for the UI. The live API is covered in workspace.test.
+   expect(tools.locator('.lord-budget')).to_contain_text('Estimates are unavailable for this route')
+   def quote_response(route):
+    assert route.request.post_data_json==quote.value.post_data_json
+    return route.fulfill(json={'input':240,'output':60,'usd':None,'remaining':500})
+   page.route('**/api/lord',quote_response)
+   pick('Estimate')
    expect(tools.locator('.lord-budget')).to_contain_text('Above target')
+   expect(tools.locator('.lord-budget')).to_contain_text('≈ 300')
+   page.unroute('**/api/lord',quote_response)
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    pick('Lord Computer')
    expect(tools.get_by_role('button',name='Code & Python',exact=True)).to_be_visible()

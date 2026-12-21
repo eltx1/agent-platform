@@ -26,7 +26,14 @@ export function estimateBox({root,add,button,field,tr:t,request,read,current,pre
       }
     }
     if(!fresh())return;
-    const stats=await request('/api/lord',{action:'estimate',bytes,calls,channel});
+    let stats;
+    try{stats=await request('/api/lord',{action:'estimate',bytes,calls,channel})}
+    catch(error){
+      if(!fresh())return;
+      if(error.message!=='service_disabled')throw error;
+      out.textContent=t('التقدير غير متاح لهذا المسار حاليًا. لم يتم تشغيل المهمة.','Estimates are unavailable for this route. No task has started.');
+      return;
+    }
     if(!fresh())return;
     const amount=stats.input+stats.output,target=Number(goal.value.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)).replace(/[,٬\s]/g,''));
     out.textContent=[skill?t(...guideLabels(skill))+' · '+t('مراجعة الطلب ← تطبيق التعليمات ← تسليم النتيجة','Read brief → apply instructions → deliver result'):prepareEstimate?t('مراجعة الأدلة ← المقارنة ← كتابة التقرير بالإحالات','Review evidence → compare → report with citations'):channel==='chat'?t('مراجعة السياق ← الرد','Read context → respond'):

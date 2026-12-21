@@ -11,8 +11,9 @@ SAMPLE = {
     "android": "ca-app-pub-3940256099942544~3347511713",
     "ios": "ca-app-pub-3940256099942544~1458002511",
 }
-ANDROID_PACKAGE = "net.lordai.app"
-FIREBASE_APP = "1:480979524885:android:21702a105bbd57df3a1d1c"
+ANDROID_NAMESPACE = "net.lordai.mobile"
+ANDROID_PACKAGE = "new.ai.lordai.net"
+FIREBASE_APP = "1:480979524885:android:0767631c6dd200183a1d1c"
 IOS_BUNDLE = "app.superintelligent.workspace"
 
 
@@ -41,6 +42,10 @@ def android(path):
     root = ET.parse(path).getroot()
     require(root.get("package") == ANDROID_PACKAGE, "wrong Android package")
     prefix = "{http://schemas.android.com/apk/res/android}"
+    require(root.get(prefix+"versionName") == "1.1.3" and root.get(prefix+"versionCode") == "7", "wrong Android version")
+    for kind, component in [("activity", "WorkspaceActivity"), ("activity", "PreferencesActivity"), ("service", "LordMessaging")]:
+        require(any(item.get(prefix+"name") == ANDROID_NAMESPACE+"."+component
+                    for item in root.findall("./application/"+kind)), "wrong component " + component)
     metadata = {}
     for element in root.findall("./application/meta-data"):
         name = element.get(prefix + "name", "")
@@ -62,7 +67,7 @@ def verify_bundle(path):
                 "wrong Android package")
         require(FIREBASE_APP.encode() in bundle.read("base/resources.pb"), "wrong Android Firebase registration")
         shortcut = bundle.read("base/res/xml/shortcuts.xml")
-        require((ANDROID_PACKAGE + ".PreferencesActivity").encode() in shortcut
+        require(ANDROID_PACKAGE.encode() in shortcut and (ANDROID_NAMESPACE + ".PreferencesActivity").encode() in shortcut
                 and IOS_BUNDLE.encode() not in shortcut, "incorrect Android shortcut target")
         require(not any(re.match(r"^META-INF/[^/]+\.(RSA|DSA|EC|SF)$", name, re.I)
                         for name in bundle.namelist()), "unexpected signature in unsigned artifact")

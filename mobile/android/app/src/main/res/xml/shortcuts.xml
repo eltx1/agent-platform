@@ -1,5 +1,5 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
   <shortcut android:shortcutId="preferences" android:shortcutShortLabel="@string/preferences">
-    <intent android:action="android.intent.action.VIEW" android:targetPackage="net.lordai.app" android:targetClass="net.lordai.app.PreferencesActivity"/>
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="new.ai.lordai.net" android:targetClass="net.lordai.mobile.PreferencesActivity"/>
   </shortcut>
 </shortcuts>

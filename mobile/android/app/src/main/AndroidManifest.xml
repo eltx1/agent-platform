@@ -17,11 +17,11 @@
     <meta-data android:name="google_analytics_default_allow_ad_personalization_signals" android:value="false"/>
     <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="lord_updates"/>
     <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_notification"/>
-    <service android:name=".LordMessaging" android:exported="false">
+    <service android:name="net.lordai.mobile.LordMessaging" android:exported="false">
       <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
     </service>
-    <activity android:name=".PreferencesActivity" android:exported="false"/>
-    <activity android:name=".WorkspaceActivity" android:exported="true">
+    <activity android:name="net.lordai.mobile.PreferencesActivity" android:exported="false"/>
+    <activity android:name="net.lordai.mobile.WorkspaceActivity" android:exported="true">
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>

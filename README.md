@@ -15,7 +15,7 @@ The web app and the Android and iOS wrappers share a single workspace. Lord hand
 
 ## Lord AI identity and release
 
-The platform, PWA and mobile display names are Lord AI. The launcher artwork uses the supplied orange and sand mark. Both native wrappers target https://lordai.net by default. Their existing application identifiers are retained for update compatibility. The brand is applied to shared web screens, including RTL, dark mode, chat, social, billing and admin.
+The platform, PWA and mobile display names are Lord AI. The launcher artwork uses the supplied orange and sand mark. Both native wrappers target https://lordai.net by default. Android 1.1.3 (7) uses `new.ai.lordai.net` as a new Google Play identity. Install it alongside any earlier application and sign in again. The iOS bundle identifier is unchanged. The brand is applied to shared web screens, including RTL, dark mode, chat, social, billing and admin.
 
 GitHub Actions runs the Node suite, browser journeys and private engine checks. A passing main revision advances release/staging, which the OVH release timer fetches and activates. Mobile changes also trigger Android and iOS build checks. These checks do not publish to app stores.
 

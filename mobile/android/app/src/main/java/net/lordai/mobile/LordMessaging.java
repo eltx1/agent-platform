@@ -1,4 +1,4 @@
-package net.lordai.app;
+package net.lordai.mobile;
 
 import android.app.Notification;
 import android.app.NotificationManager;

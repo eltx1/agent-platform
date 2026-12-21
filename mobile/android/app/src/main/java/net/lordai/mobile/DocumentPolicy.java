@@ -1,4 +1,4 @@
-package net.lordai.app;
+package net.lordai.mobile;
 
 import java.io.IOException;
 import java.io.InputStream;

@@ -1,6 +1,6 @@
 # Social banners on Android and iOS
 
-Android uses `net.lordai.app`. The iOS bundle ID remains `app.superintelligent.workspace`.
+Android uses `new.ai.lordai.net`. The iOS bundle ID remains `app.superintelligent.workspace`.
 The Google Ad Manager **application IDs** are different for the two operating
 systems. Use the IDs for this specific app from Inventory → Apps. Enter the
 corresponding **ad unit paths** in Administration → Ads → Android or iOS.
@@ -72,12 +72,20 @@ and [iOS UMP guide](https://developers.google.com/ad-manager/mobile-ads-sdk/ios/
 
 ## Lord AI Android release
 
+Version 1.1.3 (7) uses a new Play listing. This creates a separate install,
+WebView profile and notification permission. Keep the previous registration
+for earlier builds. Use `net.lordai.mobile` only for Java classes and generated
+resources because `new` is a Java keyword. Android intents target the installed
+ID with fully qualified component names. After Play enrollment, verify the
+new listing in Ad Manager and use the Play app signing certificate for any
+Play-only package restrictions, separately from the upload certificate.
+
 Use JDK 17, Gradle 8.13 and Android SDK 36. Download the Android client file
-for net.lordai.app from the lord-ai-c7113 project in the
+for new.ai.lordai.net from the lord-ai-c7113 project in the
 Firebase console. Place it in mobile/android/app/src/release/google-services.json.
 For the main branch build, supply the file as LORD_ANDROID_GOOGLE_SERVICES_JSON
 in Actions secrets. The release reads the project key from that protected input
-and emits Firebase string resources for the registered net.lordai.app client.
+and emits Firebase string resources for the registered new.ai.lordai.net client.
 The earlier configuration with the same project key is supported. If a key is
 rotated, refresh the input from the current Android registration. Debug builds
 do not include Firebase configuration.

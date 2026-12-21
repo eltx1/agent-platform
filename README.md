@@ -53,7 +53,7 @@ The home screen introduces the Super Intelligent Agent in Arabic and English. Vi
 
 ## Google sign-in and enrollment
 
-Configure the public web client in `GOOGLE_CLIENT_ID` and add any mobile presenters to `GOOGLE_NATIVE_CLIENT_IDS`. With Google configured, new accounts default to Google only. Existing members can sign in with their password and link Google from **Account security** to keep their workspace. The **Administration → Overview → Password registration** switch takes effect immediately and writes an audit event.
+The canonical https://lordai.net origin uses Google through Firebase Authentication. Other origins default to no provider. A direct Google Identity Services deployment can set `GOOGLE_CLIENT_ID`. Allowlist mobile presenters in `GOOGLE_NATIVE_CLIENT_IDS`. With Google configured, new accounts default to Google only. Existing members can sign in with their password and link Google from **Account security** to keep their workspace. The **Administration → Overview → Password registration** switch takes effect immediately and writes an audit event.
 
 See [Google sign-in setup, deployment and tests](docs/google-signin.md) for the web origin, native clients, onboarding behavior and recovery.
 

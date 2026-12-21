@@ -24,33 +24,44 @@ The first configured startup and explicit administrator changes persist in SQLit
 ## Deployment
 
 1. Verify access to an existing administrator account and back up the database. Set `APP_ORIGIN` to the exact HTTPS site origin. Use a separate Google project or test origin when validating changes outside production.
-2. Register a **Web application** OAuth client in Google Cloud with the authorized JavaScript origin `https://lordai.net` for the canonical site. Set `GOOGLE_CLIENT_ID` to that public web client ID. No client secret is needed. Gmail and Drive authorization have their own independent configuration.
+2. The exact origin `https://lordai.net` uses the public web app configuration in `lib/lord-google.mjs`. Firebase Authentication must have the Google provider enabled and `lordai.net` in Authorized domains. Keep the default `lord-ai-c7113.firebaseapp.com` auth handler registered. Public SDK identifiers are separate from OAuth secrets and Admin credentials. Keep privileged APIs on separate restricted keys. Gmail and Drive have independent configuration.
+   - Any explicit `GOOGLE_CLIENT_ID` selects direct Google Identity Services instead. Register the exact JavaScript origin for that web client in Google Cloud.
+   - With no direct client, `LORD_FIREBASE_GOOGLE=0` disables Firebase for recovery. The admin registration policy and existing password login are preserved. Additional installations have no default Google configuration. Use `LORD_FIREBASE_GOOGLE=1` only for approved origins or isolated tests with mocked authentication.
 3. For mobile, use OAuth clients in the same project. Match the Android client to package `new.ai.lordai.net` and the SHA-1 fingerprint of the certificate actually signing the installed app. For Play distribution, check the Play App Signing certificate. Match the iOS client to the bundle ID and configure its URL scheme in the native build. See the [mobile setup](../mobile/README.md).
-4. Set `GOOGLE_NATIVE_CLIENT_IDS` to the comma-separated list of trusted Android and iOS OAuth client IDs. The signed audience must always match the web client. When present, the authorized presenter must match the web client or one of the allowlisted native IDs. Only the public web ID is included in the client state.
+4. Set `GOOGLE_NATIVE_CLIENT_IDS` to the comma-separated list of trusted Android and iOS OAuth client IDs. The signed audience must always match the web client. When present, the authorized presenter must match the web client or one of the allowlisted native IDs. The client receives the public web ID and, in Firebase mode, the public SDK configuration.
 5. Restart the web service. New builds must be able to fetch Google's signing keys. Check the website's popup flow, then run the device checklist below. An older wrapper without a native Google bridge shows an update or external-browser hint. Existing password login remains available.
 6. Verify that public signup behaves as intended before ending the administrator session. If provider enrollment is unavailable, the administrator can temporarily enable password registration from the overview. Keep the server code and versioned static assets together when rolling back.
 
 ## Authentication protocol
 
+Firebase web sign-in uses the popup flow with an in-memory Firebase session. The browser obtains a fresh Firebase ID token and signs out of the temporary session. The server verifies the RS256 signature against the Firebase Secure Token certificates, checks the project, issuer, expiry, verified email and Google provider, and requires a single Google subject. The Google subject is shared with the native sign-in path. The Firebase UID is never used to match a Lord account.
+
+Firebase tokens do not carry the Lord challenge. The same-origin JSON request includes a separate challenge and the page verifier for login or a password-confirmed session for linking. The server requires Google authentication within the last two minutes and after challenge issuance with a five-second clock tolerance. An atomic, short-lived record prevents reuse of the same Google authentication event with another challenge or a refreshed token.
+
+### Direct and mobile Google ID tokens
+
 The client requests a challenge from `POST /api/auth/google/start`. It retains a random verifier in page memory and passes only the separate nonce to Google. The login request to `POST /api/auth/google` carries the ID token, verifier and explicit signup intent. Both requests require same-origin JSON. The server checks Google's signature, issuer, audience, presenter, verified email claim, issue time, expiry, subject and matching challenge. Each successful login consumes its challenge within ten minutes. Account creation, challenge consumption and session insertion share a transaction. Login and account linking use separate challenges.
 
-Google Identity Services handles browser sign-in. The native apps invoke their platform identity APIs and supply the signed result to the trusted page. Google authorization pages stay outside the app's embedded browser. Do not log ID tokens, verifiers, cookies, or sign-in request bodies.
+Google Identity Services handles direct browser sign-in when explicitly configured. The native apps invoke their platform identity APIs and supply the signed result to the trusted page. Google authorization pages stay outside the app's embedded browser. Do not log ID tokens, verifiers, cookies, or sign-in request bodies.
 
 ## Verification
 
 Run from the repository root using Node 24 and Playwright with Chromium.
 
 ```sh
-node --test test/google*.test.mjs test/registration.test.mjs
+node --test test/firebase-login.test.mjs test/google*.test.mjs test/registration.test.mjs
 CHROME_BIN=/path/to/chromium python3 test/google_browser.py
 ```
 
-The browser test uses disposable local keys, mock provider callbacks and real server sessions. It exercises web, Android and iOS bridge contracts, cross-device identity reuse, Android logout, password login, and an admin policy change while an old signup form remains open. The Node tests also cover invalid tokens, replay, concurrent attempts, expiration, policy conflicts, permissions and account linking.
+The browser test uses disposable local keys, mock provider callbacks and real server sessions. It exercises direct and Firebase web flows, popup cancellation, Android and iOS bridge contracts, cross-device identity reuse, Android logout, password login, and an admin policy change while an old signup form remains open. The Node tests also cover invalid tokens, replay, concurrent attempts, expiration, policy conflicts, permissions and account linking.
 
 Live verification still needs a configured staging origin, a real test Google account and signed mobile builds. Check cancellation and retry, logout and return, cross-device workspace continuity, password-member linking, rejection of an already linked identity, and the disabled-registration response in an older tab. Confirm the administrator can restore signup during a provider outage.
 
 ## Google references
 
+- [Sign in with Google through Firebase](https://firebase.google.com/docs/auth/web/google-signin)
+- [Verify Firebase ID tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens)
+- [Firebase web API keys](https://firebase.google.com/docs/projects/api-keys)
 - [Set up the web client and browser security headers](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
 - [Verify an ID token on the server](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
 - [Google Identity Services JavaScript configuration](https://developers.google.com/identity/gsi/web/reference/js-reference)

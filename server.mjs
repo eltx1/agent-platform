@@ -38,6 +38,7 @@ import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './li
 import { localizedHome } from './lib/landing-page.mjs';
 import { supportedLanguage, preferredLanguage, languageCookie } from './public/language.js';
 import { registrationPolicy } from './lib/registration-policy.mjs';
+import {googleConfiguration} from './lib/lord-google.mjs';
 import { googleSignIn } from './lib/google-signin.mjs';
 import { communities } from './lib/communities.mjs';
 import { socialVideo } from './lib/social-video.mjs';
@@ -221,8 +222,8 @@ const chatStream=process.env.CHAT_GATEWAY_STREAM==='1';
 const requestPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
-const googleClientId=process.env.GOOGLE_CLIENT_ID?.trim()||'';
-const googleLogin=googleSignIn(db,googleClientId,fetch,(process.env.GOOGLE_NATIVE_CLIENT_IDS||'').split(',').map(id=>id.trim()));
+const {clientId:googleClientId,firebase:googleFirebase}=googleConfiguration(origin);
+const googleLogin=googleSignIn(db,googleClientId,fetch,(process.env.GOOGLE_NATIVE_CLIENT_IDS||'').split(',').map(id=>id.trim()),googleFirebase?.projectId);
 const signupPolicy=registrationPolicy(db,Boolean(googleClientId));
 const product=platform(db,turnCap,adOrigin,{live:routing.live,active:true});
 const videos=socialVideo(db,{directory:dirname(dbPath)});
@@ -748,7 +749,7 @@ async function api(req,res,path) {
       delete row.format;
       delete row.hasContext;
     }
-    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
+    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,googleFirebase,
        passwordSignup:signupPolicy.get().passwordSignup,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
@@ -1221,15 +1222,18 @@ async function api(req,res,path) {
 const server=http.createServer(async(req,res)=>{
   res.once('finish',()=>{if(res.statusCode>=500)alerts.failure()});
   res.setHeader('X-Content-Type-Options','nosniff');
-  const gis=googleClientId?'https://accounts.google.com/gsi/':'';
-  res.setHeader('Referrer-Policy',gis?'strict-origin-when-cross-origin':'no-referrer');
-  const frames=[origin+'/api/code-cell',publisher&&publisher+'/publisher-slot.html',adOrigin,gis].filter(Boolean).join(' ')||"'none'";
+  const gis=googleClientId&&!googleFirebase?'https://accounts.google.com/gsi/':'';
+  if(googleFirebase)res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
+  res.setHeader('Referrer-Policy',googleClientId?'strict-origin-when-cross-origin':'no-referrer');
+  const frames=[origin+'/api/code-cell',publisher&&publisher+'/publisher-slot.html',adOrigin,gis,googleFirebase&&'https://'+googleFirebase.authDomain].filter(Boolean).join(' ')||"'none'";
   // Some mobile browsers do not map an HTTPS 'self' directive to WSS.
   const viewer=browser.enabled?' wss://'+new URL(origin).host+'/api/browser/view':'';
+  const authNetwork=googleFirebase?' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com':'';
   const policy=[
-    "default-src 'self'", "connect-src 'self' "+(videos.uploadOrigin||'')+' '+gis+viewer,
+    "default-src 'self'", "connect-src 'self' "+(videos.uploadOrigin||'')+' '+gis+viewer+authNetwork,
     "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "frame-src "+frames
   ];
+  if(googleFirebase)policy.push("script-src 'self' https://www.gstatic.com/firebasejs/13.5.1/ https://apis.google.com");
   if(gis)policy.push("script-src 'self' "+gis+'client',"style-src 'self' "+gis+'style');
   res.setHeader('Content-Security-Policy',policy.join('; '));
   try {

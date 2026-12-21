@@ -809,6 +809,52 @@ function nativeButton(parent,nonce,receive,failed){
  };
  parent.replaceChildren(control);
 }
+let firebaseLoading;
+function firebaseButton(parent,nonce,receive,failed){
+ const control=node('button',authCopy('جارٍ تجهيز Google…','Loading Google…'),'native-google');
+ control.type='button';
+ control.disabled=true;
+ parent.replaceChildren(control);
+ const config=state.googleFirebase;
+ // Initialize before the click so that the popup keeps its user gesture.
+ firebaseLoading??=Promise.all([
+   import('https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js'),
+   import('https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js')
+ ]).then(([app,sdk])=>{
+   const auth=sdk.initializeAuth(app.initializeApp(config,'lord-login'),{
+     persistence:sdk.inMemoryPersistence,popupRedirectResolver:sdk.browserPopupRedirectResolver
+   });
+   return {auth,sdk};
+ }).catch(error=>{firebaseLoading=null;throw error});
+ const active=()=>parent.contains(control);
+ const timer=setTimeout(()=>{if(active())failed()},20000);
+ firebaseLoading.then(({auth,sdk})=>{
+   clearTimeout(timer);
+   if(!active())return;
+   control.textContent=authCopy('المتابعة باستخدام Google','Continue with Google');
+   control.disabled=false;
+   control.onclick=async()=>{
+     if(control.disabled||!active())return;
+     control.disabled=true;
+     const signup=register;
+     const provider=new sdk.GoogleAuthProvider();
+     provider.setCustomParameters({prompt:'select_account'});
+     auth.languageCode=language;
+     try{
+       const result=await sdk.signInWithPopup(auth,provider);
+       let idToken;
+       try{idToken=await result.user.getIdToken()}
+       finally{await sdk.signOut(auth)}
+       if(active()&&signup===register)await receive({credential:{provider:'firebase-google',nonce,idToken}});
+     }catch(error){
+       if(!active()||['auth/popup-closed-by-user','auth/cancelled-popup-request'].includes(error?.code))return;
+       if(error?.code==='auth/popup-blocked'){
+         control.textContent=authCopy('اسمح بالنوافذ المنبثقة وحاول تاني','Allow pop-ups and retry Google');
+       }else failed();
+     }finally{control.disabled=false}
+   };
+ },()=>{clearTimeout(timer);if(active())failed()});
+}
 function ensureGoogle(loaded,failed){
  const identity=window.google?.accounts?.id;
  if(identity)return identity;
@@ -873,7 +919,9 @@ function renderGoogleButton(){
      await authenticate('/api/auth/google',{credential,verifier:challenge.verifier,signup:register});
      if(!state.user)renderGoogleButton();
    };
-   if(native)return nativeButton(button,challenge.nonce,receive,()=>{if(googleChallenge===challenge)retry()});
+   const failed=()=>{if(googleChallenge===challenge)retry()};
+   if(native)return nativeButton(button,challenge.nonce,receive,failed);
+   if(state.googleFirebase)return firebaseButton(button,challenge.nonce,receive,failed);
    const identity=window.google?.accounts?.id;
    if(!identity)return retry();
    if(!challenge.initialized){
@@ -901,7 +949,7 @@ function renderGoogleButton(){
  };
  clearTimeout(googleTimer);
  googleTimer=setTimeout(failed,25000);
- if(native||ensureGoogle(start,failed))start();
+ if(native||state.googleFirebase||ensureGoogle(start,failed))start();
 }
 document.addEventListener('visibilitychange',()=>{
  if(!document.hidden&&!state.user&&stateReady&&state.googleClientId&&!googleChallenge)renderGoogleButton();
@@ -1075,12 +1123,13 @@ $('linkPasswordForm').onsubmit=async event=>{
        }
      };
      if(!webGoogleAllowed())return nativeButton($('linkGoogleButton'),nonce,receive,onError);
+     if(state.googleFirebase)return firebaseButton($('linkGoogleButton'),nonce,receive,onError);
      const identity=window.google?.accounts?.id;
      if(!identity)return onError();
      identity.initialize({client_id:state.googleClientId,nonce,auto_select:false,callback:receive});
      identity.renderButton($('linkGoogleButton'),{type:'standard',theme:'outline',size:'large',text:'continue_with',locale:language});
    }
-   if(!webGoogleAllowed()||ensureGoogle(showButton,onError))showButton();
+   if(!webGoogleAllowed()||state.googleFirebase||ensureGoogle(showButton,onError))showButton();
  }catch(error){
    if(generation!==linkRevision)return;
    resetGoogleLink();

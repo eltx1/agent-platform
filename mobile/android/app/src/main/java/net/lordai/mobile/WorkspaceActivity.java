@@ -25,6 +25,7 @@ public final class WorkspaceActivity extends Activity {
     private Uri origin;
     private AppPolicy policy;
     private VoiceSession voice;
+    private GoogleLogin google;
     private WorkspaceFiles files;
 
     private boolean sameOrigin(Uri uri) {
@@ -78,6 +79,13 @@ public final class WorkspaceActivity extends Activity {
         web.setDownloadListener(files);
         voice = new VoiceSession(this);
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            google = new GoogleLogin(this, web, this::workspace);
+            WebViewCompat.addWebMessageListener(web, "LordGoogle",
+                Collections.singleton("https://" + origin.getEncodedAuthority()),
+                (view, message, source, mainFrame, reply) -> {
+                    if (mainFrame && sameOrigin(source) && workspace() && view == web && view.hasWindowFocus()
+                        && message.getType() == WebMessageCompat.TYPE_STRING) google.message(message.getData(), reply);
+                });
             WebViewCompat.addWebMessageListener(web, "LordSpeech",
                 Collections.singleton("https://" + origin.getEncodedAuthority()),
                 (view, message, source, mainFrame, reply) -> {
@@ -90,16 +98,19 @@ public final class WorkspaceActivity extends Activity {
                 if (sameOrigin(Uri.parse(url))) policy.record(Uri.parse(url).getFragment());
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (google != null) google.cancel();
                 files.cancel();
                 voice.stop();
                 if (ads != null) ads.clear();
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                if (google != null) google.navigating(url);
                 if (sameOrigin(Uri.parse(url))) policy.record(Uri.parse(url).getFragment());
                 if (!workspace()) files.cancel();
                 if (ads != null && !social()) ads.clear();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && google != null) google.cancel();
                 if (request.isForMainFrame() && ads != null) ads.clear();
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -160,6 +171,7 @@ public final class WorkspaceActivity extends Activity {
             ads = null;
         }
         files.cancel();
+        if (google != null) google.cancel();
         voice.close();
         policy.close();
         web.destroy();

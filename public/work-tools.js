@@ -292,7 +292,9 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
       box.append(others);
       const boxes=roles.map(([key,label])=>[key,choice(others,label)]);
       const title=field(box,t('طلب الفريق','Team brief'),'','area');
-      if(prepareTask)title.addEventListener('focus',prepareTask);
+      // Picking a lead or a role already indicates intent. The preparation
+      // is deduplicated per workspace and never includes the brief.
+      if(prepareTask)box.addEventListener('focusin',prepareTask);
       const together=d.engine.parallelTeam?choice(box,t('تشغيل أجزاء مستقلة بالتوازي','Run independent parts in parallel'),true):null;
       const overview=add('small');
       overview.setAttribute('aria-live','polite');

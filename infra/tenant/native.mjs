@@ -142,7 +142,7 @@ export async function withGateway(socket,token,write,run,launchChild=false){
     const id=String(++seq),call=Promise.withResolvers();
     const spawning=launchChild&&method==='tools.invoke'&&params.name==='sessions_spawn';
     const timeout=setTimeout(()=>call.reject(Error('Gateway timeout')),spawning?35000:method==='tools.invoke'?19500:10000);
-    pending.set(id,call);
+    pending.set(id,{...call,spawning});
     try{socket.send(JSON.stringify({type:'req',id,method,params}))}catch{call.reject(Error('Gateway unavailable'))}
     return call.promise.finally(()=>{clearTimeout(timeout);pending.delete(id)});
   }
@@ -166,6 +166,11 @@ export async function withGateway(socket,token,write,run,launchChild=false){
         if(!call)return;
         if(frame.ok===true)return call.resolve(frame.payload);
         const error=Error('RPC failed');
+        // OpenClaw's startup authorization gate rejects before the tool
+        // handler. No other RPC error can prove a mutation did not start.
+        if(call.spawning&&frame.ok===false&&frame.error?.code==='UNAVAILABLE'&&
+           frame.error.retryable===true&&frame.error.details?.reason==='startup-sidecars'&&
+           frame.error.details.method==='tools.invoke')error.code='startup_rejected';
         if(frame.error?.details?.type==='agent_file_conflict')error.code='agent_file_conflict';
         call.reject(error);
       }
@@ -229,9 +234,31 @@ async function inTeam(connect,operate){
   const chunks=[];
   for await(const part of process.stdin)chunks.push(part);
   const job=JSON.parse(Buffer.concat(chunks).toString());
-  const result=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,
-    'operator.write',(hello,rpc)=>operate(job,hello,rpc),job.action==='team.spawn');
-  process.stdout.write(JSON.stringify(result),()=>process.exit(0));
+  const metrics={phase:'connect',waits:0,describes:0,waitMs:0,describeMs:0};
+  const observe=phase=>{
+    metrics.phase=phase;
+    if(phase.endsWith('_pending'))metrics.lag=phase;
+  };
+  let data;
+  try{
+    data=await connect(new WebSocket('ws://127.0.0.1:18789'),process.env.OPENCLAW_GATEWAY_TOKEN,
+      'operator.write',(hello,rpc)=>{
+        observe('rpc');
+        return operate(job,hello,async(method,params)=>{
+          const start=performance.now();
+          try{return await rpc(method,params)}
+          finally{
+            const ms=Math.round(performance.now()-start);
+            if(method==='agent.wait'){metrics.waits++;metrics.waitMs+=ms}
+            if(method==='sessions.describe'){metrics.describes++;metrics.describeMs+=ms}
+          }
+        },observe);
+      },job.action==='team.spawn');
+  }catch(e){
+    if(job.action==='team.spawn'&&e.code==='startup_rejected')data={starting:true};
+    else metrics.failure=['Gateway unavailable','Gateway timeout','RPC failed'].includes(e.message)?'unavailable':'invalid';
+  }
+  process.stdout.write(JSON.stringify({data,metrics}),()=>process.exit(0));
 }
 const teamScript='setTimeout(()=>process.exit(1),47000);('+inTeam+')('+withGateway+','+subagentOperation+').catch(()=>process.exit(1))';
 async function execute(k,job,program=script){
@@ -259,8 +286,37 @@ async function execute(k,job,program=script){
   });
 }
 
+// Never log a gateway error, job field, child identifier, text or ticket.
+// Treat even the private container's stdout as untrusted at the log boundary.
+export async function teamObservation(action,executeTeam,record=console.info){
+  const start=performance.now();
+  const sample={operation:action==='team.spawn'?'spawn':action==='team.wait'?'wait':'stop',outcome:'transport'};
+  try{
+    const {data,metrics:m}=await executeTeam();
+    for(const field of ['waits','describes','waitMs','describeMs']){
+      if(Number.isSafeInteger(m[field])&&m[field]>=0&&m[field]<=60000)sample[field]=m[field];
+    }
+    const lag=['receipt_pending','reply_pending','stop_pending','session_pending'];
+    if(lag.includes(m.lag))sample.lag=m.lag;
+    if([...lag,'connect','rpc','wait','terminal','length','receipt','reply','describe','session','completed_run'].includes(m.phase))
+      sample.phase=m.phase;
+    if(m.failure){
+      if(m.failure==='unavailable')throw Error('Gateway unavailable');
+      sample.outcome='invalid';
+      throw Error('Unverified child operation');
+    }
+    sample.outcome=data?.starting?'startup':data?.pending?'pending':data?.settling?'settling':
+      data?.unsupported?'unsupported':data?.stopped===false?'not_stopped':'ok';
+    return data;
+  }finally{
+    sample.elapsedMs=Math.round(performance.now()-start);
+    try{record('lord-team '+JSON.stringify(sample))}catch{/* Logging cannot invalidate a paid result. */}
+  }
+}
+
 export async function taskOperation(job){
-  if(['team.spawn','team.wait','team.stop'].includes(job.action))return execute(keyOf(job.workspaceId),job,teamScript);
+  if(['team.spawn','team.wait','team.stop'].includes(job.action))
+    return teamObservation(job.action,()=>execute(keyOf(job.workspaceId),job,teamScript));
   if(!['run.stop','run.guide'].includes(job.action))throw Error();
   return execute(keyOf(job.workspaceId),job);
 }

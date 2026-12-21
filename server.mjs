@@ -37,6 +37,7 @@ import {browserAccess} from './lib/browser-access.mjs';
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
 import { localizedHome } from './lib/landing-page.mjs';
 import { supportedLanguage, preferredLanguage, languageCookie } from './public/language.js';
+import { registrationPolicy } from './lib/registration-policy.mjs';
 import { googleSignIn } from './lib/google-signin.mjs';
 import { communities } from './lib/communities.mjs';
 import { socialVideo } from './lib/social-video.mjs';
@@ -97,7 +98,7 @@ staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
 staticFiles.set('/privacy.html',['privacy.html','text/html']);
 staticFiles.set('/privacy-ar.html',['privacy-ar.html','text/html']);
 staticFiles.set('/privacy.css',['privacy.css','text/css']);
-for(const file of ['user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
+for(const file of ['surfaces.css','visual.css','visual.js','login-policy.css','user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 // The production vhost redirects extensionless paths outside /api/ to the
 // legacy blog. Never let a browser carry a result capability to that host.
@@ -117,7 +118,7 @@ staticFiles.set('/workflows.js',['workflows.js','text/javascript']);
 staticFiles.set('/language.js',['language.js','text/javascript']);
 for(const [file,type] of Object.entries({'private-browser.js':'text/javascript','landing.css':'text/css','workspace.css':'text/css','landing.js':'text/javascript','member-wallet.js':'text/javascript','creator-rewards.js':'text/javascript','inbox.js':'text/javascript','communities.js':'text/javascript','social-video.js':'text/javascript','agent-runs.js':'text/javascript',
   'agent-intent.js':'text/javascript','agent-csv.js':'text/javascript','agent-composer.js':'text/javascript','agent-results.css':'text/css','agent-composer.css':'text/css',
-  'center.js':'text/javascript','workspace-preparation.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
+  'flight.svg':'image/svg+xml','center.js':'text/javascript','workspace-preparation.js':'text/javascript','manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','offline.html':'text/html','icon-maskable.png':'image/png','lord-mark.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'}))
   staticFiles.set('/'+file,[file,type]);
 // A single revision for the module graph keeps HTML, CSS, icons and nested imports in sync at the edge.
 const assetBodies = new Map();
@@ -221,7 +222,8 @@ const requestPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
 const googleClientId=process.env.GOOGLE_CLIENT_ID?.trim()||'';
-const googleLogin=googleSignIn(db,googleClientId);
+const googleLogin=googleSignIn(db,googleClientId,fetch,(process.env.GOOGLE_NATIVE_CLIENT_IDS||'').split(',').map(id=>id.trim()));
+const signupPolicy=registrationPolicy(db,Boolean(googleClientId));
 const product=platform(db,turnCap,adOrigin,{live:routing.live,active:true});
 const videos=socialVideo(db,{directory:dirname(dbPath)});
 const groups=communities(db);
@@ -747,9 +749,14 @@ async function api(req,res,path) {
       delete row.hasContext;
     }
     return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,
+       passwordSignup:signupPolicy.get().passwordSignup,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
        brand:process.env.BRAND_NAME||'Lord AI',inference:chatEnabled,talk:!!user&&routing.live&&routing.allowed(user),voice:!!user&&chatEnabled&&creative.voice(product.entitlement(user.id).code),agentReady:user?Boolean(routing.route(user.id)):jobs.enabled,agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',wallet:Boolean(user),demoWallet:pilotWallet.enabled});
+  }
+  if(req.method==='GET' && path==='/api/admin/registration'){
+    if(!product.admin(user))throw fail(403,'forbidden');
+    return json(res,200,signupPolicy.get());
   }
   if(req.method==='GET' && path==='/api/videos/status'){
     if(!user)throw fail(401,'login');
@@ -905,10 +912,23 @@ async function api(req,res,path) {
   }
   if(req.method!=='POST')throw fail(404,'not_found');
   const data=await readBody(req,user&&path==='/api/chat'?2150000:user&&path==='/api/lord'?320000:path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
+  if(path==='/api/admin/registration'){
+    if(!product.admin(user)||principal(req)?.id!==user.id)throw fail(403,'forbidden');
+    return json(res,200,signupPolicy.set(user.id,data));
+  }
+  if(path==='/api/auth/google/start'){
+    if(user)throw fail(409,'google_failed');
+    limit('google-start:'+req.socket.remoteAddress,240,60000);
+    return json(res,200,{nonce:googleLogin.begin(data.verifier)});
+  }
   if(path==='/api/auth/google') {
     if(user)throw fail(409,'google_failed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
-    session(req,res,await googleLogin(data.credential));
+    const value=await googleLogin(data.credential,data.verifier,id=>{
+      routing.remember(id);
+      return saveSession(id,req);
+    },data.signup===true);
+    replaceLogin(req,res,value);
     return json(res,200,{ok:true});
   }
   if(path==='/api/auth/google-link/start'||path==='/api/auth/google-link/complete') {
@@ -935,6 +955,7 @@ async function api(req,res,path) {
       if(data.check!==true||Object.keys(data).length!==1)throw fail(400,'invalid');
       return json(res,200,{ok:true,ready:true});
     }
+    if(path==='/api/register'&&!signupPolicy.get().passwordSignup)throw fail(403,'signup_closed');
     limit('auth:'+req.socket.remoteAddress,30,10*60000);
     const handle=field(data.handle,32).toLowerCase();
     if(handle.length<3||!/^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/.test(handle)||typeof data.password!=='string'||data.password.length<10||data.password.length>160)throw fail(400,'credentials_format');
@@ -944,6 +965,8 @@ async function api(req,res,path) {
       let value;
       db.exec('BEGIN IMMEDIATE');
       try{
+        // Recheck under the write lock in case an administrator disabled signup during scrypt.
+        if(!signupPolicy.get().passwordSignup)throw fail(403,'signup_closed');
         const row=db.prepare('INSERT INTO users(id,handle,salt,hash) VALUES(?,?,?,?) ON CONFLICT(handle) DO NOTHING').run(id,handle,salt,passwordHash);
         if(!row.changes)throw fail(409,'handle_used');
         routing.remember(id);

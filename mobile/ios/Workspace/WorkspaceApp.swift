@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import GoogleMobileAds
+import GoogleSignIn
 
 @main struct WorkspaceApp: App {
     var body: some Scene {
@@ -10,6 +11,11 @@ import GoogleMobileAds
                url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
                url.path.isEmpty || url.path == "/" {
                 WorkspaceView(origin: url)
+                    .onOpenURL { callback in
+                        if Bundle.main.object(forInfoDictionaryKey: "GIDClientID") != nil {
+                            _ = GIDSignIn.sharedInstance.handle(callback)
+                        }
+                    }
             } else {
                 Text("Workspace origin is not configured.")
             }
@@ -30,6 +36,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
     private let origin: URL
     private var web: WKWebView!
     private lazy var voice = VoiceSession(origin)
+    private lazy var google = GoogleLogin(origin, host: self)
     private var ads: NativeAds?
     private var urlObserver: NSKeyValueObservation?
 
@@ -47,7 +54,11 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
         config.allowsInlineMediaPlayback = true
         if native { config.userContentController.add(self, name: "LordNativeAds") }
         config.userContentController.addScriptMessageHandler(voice, contentWorld: .page, name: "LordSpeech")
+        if let google {
+            config.userContentController.addScriptMessageHandler(google, contentWorld: .page, name: "LordGoogle")
+        }
         web = WKWebView(frame: .zero, configuration: config)
+        google?.web = web
         voice.web = web
         web.navigationDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -69,11 +80,14 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
                 guard let self, let url = self.web.url else { return false }
                 return self.accepts(url) && (url.path.isEmpty || url.path == "/") && url.fragment == "social"
             }
-            urlObserver = web.observe(\.url, options: [.new]) { [weak self] _, _ in
-                DispatchQueue.main.async { self?.ads?.clearIfIneligible() }
-            }
         } else {
             MobileAds.shared.register(web)
+        }
+        urlObserver = web.observe(\.url, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                self?.google?.checkNavigation()
+                self?.ads?.clearIfIneligible()
+            }
         }
         web.load(URLRequest(url: origin))
     }
@@ -84,6 +98,8 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
     }
 
     func stop() {
+        google?.cancel()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "LordGoogle", contentWorld: .page)
         web.configuration.userContentController.removeScriptMessageHandler(forName: "LordNativeAds")
         voice.stop()
         web.configuration.userContentController.removeScriptMessageHandler(forName: "LordSpeech", contentWorld: .page)
@@ -109,8 +125,8 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
         ads?.receive(message.body as? String)
     }
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { voice.stop(); ads?.clear() }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { voice.stop(); ads?.clear() }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { google?.cancel(); voice.stop(); ads?.clear() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { google?.cancel(); voice.stop(); ads?.clear() }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

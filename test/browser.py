@@ -50,6 +50,12 @@ with sync_playwright() as p:
  page.locator('[data-example="write"]').click()
  expect(page.locator('#demoResultTitle')).to_have_text('مسودة الرسالة')
  page.set_viewport_size({'width':375,'height':812})
+ # A resize can keep the previously focused desktop example in view. Test
+ # that interaction separately from a visitor's first mobile viewport.
+ expect(page.locator('[data-example="write"]')).to_have_attribute('aria-pressed','true')
+ assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+ page.goto(origin)
+ expect(page.locator('#guestTitle')).to_be_visible()
  for language in ['ar','en']:
   if language=='en': page.locator('#lang').click()
   expect(page.locator('#landing .launch')).to_be_in_viewport()
@@ -236,6 +242,7 @@ with sync_playwright() as p:
 if __name__ == "__main__":
  import runpy
  runpy.run_path(str(Path(__file__).with_name("auth_browser.py")))
+ runpy.run_path(str(Path(__file__).with_name("google_browser.py")))
  runpy.run_path(str(Path(__file__).with_name("redesign_browser.py")))
  runpy.run_path(str(Path(__file__).with_name("tenant_profiles.py")))
  runpy.run_path(str(Path(__file__).with_name("private_browser_ui.py")))

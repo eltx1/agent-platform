@@ -1,6 +1,49 @@
-# Social banners on Android and iOS
+# Lord AI mobile apps
 
 Android uses `new.ai.lordai.net`. The iOS bundle ID remains `app.superintelligent.workspace`.
+
+## Sign in with Google
+
+Build new apps to use the native Google account picker. Older wrappers can
+continue to use their existing password accounts. They show a browser or
+update prompt for Google. Keep password registration available until the
+new builds and Google sign-in have been tested on supported devices.
+
+1. In a single Google Cloud project, register a Web application client for the
+   exact HTTPS origin. Configure `GOOGLE_CLIENT_ID` on the server with this
+   public Web client ID. This is the expected audience on all three platforms.
+2. Register an Android OAuth client for `new.ai.lordai.net` with the SHA-1
+   fingerprint of the **Play app signing** certificate. For local builds,
+   register each actual test signing certificate separately. Configure test
+   presenters only in the test environment.
+3. Register an iOS OAuth client for `app.superintelligent.workspace`.
+   Set `LORD_GOOGLE_IOS_CLIENT_ID` in the Xcode build settings or pass
+   `LORD_GOOGLE_IOS_CLIENT_ID="$LORD_GOOGLE_IOS_CLIENT_ID"` on the
+   `xcodebuild` command line. The pre-build script generates the iOS client
+   entry and reversed callback scheme together. By default, including the
+   existing CI job, it omits both and keeps the iOS bridge disabled.
+4. Set the server's `GOOGLE_NATIVE_CLIENT_IDS` to a comma-separated list of
+   approved native OAuth client IDs for that environment. Keep client secrets
+   out of app builds. Firebase app IDs and ad IDs are separate.
+
+The workspace top-level page sends the Web client ID and server nonce to
+`LordGoogle`. [Android Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg)
+and the [iOS Google Sign-In SDK](https://developers.google.com/identity/sign-in/ios/start-integrating)
+use the native picker. The requesting document gets one response, invalidated
+on navigation. Only the server can validate the token and issue a Lord session.
+On Android, logout also clears credential provider state. On iOS, the app
+clears local Google SDK state after capturing the result.
+
+Before shipping, run `node --test test/google-mobile.test.mjs` with JDK 17.
+On each signed test build verify first sign-in, repeat sign-in, account
+switching after logout, cancellation and retry, and linking an existing
+password account without losing history. Navigate away or reload during
+the picker and check that no session is created from the old response.
+Test first-party HTTPS only. Confirm embedded frames cannot open the picker.
+Never capture ID tokens, verifier values or cookies in test logs.
+
+## Social banners on Android and iOS
+
 The Google Ad Manager **application IDs** are different for the two operating
 systems. Use the IDs for this specific app from Inventory → Apps. Enter the
 corresponding **ad unit paths** in Administration → Ads → Android or iOS.
@@ -8,7 +51,7 @@ Each native placement expects a 320 × 50 GAM banner in the Social feed.
 Changing a unit or disabling the surface works remotely. Changing an app ID
 requires a new binary.
 
-## Build and verify
+### Build and verify
 
 | Build | Android Gradle property | iOS Xcode build setting | Behavior |
 | --- | --- | --- | --- |
@@ -50,7 +93,7 @@ in `https://lordai.net/app-ads.txt`. Report real fill through GAM.
 App signing, device verification and distribution are separate from web
 deployment.
 
-## Web contract
+### Web contract
 
 A native-capable wrapper advertises `AgentPlatformAndroid/2` or
 `AgentPlatformIOS/2`. The top-level page sends **one JSON string** through

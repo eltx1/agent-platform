@@ -1,0 +1,10 @@
+#authPasswordFields:not([hidden]) {display:contents}
+#authForm :is(#googleOr,#authGo,#authPasswordFields,#googleAccess)[hidden] {display:none!important}
+#googleAccess {min-inline-size:0;text-align:center}
+#googleHint {font-size:.83rem;line-height:1.6;color:var(--guest-muted,var(--muted));margin:.65rem 0 0}
+#googleButton {align-items:center;overflow-wrap:anywhere}
+#googleButton button,.native-google {min-block-size:44px;max-inline-size:100%;border-radius:12px}
+.native-google {background:#fff;color:#1f1f1f;border:1px solid #747775;font-weight:600;padding:.6rem 1.2rem}
+#passwordSignupSwitch {display:inline-flex;align-items:center;gap:.55rem;min-block-size:44px;padding:.5rem .85rem;border-radius:999px}
+#passwordSignupSwitch::before {content:"";width:2.5rem;height:1.4rem;box-shadow:inset 0 0 0 1px var(--line);border-radius:1rem;background:radial-gradient(circle at .7rem 50%,#fff .49rem,transparent .54rem),#666e7a}
+#passwordSignupSwitch[aria-checked=true]::before {background:radial-gradient(circle at 1.8rem 50%,#fff .49rem,transparent .54rem),#12765a}

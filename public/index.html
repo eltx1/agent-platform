@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f7f8fa"><title>Lord AI</title><meta name="description" content="Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace."><link rel="canonical" href="https://lordai.net/"><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/landing.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-composer.css"><link rel="stylesheet" href="/agent-results.css">
+<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#faf9f6"><title>Lord AI</title><meta name="description" content="Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace."><link rel="canonical" href="https://lordai.net/"><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/landing.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-composer.css"><link rel="stylesheet" href="/agent-results.css">
 <link rel="stylesheet" href="/experience.css"><link rel="stylesheet" href="/user-requests.css">
 <link rel="stylesheet" href="/admin.css">
 <link rel="stylesheet" href="/tools.css">
@@ -7,7 +7,8 @@
 <link rel="stylesheet" href="/ad-manager.css">
 <link rel="stylesheet" href="/placements.css">
 <link rel="stylesheet" href="/creative.css"><link rel="stylesheet" href="/lord.css">
-<script type="module" src="/app.js"></script></head>
+<link rel="stylesheet" href="/login-policy.css"><link rel="stylesheet" href="/surfaces.css"><link rel="stylesheet" href="/visual.css">
+<script type="module" src="/app.js"></script><script type="module" src="/visual.js"></script></head>
 <body class="guest intro-page">
 <button class="skip-link" type="button" data-copy="skip">Skip to content</button>
 <header>
@@ -43,7 +44,7 @@
       </div>
       <div id="quickAccess">
       <div class="welcome-actions"><a href="#signup" data-copy="signup">Create account</a><a class="login-link" href="#login" data-copy="login">Sign in</a></div>
-      <form id="authForm" method="post" aria-labelledby="authTitle"><div class="dialog-head"><h2 id="authTitle"></h2><button type="button" id="close" aria-label="Close">×</button></div><label><span id="handleLabel"></span><input id="handle" autocapitalize="none" spellcheck="false" autocomplete="username" aria-describedby="authError" pattern="(?=.{3,32}$)[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*" minlength="3" maxlength="32" required dir="ltr"></label><div class="pass-field"><label for="password"><span id="passLabel"></span></label><input id="password" type="password" minlength="10" maxlength="160" aria-describedby="authError" autocapitalize="none" spellcheck="false" required><button type="button" id="showPassword" data-label="showPassword" aria-label="Show password" aria-pressed="false" aria-controls="password"><svg class="line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button></div><p id="authError" role="alert"></p><button id="authGo" disabled class="primary"></button><div id="googleAccess" hidden><span id="googleOr"></span><div id="googleButton"></div></div><button type="button" id="authSwitch"></button></form>
+      <form id="authForm" method="post" aria-labelledby="authTitle"><div class="dialog-head"><h2 id="authTitle"></h2><button type="button" id="close" aria-label="Close">×</button></div><div id="googleAccess" hidden><div id="googleButton" tabindex="-1"></div><p id="googleHint"></p><span id="googleOr"></span></div><div id="authPasswordFields" hidden><label><span id="handleLabel"></span><input id="handle" autocapitalize="none" spellcheck="false" autocomplete="username" aria-describedby="authError" pattern="(?=.{3,32}$)[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*" minlength="3" maxlength="32" required dir="ltr"></label><div class="pass-field"><label for="password"><span id="passLabel"></span></label><input id="password" type="password" minlength="10" maxlength="160" aria-describedby="authError" autocapitalize="none" spellcheck="false" required><button type="button" id="showPassword" data-label="showPassword" aria-label="Show password" aria-pressed="false" aria-controls="password"><svg class="line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button></div></div><p id="authError" role="alert"></p><button id="authGo" hidden disabled class="primary"></button><button type="button" id="authSwitch"></button></form>
       <div id="authTools" hidden>
         <button type="button" id="authCheck" aria-controls="authStatus"></button>
         <p id="authStatus" role="status" aria-live="polite"></p>
@@ -52,18 +53,7 @@
     </div>
     <section class="demo" id="workspaceExample" aria-labelledby="demoTitle">
       <div class="demo-top">
-        <svg class="flight" aria-hidden="true" viewBox="0 0 370 122" width="370" height="122">
-          <circle cx="276" cy="66" r="51" fill="currentColor" opacity=".08"/>
-          <circle cx="276" cy="66" r="42" fill="none" stroke="currentColor" opacity=".18"/>
-          <path d="M4 84c46-1 128 51 174 9 45-42-48-61-33-9 11 37 69 20 106-10" stroke="currentColor" stroke-dasharray="4 6" stroke-linecap="round" fill="none" stroke-width="1.7"/>
-          <g class="paper">
-            <path fill="#f95826" d="m210 56 124-45-90 57z"/>
-            <path fill="#b03211" d="m244 68 90-57-69 65-14 24z"/>
-            <path fill="#ff986e" d="m251 100 14-24 15 7z"/>
-            <path fill="#ff7541" d="m254 72 80-61-33 83z"/>
-          </g>
-          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M185 18v11m-5.5-5.5h11m144 54v12m-6-6h12M122 50v6m-3-3h6"/></g>
-        </svg>
+        <img class="paper-model" alt="" src="/flight.svg" width="340" height="225">
         <h2 id="demoTitle" data-copy="demoTitle">Workspace example</h2>
         <span class="demo-state"><span class="demo-dot" aria-hidden="true"></span><span data-copy="sampleMode">Interactive preview</span></span>
       </div>

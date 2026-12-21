@@ -140,16 +140,22 @@ export async function prepareVolumes(prepare){
 }
 const boots=[];
 export function recentBoots(){return boots.slice()}
-function coldTiming(){
+export function coldTiming(prior={},now=()=>performance.now()){
   const times={};
-  const started=performance.now();
+  const started=now();
   return {
     async phase(name,run){
-      const at=performance.now();
-      try{return await run()}finally{times[name]=Math.round(performance.now()-at);}
+      const at=now();
+      try{return await run()}finally{times[name]=Math.round(now()-at);}
     },
     report(ready){
-      const sample={ready,total_ms:Math.round(performance.now()-started),...times};
+      // Scope change is a subset of retirement. Do not add it twice.
+      const launch_ms=Math.round(now()-started);
+      const sample={ready,launch_ms,...times};
+      for(const key of ['retire_ms','admission_ms','scope_change_ms']){
+        if(Number.isSafeInteger(prior[key])&&prior[key]>=0)sample[key]=prior[key];
+      }
+      sample.total_ms=launch_ms+(sample.retire_ms??0)+(sample.admission_ms??0);
       boots.push(sample);
       if(boots.length>64)boots.shift();
       console.info('lord-runtime-cold '+JSON.stringify(sample));
@@ -252,7 +258,7 @@ export async function dockerPool(){
         if(await docker(['volume','rm',v])!==v)throw Error('Profile removal unconfirmed');
       }
     },
-    async start(k,mode,hosts,signal){
+    async start(k,mode,hosts,signal,prior){
       if(mode==='private'){
         await preflight();
         for(const kind of ['profile','downloads'])await storage(k,kind,true);
@@ -269,7 +275,7 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
-      const started=performance.now(),timing=coldTiming();
+      const started=performance.now(),timing=coldTiming(prior);
       let ready=false;
       try{
         await timing.phase('preflight_ms',preflight);

@@ -104,3 +104,21 @@ test('visible workspace starts once per arrival with bounded return and no hidde
   assert.equal(enter(null,true),false);
   assert.equal(enter('two',true),true);
 });
+
+test('agent arrival has its own short debounce and a mode change cancels it',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const warmup=composerWarmup();
+  let calls=0;
+  const plan=mode=>warmup.plan(()=>true,()=>calls++,mode);
+  plan('agent');
+  t.mock.timers.tick(259);
+  assert.equal(calls,0);
+  plan('chat');
+  t.mock.timers.tick(300);
+  assert.equal(calls,0);
+  plan('agent');
+  t.mock.timers.tick(260);
+  assert.equal(calls,1);
+  t.mock.timers.tick(1500);
+  assert.equal(calls,1);
+});

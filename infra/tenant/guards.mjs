@@ -105,13 +105,13 @@ export function withMemoryReservations(driver,io=fs,uid=process.getuid()){
   }
   return {
     ...driver,canFit,memoryStatus,cpuPressure,
-    async start(key,mode,hosts,signal){
+    async start(key,mode,hosts,signal,timing){
       if(held.has(key))throw Error('Workspace memory already reserved');
       if(cpuPressure()||!canFit(mode))
         throw Object.assign(Error('Resource pressure'),{status:409,capacity:true});
       const hold={limit:needFor(mode),ready:false};
       held.set(key,hold);
-      const target=await driver.start(key,mode,hosts,signal);
+      const target=await driver.start(key,mode,hosts,signal,timing);
       try{hold.measure=await driver.memoryReader?.(key,mode)}catch{}
       hold.ready=true;
       return target;

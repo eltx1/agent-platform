@@ -52,7 +52,10 @@ function setup(t,{live=true,native=1}={}){
 
 test('live OpenClaw roster preserves the original workspace and scopes each specialist to its own state directory',()=>{
   const {agents}=configFor('1'.repeat(64));
-  assert.equal(agents.entries.platform.default,true);
+  assert.equal(agents.ownership,'explicit');
+  assert.equal(agents.defaults.systemAgent.agentId,'platform');
+  assert.equal(agents.defaults.authInheritance.agentId,'platform');
+  assert.equal(agents.entries.platform.default,undefined);
   assert.equal(agents.entries.platform.workspace,'/home/node/.openclaw/workspace');
   for(const role of ['coding','marketing','research','data']){
     assert.equal(agents.entries[role].workspace,'/home/node/.openclaw/workspace-'+role);

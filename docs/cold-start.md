@@ -1,0 +1,62 @@
+# Diagnosing a slow workspace launch
+
+The reported 44 s wake and 76 s permission switch are elapsed observations. Neither measurement identifies which component used those seconds. The 32 s difference alone is insufficient to charge the old container, OpenClaw, the router or the model. The following changes target costs reproduced before any model request.
+
+## Where time goes
+
+1. The broker can join compatible speculative work. A live workspace can serve the same grants without relaunch. On changed grants the broker retires the tenant and its forwarding peer while holding the owner lock. The browser has a bounded profile flush and Docker gives the process a graceful stop window. The two independent, label-filtered inventory calls for the network and peer now overlap. Removal still happens in order.
+2. Capacity admission can evict a different idle workspace. No live job or connected private viewer is evicted for a warmup.
+3. After checks on the store, volumes, network, container and limits, the broker polls OpenClaw core readiness. A new bridge, credential and configuration keep one grant from inheriting another. A container started after idle still needs to load the gateway. The existing 84 s launch deadline starts at preflight. It is a ceiling, not a delay.
+4. Only after readiness can a model request from that launch reach the relay. Examine the relay's queue, policy, response headers, first visible text and completion times for that request. The last three use the same origin. Their sum is meaningless. A large interval before headers spans upstream routing, network and provider work. Use private router and provider timings to distinguish them. Compare browser submit-to-first-render with the server timeline separately.
+
+## What changed in OpenClaw configuration
+
+OpenClaw 2026.12.17 was rewriting the generated configuration at startup. Its migration log reported the retired per-agent default, implicit surface ownership and an implicit addition of Skill Workshop to restricted plugin lists. Each launch creates a new working copy, so this compatibility work could recur.
+
+The generator now emits the pinned release's current configuration semantics. Multi-agent rosters assign system tasks, credential inheritance and Talk to the same platform agent as the old automatic migration. Single-agent workspaces retain their sole owner. The managed policy uses current skill and model configuration semantics. This affects new disposable config files only. Database validation, state upgrades and recovery continue to run. Recheck these fields on each engine upgrade.
+
+Browser grants load the browser and memory plugins. A fetch grant keeps memory and the built-in web_fetch tool. Search and paid X retain their required dedicated providers. Tool permissions and allowed hostnames remain separate checks. There is no shared runtime, writable code cache, permission union or extension of idle leases.
+
+## Reading the admin report
+
+Use the workspace cold starts section and the broker's bounded `lord-runtime-cold` samples. The report has the latest 64 attempts since broker restart. The duration summaries include successful attempts only. Warm reuse produces no new cold sample.
+
+| Field | Interpretation |
+| --- | --- |
+| `retire_ms` | Shutdown for this owner immediately before launch. Absent when there was no old entry. |
+| `scope_change_ms` | That same shutdown duration for changed grants only. A subset of `retire_ms`. |
+| `admission_ms` | Capacity checks and idle evictions in the pool. |
+| `launch_ms` | Preflight through core readiness, equivalent to the previous total. |
+| `total_ms` | Sum of previous retirement if present, admission and launch. |
+
+The launch breakdown remains preflight, volumes, network, container, verification and gateway. Gateway initialization starts during container launch, so the gateway field measures residual wait. Failed admission before driver startup, joining an existing preparation, model work, team retry delays and client rendering are outside this sample. Compare distributions rather than summing medians. Logs contain durations and readiness only.
+
+## Reproduce a local comparison
+
+On a disposable machine use the trusted unpacked OpenClaw package at 2026.12.17 with Node 24. Use a CPU affinity matching your test host. Run from the repository root.
+
+```sh
+node --test test/tenant-cold-start.test.mjs test/native-startup.test.mjs test/tenant-guards.test.mjs
+node test/tenant-boot-profile.mjs /path/to/node_modules/openclaw 3
+```
+
+The opt-in probe starts one loopback gateway at a time. It alternates order between the previous and current browser-grant configs, uses fresh temporary state and synthetic credentials, and stops at the same readiness predicate as the broker. It enables startup traces only in this fixture and emits selected metrics. No browser page, model call, Docker lifecycle, remote provider or user session is involved.
+
+On Node 24.24.0 with CPU affinity limited to two cores, three paired runs produced these timings in milliseconds. Other jobs shared the host.
+
+| Run | Previous readiness | Current readiness | Previous CLI bootstrap | Current CLI bootstrap |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 24,166 | 17,896 | 11,199 | 5,008 |
+| 2 | 24,107 | 17,366 | 11,544 | 3,531 |
+| 3 | 21,709 | 23,042 | 7,786 | 4,541 |
+| Median | 24,107 | 17,896 | 11,199 | 4,541 |
+
+The median readiness time fell by 25.8%. One pair was slower overall. CLI bootstrap decreased in all three. The startup trace showed 17 plugins loaded previously and two now, with zero observed load failures. The compatibility config rewrite ran in all three legacy launches and none of the current launches. The small sample gives no production p95 or guarantee.
+
+A separate gateway check with a local synthetic provider returned HTTP 200 for openclaw/platform and offered browser and session_status only. A fetch check reached URL validation and rejected a malformed URL. No public page or real provider was used. The local environment denied Unix sockets, so the full network peer and Talk integration still need host validation.
+
+## Rollout verification
+
+Run cold, warm, idle-expired and changed-grant cases on the same isolated test account and host. Compare a plain task, a host-scoped page read and a return to the plain task. Confirm same-scope reuse, grant revocation, local speech, native skill listing, memory reads, tool access and private handoff. Record success and failure counts alongside median and p95 from enough samples under similar host load. Never lower the readiness threshold, replay paid actions or recycle a privileged runtime to improve a measurement.
+
+References include [OpenClaw multi-agent routing](https://docs.openclaw.ai/concepts/multi-agent) and [gateway startup diagnostics](https://docs.openclaw.ai/cli/gateway/restart-and-supervision).

@@ -98,12 +98,17 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   ensure(/^[a-f0-9]{64}$/.test(token));
   const config=JSON.parse(readFileSync(join(src,'../openclaw.example.json')));
   ensure(Array.isArray(hosts)&&hosts.length<=8&&hosts.every(publicHost));
-  if(hosts.length)config.browser.ssrfPolicy.allowedHostnames=[...new Set(hosts)];
+  if(hosts.length){
+    config.browser.ssrfPolicy.allowedHostnames=[...new Set(hosts)];
+    // A host grant only adds the browser to normal workspace access.
+    // Do not eagerly load unrelated providers, channels or computer tools.
+    config.plugins={allow:['browser','memory-core']};
+  }
   config.models={mode:'replace',providers:{pilot:{baseUrl:'http://lord-agent-proxy:8080/v1',
     apiKey:token,api:'openai-completions',models:[{id:'lord-pilot',name:'Lord AI',input:['text'],contextWindow:64000,maxTokens:4096}]}}};
   // These paths live on the owner's state volume. Keep the original default
   // agent and its existing data, and let OpenClaw allocate each agentDir.
-  const entries={platform:{default:true,workspace:'/home/node/.openclaw/workspace'}};
+  const entries={platform:{workspace:'/home/node/.openclaw/workspace'}};
   for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
   // The managed workspace has short identity, role and memory files.
   // Cap automatic bootstrap separately from deliberate file / memory reads.
@@ -111,6 +116,11 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   // skills.files.get. Do not send the full catalog on every inference.
   config.skills={limits:{maxSkillsInPrompt:0,maxSkillsPromptChars:0}};
   config.update={checkOnStart:false};
+  // This is fresh 2026.12.17 config on every launch, never legacy tenant
+  // config. Declare current model, skill tool and plugin policy semantics.
+  // Otherwise startup rewrites the disposable file and expands allowlists
+  // with the formerly built-in skill-workshop. State upgrades stay enabled.
+  config.meta={migrations:{modelPolicyAllowlist:true,skillWorkshopPlugin:true,skillLibraryToolSplit:true}};
   config.agents={defaults:{contextInjection:'continuation-skip',model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
   if(dialog){
     ensure(!chat&&!search&&!repo&&!hosts.length);
@@ -155,13 +165,16 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
         maxCharsCap:9000,maxResponseBytes:400000,maxRedirects:0,timeoutSeconds:12,cacheTtlMinutes:0,
         ssrfPolicy:{dangerouslyAllowPrivateNetwork:false}}:{enabled:false}
     };
+    // web_fetch is a core tool. Keep the normal memory backend available
+    // for read-only workspace inspection without loading a browser plugin.
+    if(search==='fetch')config.plugins={allow:['memory-core']};
     if(search===true||search==='web'){
       const provider=config.tools.web.search.provider;
       config.plugins={allow:[provider],load:{paths:['/opt/lord/runtime/search']},entries:{[provider]:{enabled:true}}};
     }
     if(search==='x'){
       ensure(typeof xKey==='string'&&/^xai-[a-zA-Z0-9_-]{24,450}$/.test(xKey));
-      config.agents.entries={research:{...entries.research,default:true}};
+      config.agents.entries={research:entries.research};
       config.plugins={allow:['lord-x'],load:{paths:['/opt/lord/runtime/search']},entries:{'lord-x':{enabled:true}}};
     }
   }
@@ -169,6 +182,14 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     ensure(/^[a-f0-9-]{36}$/.test(repo.job)&&Number.isSafeInteger(repo.attempt));
     config.tools.allow=['github__repository','mcp__github__repository','github_repository','repository'];
     config.mcp={servers:{github:{command:'node',args:['/opt/lord/native-github.mjs',repo.job,String(repo.attempt)],requestTimeoutMs:40000}}};
+  }
+  if(Object.keys(config.agents.entries).length>1){
+    // Match OpenClaw's projection of the retired platform.default marker.
+    // Single-agent gateways already have an unambiguous owner.
+    config.agents.ownership='explicit';
+    config.agents.defaults.systemAgent={agentId:'platform'};
+    config.agents.defaults.authInheritance={agentId:'platform'};
+    config.talk={agentId:'platform'};
   }
   return config;
 }
@@ -210,8 +231,11 @@ export function networkManager(docker,root,image){
   const inspect=async k=>JSON.parse(await docker(['network','inspect',bridge(k)]))[0];
   async function stop(k){
     ensure(valid(k));
-    if((await list('container',k)).includes(peer(k)))await docker(['rm','-f',peer(k)]);
-    if((await list('network',k)).includes(bridge(k)))await docker(['network','rm',bridge(k)]);
+    // The old tenant is stopped and its owner lock is still held. The two
+    // label reads are independent. Removal must remain peer first.
+    const [containers,networks]=await Promise.all([list('container',k),list('network',k)]);
+    if(containers.includes(peer(k)))await docker(['rm','-f',peer(k)]);
+    if(networks.includes(bridge(k)))await docker(['network','rm',bridge(k)]);
     rmSync(join(links,k),{recursive:true,force:true});
   }
   async function cleanup(){
@@ -267,7 +291,9 @@ export function networkManager(docker,root,image){
       // A zero-grant workspace can preload the local speech provider. It
       // opens no microphone, session or relay until an authorised Talk open.
       if(dialog||talk){
+        const owner=cfg.talk?.agentId;
         installTalk(file('talk'),cfg);
+        if(owner)cfg.talk.agentId=owner;
         if(dialog)cfg.plugins.allow.push('browser','memory-core');
       }
       if(talk){

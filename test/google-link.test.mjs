@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import net from 'node:net';
+import {DatabaseSync} from 'node:sqlite';
+import {registrationPolicy} from '../lib/registration-policy.mjs';
 import {generateKeyPairSync,sign} from 'node:crypto';
 
 test('password settings link a verified Google identity to the same workspace, not an existing separate account', async t=>{
@@ -17,6 +19,11 @@ test('password settings link a verified Google identity to the same workspace, n
   const probe=net.createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
   const port=probe.address().port;await new Promise(ok=>probe.close(ok));
   const url='http://127.0.0.1:'+port;
+  // Simulate a deployment that explicitly permits password enrollment.
+  const seed=new DatabaseSync(join(dir,'test.sqlite'));
+  seed.exec('CREATE TABLE audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,target TEXT NOT NULL,created INTEGER NOT NULL)');
+  registrationPolicy(seed,false).set('fixture',{passwordSignup:true,revision:0});
+  seed.close();
   const app=spawn(process.execPath,['--import',preload,'server.mjs'],{env:{...process.env,
     HOST:'127.0.0.1', DB_PATH:join(dir,'test.sqlite'), APP_ORIGIN:url, PORT:String(port), GOOGLE_CLIENT_ID:'local-client'}});
   t.after(async()=>{if(app.exitCode===null){const end=once(app,'exit');app.kill();await end}await rm(dir,{recursive:true,force:true})});
@@ -35,14 +42,22 @@ test('password settings link a verified Google identity to the same workspace, n
   const enc=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
   function credential(sub,nonce){
     const now=Math.floor(Date.now()/1000);
-    const message=enc({kid:key.kid,alg:key.alg})+'.'+enc({iss:'https://accounts.google.com',aud:'local-client',iat:now,exp:now+600,email:'same@example.org',sub,nonce});
+    const message=enc({kid:key.kid,alg:key.alg})+'.'+enc({iss:'https://accounts.google.com',aud:'local-client',iat:now,exp:now+600,email:'same@example.org',email_verified:true,sub,nonce});
     return message+'.'+sign('RSA-SHA256',Buffer.from(message),privateKey).toString('base64url');
+  }
+  async function signIn(subject,signup=false){
+    const verifier='d'.repeat(64);
+    const {nonce}=await (await post(google+'/start',{verifier})).json();
+    return post(google,{credential:credential(subject,nonce),verifier,signup});
   }
   const register=handle=>post('/api/register',{handle,password:pw});
   const a=extract(await register('localowner'));
   const a2=extract(await post('/api/login',{handle:'localowner',password:pw}));
   const b=extract(await register('otherowner'));
-  const separate=extract(await post(google,{credential:credential('separate')}));
+  const unlinked=await signIn('separate');
+  assert.equal(unlinked.status,409);
+  assert.equal((await unlinked.json()).error,'google_new');
+  const separate=extract(await signIn('separate',true));
   assert.equal((await state(a)).googleLink,'available');
   assert.equal((await state(separate)).googleLink,'linked');
   assert.equal((await post(start,{password:pw})).status,401);
@@ -56,7 +71,7 @@ test('password settings link a verified Google identity to the same workspace, n
   assert.equal((await post(complete,{credential:credential('brand-new',nonce)},a)).status,200);
   assert.equal((await post(complete,{credential:credential('brand-new',nonce)},a)).status,401);
   assert.equal((await post(google,{credential:credential('brand-new',nonce)})).status,401);
-  const signedIn=extract(await post(google,{credential:credential('brand-new')}));
+  const signedIn=extract(await signIn('brand-new'));
   assert.equal((await state(signedIn)).user.handle,'localowner');
   assert.equal((await state(signedIn)).work[0].title,'Keep this intact');
   assert.equal((await post('/api/login',{handle:'localowner',password:pw})).status,200);

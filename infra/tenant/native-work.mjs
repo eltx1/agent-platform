@@ -212,7 +212,7 @@ export function previewStream(user,job,attempt,key,transport=fetch){
 // Serialized into the tenant, alongside withGateway only. A successful
 // agent.wait is bound to the exact session created by sessions_spawn.
 // No histories, session labels, credentials or model names leave this RPC.
-export async function subagentOperation(job,hello,rpc){
+export async function subagentOperation(job,hello,rpc,observe=()=>{}){
   const {action,role}=job;
   const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(x);
   const prefix='agent:'+role+':subagent:';
@@ -246,25 +246,61 @@ export async function subagentOperation(job,hello,rpc){
     return {stopped:ack?.ok===true&&ack.status==='aborted'&&ack.abortedRunId===runId};
   }
   if(action!=='team.wait')throw Error('Unsupported child operation');
-  const result=await rpc('agent.wait',{runId,timeoutMs:7500});
-  if(result?.runId!==runId)throw Error('Wrong child run');
-  if(['pending','timeout'].includes(result.status))return {pending:true};
-  const receipt=result.terminalReceipt,answer=result.terminalReply;
-  // The lifecycle event and its final receipt may be published separately.
-  // An incomplete snapshot is never itself evidence of a successful turn.
-  if(result.status==='ok'&&(!receipt||!answer)&&(!receipt||receipt.runId===runId)&&
-     (!answer||answer.disposition==='visible'))return {settling:true};
-  if(result.status!=='ok'||result.stopReason!=='stop'||receipt?.runId!==runId||!uuid(receipt.sessionId)||
-     receipt.terminalDisposition!=='visible'||receipt.effective?.provider!=='pilot'||receipt.effective?.model!=='lord-pilot'||
-     !Array.isArray(receipt.successfulToolNames)||receipt.successfulToolNames.length||
-     answer?.disposition!=='visible'||typeof answer.text!=='string'||!answer.text.trim())throw Error('Unverified child response');
-  const {session:s}=await rpc('sessions.describe',{key,agentId:role,includeLastMessage:false,includeDerivedTitles:false});
-  if(!s||s.key===key&&s.agentId===role&&s.sessionId===receipt.sessionId&&s.abortedLastRun===undefined)
-    return {settling:true};
-  if(s?.key!==key||s.agentId!==role||s.sessionId!==receipt.sessionId||s.createdVia!=='spawn'||
-     s.createdActor?.id!=='delegator'||s.subagentRole!=='leaf'||s.spawnDepth!==1||s.abortedLastRun!==false)
-    throw Error('Unverified child session');
-  return {text:answer.text.trim().slice(0,3600)};
+  // Re-read on this connection while the lifecycle and session stores catch
+  // up. A validated receipt lives only in this closure, never in broker state.
+  // Reconnecting starts from agent.wait again, never from a partial proof.
+  const delays=[100,250,500,1000,1800];
+  const until=performance.now()+13000;
+  let proof;
+  for(let i=0;;i++){
+    if(!proof){
+      observe('wait');
+      const result=await rpc('agent.wait',{runId,timeoutMs:i?1000:7500});
+      if(result?.runId!==runId)throw Error('Wrong child run');
+      if(['pending','timeout'].includes(result.status))return {pending:true};
+      const receipt=result.terminalReceipt,answer=result.terminalReply;
+      observe('terminal');
+      if(result.status!=='ok'||result.stopReason!=null&&result.stopReason!=='stop'){
+        if(result.stopReason==='length')observe('length');
+        throw Error('Unverified child response');
+      }
+      // Do not poll through conflicting, hidden, or tool-bearing evidence.
+      observe('receipt');
+      if(receipt!=null&&(receipt.runId!==runId||!uuid(receipt.sessionId)||
+         receipt.terminalDisposition!=='visible'||receipt.effective?.provider!=='pilot'||receipt.effective?.model!=='lord-pilot'||
+         !Array.isArray(receipt.successfulToolNames)||receipt.successfulToolNames.length))throw Error('Unverified child response');
+      observe('reply');
+      if(answer!=null&&(answer.disposition!=='visible'||typeof answer.text!=='string'||!answer.text.trim()))
+        throw Error('Unverified child response');
+      if(receipt&&answer&&result.stopReason==='stop'){
+        proof={sessionId:receipt.sessionId,endedAt:result.endedAt,text:answer.text.trim().slice(0,3600)};
+      }else observe(!receipt?'receipt_pending':!answer?'reply_pending':'stop_pending');
+    }
+    if(proof){
+      observe('describe');
+      const {session:s}=await rpc('sessions.describe',{key,agentId:role,includeLastMessage:false,includeDerivedTitles:false});
+      observe('session');
+      if(s!=null){
+        if(s.key!==key||s.agentId!==role||s.sessionId!==proof.sessionId||s.createdVia!=='spawn'||
+           s.createdActor?.id!=='delegator'||s.subagentRole!=='leaf'||s.spawnDepth!==1||
+           s.abortedLastRun!==undefined&&s.abortedLastRun!==false||
+           s.lastRunId!==undefined&&s.lastRunId!==runId||s.lastRunError!=null||
+           s.status!==undefined&&!['done','running'].includes(s.status))throw Error('Unverified child session');
+        if(s.abortedLastRun===false)return {text:proof.text};
+        // OpenClaw 2026.12.17 subagent-registry-helpers removes this flag
+        // on terminal projection. Its absence alone proves nothing. Require
+        // an exact successful completion of this run and its end timestamp.
+        if(s.status==='done'&&s.lastRunId===runId&&Number.isSafeInteger(proof.endedAt)&&
+           proof.endedAt>0&&s.endedAt===proof.endedAt){
+          observe('completed_run');
+          return {text:proof.text};
+        }
+      }
+      observe('session_pending');
+    }
+    if(i>=delays.length||performance.now()+delays[i]>=until)return {settling:true};
+    await new Promise(resolve=>setTimeout(resolve,delays[i]));
+  }
 }
 
 // Keep one pool lease per owner. An abort requested while a child is being
@@ -286,7 +322,16 @@ export function teamChild({role,parent,prompt,invoke,fallback,abort,now=()=>perf
     const task=[prompt.at(-1).content,...prompt.filter(m=>m.role==='system').map(m=>m.content)].join('\n');
     let ref;
     try{
-      const r=await invoke({action:'team.spawn',role,parent,task});
+      // Only an explicit rejection by the startup authorization gate is
+      // known not to have dispatched. Never repeat an ambiguous mutation.
+      let r;
+      for(let i=0;;i++){
+        r=await invoke({action:'team.spawn',role,parent,task});
+        if(r?.starting!==true||Object.keys(r).length!==1)break;
+        if(stopping||i>=3)throw Error('Child registration unavailable');
+        await new Promise(resolve=>setTimeout(resolve,500*2**i));
+        if(stopping)throw Error('Cancelled before dispatch');
+      }
       if(r?.unsupported===true&&Object.keys(r).length===1)ref={unsupported:true};
       else if(typeof r?.key==='string'&&typeof r?.runId==='string')ref={key:r.key,runId:r.runId};
       else throw Error('Missing child');

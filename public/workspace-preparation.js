@@ -39,13 +39,14 @@ export function composerWarmup(schedule=setTimeout,cancel=clearTimeout){
   }
   return {
     stop,
-    plan(eligible,run){
+    plan(eligible,run,intent='chat'){
       stop();
       if(!eligible())return;
+      // Reserve extra time for a mic tap in Chat. Otherwise debounce rapid navigation.
       timer=schedule(()=>{
         timer=undefined;
         if(eligible())run();
-      },1400);
+      },intent==='agent'?260:1400);
     }
   };
 }

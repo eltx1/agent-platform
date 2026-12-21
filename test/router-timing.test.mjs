@@ -89,6 +89,12 @@ test('malformed or unavailable readings cannot affect receipts or introduce raw 
 test('boot report considers the newest 64 attempts and summarizes only successful ready times',t=>{
   const f=fixture(t);
   assert.equal(f.bootReport(),null);
+  const mixed=f.bootReport([{ready:true,total_ms:30000},{ready:true,total_ms:50000,retire_ms:20000,
+    scope_change_ms:20000,admission_ms:500,launch_ms:29500},{ready:false,total_ms:32000,retire_ms:1500}]);
+  assert.deepEqual(mixed.metrics.scope_change_ms,{count:1,median:20000,p95:20000});
+  assert.equal(mixed.metrics.admission_ms.median,500);
+  assert.equal(mixed.metrics.launch_ms.median,29500);
+  assert.equal(mixed.metrics.retire_ms.count,1);
   assert.equal(f.bootReport([null,{ready:1,total_ms:15},{ready:true,total_ms:-1}]),null);
   const attempts=[{ready:false,total_ms:14000},...Array.from({length:62},(_,i)=>({
     ready:true,total_ms:100+i,gateway_ms:i,preflight_ms:12,volumes_ms:500,

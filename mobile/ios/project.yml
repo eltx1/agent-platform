@@ -3,6 +3,9 @@ options:
   deploymentTarget:
     iOS: "16.0"
 packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS.git
+    exactVersion: 10.1.0
   GoogleMobileAds:
     url: https://github.com/googleads/swift-package-manager-google-mobile-ads.git
     exactVersion: 13.13.0
@@ -14,6 +17,8 @@ targets:
     type: application
     platform: iOS
     dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
       - package: GoogleMobileAds
         product: GoogleMobileAds
       - package: GoogleUserMessagingPlatform
@@ -22,7 +27,7 @@ targets:
       - path: Workspace
         excludes: [Info.plist]
     preBuildScripts:
-      - name: Configure Google Ad Manager
+      - name: Configure Google Ad Manager and Sign-In
         script: /bin/sh "$SRCROOT/configure-ads.sh"
         inputFiles: ["$(SRCROOT)/Workspace/Info.plist", "$(SRCROOT)/configure-ads.sh"]
         outputFiles: ["$(DERIVED_FILE_DIR)/LordInfo.plist"]
@@ -31,6 +36,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.superintelligent.workspace
         WORKSPACE_ORIGIN: https://lordai.net
+        LORD_GOOGLE_IOS_CLIENT_ID: ""
         GAM_APP_ID: "from-file"
         GAM_TEST_ADS: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

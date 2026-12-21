@@ -49,13 +49,13 @@ English is the fallback. The initial page and language switch honor a signed-in 
 
 Usernames accept 3–32 ASCII letters, digits, underscores and single internal dots. Case is normalized. Dots are significant, so `sara.ali` and `saraali` are separate usernames. The username is public and the form does not accept email addresses.
 
-The home screen introduces the Super Intelligent Agent in Arabic and English. Visitors can switch between three labeled, locally rendered examples of planning, writing and list comparison. The examples make no model calls. Try this task carries the selected example into an editable workspace after authentication. A compact form below the landing page actions defaults to registration. The same form switches to sign-in in place. Create account and Sign in link directly to `/#signup` and `/#login`. Registration takes a username and password and signs the new member in immediately. Authenticated members land in their private workspace. Social and the blog remain accessible to visitors.
+The home screen introduces the Super Intelligent Agent in Arabic and English. Visitors can switch between three labeled, locally rendered examples of planning, writing and list comparison. The examples make no model calls. Try this task carries the selected example into an editable workspace after authentication. A compact form below the landing page actions defaults to registration. The same form switches to sign-in in place. Create account and Sign in link directly to `/#signup` and `/#login`. Google is shown first when configured. The administrator controls new username and password registrations independently of existing sign-ins. Authenticated members land in their private workspace. Social and the blog remain accessible to visitors.
 
-## Google sign-in on the web
+## Google sign-in and enrollment
 
-Create a Google Identity Services Web application client with the authorized JavaScript origin `https://lordai.net`. Set the public `GOOGLE_CLIENT_ID` in the web service environment and restart the web service. The web client uses the official popup button and a same-origin JSON callback at `/api/auth/google`. It needs no client secret. The button stays hidden until configured. Embedded Android and iOS WebViews use password login pending native sign-in integration.
+Configure the public web client in `GOOGLE_CLIENT_ID` and add any mobile presenters to `GOOGLE_NATIVE_CLIENT_IDS`. With Google configured, new accounts default to Google only. Existing members can sign in with their password and link Google from **Account security** to keep their workspace. The **Administration → Overview → Password registration** switch takes effect immediately and writes an audit event.
 
-The server checks the signed ID token against Google's public keys, issuer, audience and expiration. A first sign-in assigns a random public handle. Returning users are matched by Google subject. Password accounts stay separate. Before launch, test initial registration, logout and return with the same Google account on the authorized origin.
+See [Google sign-in setup, deployment and tests](docs/google-signin.md) for the web origin, native clients, onboarding behavior and recovery.
 
 ## Social and private work
 

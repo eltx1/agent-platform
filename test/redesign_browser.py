@@ -36,6 +36,8 @@ with sync_playwright() as p:
     expect(page.locator("#guestTitle")).to_be_visible()
     assert urlsplit(page.locator(".brand-icon").get_attribute("src")).path == "/icon-192.png"
     assert page.request.get(ORIGIN + "/workspace.css").ok
+    expect(page.locator("#quickFind")).to_be_hidden()
+    assert page.locator(".paper-model").evaluate("el=>el.complete && el.naturalWidth>0")
     capture(page, "guest-mobile-ar")
     page.locator("#lang").click()
     expect(page.locator("html")).to_have_attribute("dir", "ltr")
@@ -57,7 +59,16 @@ with sync_playwright() as p:
     expect(page.locator("header .guest-signup")).to_be_hidden()
     expect(page.locator("#left")).to_have_value("البحث\nالتصميم")
     capture(page, "agent-mobile-ar")
-    page.locator("#chatMode").click()
+    page.keyboard.press("Control+k")
+    expect(page.locator("#jumpTo")).to_be_visible()
+    expect(page.locator("#jumpTo input")).to_be_focused()
+    expect(page.locator("#jumpTo button").filter(has_text="الإدارة")).to_have_count(0)
+    page.locator("#jumpTo input").fill(page.locator("#chatMode").text_content())
+    # Explicitly discard the fixture comparison when switching modes.
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.keyboard.press("Enter")
+    expect(page.locator("#jumpTo")).to_be_hidden()
+    expect(page.locator("#chatMode")).to_have_attribute("aria-pressed","true")
     expect(page.locator("#prompt")).to_be_visible()
     capture(page, "chat-mobile-ar")
     page.locator("#socialNav").click()

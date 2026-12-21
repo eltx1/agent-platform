@@ -104,3 +104,25 @@ test('handshake and sequential RPCs share a bounded deadline and never retry a t
   assert.deepEqual(ws.sent.map(x=>x.method),['connect','agents.files.get','agents.files.set']);
   assert.ok(ws.closed);
 });
+
+test('only a startup authorization denial of a spawn proves the child was never dispatched',async()=>{
+  for(const [launch,code,retryable,reason,method,expected] of [
+    [true,'UNAVAILABLE',true,'startup-sidecars','tools.invoke','startup_rejected'],
+    [false,'UNAVAILABLE',true,'startup-sidecars','tools.invoke'],
+    [true,'UNAVAILABLE',false,'startup-sidecars','tools.invoke'],
+    [true,'UNAVAILABLE',true,'busy','tools.invoke'],
+    [true,'UNAVAILABLE',true,'startup-sidecars','agent.wait'],
+    [true,'INVALID_REQUEST',true,'startup-sidecars','tools.invoke']
+  ]){
+    const ws=new LocalSocket(),started=Promise.withResolvers();
+    const pending=withGateway(ws,'test','operator.write',(hello,rpc)=>{
+      started.resolve();
+      return rpc('tools.invoke',{name:'sessions_spawn'});
+    },launch);
+    ws.challenge();ws.hello(['operator.write']);
+    await started.promise;
+    ws.frame({type:'res',id:'2',ok:false,error:{code,retryable,details:{reason,method},message:'private'}});
+    await assert.rejects(pending,e=>e.code===expected&&e.message==='RPC failed');
+    assert.equal(ws.sent.length,2);
+  }
+});

@@ -13,7 +13,7 @@ import {controls,validatePlan} from '../lib/task-controls.mjs';
 import {teamBrief} from '../lib/team-turns.mjs';
 import {keyOf} from '../infra/tenant/pool.mjs';
 import {runRegistry,parallelTeam,teamReporter,subagentOperation,teamChild} from '../infra/tenant/native-work.mjs';
-import {validRequest} from '../infra/tenant/native.mjs';
+import {validRequest,teamObservation} from '../infra/tenant/native.mjs';
 import {configFor} from '../infra/tenant/live/network.mjs';
 import {teamTicketOf} from '../infra/tenant/pilot/host-model.mjs';
 const lead='coding',team=['data','marketing'];
@@ -85,7 +85,8 @@ function fixture(t,plan=make()){
     const data=JSON.stringify({owner:keyOf('a'),nonce:randomUUID(),at:Date.now(),...fields});
     return post(data,{'x-lord-signature':createHmac('sha256',key).update('lord-ai-relay/1\n'+data).digest('hex')});
   }
-  const reporter=attempt=>teamReporter('a','j',attempt,readerKey,async(_,o)=>Response.json(await post(o.body,o.headers)));
+  const reporter=(attempt,deliver=async post=>Response.json(await post()))=>teamReporter('a','j',attempt,readerKey,
+    async(_,o)=>deliver(()=>post(o.body,o.headers),JSON.parse(o.body)));
   const invoke=(execute,abort=async()=>false,attempt=2,requested=grants)=>registry.parallel('a','j',attempt,group=>parallelTeam({
     plan:ctl.plan('j'),lead,grants:requested,group,messages:[{role:'user',content:'Review'}],
     session:role=>'user-'+role,execute,abort,finish:reporter(attempt)
@@ -283,6 +284,32 @@ test('native RPC accepts only a quiet isolated run, its exact session and visibl
   await assert.rejects(subagentOperation(nativeTask,teamHello,async()=>spawnReply(childRef('coding'))),/Unverified spawn/);
 });
 
+test('OpenClaw terminal projection drops the abort flag but proves the exact done run and end time',async()=>{
+  const {key,runId}=childRef('data'),sessionId=randomUUID(),endedAt=1797869913428;
+  const job={action:'team.wait',role:'data',key,runId};
+  const proof={runId,status:'ok',stopReason:'stop',endedAt,terminalReply:{disposition:'visible',text:'confirmed'},
+    terminalReceipt:{runId,sessionId,terminalDisposition:'visible',effective:{provider:'pilot',model:'lord-pilot'},successfulToolNames:[]}};
+  const done={key,sessionId,agentId:'data',createdVia:'spawn',createdActor:{id:'delegator'},subagentRole:'leaf',
+    spawnDepth:1,status:'done',lastRunId:runId,endedAt};
+  const read=(session,stages=[])=>subagentOperation(job,teamHello,async method=>
+    method==='agent.wait'?proof:{session},phase=>stages.push(phase));
+  const stages=[];
+  assert.deepEqual(await read(done,stages),{text:'confirmed'});
+  assert.equal(stages.at(-1),'completed_run');
+  for(const change of [{abortedLastRun:true},{abortedLastRun:null},{status:'killed'},{status:'failed'},{status:'timeout'},
+    {status:'interrupted'},{lastRunId:randomUUID()},{lastRunError:'failed'},{sessionId:randomUUID()},
+    {lastRunId:randomUUID(),abortedLastRun:false},{status:'failed',abortedLastRun:false}]){
+    await assert.rejects(read({...done,...change}),/Unverified child session/);
+  }
+  // Missing data must not be treated as success. Reveal the real proof
+  // only after replaying several incomplete snapshots of the same child.
+  const partial=[{lastRunId:undefined},{status:undefined},{endedAt:undefined},{endedAt:endedAt-1},{}];
+  let checks=0;
+  assert.deepEqual(await subagentOperation(job,teamHello,async method=>
+    method==='agent.wait'?proof:{session:{...done,...partial[checks++]}}),{text:'confirmed'});
+  assert.equal(checks,5);
+});
+
 test('parallel native children settle once before synthesis and expose only method and elapsed time',async t=>{
   const f=fixture(t),release=Promise.withResolvers(),children=new Map(),parent='a'.repeat(64);
   const run=f.registry.parallel('a','j',2,group=>parallelTeam({
@@ -367,7 +394,7 @@ test('a stop during registration aborts the exact child once and a paused team c
 test('delayed terminal and session publication re-read one exact run without replay or a second grant',async()=>{
   const ref=childRef('data'),sessionId=randomUUID(),{runId,key}=ref;
   const actions=[];
-  let calls=0;
+  let calls=0,describes=0;
   const rpc=async method=>{
     if(method==='agent.wait'){
       const result={runId,status:'ok',stopReason:'stop'};
@@ -377,7 +404,7 @@ test('delayed terminal and session publication re-read one exact run without rep
         terminalReply:{disposition:'visible',text:'checked'}};
     }
     assert.equal(method,'sessions.describe');
-    return calls===2?{}:{session:{key,sessionId,agentId:'data',createdVia:'spawn',
+    return ++describes===1?{}:{session:{key,sessionId,agentId:'data',createdVia:'spawn',
       createdActor:{id:'delegator'},subagentRole:'leaf',spawnDepth:1,abortedLastRun:false}};
   };
   const child=teamChild({role:'data',parent:nativeTask.parent,prompt:[{role:'user',content:nativeTask.task}],
@@ -389,7 +416,8 @@ test('delayed terminal and session publication re-read one exact run without rep
       return subagentOperation(job,teamHello,rpc);
     }});
   assert.equal(await child.run(),'checked');
-  assert.deepEqual(actions,['team.spawn',...Array(4).fill('team.wait')]);
+  assert.deepEqual(actions,['team.spawn','team.wait','team.wait']);
+  assert.equal(calls,2);assert.equal(describes,2);
 });
 
 test('persistent observation failure stops only the known child after bounded reads',async()=>{
@@ -403,4 +431,72 @@ test('persistent observation failure stops only the known child after bounded re
     }});
   await assert.rejects(child.run(),/observation unavailable/);
   assert.deepEqual(actions,['team.spawn',...Array(4).fill('team.wait'),'team.stop']);
+});
+
+
+test('no retry on conflicting evidence, even in an otherwise incomplete snapshot',async()=>{
+  const ref=childRef('data'),sessionId=randomUUID(),job={action:'team.wait',role:'data',...ref};
+  const {runId,key}=ref;
+  const terminalReceipt={runId,sessionId,terminalDisposition:'visible',
+    effective:{provider:'pilot',model:'lord-pilot'},successfulToolNames:[]};
+  const result={runId,status:'ok',stopReason:'stop',terminalReceipt,terminalReply:{disposition:'visible',text:'private'}};
+  for(const [change,phase] of [
+    [{terminalReceipt:undefined,terminalReply:{disposition:'hidden'}},'reply'],
+    [{stopReason:'length'},'length'],
+    [{terminalReply:undefined,terminalReceipt:{...terminalReceipt,successfulToolNames:['browser']}},'receipt'],
+    [{terminalReply:undefined,terminalReceipt:{...terminalReceipt,runId:randomUUID()}},'receipt'],
+    [{},'session']
+  ]){
+    const reads=[],observed=[];
+    await assert.rejects(subagentOperation(job,teamHello,async method=>{
+      reads.push(method);
+      if(method==='agent.wait')return {...result,...change};
+      return {session:{sessionId,key,agentId:'data',createdActor:{id:'someone_else'}}};
+    },step=>observed.push(step)),/Unverified child/);
+    assert.equal(observed.at(-1),phase);
+    assert.deepEqual(reads,phase==='session'?['agent.wait','sessions.describe']:['agent.wait']);
+  }
+});
+
+test('one pre-dispatch refusal keeps the same assignment, cancellation prevents another spawn',async()=>{
+  const ref=childRef('data');
+  for(const cancel of [false,true]){
+    const jobs=[],starting=Promise.withResolvers();
+    const child=teamChild({role:'data',parent:nativeTask.parent,prompt:[{role:'user',content:nativeTask.task}],
+      abort:assert.fail,fallback:assert.fail,invoke:async job=>{
+        jobs.push(job);
+        if(jobs.length===1){starting.resolve();return {starting:true}}
+        if(job.action==='team.spawn')return ref;
+        assert.equal(job.action,'team.wait');
+        return {text:'received'};
+      }});
+    const running=child.run();
+    await starting.promise;
+    if(cancel){
+      const stopped=child.stop();
+      await assert.rejects(running,/Cancelled|unavailable/);
+      assert.equal(await stopped,false);
+      assert.equal(jobs.length,1);
+    }else{
+      assert.equal(await running,'received');
+      assert.deepEqual(jobs.map(j=>j.action),['team.spawn','team.spawn','team.wait']);
+      assert.deepEqual(jobs[0],jobs[1]);
+    }
+  }
+});
+
+test('team timing and proof failures expose only allowlisted stages and bounded numeric durations',async()=>{
+  const lines=[],record=line=>lines.push(line);
+  const run=metrics=>teamObservation('team.wait',async()=>({data:{text:'private'},metrics}),record);
+  assert.deepEqual(await run({phase:'session',waits:3,describes:2,waitMs:71,describeMs:5,lag:'session_pending'}),{text:'private'});
+  await assert.rejects(run({phase:'receipt',failure:'invalid',raw:'private'}),/Unverified/);
+  await assert.rejects(run({phase:'private',failure:'unavailable',lag:'private',waitMs:'private',describes:-1}),/Gateway unavailable/);
+  assert.doesNotMatch(lines.join(''),/private|raw/);
+  const samples=lines.map(line=>JSON.parse(line.replace(/^lord-team /,'')));
+  assert.deepEqual(samples.map(s=>s.outcome),['ok','invalid','transport']);
+  assert.deepEqual(samples.map(s=>s.phase),['session','receipt',undefined]);
+  assert.equal(samples[0].waitMs,71);assert.equal(samples[0].describeMs,5);
+  assert.equal(samples[0].lag,'session_pending');
+  assert.equal(samples[2].describes,undefined);
+  assert.ok(samples.every(s=>Number.isSafeInteger(s.elapsedMs)));
 });

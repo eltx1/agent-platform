@@ -11,3 +11,6 @@
 button.flag-reply{color:var(--muted);background:transparent;border:none;font-size:.8rem;padding:.45rem;min-height:40px;line-height:1.45}
 button.flag-reply:hover{color:var(--ink);text-decoration:underline}
 .report-review{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;font:inherit}
+.erasure-page{background:var(--bg);color:var(--ink)}
+.erasure-page .panel{background:var(--card);padding:clamp(16px,4vw,32px);border-radius:22px;border:1px solid var(--line);box-shadow:var(--lift)}
+.erasure-page .request-head button{border-radius:24px;min-height:44px}

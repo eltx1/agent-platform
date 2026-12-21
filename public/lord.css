@@ -56,3 +56,19 @@
 .csv-summary tr:nth-child(even){background:color-mix(in srgb,var(--teal) 5%,transparent)}
 .studio-fields[hidden],.lord-panel label[hidden]{display:none}
 .studio-fields textarea{max-height:7rem}
+/* Public snapshots stay independent of account scripts and workspace data. */
+body.lord-public{background:#faf9f6;color:#201f1c}
+.lord-public main{border-color:#e4e1da;box-shadow:0 22px 64px -32px #42241126;border-radius:24px}
+.lord-public header b{color:#b3370b}
+.lord-public header span{color:#8c300d;background:#ffebdf}
+.lord-public article{border-color:#e4e1da}
+.lord-public footer{color:#625f59}
+@media(prefers-color-scheme:dark){
+  body.lord-public{background:#151513;color:#faf8f1}
+  .lord-public main{background:#22221f;border-color:#403e38}
+  .lord-public header b,.lord-public footer a{color:#ffab7b}
+  .lord-public header span{background:#46291e;color:#ffab7b}
+  .lord-public footer{color:#bfbab1}
+  .lord-public article,.lord-public td,.lord-public th{border-color:#403e38}
+  .lord-public th{background:#302f2c}
+}

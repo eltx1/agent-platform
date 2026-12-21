@@ -236,6 +236,7 @@ with sync_playwright() as p:
 if __name__ == "__main__":
  import runpy
  runpy.run_path(str(Path(__file__).with_name("auth_browser.py")))
+ runpy.run_path(str(Path(__file__).with_name("google_browser.py")))
  runpy.run_path(str(Path(__file__).with_name("redesign_browser.py")))
  runpy.run_path(str(Path(__file__).with_name("tenant_profiles.py")))
  runpy.run_path(str(Path(__file__).with_name("private_browser_ui.py")))

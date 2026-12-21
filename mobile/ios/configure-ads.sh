@@ -27,3 +27,19 @@ if [ -n "$app" ]; then
   /usr/bin/plutil -insert GADApplicationIdentifier -string "$app" "$SCRIPT_OUTPUT_FILE_0"
   /usr/bin/plutil -insert GADDelayAppMeasurementInit -bool YES "$SCRIPT_OUTPUT_FILE_0"
 fi
+
+# The iOS OAuth client and callback must be present together. An unconfigured
+# build keeps email/password login and does not expose a Google handler.
+client="${LORD_GOOGLE_IOS_CLIENT_ID:-}"
+if [ -n "$client" ]; then
+  case "$client" in
+    *[!a-zA-Z0-9._-]*) echo 'error: invalid iOS OAuth client ID' >&2; exit 1 ;;
+  esac
+  if ! printf '%s\n' "$client" | grep -Eq '^[0-9]{5,24}-[A-Za-z0-9_-]{8,160}\.apps\.googleusercontent\.com$'; then
+    echo 'error: LORD_GOOGLE_IOS_CLIENT_ID must be an iOS OAuth client ID' >&2
+    exit 1
+  fi
+  scheme="com.googleusercontent.apps.${client%.apps.googleusercontent.com}"
+  /usr/bin/plutil -insert GIDClientID -string "$client" "$SCRIPT_OUTPUT_FILE_0"
+  /usr/bin/plutil -insert CFBundleURLTypes -json "[{\"CFBundleURLSchemes\":[\"$scheme\"]}]" "$SCRIPT_OUTPUT_FILE_0"
+fi

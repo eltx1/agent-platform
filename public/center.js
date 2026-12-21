@@ -490,6 +490,50 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
     if(tab==='members'&&search)searchBox.append(button(tr('عرض الكل','Show all'),()=>find('')));
     return searchBox;
   }
+  function signupControls(active){
+    const path='/api/admin/registration';
+    const title=tr('التسجيل باسم مستخدم وكلمة مرور','Password registration');
+    const status=el('small');
+    status.setAttribute('role','status');
+    let policy;
+    const toggle=button('',async()=>{
+      if(!policy)return load();
+      try{
+        const saved=await request(path,{revision:policy.revision,passwordSignup:!policy.passwordSignup});
+        if(active())paint(saved,tr('تم الحفظ.','Saved.'));
+      }catch(error){
+        await load(error.message==='policy_changed'?tr('تغيّر الإعداد من جهاز آخر. راجع الحالة الحالية.','Setting changed elsewhere. Review the current status.'):tr('تعذّر تأكيد الحفظ. راجع الحالة الحالية.','Could not confirm this change. Check the current status.'));
+      }
+    });
+    toggle.id='passwordSignupSwitch';
+    function paint(value,message){
+      policy=value;
+      state().passwordSignup=value.passwordSignup;
+      toggle.setAttribute('role','switch');
+      toggle.setAttribute('aria-label',title);
+      toggle.setAttribute('aria-checked',String(value.passwordSignup));
+      toggle.textContent=value.passwordSignup?tr('مفتوح','Enabled'):tr('مغلق','Disabled');
+      status.textContent=message;
+    }
+    async function load(message=''){
+      try{
+        const value=await request(path);
+        if(active())paint(value,message);
+      }catch{
+        if(!active())return;
+        policy=null;
+        for(const attribute of ['role','aria-label','aria-checked'])toggle.removeAttribute(attribute);
+        toggle.textContent=tr('إعادة المحاولة','Retry');
+        status.textContent=tr('تعذّر قراءة إعداد التسجيل.','Could not load registration settings.');
+      }
+    }
+    toggle.disabled=true;toggle.textContent=tr('جارٍ التحميل…','Loading…');
+    load().finally(()=>toggle.disabled=false);
+    const help=state().googleClientId
+      ?tr('عند الإغلاق، الحسابات الجديدة بتستخدم Google فقط. دخول الحسابات الحالية بكلمة المرور يفضل شغّال.','When disabled, new members use Google only. Existing passwords still work.')
+      :tr('Google غير مُعدّ. إغلاق التسجيل يوقف إنشاء الحسابات الجديدة فقط.','Google is not configured. Disabling registration pauses all new accounts. Existing members can still sign in.');
+    return section(title,group('admin-line',toggle,el('span',help)),status);
+  }
   function dashboard(root,data,go,find,active){
     const total=Object.values(data.planCounts).reduce((sum,n)=>sum+n,0);
     const summary=group('admin-live');
@@ -544,7 +588,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
       plans.append(group('admin-plan-row',el('bdi',p.code),bar,el('bdi',number(amount))));
     }
     plans.append(button(tr('تعديل الباقات','Edit plans'),()=>go('plans'),'admin-action'));
-    root.append(group('admin-pair',queue,plans),memberSearch(find));
+    root.append(signupControls(active),group('admin-pair',queue,plans),memberSearch(find));
   }
   async function admin(){
     const seq=++sequence,container=document.getElementById('center');
@@ -702,10 +746,11 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
     }
     const valid=(...fields)=>fields.every(field=>field.reportValidity());
     if(tab==='audit'){
-      const actions={'erasure-start':tr('بدء مراجعة طلب حذف','Deletion review started'),'flag-read':tr('عرض رد مُبلّغ عنه','Reported answer opened'),'flag-review':tr('مراجعة بلاغ رد','Answer reviewed'),android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),supplement:tr('رصيد مؤقت','Temporary tokens'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
+      const actions={'password-signup':tr('التسجيل بكلمة مرور','Password registration'),'erasure-start':tr('بدء مراجعة طلب حذف','Deletion review started'),'flag-read':tr('عرض رد مُبلّغ عنه','Reported answer opened'),'flag-review':tr('مراجعة بلاغ رد','Answer reviewed'),android:tr('إعدادات أندرويد','Android settings'),ads:tr('إعدادات الإعلانات','Ad settings'),'alert-settings':tr('إعدادات التنبيهات','Alert settings'),'alert-ack':tr('مراجعة تنبيه','Acknowledge alert'),plan:tr('تعديل باقة','Edit plan'),member:tr('تفعيل باقة','Assign plan'),quota:tr('تعديل حصة','Adjust quota'),supplement:tr('رصيد مؤقت','Temporary tokens'),release:tr('إنهاء تفعيل','End assignment'),decline:tr('رفض طلب','Decline request'),dispatch:tr('جدولة المهام','Scheduling'),placement:tr('الإعلانات','Ads'),moderate:tr('مراجعة بلاغ','Moderation'),'creator-rules':tr('أرباح المنشئين','Creator rules')};
       const list=section(tr('آخر ١٠ تعديلات إدارية','Last 10 admin changes'));
       for(const a of data.audit){
         let target=a.target;
+        if(a.action==='password-signup')target=a.target==='on'?tr('مفتوح','Enabled'):tr('مغلق','Disabled');
         if(a.action==='dispatch')try{const p=JSON.parse(a.target);target=(p.paused?tr('متوقف','Paused'):tr('مفعّل','Enabled'))+' · '+(p.parallel??tr('تلقائي','Automatic'))}catch{target='—'}
         if(a.action==='alert-settings')try{
           const policy=JSON.parse(a.target);

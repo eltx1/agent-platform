@@ -1,0 +1,455 @@
+/* Member pages share the workspace palette. Logical spacing follows the document direction. */
+#social, #center, dialog.suite-dialog, dialog.creation-dialog, #privateBrowser {
+  --inset: color-mix(in srgb, var(--ink) 4%, var(--card));
+  --keyline: color-mix(in srgb, var(--ws-key) 36%, var(--line));
+  --inner-light: inset 0 1px 0 #ffffff16;
+}
+
+/* Community. Give the timeline the first column when a public composer is available. */
+#social > .social-masthead { gap: .32rem; padding-block-end: 4px }
+#social .social-masthead .social-eyebrow {
+  color: var(--ws-key);
+  font-size: .82rem;
+}
+#social .social-masthead .social-eyebrow:not(:empty)::before {
+  width: .8rem;
+  height: .8rem;
+  border-radius: 50%;
+  background: var(--ws-key);
+  box-shadow: 6px 0 var(--keyline);
+  margin-inline-end: .35rem;
+}
+[dir=rtl] #social .social-masthead .social-eyebrow:not(:empty)::before { transform: scaleX(-1) }
+#social .social-masthead h1 { font-size: clamp(2rem, 4vw, 2.65rem) }
+#social #livePanel:not(:has(.room-list)) > button {
+  min-height: 44px;
+  background: var(--card);
+  font-size: .9rem;
+  border-radius: 99px;
+}
+#social #socialTabs .filterbar {
+  gap: .2rem;
+  margin-block: 8px 20px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--inset);
+}
+#social #socialTabs :is(button,a) {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding: .55rem .6rem;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  white-space: nowrap;
+}
+#social #socialTabs button[aria-pressed=true] {
+  color: var(--ws-key);
+  background: var(--card);
+  border-color: var(--line);
+  box-shadow: 0 1px 4px #20110c0e;
+}
+#social #socialTabs :focus-visible { outline-offset: -3px }
+#social #postForm { align-items: center; margin-block-start: 0; border-radius: 21px }
+#social #postForm label[for=post] { font-size: 1.1rem }
+#social #postForm #post, #social #threadComposer textarea {
+  padding: .85rem;
+  background: var(--inset);
+  border-radius: 13px;
+  line-height: 1.6;
+}
+#social #postForm:focus-within { border-color: var(--keyline) }
+#social #postForm #postOptions summary {
+  min-height: 44px;
+  align-content: center;
+  color: var(--ws-key);
+}
+#social #threadComposer { margin-block: 0; overflow-wrap: anywhere }
+#social #threadComposer:has(> button:only-child) { grid-column: 1 }
+#social #threadComposer > button {
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: .5rem;
+  font-size: .86rem;
+  white-space: normal;
+}
+#social #postForm #publish { min-inline-size: 5.5rem; align-self: end }
+#social .timeline-search {
+  padding: 5px;
+  border-radius: 16px;
+  background: var(--card);
+}
+#social .timeline-search input { border: 0; background: transparent; padding-inline: .85rem }
+#social .timeline-search button { background: var(--inset); font-size: .9rem }
+#social #feed .post { padding: clamp(15px,2vw,22px); border-radius: 20px }
+#social .avatar {
+  background: linear-gradient(135deg, var(--ws-selected), var(--card));
+  border: 1px solid var(--keyline);
+  color: var(--ws-key);
+}
+#social .posthead .post-time { font-variant-numeric: tabular-nums; color: var(--muted) }
+#social .post > p { line-height: 1.65; margin: 0; padding-block: 1rem }
+#social .post .postactions { gap: .25rem; padding-block-start: .7rem }
+#social .post .postactions button:not(.primary) {
+  border-color: transparent;
+  color: var(--muted);
+  background: var(--inset);
+  border-radius: 12px;
+}
+#social .post .postactions button[aria-pressed=true]:not(.primary) {
+  background: var(--ws-selected);
+  color: var(--ws-key);
+  border-color: var(--keyline);
+}
+@media (max-width: 840px) {
+  #social #socialTabs .filterbar { flex-wrap: wrap; gap: 2px }
+  #social #socialTabs :is(button,a) {
+    flex: 1 0 23%;
+    min-width: max-content;
+    padding-inline: .35rem;
+    font-size: .84rem;
+  }
+}
+@media (max-width: 550px) {
+  #social .post .postactions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0,1fr));
+    align-items: stretch;
+  }
+  #social .post .postactions button { white-space: normal; margin: 0; padding-inline: 3px }
+  #social .post .postactions button:last-child:nth-child(5) { grid-column: span 2 }
+  #social .post .post-more[open] { flex-wrap: wrap; max-width: 100% }
+}
+@media (min-width: 1000px) {
+  body:not(.guest) #social:not([hidden]):has(> #postForm:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr);
+    grid-template-areas: "title title" "live live" "tabs tabs" "feed compose";
+    column-gap: clamp(16px,2vw,28px);
+    align-items: start;
+    max-width: 1100px;
+  }
+  body:not(.guest) #social:not([hidden]):has(> #postForm:not([hidden])):has(> #livePanel > button) {
+    grid-template-areas: "title live" "tabs tabs" "feed compose";
+  }
+  #social > #livePanel:has(> button) { justify-self: end; align-self: center }
+  #social > .social-masthead { grid-area: title }
+  #social > #livePanel { grid-area: live }
+  #social > #socialTabs { grid-area: tabs }
+  #social > #postForm { grid-area: compose }
+  #social > #feed { grid-area: feed; min-width: 0; margin-block-start: 0 }
+  #social #postForm #post { min-height: 9rem }
+}
+
+/* A dimensional edge pattern, clipped to the balance card and away from the controls. */
+#center .wallet-summary, #center .admin-live {
+  color: #fffaf4;
+  background: radial-gradient(ellipse at top right, #603827 0, transparent 68%), #24221f;
+  border-color: #ffffff18;
+  border-radius: 22px;
+}
+#center .wallet-summary {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  gap: 16px;
+  padding: clamp(22px,4vw,40px);
+}
+#center .wallet-summary::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset-inline-end: -9%;
+  top: 50%;
+  width: 52%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, #ffad8140 0 2px, transparent 3px 11px),
+              radial-gradient(circle at 68% 20%, #f86c36, #a9391450 55%, transparent 72%);
+  transform: translateY(-45%) rotate(-27deg) scaleX(.73);
+}
+@media (max-width: 560px) {
+  #center .wallet-summary::after { opacity: .65; inset-inline-end: -14% }
+}
+#center .wallet-summary h2 { color: #f5d6c7; font-size: 1rem }
+#center .wallet-summary strong { font-size: clamp(2.35rem, 5vw, 3.6rem) }
+#center .wallet-summary a { color: inherit; text-decoration-color: #ff966e; padding-block: .4rem }
+#center .wallet-summary + .panel .run-list li { padding-block: .8rem }
+#center .wallet-summary ~ details code {
+  background: var(--inset);
+  border-radius: 10px;
+  padding: .8rem;
+  overflow-wrap: anywhere;
+}
+#center .wallet-summary ~ details ul { padding-inline-start: 1.4rem }
+
+/* Plan features and calls to action stay aligned even with long localized price labels. */
+body:not(.guest) #center:has(> .plan-grid) { max-width: 1100px }
+#center .plan-grid {
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  gap: 14px;
+  margin-block: 20px;
+}
+#center .plan-grid > .panel {
+  grid-template-rows: auto auto 1fr auto;
+  gap: 14px;
+  padding: clamp(16px,1.55vw,24px);
+  margin: 0;
+}
+@supports (grid-template-rows: subgrid) {
+  #center .plan-grid > .panel { grid-row: span 4; grid-template-rows: subgrid }
+}
+#center .plan-grid > .panel h2 { font-size: 1rem; color: var(--muted) }
+#center .plan-grid > .panel:has(.plan-price) h2::before {
+  width: .72rem;
+  height: .72rem;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: inset 2px 2px 4px #ffffff52;
+}
+#center .plan-grid > .panel.active-plan h2::before { background: var(--ws-key) }
+#center .plan-grid .plan-price { line-height: 1.26; font-size: clamp(1.35rem,1.8vw,1.65rem) }
+#center .plan-grid .plan-features { margin: 0; line-height: 1.55 }
+#center .plan-grid .plan-features li + li { margin-block-start: .6rem }
+#center .plan-grid > .panel.active-plan {
+  background: linear-gradient(150deg, var(--ws-selected), var(--card) 55%);
+  border-color: var(--ws-key);
+  box-shadow: inset 0 0 0 1px var(--ws-key), var(--lift);
+}
+#center .plan-grid .active-plan :is(button,h2) { color: var(--ws-key) }
+#center .plan-grid .active-plan button { background: var(--ws-selected) }
+#center:has(> .plan-grid) .meter { background: var(--inset); gap: 11px }
+#center:has(> .plan-grid) .meter progress {
+  appearance: none;
+  border: 0;
+  height: 7px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--ws-key);
+}
+#center .meter progress::-webkit-progress-bar { background: var(--line) }
+#center .meter progress::-webkit-progress-value { background: var(--ws-key); border-radius: 12px }
+#center .token-cell:first-child { background: var(--ws-selected); color: var(--ws-key) }
+@media (max-width: 1120px) {
+  #center .plan-grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+@media (max-width: 560px) {
+  #center .plan-grid { grid-template-columns: minmax(0,1fr) }
+  #center .plan-grid > .panel { grid-row: auto; grid-template-rows: auto; gap: 10px }
+}
+
+/* Operations and account management. Keep semantic warning and success colors distinct. */
+#center .admin-ui { --admin-soft: var(--inset); font-variant-numeric: tabular-nums }
+#center .admin-operator { padding-block-start: .25rem }
+#center .admin-heading small { color: var(--ws-key); font-weight: 660; font-size: .84rem }
+#center .admin-tabs :is(button,a) { border-radius: 12px }
+#center .admin-tabs button[aria-pressed=true] {
+  background: var(--ws-selected);
+  color: var(--ws-key);
+  box-shadow: inset 0 0 0 1px var(--keyline);
+}
+#center .admin-ui .admin-live {
+  padding: clamp(18px, 2.2vw, 30px);
+  box-shadow: var(--inner-light), var(--lift);
+}
+#center .admin-live small { color: #e9ddd4 }
+#center .admin-live .admin-action { color: #ffc4a8 }
+#center .admin-live .admin-metric { text-align: start }
+#center .admin-live .admin-metric bdi { justify-self: start; font-weight: 620 }
+#center .admin-live .admin-metrics { padding-block: 1.4rem }
+#center .admin-view:not(.admin-alerts) > .panel,
+#center .admin-pair > .panel,
+#center .admin-ui :is(.admin-member,.admin-search,.ai-box > details) {
+  border-radius: 18px;
+  box-shadow: var(--lift);
+}
+#center .admin-pair .admin-shortcut { padding-inline: .55rem; min-height: 44px }
+#center .admin-pair .admin-shortcut > .admin-icon:first-child { color: var(--ws-key) }
+#center .admin-member[open] { border-color: var(--keyline) }
+#center .admin-member[open] > summary { background: var(--ws-selected) }
+#center .ai-stats > div { background: var(--inset); border-color: transparent }
+#center .admin-ui .ai-box details summary { padding-block: .25rem }
+#center .admin-ui .admin-plan-row progress { height: 7px; accent-color: var(--ws-key) }
+#center .admin-plan-row progress::-webkit-progress-value { background: var(--ws-key) }
+@media (max-width: 1040px) {
+  #center .admin-tabs {
+    padding: 5px;
+    gap: 4px;
+    background: var(--inset);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+  }
+  #center .admin-tabs :is(a,button) {
+    background: transparent;
+    border: 0;
+    min-width: 0;
+    flex: 1 0 auto;
+  }
+  #center .admin-tabs button[aria-pressed=true] { background: var(--card) }
+}
+@media (min-width: 741px) {
+  #center .admin-live .admin-metric + .admin-metric {
+    border-inline-start: 1px solid #ffffff26;
+    padding-inline-start: clamp(10px,1.5vw,20px);
+  }
+}
+
+/* Work tools. Desktop uses an independent scroll area for tools and the active task.
+   In a WebView the entire dialog scrolls as one sheet with the keyboard open. */
+body:not(.guest) dialog:is(.suite-dialog,.creation-dialog,#privateBrowser) {
+  border-radius: 24px;
+  box-shadow: 0 24px 96px #17131035, var(--inner-light);
+  scrollbar-width: thin;
+}
+dialog:is(.suite-dialog,.creation-dialog,#privateBrowser)::backdrop { background: #17130fa8 }
+:is(.creation-dialog,#privateBrowser) > .dialog-head:first-child {
+  gap: .6rem;
+  flex-wrap: wrap;
+  border-block-end: 1px solid var(--line);
+  padding-block-end: 14px;
+}
+:is(.creation-dialog,#privateBrowser) > .dialog-head h2 { font-size: 1.24rem }
+#voiceDialog .voice-orb {
+  background: radial-gradient(circle at 34% 20%, #ff955b, #d84016 51%, #792d1a 92%);
+  box-shadow: inset 0 2px 4px #fff3, 0 12px 28px -9px #c3411e70;
+}
+#voiceDialog :is(button,select), #mediaDialog button { min-height: 44px; min-width: 44px }
+#mediaDialog #mediaPrompt { background: var(--inset); line-height: 1.55 }
+#privateBrowser .browser-controls { padding-block: .4rem }
+#privateBrowser .browser-controls button { white-space: normal; max-width: 100% }
+#privateBrowser #privateStatus:not(:empty) { background: var(--inset); border-inline-start: 3px solid var(--ws-key) }
+dialog.suite-dialog > .suite-row:first-child {
+  padding-block-end: 13px;
+  margin-block-end: 14px;
+}
+dialog.suite-dialog h2 { font-size: clamp(1.28rem,2vw,1.6rem); line-height: 1.35 }
+dialog.suite-dialog .tools-navigation {
+  border: 0;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 16px;
+  background: var(--inset);
+}
+dialog.suite-dialog .tools-navigation button {
+  font-weight: 570;
+  color: var(--muted);
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 11px;
+  min-height: 44px;
+}
+dialog.suite-dialog .tools-navigation button[aria-pressed=true] {
+  color: var(--ws-key);
+  background: var(--card);
+  border-color: var(--keyline);
+  box-shadow: var(--lift);
+  font-weight: 690;
+}
+dialog.suite-dialog .tools-navigation :focus-visible { outline-offset: -2px }
+dialog.suite-dialog .suite-panel :is(input:not([type=checkbox],[type=radio]),select,textarea) {
+  background: var(--inset);
+  border-radius: 11px;
+  color: var(--ink);
+  min-height: 44px;
+}
+dialog.suite-dialog .suite-panel label { font-weight: 570 }
+dialog.suite-dialog .suite-panel :is(input,select,textarea) { font-weight: 400 }
+dialog.suite-dialog .suite-panel :is(.work-source,.workspace-section,.lord-card) {
+  border-radius: 16px;
+  box-shadow: var(--lift);
+}
+dialog.suite-dialog .suite-panel :is(.work-source,.workspace-section)[open] > summary { color: var(--ws-key) }
+dialog.suite-dialog .suite-panel :is(.work-choice,.engine-choice):has(:checked) {
+  color: var(--ws-key);
+  border-color: var(--keyline);
+}
+dialog.suite-dialog .suite-panel input[type=checkbox] { accent-color: var(--ws-key) }
+@media (min-width: 820px) and (min-height: 520px) {
+  dialog.suite-dialog[open]:has(> .tools-navigation) {
+    display: grid;
+    width: min(1010px,94vw);
+    height: min(765px,90dvh);
+    grid-template-columns: 12rem minmax(0,1fr);
+    grid-template-rows: auto minmax(0,1fr) auto;
+    column-gap: 14px;
+    padding: 22px;
+  }
+  dialog.suite-dialog:has(> .tools-navigation) > :is(.suite-row:first-child,[role=status]) {
+    grid-column: 1 / -1;
+  }
+  dialog.suite-dialog > .tools-navigation {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    align-content: start;
+    margin: 0;
+  }
+  dialog.suite-dialog > .tools-navigation button { text-align: start; padding: 8px 13px }
+  dialog.suite-dialog > .tools-navigation,
+  dialog.suite-dialog > .tools-navigation + .suite-panel {
+    overflow: auto;
+    min-height: 0;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    align-content: start;
+  }
+  dialog.suite-dialog > .tools-navigation + .suite-panel { padding: 8px 12px }
+  dialog.suite-dialog > .tools-navigation ~ [role=status]:not(:empty) {
+    max-height: 18dvh;
+    overflow: auto;
+    padding-block-start: .55rem;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 819px), (max-height: 519px) {
+  dialog.suite-dialog .tools-navigation {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(110px,100%),1fr));
+    align-items: stretch;
+    margin-block-end: 6px;
+  }
+  dialog.suite-dialog .tools-navigation button {
+    font-size: .85rem;
+    line-height: 1.35;
+    padding: 5px 3px;
+    min-width: 0;
+  }
+  dialog.suite-dialog .tools-navigation button:last-child { grid-column: auto }
+}
+@media (max-width: 480px) {
+  body:not(.guest) dialog:is(.suite-dialog,.creation-dialog,#privateBrowser) {
+    border-radius: 20px;
+    width: 96vw;
+    max-width: 96vw;
+    padding: 13px;
+  }
+  #privateBrowser .browser-controls button { flex: 1 0 42% }
+  dialog.suite-dialog .tools-navigation { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  dialog.suite-dialog .tools-navigation button:last-child:nth-child(3n + 1) { grid-column: 1 / -1 }
+  dialog.suite-dialog .suite-panel :is(input,select,textarea),
+  #social :is(input,textarea),
+  #center .admin-ui :is(input,select,textarea) { font-size: 1rem }
+}
+@media (hover: hover) and (pointer: fine) {
+  #social #socialTabs :is(a,button[aria-pressed=false]):hover,
+  #social .post .postactions button:not(.primary,[aria-pressed=true]):hover,
+  #center .admin-tabs :is(a,button[aria-pressed=false]):hover,
+  dialog.suite-dialog .tools-navigation button[aria-pressed=false]:hover {
+    color: var(--ink);
+    background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog:is(.suite-dialog,.creation-dialog,#privateBrowser)[open] { animation: tools-enter .18s ease-out }
+  #social :is(#postForm,.postactions button),
+  #center .admin-tabs :is(a,button),
+  dialog.suite-dialog .tools-navigation button {
+    transition: background-color .16s, border-color .16s, box-shadow .16s;
+  }
+  @keyframes tools-enter {
+    from { opacity: 0; transform: translateY(8px) scale(.99) }
+    to { opacity: 1; transform: translateY(0) scale(1) }
+  }
+}

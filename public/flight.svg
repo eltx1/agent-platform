@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 225" fill="none">
+ <defs>
+  <linearGradient id="port" x1="0" y1="1" x2=".86" y2="0">
+   <stop stop-color="#e33a10"/><stop offset=".46" stop-color="#ff742c"/><stop offset=".93" stop-color="#ffce84"/>
+  </linearGradient>
+  <linearGradient id="keel" x1=".18" y1=".73" x2=".86" y2=".03">
+   <stop stop-color="#771e11"/><stop offset=".3" stop-color="#b62c0d"/><stop offset="1" stop-color="#ff8246"/>
+  </linearGradient>
+  <linearGradient id="starboard" x1=".7" y1="1" x2=".5" y2=".12">
+   <stop stop-color="#ff4919"/><stop offset=".64" stop-color="#ff8950"/><stop offset="1" stop-color="#ffebca"/>
+  </linearGradient>
+  <radialGradient id="shade"><stop stop-color="#941907" stop-opacity=".36"/><stop offset="1" stop-color="#ce3912" stop-opacity="0"/></radialGradient>
+ </defs>
+ <ellipse cx="159" cy="202" rx="115" ry="12" fill="url(#shade)"/>
+ <path d="M19 76 316 16 121 119Z" fill="url(#port)"/>
+ <path d="M121 119 316 16 148 188Z" fill="url(#keel)"/>
+ <path d="M148 188 157 126 216 139Z" fill="#c64415"/>
+ <path d="M148 188 157 126 179 136Z" fill="#ff9760"/>
+ <path d="M157 126 316 16 248 179Z" fill="url(#starboard)"/>
+ <path d="m157 126 91 53 68-163-68 159z" fill="#b73110"/>
+ <path d="M19 76 316 16 121 119l-3-1 184-97Z" fill="#fff4d5" opacity=".54"/>
+ <path d="m157 126 159-110-155 110 87 50z" fill="#fff6da" opacity=".82"/>
+</svg>

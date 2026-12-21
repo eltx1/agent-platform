@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { scryptSync } from 'node:crypto';
+import { registrationPolicy } from '../lib/registration-policy.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -34,7 +36,7 @@ async function waitForServer(app,url){
   }
 }
 
-async function fixture(t){
+async function fixture(t,env={}){
   const probe=createServer().listen(0,'127.0.0.1');
   await once(probe,'listening');
   const port=probe.address().port;
@@ -43,7 +45,7 @@ async function fixture(t){
   const dir=await mkdtemp(join(tmpdir(),'lord-signup-'));
   const path=join(dir,'test.sqlite');
   const app=spawn(process.execPath,['server.mjs'],{stdio:'inherit',
-    env:{PORT:String(port),HOST:'127.0.0.1',APP_ORIGIN:url,DB_PATH:path}});
+    env:{...env,PORT:String(port),HOST:'127.0.0.1',APP_ORIGIN:url,DB_PATH:path}});
   let db;
   t.after(async()=>{
     db?.close();
@@ -60,13 +62,14 @@ async function fixture(t){
     const headers={'Content-Type':type,Cookie:cookie};
     if(origin!==null)headers.Origin=origin;
     const res=await fetch(url+route,{method:'POST',headers,body:JSON.stringify(body)});
-    if(res.status===403){
+    if(res.status===403&&route!=='/api/admin/registration'&&(origin!==url||type!=='application/json')){
       const reason=!origin?'missing':origin==='null'?'opaque':origin!==url?'mismatch':'format';
       assert.equal(res.headers.get('x-lord-request-error'),reason);
     }
     return {status:res.status,body:await res.json(),cookie:res.headers.get('set-cookie')};
   }
-  return {db,counts,post};
+  const get=async(route,cookie='')=>fetch(url+route,{headers:{Cookie:cookie}});
+  return {db,counts,post,get};
 }
 
 test('connection checks require the same origin and JSON as credentials and never create accounts or sessions',async t=>{
@@ -145,4 +148,64 @@ test('active editing renews a member cookie and single-device logout never discl
   assert.equal((await accounts(one,{action:'revokeOthers',confirm:true})).body.items.length,1);
   assert.equal((await accounts(two)).status,401);
   assert.equal((await accounts(three)).status,401);
+});
+
+test('Google-only defaults survive loss of configuration. Explicit choice persists when Google returns',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec('CREATE TABLE audit(actor,action,target,created)');
+    assert.deepEqual(registrationPolicy(db,false).get(),{passwordSignup:true,revision:0});
+    assert.deepEqual(registrationPolicy(db,true).get(),{passwordSignup:false,revision:1});
+    const disabled=registrationPolicy(db,false);
+    assert.deepEqual(disabled.get(),{passwordSignup:false,revision:1});
+    disabled.set('owner',{passwordSignup:true,revision:1});
+    assert.deepEqual(registrationPolicy(db,true).get(),{passwordSignup:true,revision:2});
+  }finally{db.close()}
+});
+
+test('only the admin may change ordinary signup. Existing logins work and updates are audited and revision checked',async t=>{
+  const {db,counts,get,post}=await fixture(t,{GOOGLE_CLIENT_ID:'local-client',PLATFORM_ADMIN_ID:'owner'});
+  const path='/api/admin/registration';
+  const signup=()=>post('/api/register',credentials);
+  const salt='fixture';
+  db.prepare('INSERT INTO users(id,handle,salt,hash) VALUES(?,?,?,?)')
+    .run('owner','owner',salt,scryptSync(credentials.password,salt,64).toString('hex'));
+  const login=async(handle='owner')=>(await post('/api/login',{...credentials,handle})).cookie.split(';')[0];
+  const change={passwordSignup:true,revision:1};
+  assert.equal((await get(path)).status,403);
+  assert.equal((await post(path,change)).status,403);
+  assert.deepEqual(await signup(),{status:403,body:{error:'signup_closed'},cookie:null});
+  assert.equal((await (await get('/api/state')).json()).passwordSignup,false);
+  assert.deepEqual({...counts()},{users:1,sessions:0});
+  const admin={cookie:await login()};
+  assert.deepEqual(await (await get(path,admin.cookie)).json(),{passwordSignup:false,revision:1});
+  assert.equal((await post(path,change,{...admin,origin:'https://example.invalid'})).status,403);
+  assert.equal((await post(path,{...change,passwordSignup:'true'},admin)).status,400);
+  const race=await Promise.all([post(path,change,admin),post(path,change,admin)]);
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+  const member=(await signup()).cookie.split(';')[0];
+  assert.equal((await get(path,member)).status,403);
+  const close={passwordSignup:false,revision:2};
+  assert.equal((await post(path,close,{cookie:member})).status,403);
+  assert.equal((await post(path,close,admin)).status,200);
+  assert.equal((await signup()).status,403);
+  assert.match(await login(credentials.handle),/^workspace=/);
+  assert.equal((await (await get('/api/state',member)).json()).user.handle,credentials.handle);
+  assert.deepEqual(db.prepare("SELECT actor,target FROM audit WHERE action='password-signup' ORDER BY id").all()
+    .map(row=>({...row})),[{actor:'owner',target:'on'},{actor:'owner',target:'off'}]);
+});
+
+test('the administrator can pause all new accounts without a Google client and reopen enrollment',async t=>{
+  const {db,get,post}=await fixture(t,{PLATFORM_ADMIN_ID:'owner'});
+  const path='/api/admin/registration';
+  db.prepare('INSERT INTO users(id,handle,salt,hash) VALUES(?,?,?,?)')
+    .run('owner','owner','salt',scryptSync(credentials.password,'salt',64).toString('hex'));
+  const owner=()=>post('/api/login',{...credentials,handle:'owner'});
+  const admin={cookie:(await owner()).cookie.split(';')[0]};
+  assert.deepEqual(await (await get(path,admin.cookie)).json(),{passwordSignup:true,revision:0});
+  assert.equal((await post(path,{passwordSignup:false,revision:0},admin)).status,200);
+  assert.equal((await post('/api/register',credentials)).status,403);
+  assert.equal((await owner()).status,200);
+  assert.equal((await post(path,{passwordSignup:true,revision:1},admin)).status,200);
+  assert.equal((await post('/api/register',credentials)).status,200);
 });

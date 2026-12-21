@@ -1,0 +1,187 @@
+/* Lord's paper and ink palette. Keep the same functional tokens across modules. */
+html:root {
+  --bg:#faf9f6;--card:#fff;--ink:#201f1c;--muted:#625f59;--line:#e4e1da;--soft:#f2f0eb;
+  --deep:#211f1b;--primary:#24221e;--primary-hover:#403c37;--primary-ink:#fff;--vermillion:#b3370b;
+  --peach:#ffebdf;--cue:#f5571c;--teal:#176450;--mist:#e4f2eb;--focus:#b33c10;--rail:232px;
+  --lift:0 2px 4px #3d2f1a06,0 14px 32px -19px #4b362522;--edge:#fff;--glow:#ffb38544;
+}
+html:root[data-theme=dark] {
+  color-scheme:dark;--bg:#151513;--card:#22221f;--ink:#f7f4ed;--muted:#bfbab1;--line:#403e38;--soft:#302f2c;
+  --deep:#f6f4ef;--primary:#f4f0e8;--primary-hover:#e4d9cb;--primary-ink:#211f1d;--vermillion:#ffab7b;
+  --peach:#46291e;--cue:#ff8954;--teal:#85d6bd;--mist:#1d3932;--focus:#ffa078;--lift:0 10px 30px -12px #0006;
+  --edge:#393833;--glow:#b94b171f;
+}
+html body,html body :is(button,input,select,textarea) {
+  font-family:"Avenir Next","Segoe UI",system-ui,-apple-system,sans-serif;
+}
+html:lang(ar) body,html:lang(ar) body :is(button,input,select,textarea) {
+  font-family:"Geeza Pro","Noto Sans Arabic",Tahoma,Arial,sans-serif;letter-spacing:normal
+}
+html body:not(.guest),html[data-theme=dark] body:not(.guest) {
+  --ws-key:var(--vermillion);--ws-selected:var(--peach);--ws-focus:var(--focus);
+}
+html body:has(#desk:not([hidden])),html body.guest.intro-page {
+  background:radial-gradient(ellipse 70vw 58vh at 56% 0%,var(--glow),transparent),var(--bg);
+  min-block-size:100vh;min-block-size:100dvh
+}
+body.guest.intro-page>header {background:transparent;border-block-end-color:transparent}
+header .brand b {font-size:1.22rem;font-weight:750;letter-spacing:-.05em}
+header .brand img {box-shadow:0 0 0 1px var(--line)}
+body.guest header nav a[aria-current=page] {color:var(--guest-ink);background:transparent;text-decoration:underline;text-decoration-color:var(--cue);text-decoration-thickness:2px;text-underline-offset:8px}
+.guest .guest-signup,.guest .pitch-actions .launch,.guest #authGo,.guest .pitch-actions #previewScroll {
+  border-radius:100px;min-block-size:46px;padding-inline:1.12rem
+}
+.guest .guest-signup {background:var(--primary);color:var(--primary-ink);border:0}
+.guest .guest-signup:hover {background:var(--primary-hover);color:var(--primary-ink)}
+.guest .product-type {font-weight:650;letter-spacing:.12em;font-size:.7rem}
+.guest .product-type:before {inline-size:.6rem;block-size:.6rem;border-radius:50%;box-shadow:0 0 0 4px var(--peach)}
+:lang(en) .pitch h1 {font-weight:630;letter-spacing:-.07em;font-size:clamp(2.55rem,5.1vw,5rem)}
+:lang(en) .pitch h1 em {font-family:Georgia,"Times New Roman",serif;font-size:1.1em}
+.guest .pitch .lead {max-width:41ch;text-wrap:pretty}
+.guest #quickAccess {background:color-mix(in srgb,var(--card) 84%,transparent);border-radius:22px;border-color:var(--line);box-shadow:var(--lift)}
+.guest #quickAccess:focus-within {box-shadow:0 0 0 3px var(--peach),var(--lift)}
+.guest .welcome-actions {border-radius:15px;background:var(--soft)}
+.guest .welcome-actions a[aria-current] {background:var(--card);color:var(--ink);border-radius:11px;box-shadow:var(--lift)}
+.guest #authForm :is(#password,#handle) {border-radius:12px;min-height:46px;border-color:color-mix(in srgb,var(--line) 70%,var(--muted))}
+#workspaceExample {border-radius:28px;box-shadow:0 28px 80px -38px #411b072e,0 3px 6px #32120206;border-color:var(--line)}
+#workspaceExample .demo-top {
+  min-height:clamp(150px,15vw,217px);perspective:640px;isolation:isolate;padding-inline:6%;
+  background:radial-gradient(ellipse 65% 165% at 80% 47%,#76331d 0,transparent 84%),#201e1b;
+}
+[dir=rtl] #workspaceExample .demo-top {background:radial-gradient(ellipse 65% 165% at 20% 47%,#76331d,transparent 84%),#201e1b}
+.demo-top::before,.demo-top::after {
+  content:"";position:absolute;pointer-events:none;z-index:-1;
+}
+.demo-top::before {
+  width:118%;aspect-ratio:1;inset-inline-end:-41%;top:50%;
+  background:repeating-radial-gradient(circle,transparent 0 21px,#ffd2ad30 21.5px 22px);
+  transform:translateY(-50%) rotateX(53deg) rotateY(-21deg);
+  mask-image:radial-gradient(circle,#000 25%,transparent 65%)
+}
+.demo-top::after {inset:0;background:radial-gradient(#ffdead55 .8px,transparent 1px) 0 0/19px 19px;opacity:.48;mask-image:linear-gradient(0deg,#000,transparent)}
+.paper-model {
+  position:absolute;top:4%;inset-inline-end:2%;width:52%;height:92%;object-fit:contain;
+  pointer-events:none;z-index:-1;transform:rotateY(var(--bank,0deg)) rotateX(var(--pitch,0deg));
+}
+[dir=rtl] .paper-model {scale:-1 1}
+#workspaceExample .demo-top h2 {max-width:47%;font-size:clamp(1rem,1.85vw,1.72rem);line-height:1.19;font-weight:600;text-wrap:balance}
+#workspaceExample .demo-state {margin-top:7px;color:#f2dfcc;font-size:.77rem}
+.demo-state .demo-dot {background:#ff854e;box-shadow:0 0 0 4px #ff854e2b}
+.demo-options {padding:4px;border-radius:16px;background:var(--soft)}
+.demo-options button {min-height:42px;border:0;background:none;border-radius:13px}
+.demo-options button[aria-pressed=true] {background:var(--card);color:var(--ink);box-shadow:0 2px 5px #230c0012}
+.guest .demo-result {border:0;background:var(--bg);border-radius:18px}
+.guest .demo-result .demo-step {color:var(--vermillion)}
+.guest .demo-foot .use-example {border-radius:30px;color:var(--vermillion);background:var(--peach);border:0;padding-inline:1rem}
+.guest .ways article {border-radius:22px;box-shadow:var(--lift);padding:clamp(1rem,2vw,2rem)}
+.guest .ways h3 {font-size:1.18rem;line-height:1.35;margin-top:1.4rem}
+.guest #howTitle {font-weight:640;text-wrap:balance}
+#quickFind {display:flex;align-items:center;gap:.7rem;background:var(--bg);font-size:.86rem;border:1px solid var(--line);color:var(--muted);min-height:44px;border-radius:12px}
+#quickFind::before {
+  content:"";width:17px;height:17px;flex:none;
+  background:radial-gradient(circle at 40% 40%,transparent 4.7px,currentColor 5px 6.4px,transparent 6.9px),
+    linear-gradient(45deg,transparent 39%,currentColor 40% 59%,transparent 60%) bottom right/7px 7px no-repeat;
+}
+#quickFind::after {content:"⌘ K";direction:ltr;font:600 .71rem system-ui;margin-inline-start:auto;background:var(--card);border:1px solid var(--line);padding:.2rem .33rem;border-radius:6px}
+body.guest #quickFind {display:none}
+#jumpTo[open] {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;width:min(92vw,30rem);max-height:80dvh;padding:1rem;gap:.5rem;background:var(--card);border:1px solid var(--line);border-radius:24px;color:var(--ink);box-shadow:0 25px 70px #0002}
+#jumpTo::backdrop {background:#13120f69}
+#jumpTo h2 {font-size:1.3rem;margin-inline-start:.4rem}
+#jumpTo input,#jumpTo>div {grid-column:1/-1}
+#jumpTo input {min-height:48px;background:var(--bg);padding:.75rem;border-radius:12px;color:inherit}
+#jumpTo button {display:block;color:inherit;border:0;background:none;border-radius:10px;min-height:44px;min-width:44px;padding-inline:.8rem}
+#jumpTo>button {font-size:1.45rem}
+#jumpTo>div button {width:100%;text-align:start;font-weight:520}
+#jumpTo button:is(:hover,:focus-visible),#quickFind:hover {background:var(--peach);color:var(--vermillion)}
+#jumpTo>div {padding:4px;max-height:48dvh;overflow:auto}
+body:not(.guest) header nav .destination a {border-radius:12px}
+body:not(.guest) header nav .destination a[aria-current=page] {background:var(--peach);color:var(--vermillion)}
+body:not(.guest) header .settings #account {background:var(--soft);border-radius:14px}
+#desk .workspace-toolbar {padding:4px;background:none;border:0;box-shadow:none}
+#desk .workspace-toolbar .switch {background:var(--soft);padding:4px;border:1px solid var(--line);border-radius:40px}
+#desk .workspace-toolbar .switch button {border-radius:36px}
+#desk .workspace-toolbar .switch button[aria-pressed=true] {background:var(--card);color:var(--ink);box-shadow:0 2px 6px #28190712}
+#desk .workspace-toolbar .task-library {border-radius:26px}
+#desk #openStudio {background:var(--card);box-shadow:inset 0 0 0 1px var(--line)}
+#desk #openStudio::before {content:none}
+#desk .workspace-meta {color:var(--muted);font-size:.82rem}
+#desk:not(.conversation-mode) .hero {
+  flex-direction:column;justify-content:center;text-align:center;align-items:center;gap:4px;
+  padding:clamp(18px,4vh,54px) 2px 28px;min-height:0
+}
+#desk:not(.conversation-mode) .hero .workspace-emblem {display:none}
+#desk:not(.conversation-mode) .hero:before,#desk.conversation-mode #messages>h2:only-child::before {
+  content:"";display:block;width:125px;height:86px;background:url(/flight.svg) center/contain no-repeat;
+}
+#desk:not(.conversation-mode) .hero h1 {font-weight:610;line-height:1.26;font-size:clamp(1.75rem,3vw,2.65rem);text-wrap:balance}
+html[lang=en] #desk:not(.conversation-mode) .hero h1 {letter-spacing:-.054em}
+#desk:not(.conversation-mode) .composer,#desk.conversation-mode .composer {
+  background:var(--card);border-radius:26px;box-shadow:0 25px 65px -28px #36220521,0 2px 4px #411d0406,inset 0 1px var(--edge);
+}
+#desk:not(.conversation-mode) .composer:focus-within,#desk.conversation-mode .composer:focus-within {
+  border-color:color-mix(in srgb,var(--cue) 55%,var(--line));box-shadow:0 0 0 3px var(--peach),var(--lift)
+}
+#desk .composer #prompt {font-size:1.065rem;line-height:1.6}
+#desk .composer #prompt::placeholder {color:var(--muted);opacity:.9}
+#desk #submit {background:#bf390c;color:white;border-color:#bf390c;box-shadow:0 5px 12px -6px #ce3a0c70}
+#desk #submit:enabled:hover {background:#a5300b}
+#desk #threadRail {background:color-mix(in srgb,var(--card) 65%,transparent);border-radius:22px}
+#desk #workspaceStarterActions .workspace-starter {border-radius:18px;box-shadow:var(--lift);font-weight:540}
+#desk #workspaceStarterActions .workspace-starter:hover {color:var(--vermillion);border-color:var(--cue)}
+#desk .chat-turns .bubble.mine {background:var(--soft)}
+#desk.conversation-mode #messages>h2:only-child {font-weight:600}
+#desk.conversation-mode #prompt {border-radius:16px}
+#desk #prepareStatus[data-busy]::before {background:var(--cue)}
+@media(min-width:1200px) {
+  body:not(.guest)>header {background:color-mix(in srgb,var(--card) 78%,var(--bg));gap:20px}
+  #quickFind {margin-top:6px;padding:.5rem .8rem}
+}
+@media(max-width:1199px) {
+  #quickFind {font-size:0;justify-content:center;min-width:42px;padding:0;background:none;border:0}
+  #quickFind::after {display:none}
+}
+@media(max-width:650px){
+  body:not(.guest)>header {padding:calc(.35rem + env(safe-area-inset-top,0px)) 10px .25rem;gap:2px}
+  body:not(.guest) header .settings {gap:2px;flex:1;justify-content:flex-end}
+  #desk .workspace-toolbar {padding:0;gap:3px}
+  #desk .workspace-toolbar .switch {padding:2px}
+  #desk:not(.conversation-mode) .hero {padding:14px 0 22px;gap:2px}
+  #desk:not(.conversation-mode) .hero:before,#desk.conversation-mode #messages>h2:only-child::before {width:82px;height:56px}
+  #desk:not(.conversation-mode) .hero h1 {font-size:clamp(1.32rem,5.6vw,1.75rem)}
+  #desk .composer #prompt {font-size:1rem}
+  #desk:not(.conversation-mode) .composer,#desk.conversation-mode .composer {border-radius:21px}
+  .guest .pitch-actions :is(.launch,#previewScroll) {font-size:.84rem;padding-inline:.88rem}
+  .guest .pitch h1 {font-size:clamp(2.1rem,10.4vw,3.8rem)}
+  #workspaceExample .demo-top {min-height:130px}
+  #workspaceExample .demo-state {font-size:.68rem}
+  .guest #quickAccess {border-radius:18px}
+  .guest #quickAccess :is(input#handle,input#password) {font-size:16px}
+  .guest .lead {font-size:.94rem}
+  .site-footer {padding-bottom:calc(1.2rem + env(safe-area-inset-bottom,0px))}
+}
+@media(max-height:660px){
+  #desk:not(.conversation-mode) .hero:before,#desk.conversation-mode #messages>h2:only-child::before {display:none}
+  #desk:not(.conversation-mode) .hero {padding-block:6px 14px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  @keyframes takeoff {from {opacity:0;transform:translate3d(-14%,17%,-90px) rotateX(27deg) rotateZ(6deg)} to {opacity:1;transform:translate3d(0,0,0)}}
+  @keyframes lift {from {translate:0 4px} to {translate:0 -5px}}
+  @keyframes arrive {from {opacity:.24;transform:translateY(6px)}to {opacity:1;transform:translateY(0)}}
+  .paper-model {transition:transform .3s ease-out;animation:takeoff .85s cubic-bezier(.18,.88,.23,1),lift 1.9s ease-in-out .85s 2 alternate}
+  #desk:not(.conversation-mode) .hero:before {animation:takeoff .65s ease-out}
+  #jumpTo[open],.guest .pitch,.guest #workspaceExample {animation:arrive .32s ease-out}
+  #desk #prepareStatus[data-busy]::before {animation:lift .85s ease-in-out alternate infinite}
+  @media(hover:hover){
+    #desk #workspaceStarterActions .workspace-starter,.guest .ways article {transition:transform .22s ease,box-shadow .22s ease}
+    #desk #workspaceStarterActions .workspace-starter:hover,.guest .ways article:hover {transform:translateY(-3px);box-shadow:0 16px 30px -15px #42241222}
+  }
+}
+@media(max-width:650px) {
+  body:not(.guest) header #securityAccess:not([hidden]) {font-size:0;width:40px;min-width:40px;max-width:none;display:grid;place-items:center;border:0}
+  body:not(.guest) header #securityAccess::before {
+    content:"";width:17px;height:20px;display:block;background:currentColor;
+    clip-path:polygon(50% 0,100% 17%,95% 65%,80% 85%,50% 100%,20% 85%,5% 65%,0 17%,50% 0,50% 10%,11% 23%,16% 62%,29% 79%,50% 90%,71% 79%,84% 62%,89% 23%,50% 10%)
+  }
+  #quickFind {min-width:38px}
+  #desk .workspace-toolbar :is(#openStudio,#openBrowser,#runsButton) {border-radius:16px}
+}

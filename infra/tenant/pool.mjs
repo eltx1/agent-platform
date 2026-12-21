@@ -80,7 +80,12 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
        (hosts===undefined||current.scope===JSON.stringify(hosts))){
       current.touched=now();return current;
     }
+    // Report elapsed times only. Never pass a previous scope, URL, owner
+    // or token to the new launch. A real grant change still requires full
+    // teardown, including the old network peer, before *any* new admission.
+    const before=now();
     await stop(key);
+    const stopped=now();
     // Recheck after every asynchronous eviction. Other owners may have
     // arrived in the meantime. Never reclaim running jobs or live viewers.
     while(!draining){
@@ -97,7 +102,12 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
     const entry={mode,scope:JSON.stringify(hosts??[]),touched:now(),live:false,starting:true};
     entries.set(key,entry);
     try{
-      entry.target=await driver.start(key,mode,hosts,signal);
+      const timing={admission_ms:Math.round(now()-stopped)};
+      if(current){
+        timing.retire_ms=Math.round(stopped-before);
+        if(hosts!==undefined&&current.scope!==entry.scope)timing.scope_change_ms=timing.retire_ms;
+      }
+      entry.target=await driver.start(key,mode,hosts,signal,timing);
       signal?.throwIfAborted();
       if(draining)busy();
       entry.starting=false;

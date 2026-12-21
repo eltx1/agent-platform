@@ -161,6 +161,9 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    else{
      const caption=[tr('جاهز ','Ready ')+b.ready,tr('تعذّر التشغيل ','Failed ')+b.failed].join(' · ');
      boot.append(metricTable(caption,b.metrics,{
+       retire_ms:['إيقاف البيئة السابقة','Prior workspace shutdown'],
+       scope_change_ms:['منها عند تغيير الصلاحيات','Of which, changed permissions'],
+       admission_ms:['انتظار السعة','Capacity wait'],launch_ms:['من الفحص حتى الجاهزية','Preflight through readiness'],
        preflight_ms:['الفحص الأولي','Preflight'],volumes_ms:['تجهيز التخزين','Storage'],network_ms:['تجهيز الشبكة','Network'],
        container_ms:['تشغيل الحاوية','Container'],verify_ms:['التحقق','Verification'],gateway_ms:['انتظار جاهزية OpenClaw','OpenClaw readiness'],
        total_ms:['وقت التشغيل الكامل','Total startup']

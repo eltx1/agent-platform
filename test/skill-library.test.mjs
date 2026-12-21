@@ -306,29 +306,3 @@ test('an inspection is not a grant when the publisher changes the file list befo
   assert.deepEqual(reads,['SKILL.md']);
   assert.deepEqual(admin({action:'queue',after:null}).items,[]);
 });
-
-// One-time public contract check on the integration branch. No grant, saved content or run.
-if(process.env.GITHUB_HEAD_REF==='openclaw-card-metadata'){
-  test('ClawHub public release metadata smoke test', {timeout:52000}, async()=>{
-    for(const query of ['@yiping3/anti-hallucination','@skyzer/deslop-the-copy','@gavinlinasd/self-preserve','@seanford/summarize']){
-      const catalog=publicSkills(async (url,opts)=>{
-        const response=await fetch(url,opts);
-        if(response.ok && url.pathname.includes('/versions/')){
-          const {version:v}=await response.clone().json();
-          const paths=v.files.map(f=>/^[a-z0-9._-]{1,48}$/i.test(f.path)?f.path:'nested-or-other').slice(0,12);
-          console.log('Public trial',query,JSON.stringify({paths,clean:v.security?.status==='clean',warnings:v.security?.hasWarnings,scan:v.security?.hasScanResult}));
-        }
-        return response;
-      });
-      try{
-        const [descriptor]=(await catalog.search(query)).items;
-        if(!descriptor){console.log('Public trial',query,'unlisted');continue}
-        const data=await catalog.inspect(descriptor);
-        console.log('Public trial',query,'verified',data.omitted||0);
-      }catch(e){
-        if(!/^(registry_unavailable|stale|skill_ineligible_\w+)$/.test(e.code))throw e;
-        console.log('Public trial',query,e.code);
-      }
-    }
-  });
-}

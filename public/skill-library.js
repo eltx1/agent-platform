@@ -34,7 +34,8 @@ function helpers({request,tr:t,active},section,admin=false){
       }catch(e){
         if(!current())return;
         const errors={
-          skill_ineligible_files:t('الإصدار لازم يحتوي على ملف SKILL.md واحد فقط. اختار إصدارًا من غير مرفقات.','Choose a release containing only SKILL.md. This one has a different file layout.'),
+          skill_ineligible_files:t('تعذّر تحديد ملف SKILL.md واحد في المجلد الرئيسي للإصدار.','Could not identify a single SKILL.md at the top level of this release.'),
+          skill_ineligible_attachments:t('الإصدار فيه ملفات إضافية غير مدعومة. اختار مهارة نصية مستقلة.','This release includes unsupported files. Choose a standalone text skill.'),
           skill_ineligible_size:t('حجم ملف المهارة خارج النطاق المسموح من بايت واحد إلى ١٨ ألف بايت.','The file must be between 1 and 18,000 bytes.'),
           skill_ineligible_digest:t('تعذّر التحقق من تطابق الملف مع البصمة والحجم المنشورين.','The file could not be verified against its published size and checksum.'),
           skill_ineligible_registry:t('حالة الإصدار أو مصدر التثبيت في السجل لا يسمحان باستخدامه هنا.','The registry status or installation source is unsupported.'),
@@ -144,6 +145,9 @@ export function skillPanels(opts){
           }
           if(pass!==rev)return;
           preview(details,item);
+          if(item.omitted)details.prepend(el('small',t(
+            'هنستخدم نص المهارة بس. استبعدنا ملفات التوثيق والبيانات وعددها '+item.omitted+'.',
+            'Only the guide will be used. We excluded '+item.omitted+(item.omitted===1?' supporting file.':' supporting files.'))));
           if(!access.executeSkills)return;
           const submit=button(t('طلب موافقة الأدمن','Request admin approval'),async()=>{
             await api({action:'request',...descriptor,sha:item.sha});
@@ -182,6 +186,6 @@ export function skillApprovals(opts){
     }
     if(data.after!==null)list.append(button(t('التالي','Next'),()=>page(data.after)));
   }
-  area.append(el('small',t('راجع التعليمات كاملة قبل اعتماد هذا الإصدار لصاحب الطلب وحده. ارفض طلبات الأسرار والبرامج والأوامر الخارجية.','Review every instruction before approving this version for the requester alone. Reject requests for credentials, software or external actions.')),
+  area.append(el('small',t('اعتمادك يخص النص المعروض وحده لصاحب الطلب. ارفض أي تعليمات تتطلب ملفات إضافية أو أسرارًا أو برامج أو إجراءات خارجية.','Approval covers only the displayed guide for this requester. Reject instructions requiring other files, credentials, software or external actions.')),
     button(t('عرض الطلبات والصلاحيات','View requests and approvals'),()=>page(null)),list);
 }

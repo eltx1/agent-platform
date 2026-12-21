@@ -67,7 +67,9 @@ test('native skill-creator is review-only and every approved guide requires curr
     };
     validatePlan({skill},'platform',()=>true);
     assert.throws(()=>validatePlan({skill},'platform',k=>k!=='executeSkills'),/forbidden/);
-    assert.deepEqual(await workOperation(job,rpc,skills),{guide:'Text instructions'});
+    if(['python-debugpy','node-inspect-debugger','meme-maker','create-blobster'].includes(skill))
+      await assert.rejects(workOperation(job,rpc,skills),/Guide requires review/);
+    else assert.deepEqual(await workOperation(job,rpc,skills),{guide:'Text instructions'});
     assert.deepEqual(calls,['skills.status','skills.files.get']);
     entry.eligible=false;
     await assert.rejects(workOperation(job,rpc,skills));

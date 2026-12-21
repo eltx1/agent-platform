@@ -150,13 +150,24 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const extract=d.engine.acpSource&&d.engine.access.executeSkills?skillSource({panel,add,field,button,tr:t,current,documentFile,
       changed:()=>{budget.querySelector('p').textContent=''}}):()=>'';
     const query=field(panel,t('تصفية المهارات','Filter skills'),'','search',100);
+    const area=field(panel,t('نوع المهارة','Skill category'),'all',[
+      ['all',t('كل المهارات','All skills')],['research',t('البحث','Research')],['data',t('البيانات','Data')],
+      ['coding',t('البرمجة','Programming')],['marketing',t('التسويق','Marketing')],
+      ['shared',t('مهارات ClawHub المشتركة','Shared ClawHub guides')],['personal',t('نسخي الخاصة','My private copies')]]);
+    const count=add('small');count.setAttribute('role','status');panel.append(count);
     const budget=add('div');panel.append(budget);
     estimateBox({root:budget,add,button,field,tr:t,request,current,guides:items,read:()=>({text:text.value+extract(),channel:'agent'})});
     text.addEventListener('input',()=>{budget.querySelector('p').textContent=''});
     const grid=add('div','','lord-grid');panel.append(grid);
     function render(){
       grid.replaceChildren();
-      for(const x of items.filter(x=>[...guideLabels(x),x.slug,x.publisher,x.role].join(' ').toLowerCase().includes(query.value.toLowerCase().trim()))){
+      const visible=items.filter(x=>(area.value==='all'||area.value===(x.personal?'personal':x.en?x.role:'shared'))&&
+        [...guideLabels(x),x.slug,x.publisher,x.role].join(' ').toLowerCase().includes(query.value.toLowerCase().trim()));
+      const total=new Set(visible.map(x=>x.sha)).size;
+      count.textContent=(d.engine.access.executeSkills?t('أدلة مختلفة للتشغيل عبر OpenClaw','Distinct guides to run with OpenClaw'):t('أدلة مختلفة للقراءة','Distinct guides to read'))+' · '+total+
+        (visible.length===total?'':t(' · تشمل القائمة نسخًا لها صلاحيات منفصلة',' · Copies have separate permissions'));
+      if(!total)grid.append(add('p',t('جرّب تغيير النوع أو عبارة البحث.','Try another category or search term.')));
+      for(const x of visible){
         const card=add('div','','work-source lord-card'),info=add('pre','','lord-preview');
         info.hidden=true;
         const name=t(...guideLabels(x));
@@ -173,7 +184,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
         grid.append(card);
       }
     }
-    query.oninput=render;render();
+    area.onchange=query.oninput=render;render();
     panel.append(button(t('المهارات الأصلية وطلبات ClawHub','Native skills & ClawHub requests'),()=>open('workspace')),
       add('h3',t('قوالبي اليدوية','My manual templates')));
   }

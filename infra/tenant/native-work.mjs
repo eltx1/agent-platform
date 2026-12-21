@@ -37,7 +37,7 @@ export async function workOperation(job,rpc,inventory,notes){
     }catch{}
     return {...current,related,...(searchMode?{searchMode}:{})};
   }
-  if(job.action!=='run.guide'||!['diagram-maker','creative-project','visualize','spike','summarize','skill-creator'].includes(job.skill))throw Error();
+  if(job.action!=='run.guide'||!['diagram-maker','creative-project','visualize','spike','summarize','skill-creator','python-debugpy','node-inspect-debugger','create-blobster','meme-maker'].includes(job.skill))throw Error();
   const report=await rpc('skills.status',{agentId:role});
   const index=await inventory({workspaceId,role,action:'skills.status'},async()=>report);
   if(!index.items.some(x=>x.id===job.skill&&x.state==='eligible'))throw Error();
@@ -46,6 +46,27 @@ export async function workOperation(job,rpc,inventory,notes){
   const file=await rpc('skills.files.get',{agentId:role,path:entry.filePath});
   if(file.name!==job.skill||file.path!==entry.filePath||typeof file.content!=='string'||
      !file.content.trim()||Buffer.byteLength(file.content)>26000)throw Error();
+  // These bundled guides mix useful analysis with installation, attachment,
+  // publication or rendering steps. Read only the reviewed text excerpt.
+  // This function also runs serialized inside the private container.
+  const extracts={
+    'python-debugpy':['e55df1c0129426ceebc77e91d62d8882033897ba6ab72433e0a00c5b0028d2f3',
+      '## pdb','- Mutate/evaluate:', 'Review the supplied traceback. Identify the earliest failing frame, useful local variables, a minimal fix and a regression test.'],
+    'node-inspect-debugger':['85c72061263004fff03b16346321ff34b6a608fb5d05b94c0a7a2798ab77e811',
+      'Pitfalls','- If the process appears frozen','Review the supplied Node.js failure. Identify a discriminating breakpoint, likely cause and a reproducible test.'],
+    'create-blobster':['0128b09f970be92add7d225e6311713807e27334e0314e567fb97e13d05943bb',
+      'Choose a legible character concept.',' Use existing','Draft an original avatar brief. Give a palette, silhouette, one prop and a small-size readability check.'],
+    'meme-maker':['682db7cba34a3d3ca791f7cccaee9488810c731d6622d8886a9bcca77c59d2f3',
+      'Each entry includes','Hygiene','Draft three original caption concepts with panel layout, text placement and accessible descriptions. Use no existing template images.']
+  };
+  if(Object.hasOwn(extracts,job.skill)){
+    const [expected,from,to,task]=extracts[job.skill];
+    const {createHash}=await import('node:crypto');
+    if(createHash('sha256').update(file.content).digest('hex')!==expected)throw Error('Guide requires review');
+    const a=file.content.indexOf(from),b=file.content.indexOf(to,a);
+    if(a<0||b<=a)throw Error();
+    return {guide:task+' Use only the supplied material. No commands, process attachment, account access, uploads or rendering.\n'+file.content.slice(a,b).trim()};
+  }
   return {guide:file.content};
 }
 

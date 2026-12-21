@@ -103,12 +103,14 @@ for(const file of ['user-requests.css','delete-account.js','report-answer.js','c
 // legacy blog. Never let a browser carry a result capability to that host.
 staticFiles.set('/api/shared-result',['result.html','text/html']);
 staticFiles.set('/result',['result.html','text/html']);
+staticFiles.set('/studio-preview.js',['studio-preview.js','text/javascript']);
 staticFiles.set('/result.js',['result.js','text/javascript']);
 staticFiles.set('/research-evidence.js',['research-evidence.js','text/javascript']);
 staticFiles.set('/media-editor.js',['media-editor.js','text/javascript']);
 staticFiles.set('/lord.js',['lord.js','text/javascript']);
 staticFiles.set('/lord.css',['lord.css','text/css']);
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);
+staticFiles.set('/skill-tools.js',['skill-tools.js','text/javascript']);
 staticFiles.set('/memory-search.js',['memory-search.js','text/javascript']);
 staticFiles.set('/agent-pairing.js',['agent-pairing.js','text/javascript']);
 staticFiles.set('/workflows.js',['workflows.js','text/javascript']);
@@ -245,8 +247,8 @@ const registration=githubSetup(db,{origin});
 const googleRegistration=googleSetup(db,{origin});
 const workAccounts=workSources(db,{origin,registered:registration.client,googleRegistered:googleRegistration.client});
 const repository=githubWorkspace(db,workAccounts.repository);
-const agentAccess=agentPolicy(db,{output,repository,blockedTurn:jobs.blockedTurn,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const stages=stageTimings(db);
+const agentAccess=agentPolicy(db,{relayStats:stages.relay,output,repository,blockedTurn:jobs.blockedTurn,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const python=pythonCells({routing,authorized:id=>engineLink.canUse(id,'coding')&&
@@ -423,6 +425,20 @@ async function chat(req,res,user,data) {
   }
   const setState=state=>db.prepare("UPDATE inference_uses SET state=? WHERE user=? AND request=? AND state='reserved'").run(state,user.id,id);
   try{
+    // Isolated accounts never bypass OpenClaw during a rolling upgrade.
+    // Reject before dispatch so the same request can safely be retried.
+    const capacity=routing.live?await brokerCapacity(routing):null;
+    if(routing.live&&(capacity?.realtime!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
+      setState('rejected');
+      throw fail(502,'provider_rejected');
+    }
+    // Recheck the session and read current memory only after the broker
+    // wait. A logout or a card edit during that wait must take effect here.
+    if(routing.live&&principal(req)?.id!==user.id){
+      setState('rejected');
+      if(!streamed)return json(res,401,{error:'login'});
+      send({type:'error',code:'login'});return;
+    }
     // A bound OpenClaw thread owns its history. Avoid reading attachments
     // and cleaning a second copy of prior turns that would be discarded.
     const prior=routing.live?chatRoute(current):null;
@@ -439,13 +455,6 @@ async function chat(req,res,user,data) {
       length+=userText.length+item.result.length;if(length>32000)break;
       context.unshift({role:'user',content:userText},{role:'assistant',content:item.result});
     }
-    // Isolated accounts never bypass OpenClaw during a rolling upgrade.
-    // Reject before dispatch so the same request can safely be retried.
-    const capacity=routing.live?await brokerCapacity(routing):null;
-    if(routing.live&&(capacity?.realtime!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
-      setState('rejected');
-      throw fail(502,'provider_rejected');
-    }
     const native=routing.live;
     const localReply=!native&&!file&&identityReply(prompt);
     let nativeResponse,dialog=false;
@@ -461,7 +470,9 @@ async function chat(req,res,user,data) {
             return allowed;
           },
           cancel:()=>product.budget.cancel(workId,user.id),
-          record:usage=>product.budget.settle(workId,user.id,usage,()=>ai.meter(workId,user.id,policy,usage)),
+          record:(usage,timing)=>{
+            if(product.budget.settle(workId,user.id,usage,()=>ai.meter(workId,user.id,policy,usage)))stages.relay(workId,timing);
+          },
           valid:()=>{
           if(principal(req)?.id!==user.id)return false;
           const e=product.entitlement(user.id,Date.now(),false);
@@ -666,7 +677,7 @@ async function api(req,res,path) {
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    return json(res,200,{...tools,engine,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -694,7 +705,9 @@ async function api(req,res,path) {
   if(req.method==='GET'&&path==='/api/admin/ai'){
     const report=ai.read(user,new URL(req.url,origin).searchParams.get('month'));
     const connections=Object.fromEntries(Object.entries(workAccounts.status(user.id)).map(([k,v])=>[k,!!v.configured]));
-    return json(res,200,{...report,connections,stages:stages.report(report.month),routingAudit:routeAudit(report)});
+    const cap=await brokerCapacity(routing,{bootSamples:true});
+    return json(res,200,{...report,connections,stages:stages.report(report.month),router:stages.router(report.month),
+      boots:stages.bootReport(cap?.boots),routingAudit:routeAudit(report)});
   }
   if(req.method==='GET'&&path==='/api/mobile/android')return json(res,200,android.get());
   if(req.method==='GET'&&path==='/api/account/deletion')return json(res,200,requests.status(user));
@@ -951,15 +964,25 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  // Keep active long-lived mobile views and editors signed in without
+  // renewing via idle polling, public links or requests that set viewer cookies.
+  if(['/api/chat','/api/work','/api/work-tools','/api/studio','/api/lord','/api/account/sessions','/api/skill-library','/api/talk','/api/posts'].includes(path)){
+    if(principal(req)?.id!==user.id)throw fail(401,'login');
+    const age=logins.touch(hash(token(req)),user.id,product.admin(user));
+    if(age)cookie(res,token(req),age);
+  }
   if(path==='/api/lord'){
     limit('lord:'+user.id,90,60000);
-    if(principal(req)?.id!==user.id)throw fail(401,'login');
-    return json(res,200,personal.action(user.id,data));
+    return json(res,200,await personal.action(user.id,data,()=>principal(req)?.id===user.id));
   }
   if(path==='/api/account/sessions'){
     limit('signins:'+user.id,24,60000);
     const key=hash(token(req));
-    if(data.action==='revokeOthers'&&data.confirm===true){
+    if(data.action==='revoke'&&data.confirm===true){
+      const gone=logins.revoke(key,user.id,data.deviceId);
+      if(!gone)throw fail(404,'not_found');
+      privateDM.dropSession(gone);
+    }else if(data.action==='revokeOthers'&&data.confirm===true){
       for(const gone of logins.others(key,user.id))privateDM.dropSession(gone);
     }else if(data.action!=='list')throw fail(400,'invalid');
     return json(res,200,{items:logins.list(key,user.id)});
@@ -1040,7 +1063,13 @@ async function api(req,res,path) {
   limit('write:'+user.id,90,60000);
   if(path==='/api/skill-library'||path==='/api/admin/skill-library'){
     limit('library:'+user.id,36,60000);
-    if(path==='/api/admin/skill-library')return json(res,200,memberSkills.admin(user,data));
+    if(path==='/api/admin/skill-library'){
+      if(['inspectCandidate','publishCandidate'].includes(data.action)){
+        limit('registry:'+user.id,15,60000);
+        return json(res,200,await memberSkills.curate(user,data,()=>principal(req)?.id===user.id));
+      }
+      return json(res,200,memberSkills.admin(user,data));
+    }
     if(['search','inspect','request'].includes(data.action))limit('registry:'+user.id,15,60000);
     return json(res,200,await memberSkills.action(user,data,()=>principal(req)?.id===user.id));
   }

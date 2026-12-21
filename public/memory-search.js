@@ -108,6 +108,9 @@ export function memorySearch({root,request,current,roles,d,tr:t,add,button,field
           t('لا توجد نتائج في هذه الدفعة.','No matches in this batch.'))+
           t(' · المصادر المفحوصة ',' · Sources checked ')+data.examined+
           (native?t(' · الوكلاء المفحوصون ',' · Agents checked ')+data.notesChecked:'')+
+          (data.indexes?.hybrid?t(' · فهارس هجينة ',' · Hybrid indexes ')+data.indexes.hybrid:'')+
+          (data.indexes?.keyword?t(' · فهارس كلمات فقط ',' · Keyword-only indexes ')+data.indexes.keyword:'')+
+          (data.indexes?.unknown?t(' · لم يتأكّد نوع الفهرس ',' · Index mode unavailable ')+data.indexes.unknown:'')+
           (data.incomplete?t(' · تعذّر فحص كل الوكلاء.',' · Some agent notes were unavailable.'):'');
         list.replaceChildren(...data.matches.slice(offset,offset+limit).map(item=>entry(item,visible)));
         pages.replaceChildren();

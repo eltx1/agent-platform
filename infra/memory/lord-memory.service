@@ -1,0 +1,41 @@
+[Unit]
+Description=Lord AI local saved-note embeddings
+After=local-fs.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+DynamicUser=yes
+User=lord-memory
+Group=agent-web
+RuntimeDirectory=lord-memory
+RuntimeDirectoryMode=0750
+UMask=0007
+WorkingDirectory=/opt/agent-platform/memory
+Environment=LD_LIBRARY_PATH=/opt/agent-platform/memory/bin
+ExecStart=/opt/agent-platform/memory/bin/llama-server --model /opt/agent-platform/memory/embeddinggemma-2-Q8_0.gguf --alias embeddinggemma-300m-qat-q8_0 --embedding --host /run/lord-memory/embeddings.sock --parallel 1 --ctx-size 2048 --batch-size 2048 --ubatch-size 2048 --threads 2 --threads-http 4 --cache-ram 0 --no-ui --no-slots --no-cors-credentials --cors-origins localhost --log-disable
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/srv/agent-platform -/etc/agent-platform -/run/docker.sock -/opt/agent-platform/tenant-pilot
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LimitCORE=0
+MemoryMax=896M
+CPUQuota=200%
+TasksMax=64
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

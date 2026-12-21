@@ -1,0 +1,223 @@
+import {readCsv} from './agent-csv.js';
+
+// Static content only. Chat, the private editor and shared snapshots use the
+// same renderer. Model output cannot create markup, event handlers or URLs.
+const node=(tag,value,cls)=>{
+  const el=document.createElement(tag);
+  if(cls)el.className=cls;
+  if(value!==undefined){el.textContent=value;el.dir='auto'}
+  return el;
+};
+const invalid=()=>{throw Error('format')};
+const check=(value,max)=>{
+  if(typeof value!=='string'||!value.trim()||value.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(value))invalid();
+};
+function site(value){
+  const trimmed=value.trim();
+  const source=trimmed.match(/^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/i)?.[1]??trimmed;
+  const spec=JSON.parse(source);
+  if(Object.keys(spec).some(k=>!['language','theme','brand','title','summary','button','sections'].includes(k)))invalid();
+  if(!['ar','en'].includes(spec.language)||!['clay','citrus','ink'].includes(spec.theme)||
+     !Array.isArray(spec.sections)||!spec.sections.length||spec.sections.length>6)invalid();
+  check(spec.brand,70);check(spec.title,120);check(spec.summary,500);check(spec.button,40);
+  for(const section of spec.sections){
+    if(Object.keys(section).some(k=>!['title','body'].includes(k)))invalid();
+    check(section.title,100);check(section.body,800);
+  }
+  return spec;
+}
+function slides(value){
+  const pages=value.trim().split(/\r?\n---[ \t]*\r?\n/).map(s=>s.trim().split(/\r?\n/));
+  if(pages.length>40||pages.some(s=>!s[0]?.trim()||s[0].length>95||s.join('').length>900||s.length>14))invalid();
+  return pages;
+}
+function sheet(value){
+  const rows=readCsv(value),columns=rows[0].length;
+  if(columns>16384||columns*rows.length>64000||rows.some(row=>row.some(cell=>cell.length>32767)))invalid();
+  return rows;
+}
+function markdownTable(value){
+  const lines=value.trim().split(/\r?\n/);
+  if(lines.length<3||lines.length>301||!lines.every(s=>/^\|.+\|$/.test(s.trim()))||value.includes('\\|'))return;
+  const rows=lines.map(s=>s.trim().slice(1,-1).split('|').map(x=>x.trim()));
+  const width=rows[0].length;
+  if(width<2||width>20||rows.some(r=>r.length!==width)||rows[0].some(x=>!x)||!rows[1].every(x=>/^:?-{3,}:?$/.test(x)))return;
+  rows.splice(1,1);
+  return rows;
+}
+// Only recognize a complete, unambiguous artifact. Never strip the surrounding
+// prose or silently cut a partial table out of a longer answer.
+export function studioDraft(value,format){
+  if(format==='csv')return {category:'xlsx',body:value};
+  if(format==='site')return {category:'site',body:value};
+  const original={category:'docx',body:value};
+  if(!value||value.length>64000)return original;
+  try{
+    const csv=value.trim().match(/^\x60{3}csv[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/i);
+    if(csv&&!/^\s*\x60{3}/m.test(csv[1])){sheet(csv[1]);return {category:'xlsx',body:csv[1]}}
+    if(value.trim().startsWith('"')&&value.includes('","')){
+      const rows=sheet(value);
+      const quoted=rows.map(row=>row.map(c=>'"'+c.replaceAll('"','""')+'"').join(',')).join('\r\n');
+      if(quoted===value.trim())return {category:'xlsx',body:value};
+    }
+    const rows=markdownTable(value);
+    if(rows){
+      const body=rows.map(row=>row.map(c=>'"'+c.replaceAll('"','""')+'"').join(',')).join('\n');
+      if(body.length<=64000)return {category:'xlsx',body};
+    }
+    if(/^(?:\{|\x60{3}json)/i.test(value.trim())){site(value);return {category:'site',body:value}}
+    const deck=value.trim().match(/^\x60{3}(?:slides|pptx)[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/i);
+    if(deck&&!/^\s*\x60{3}/m.test(deck[1])){
+      slides(deck[1]);return {category:'pptx',body:deck[1]};
+    }
+  }catch{}
+  return original;
+}
+function table(rows,t,full){
+  const wrap=node('div',undefined,'studio-grid'),grid=node('table');
+  wrap.tabIndex=0;wrap.append(grid);
+  grid.dir=/\p{Script=Arabic}/u.test(rows[0].join(' '))?'rtl':'ltr';
+  const head=grid.createTHead(),body=grid.createTBody();
+  const n=full?rows.length:Math.min(60,rows.length),m=full?rows[0].length:Math.min(20,rows[0].length);
+  if(n*m>6000||m>100)invalid();
+  for(let i=0;i<n;i++){
+    const tr=(i?body:head).insertRow();
+    for(const x of rows[i].slice(0,m)){
+      const cell=node(i?'td':'th',x);
+      if(!i)cell.scope='col';
+      tr.append(cell);
+    }
+  }
+  if(n<rows.length||m<rows[0].length)wrap.prepend(node('small',t('المعاينة جزئية. إجمالي الصفوف والأعمدة ','Partial preview. Total rows and columns ')+rows.length+' × '+rows[0].length));
+  return wrap;
+}
+function report(value,t,full){
+  const rows=markdownTable(value);
+  if(rows)return table(rows,t,full);
+  const lines=value.split(/\r?\n/);
+  if(lines.length>900||!lines.some(x=>/^#{1,4} +\S|^[-*•] +\S/.test(x))||value.includes('\x60\x60\x60'))return document.createTextNode(value);
+  const block=node('div',undefined,'studio-report');
+  let bullets;
+  for(const line of lines){
+    const match=/^(#{1,4}|[-*•]) +(.+)$/.exec(line);
+    if(match&&!match[1].startsWith('#')){
+      if(!bullets){bullets=node('ul');block.append(bullets)}
+      bullets.append(node('li',match[2]));continue;
+    }
+    bullets=null;
+    if(match)block.append(node(match[1].length===1?'h2':'h3',match[2]));
+    else if(line.trim())block.append(node('p',line));
+  }
+  return block;
+}
+export function previewNode(value,category,t,full=false){
+  if(!value.trim())return document.createTextNode('');
+  if(category==='xlsx')return table(sheet(value),t,full);
+  if(category==='pptx'){
+    const fragment=document.createDocumentFragment(),pages=slides(value);
+    for(const [i,[title,...lines]] of pages.entries()){
+      const page=node('section',undefined,'lord-slide');
+      page.append(node('small','Lord AI · '+(i+1)+' / '+pages.length),node('h3',title),node('p',lines.join('\n')));
+      fragment.append(page);
+    }
+    return fragment;
+  }
+  if(category==='site'){
+    const a=site(value),page=node('section',undefined,'studio-site studio-'+a.theme);
+    page.dir=a.language==='ar'?'rtl':'ltr';page.lang=a.language;
+    page.append(node('strong',a.brand),node('h2',a.title),node('p',a.summary),node('span',a.button));
+    for(const s of a.sections)page.append(node('h3',s.title),node('p',s.body));
+    return page;
+  }
+  return category==='txt'?document.createTextNode(value):report(value,t,full);
+}
+export function inlinePreview(value,ar){
+  if(!value||value.length>64000||!/(?:^|\n)(?:"|\||#{1,4} |\x60{3}(?:csv|slides|pptx|json)|\{)/i.test(value))return;
+  const t=(a,b)=>ar?a:b,{category,body}=studioDraft(value);
+  if(category==='docx'&&!/^#{1,4} +\S/m.test(body))return;
+  const details=node('details',undefined,'studio-inline');
+  details.append(node('summary',t('معاينة داخل المحادثة','Preview in chat')+' · '+({docx:'Word',xlsx:'Excel',pptx:'PowerPoint',site:'Website'})[category]));
+  details.ontoggle=()=>{
+    if(!details.open||details.childElementCount>1)return;
+    const box=node('div',undefined,'lord-preview');
+    try{box.append(previewNode(body,category,t))}
+    catch{box.textContent=t('راجع التنسيق في الاستوديو.','Check the format in Studio.')}
+    details.append(box);
+  };
+  return details;
+}
+
+
+// Reuse the normal agent admission path. The current file, chat history and
+// project notes are never attached to a new Studio brief.
+export function studioBrief(category,value,t){
+  const instructions={
+    docx:t('اكتب مستندًا جاهزًا للتحرير بعناوين Markdown وفقرات موجزة.','Write an editable document with Markdown headings and concise paragraphs.'),
+    xlsx:t('أنشئ جدولًا بعناوين أعمدة واضحة وصفوف بيانات.','Create a table with explicit column headings and data rows.'),
+    pptx:t('أنشئ عرضًا من ١ إلى ٤٠ شريحة. ابدأ الرد بسطر ```slides وأنهِه بسطر ```. افصل الشرائح بسطر --- . أول سطر عنوان حتى ٩٥ حرفًا. حد كل شريحة ١٤ سطرًا و٩٠٠ حرف.','Return 1 to 40 slides. Start the response with a line containing ```slides and end with a line containing ```. Separate slides using --- on its own line. Start each slide with a title of at most 95 characters. Maximum 14 lines and 900 characters per slide.'),
+    site:t('أنشئ صفحة هبوط تعريفية واحدة.','Create one informational landing page.'),
+    txt:t('اكتب النص النهائي فقط.','Write only the final plain text.')
+  };
+  if(!Object.hasOwn(instructions,category)||typeof value!=='string'||value.length>1500)invalid();
+  return {format:category==='site'?'site':category==='xlsx'?'csv':'txt',title:value.trim()+'\n\n'+instructions[category]};
+}
+
+// Keep one source of truth for preview, revision checks and ZIP generation.
+// The form rewrites the editor only after the user changes a field.
+export function siteFields({body,category,add,button,field,row,t}){
+  const panel=add('div','','suite-panel studio-fields');
+  const visual=button(t('تحرير حقول الصفحة','Edit page fields'),()=>sync());
+  body.parentNode.before(panel,visual);
+  function sync(){
+    panel.replaceChildren();
+    panel.hidden=true;body.parentNode.hidden=false;visual.hidden=category.value!=='site';
+    if(category.value!=='site')return;
+    let model;
+    try{model=site(body.value)}catch{return}
+    panel.hidden=false;body.parentNode.hidden=true;visual.hidden=true;
+    const toggle=button(t('تحرير JSON','Edit JSON'),()=>{
+      if(body.parentNode.hidden){
+        body.parentNode.hidden=false;panel.hidden=true;visual.hidden=false;
+        body.focus();
+      }
+    });
+    function changed(){
+      body.value=JSON.stringify(model,null,2);
+      body.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    function bind(parent,label,item,key,type,max){
+      const control=field(parent,label,item[key],type,max);
+      control.dir='auto';
+      control.oninput=()=>{item[key]=control.value;changed()};
+      return control;
+    }
+    const settings=row(),sections=add('div','','suite-panel');
+    panel.append(settings);
+    bind(settings,t('ألوان الموقع','Page colors'),model,'theme',[['ink',t('كحلي','Ink')],['citrus',t('أخضر','Citrus')],['clay',t('طيني','Clay')]]);
+    bind(settings,t('لغة الموقع','Page language'),model,'language',[['ar','العربية'],['en','English']]);
+    bind(panel,t('العلامة التجارية','Brand'),model,'brand','text',70);
+    bind(panel,t('عنوان الصفحة','Page heading'),model,'title','text',120);
+    bind(panel,t('نبذة','Summary'),model,'summary','area',500);
+    bind(panel,t('نص زر الانتقال','Button label'),model,'button','text',40);
+    panel.append(sections,toggle);
+    function renderSections(){
+      sections.replaceChildren();
+      for(const [index,item] of model.sections.entries()){
+        const group=add('div','','suite-panel work-source');
+        const title=bind(group,t('عنوان القسم ','Section heading ')+(index+1),item,'title','text',100);
+        bind(group,t('محتوى القسم ','Section text ')+(index+1),item,'body','area',800);
+        if(model.sections.length>1)group.append(button(t('حذف القسم ','Remove section ')+(index+1),()=>{
+          if(!confirm(t('حذف هذا القسم من المسودة؟','Remove this section from the draft?')))return;
+          model.sections.splice(index,1);changed();renderSections();
+        }));
+        sections.append(group);
+        if(!item.title)title.focus();
+      }
+      if(model.sections.length<6)sections.append(button(t('إضافة قسم','Add section'),()=>{
+        model.sections.push({title:'',body:''});changed();renderSections();
+      }));
+    }
+    renderSections();
+  }
+  return sync;
+}

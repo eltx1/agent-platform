@@ -11,7 +11,9 @@ import {aiControl} from '../lib/ai-control.mjs';
 import {studio} from '../lib/studio.mjs';
 import {controls,validatePlan} from '../lib/task-controls.mjs';
 import {keyOf} from '../infra/tenant/pool.mjs';
-import {runRegistry,parallelTeam,teamReporter} from '../infra/tenant/native-work.mjs';
+import {runRegistry,parallelTeam,teamReporter,subagentOperation,teamChild} from '../infra/tenant/native-work.mjs';
+import {validRequest} from '../infra/tenant/native.mjs';
+import {configFor} from '../infra/tenant/live/network.mjs';
 import {teamTicketOf} from '../infra/tenant/pilot/host-model.mjs';
 const lead='coding',team=['data','marketing'];
 const part=role=>({role,focus:role===lead?'':'Only '+role,limit:8192,output:512});
@@ -108,6 +110,7 @@ test('independent OpenClaw calls overlap, then combine once with metered and sco
   assert.deepEqual(active,[...team,lead]);assert.deepEqual(f.statuses(),['done','done','done']);
   assert.equal(f.product.budget.balance('a','Starter').used,360);
   assert.deepEqual(f.ctl.info('j').control.parts.map(x=>x.used),[120,120,120]);
+  assert.deepEqual(f.ctl.info('j').control.parts.map(x=>x.delivery),['session','session','lead']);
 });
 test('cancel a single role, never a sibling or a different attempt, retain the other assessment',async t=>{
   const f=fixture(t),release=Promise.withResolvers(),stops=[];
@@ -186,4 +189,147 @@ test('an unrelated owner callback cannot reserve against an ACP claim or reuse i
   assert.notEqual(next.acpTicket,acpTicket);
   await assert.rejects(f.select(acpTicket),/forbidden/);
   assert.ok((await f.select(next.acpTicket)).call);
+});
+
+const teamHello={features:{methods:['tools.invoke','agent.wait','sessions.describe','sessions.abort']}};
+const nativeTask={action:'team.spawn',role:'data',parent:'a'.repeat(64),task:'[[lord-team-'+'b'.repeat(64)+']]\nReview'};
+const childRef=role=>({key:'agent:'+role+':subagent:'+randomUUID(),runId:randomUUID()});
+function spawnReply({key,runId}){
+  return {ok:true,source:'core',toolName:'sessions_spawn',output:{details:{
+    status:'accepted',childSessionKey:key,runId,mode:'run',context:'isolated',expectsCompletionMessage:false,
+    resolvedRuntime:'openclaw',resolvedModel:'pilot/lord-pilot'
+  }}};
+}
+
+test('only the internal dispatcher can spawn, and only the broker can address child operations',async()=>{
+  const token='a'.repeat(64);
+  const cfg=configFor(token,[],null,false,false,true);
+  assert.deepEqual(cfg.gateway.tools.allow,['sessions_spawn']);
+  assert.deepEqual(cfg.agents.entries.delegator.tools.allow,['sessions_spawn']);
+  assert.equal(cfg.agents.defaults.subagents.maxSpawnDepth,1);
+  assert.deepEqual(cfg.agents.defaults.subagents.allowAgents,[]);
+  assert.deepEqual(cfg.tools.subagents.tools.deny,['*']);
+  for(const id of ['platform','coding','research','data','marketing'])
+    assert.deepEqual(cfg.agents.entries[id].tools.allow,['session_status','browser']);
+  for(const args of [[['example.org']],[[],null,'web'],[[],null,false,true]]){
+    const other=configFor(token,...args);
+    assert.equal(other.agents.entries.delegator,undefined);
+    assert.equal(other.tools.allow.includes('sessions_spawn'),false);
+  }
+  for(const action of ['team.spawn','team.wait','team.stop'])
+    assert.equal(validRequest({...nativeTask,action,workspaceId:randomUUID()}),false);
+  await assert.rejects(subagentOperation({...nativeTask,role:'dialog'},teamHello,assert.fail),/Invalid child role/);
+});
+
+test('native RPC accepts only a quiet isolated run, its exact session and visible text, never internal fields',async()=>{
+  const ref=childRef('data'),sessionId=randomUUID(),runId=ref.runId;
+  const spawn=await subagentOperation(nativeTask,teamHello,async(method,params)=>{
+    assert.equal(method,'tools.invoke');
+    assert.equal(params.name,'sessions_spawn');
+    assert.equal(params.agentId,'delegator');
+    assert.equal(params.sessionKey,'agent:delegator:lord-team:'+nativeTask.parent);
+    assert.equal(params.args.context,'isolated');
+    assert.equal(params.args.expectsCompletionMessage,false);
+    assert.equal(params.args.runTimeoutSeconds,90);
+    return spawnReply(ref);
+  });
+  assert.deepEqual(spawn,ref);
+  const job={action:'team.wait',role:'data',...ref};
+  const receipt={runId,sessionId,terminalDisposition:'visible',effective:{provider:'pilot',model:'lord-pilot'},successfulToolNames:[]};
+  const data={runId,status:'ok',stopReason:'stop',terminalReceipt:receipt,terminalReply:{disposition:'visible',text:'Verified'},secret:'hidden'};
+  const session={sessionId,agentId:'data',key:ref.key,createdVia:'spawn',createdActor:{id:'delegator'},spawnDepth:1,subagentRole:'leaf',abortedLastRun:false};
+  const read=(result=data,entry=session)=>subagentOperation(job,teamHello,async(method,params)=>{
+    if(method==='agent.wait'){assert.equal(params.runId,ref.runId);return result}
+    assert.equal(method,'sessions.describe');assert.equal(params.key,ref.key);
+    return {session:entry};
+  });
+  assert.deepEqual(await read(),{text:'Verified'});
+  assert.deepEqual(await read({runId,status:'timeout'}),{pending:true});
+  for(const entry of [{sessionId:randomUUID()},{key:childRef('data').key},{createdActor:{id:'main'}},{spawnDepth:2},{abortedLastRun:true}])
+    await assert.rejects(read(data,{...session,...entry}),/Unverified child session/);
+  for(const result of [{runId:randomUUID()},{status:'error'},{terminalReceipt:{...receipt,successfulToolNames:['browser']}},
+    {terminalReply:{disposition:'hidden',text:'internal'}}])
+    await assert.rejects(read({...data,...result}));
+  await assert.rejects(subagentOperation({...job,role:'marketing'},teamHello,assert.fail),/Invalid child reference/);
+  await assert.rejects(subagentOperation(nativeTask,teamHello,async()=>spawnReply(childRef('coding'))),/Unverified spawn/);
+});
+
+test('parallel native children settle once before synthesis and expose only method and elapsed time',async t=>{
+  const f=fixture(t),release=Promise.withResolvers(),children=new Map(),parent='a'.repeat(64);
+  const run=f.registry.parallel('a','j',2,group=>parallelTeam({
+    plan:f.ctl.plan('j'),lead,grants:f.grants,messages:[{role:'user',content:'Review'}],group,
+    session:role=>role===lead?parent:'b'.repeat(64),abort:assert.fail,finish:f.reporter(2),
+    invoke:async job=>{
+      const {role}=job;
+      if(job.action==='team.spawn'){
+        assert.equal(job.parent,parent);
+        assert.ok(job.task.includes('Only '+role));
+        const {call}=await f.select(teamTicketOf([{role:'user',content:job.task}]));
+        const ref=childRef(role);
+        children.set(role,{ref,call});
+        return ref;
+      }
+      assert.equal(job.action,'team.wait');
+      const {ref,call}=children.get(role);
+      assert.equal(job.runId,ref.runId);
+      await release.promise;
+      await f.settle(call);
+      return {text:'note-'+role};
+    },
+    execute:async(role,user,messages)=>{
+      assert.equal(role,lead);
+      assert.equal(user,parent);
+      assert.match(JSON.stringify(messages),/note-data/);
+      assert.match(JSON.stringify(messages),/note-marketing/);
+      const {call}=await f.select(teamTicketOf(messages));
+      await f.settle(call);
+      return 'synthesis';
+    }
+  }));
+  await turn();
+  assert.deepEqual(f.statuses(),['running','running','waiting']);
+  release.resolve();
+  assert.deepEqual(await run,{result:'synthesis'});
+  const parts=f.ctl.info('j').control.parts;
+  assert.deepEqual(parts.map(p=>p.delivery),['subagent','subagent','lead']);
+  assert.ok(parts.every(p=>Number.isSafeInteger(p.elapsedMs)&&p.elapsedMs>=0&&p.used===120));
+  assert.doesNotMatch(JSON.stringify(parts),/ticket|runId|sessionKey|agent:data/);
+});
+
+test('a missing feature permits independent sessions, an unknown dispatch or failed child never replays',async()=>{
+  const unsupported=await subagentOperation(nativeTask,{features:{methods:[]}},assert.fail);
+  const params={role:'data',parent:nativeTask.parent,prompt:[{role:'user',content:nativeTask.task}],
+    abort:assert.fail,fallback:async()=>{throw Error('unexpected replay')}};
+  const legacy=teamChild({...params,invoke:async()=>unsupported,fallback:async()=>'legacy'});
+  assert.equal(await legacy.run(),'legacy');assert.equal(legacy.mode(),'session');
+  await assert.rejects(teamChild({...params,invoke:async()=>{throw Error('connection lost')}}).run(),/connection lost/);
+  const ref=childRef('data'),events=[];
+  const timed=teamChild({...params,now:(()=>{let n=0;return ()=>n+=100000})(),invoke:async job=>{
+    events.push(job.action);
+    if(job.action==='team.spawn')return ref;
+    assert.equal(job.runId,ref.runId);return {stopped:true};
+  }});
+  await assert.rejects(timed.run(),/timeout/);
+  assert.deepEqual(events,['team.spawn','team.stop']);
+});
+
+test('a stop during registration aborts the exact child once and a paused team cannot reserve a new call',async t=>{
+  const hold=Promise.withResolvers(),ref=childRef('data'),events=[];
+  const child=teamChild({role:'data',parent:nativeTask.parent,prompt:[{role:'user',content:nativeTask.task}],
+    abort:assert.fail,fallback:assert.fail,invoke:async job=>{
+      events.push(job.action);
+      if(job.action==='team.spawn')return hold.promise;
+      if(job.action==='team.wait')throw Error('cancelled');
+      assert.equal(job.key,ref.key);assert.equal(job.runId,ref.runId);
+      return {stopped:true};
+    }});
+  const running=child.run(),stopping=child.stop();
+  hold.resolve(ref);
+  assert.equal(await stopping,true);
+  await assert.rejects(running,/cancelled/);
+  assert.equal(events.filter(x=>x==='team.stop').length,1);
+  const f=fixture(t);
+  f.db.exec("UPDATE task_controls SET pending='' WHERE job='j'");
+  await assert.rejects(f.select(f.grants[0].ticket));
+  assert.equal(f.product.budget.balance('a','Starter').used,0);
 });

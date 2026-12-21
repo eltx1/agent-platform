@@ -39,13 +39,20 @@ def check_creative(browser,origin):
  # A same-origin test asset verifies the saved copy without paid generation.
  import base64
  png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAIAAAD4YuoOAAAAIElEQVR4nGNU8m1goCVgoqnpoxaMWjBqwagFoxZQCQAADh4BD7IQ7PQAAAAASUVORK5CYII=')
+ import subprocess,tempfile
+ from pathlib import Path
+ with tempfile.TemporaryDirectory() as directory:
+  recording=Path(directory)/'sample.webm'
+  subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=s=160x96:r=12:d=2','-an','-c:v','libvpx','-threads','1',str(recording)],check=True)
+  video=recording.read_bytes()
+ page.route('**/api/creations/file?id=clip',lambda r:r.fulfill(body=video,content_type='video/webm'))
  page.route('**/api/creations',lambda r:r.fulfill(json={'available':{'image':False,'video':False},'remaining':{'image':0,'video':0},
-   'items':[{'kind':'image','state':'ready','id':'local','created':1,'prompt':'Studio fixture'}]}))
+   'items':[{'kind':'image','state':'ready','id':'local','created':1,'prompt':'Studio fixture'},{'kind':'video','state':'ready','id':'clip','created':1,'prompt':'Private clip'}]}))
  page.route('**/api/creations/file?id=local',lambda r:r.fulfill(body=png,content_type='image/png'))
  page.locator('#imageOpen').click()
  page.get_by_text('Edit image',exact=True).click()
  page.get_by_role('button',name='Rotate',exact=True).click()
- page.get_by_label('Aspect ratio').select_option(label='1:1')
+ page.locator('#mediaList details[open]').get_by_label('Aspect ratio').select_option(label='1:1')
  page.get_by_role('button',name='Prepare PNG').click()
  with page.expect_download() as event:
   page.get_by_role('link',name='Download copy · PNG').click()
@@ -54,6 +61,39 @@ def check_creative(browser,origin):
  page.locator('#closeMedia').click()
  expect(page.locator('.media-edit')).to_have_count(0)
  print('PASS non-destructive Studio image preview and PNG download on mobile')
+ page.locator('#prompt').fill('Studio table fixture')
+ page.locator('#submit').click()
+ page.locator('#messages .studio-inline summary').click(timeout=10000)
+ expect(page.locator('#messages .studio-grid td').first).to_have_text('Tea')
+ page.get_by_role('button',name='Edit or share',exact=True).last.click()
+ studio=page.locator('dialog.suite-dialog')
+ expect(studio.get_by_label('Format',exact=True)).to_have_value('xlsx')
+ expect(studio.locator('.studio-grid td').first).to_have_text('Tea')
+ studio.get_by_role('button',name='Edit my images & videos',exact=True).click()
+ studio.get_by_label('My private media',exact=True).select_option('local')
+ studio.get_by_role('button',name='Prepare PNG',exact=True).click()
+ with page.expect_download() as copy:
+  studio.get_by_role('link',name='Download copy · PNG',exact=True).click()
+ assert copy.value.path().read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+ assert studio.evaluate('el=>el.scrollWidth<=el.clientWidth')
+ studio.get_by_label('My private media',exact=True).select_option('clip')
+ expect(studio.locator('.studio-media img')).to_have_count(0)
+ active=studio.locator('.studio-media video')
+ expect(active).to_be_visible()
+ if active.evaluate("v=>typeof v.captureStream==='function'&&typeof MediaRecorder!=='undefined'&&MediaRecorder.isTypeSupported('video/webm')"):
+  expect(studio.get_by_label('End (s)',exact=True)).to_have_value('2')
+  studio.get_by_label('End (s)',exact=True).fill('1')
+  studio.get_by_role('button',name='Extract clip',exact=True).click()
+  with page.expect_download(timeout=10000) as clip:
+   studio.get_by_role('link',name='Download copy · WEBM',exact=True).click(timeout=8000)
+  streams=subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_type','-of','csv=p=0',str(clip.value.path())])
+  assert b'video' in streams
+  print('PASS mobile-size Studio video clip export and ffprobe validation')
+ else:
+  expect(studio.get_by_text('Clip recording is unsupported',exact=False)).to_be_visible()
+ studio.get_by_role('button',name='Close',exact=True).click()
+ expect(page.locator('.media-edit')).to_have_count(0)
+ print('PASS inline table, spreadsheet handoff, direct private Studio gallery and PNG copy')
  page.locator('#lang').click()
  page.locator('#imageOpen').click()
  expect(page.locator('#mediaTitle')).to_have_text('إنشاء صورة')

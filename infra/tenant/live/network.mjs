@@ -3,7 +3,7 @@
 import {readFileSync,writeFileSync,chmodSync,mkdirSync,statSync,realpathSync,rmSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {registerLordWeb,registerLordX} from '../native-insights.mjs';
+import {registerLordSearch,registerLordWeb,registerLordX} from '../native-insights.mjs';
 import {installTalk} from '../gateway.mjs';
 import {isIPv4} from 'node:net';
 import {randomBytes} from 'node:crypto';
@@ -63,18 +63,18 @@ export function researchNetwork(scope){
     scope?.webTool==='x'?'api.grok.com':scope?.webTool==='fetch'?scope.hostname:null;
   ensure(publicHost(host));
   return {peer:['--env','LORD_LOOKUP_HOST='+host],tenant:['--env','HTTPS_PROXY=http://lord-browser-proxy:3128',
-    '--env','NO_PROXY=127.0.0.1,localhost,lord-agent-proxy',...(['web','fetch','x'].includes(scope?.webTool)?['--env','NODE_USE_ENV_PROXY=1']:[])]};
+    '--env','NO_PROXY=127.0.0.1,localhost,lord-agent-proxy','--env','NODE_USE_ENV_PROXY=1']};
 }
 // Same disposable loading process as the device speech adapter. Staged files
 // are authored here, never fetched, writable by users or loaded from a project.
-export function stageSearchProvider(dir){
-  const id='lord-web';
+export function stageSearchProvider(dir,discovery=false){
+  const id=discovery?'lord-search':'lord-web',register=discovery?registerLordSearch:registerLordWeb;
   mkdirSync(dir,{mode:0o755});chmodSync(dir,0o755);
   for(const [file,value] of Object.entries({
     'openclaw.plugin.json':JSON.stringify({id,version:'1.0.0',name:'Lord Web',categories:['web'],
       contracts:{webSearchProviders:[id]},configSchema:{type:'object',additionalProperties:false,properties:{}}}),
     'package.json':JSON.stringify({name:id,version:'1.0.0',openclaw:{extensions:['./index.cjs']}}),
-    'index.cjs':"module.exports={id:'lord-web',name:'Lord Web',register:"+registerLordWeb.toString()+"}"
+    'index.cjs':"module.exports={id:'"+id+"',name:'Lord Web',register:"+register.toString()+"}"
   })){
     writeFileSync(join(dir,file),value,{flag:'wx'});chmodSync(join(dir,file),0o444);
   }
@@ -107,9 +107,24 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   for(const id of ['coding','marketing','research','data'])entries[id]={workspace:'/home/node/.openclaw/workspace-'+id};
   // The managed workspace has short identity, role and memory files.
   // Cap automatic bootstrap separately from deliberate file / memory reads.
-  config.agents={defaults:{model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
+  // Skills are resolved on explicit selection through skills.status and
+  // skills.files.get. Do not send the full catalog on every inference.
+  config.skills={limits:{maxSkillsInPrompt:0,maxSkillsPromptChars:0}};
+  config.update={checkOnStart:false};
+  config.agents={defaults:{contextInjection:'continuation-skip',model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
   if(dialog){
     ensure(!chat&&!search&&!repo&&!hosts.length);
+    // Only the broker may address the internal dispatcher. Restrict the
+    // normal roles to their original tools before enabling the RPC surface.
+    for(const entry of Object.values(entries))entry.tools={allow:[...config.tools.allow]};
+    config.tools.allow.push('sessions_spawn');
+    config.gateway.tools={allow:['sessions_spawn']};
+    config.tools.subagents={tools:{deny:['*']}};
+    config.agents.defaults.subagents={allowAgents:[],requireAgentId:true,
+      maxConcurrent:3,maxChildrenPerAgent:3,maxSpawnDepth:1,runTimeoutSeconds:90};
+    entries.delegator={workspace:'/home/node/.openclaw/workspace-delegator',skills:[],
+      contextInjection:'never',tools:{allow:['sessions_spawn']},
+      subagents:{allowAgents:['research','coding','data','marketing']}};
     // Only a zero-grant workspace can host this internal, tool-free role.
     // Its provider alias can only cross the peer under a broker chat lease.
     config.models.providers.pilot.models.push({...config.models.providers.pilot.models[0],id:'lord-dialog'});
@@ -134,13 +149,16 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     config.browser.enabled=false;
     config.tools.allow=[search==='fetch'?'web_fetch':search==='x'?'lord_x_search':'web_search'];
     config.tools.web={
-      search:search===true||search==='web'?{enabled:true,provider:search===true?'duckduckgo':'lord-web',
+      search:search===true||search==='web'?{enabled:true,provider:search===true?'lord-search':'lord-web',
         timeoutSeconds:14,cacheTtlMinutes:0}:{enabled:false},
       fetch:search==='fetch'?{enabled:true,readability:true,useTrustedEnvProxy:true,maxChars:9000,
         maxCharsCap:9000,maxResponseBytes:400000,maxRedirects:0,timeoutSeconds:12,cacheTtlMinutes:0,
         ssrfPolicy:{dangerouslyAllowPrivateNetwork:false}}:{enabled:false}
     };
-    if(search==='web')config.plugins={allow:['lord-web'],load:{paths:['/opt/lord/runtime/search']},entries:{'lord-web':{enabled:true}}};
+    if(search===true||search==='web'){
+      const provider=config.tools.web.search.provider;
+      config.plugins={allow:[provider],load:{paths:['/opt/lord/runtime/search']},entries:{[provider]:{enabled:true}}};
+    }
     if(search==='x'){
       ensure(typeof xKey==='string'&&/^xai-[a-zA-Z0-9_-]{24,450}$/.test(xKey));
       config.agents.entries={research:{...entries.research,default:true}};
@@ -246,12 +264,17 @@ export function networkManager(docker,root,image){
         stageXProvider(file('search'));
         write('x-lease',{key:xKey,queryHash:xHash});
       }
-      if(talk){
+      // A zero-grant workspace can preload the local speech provider. It
+      // opens no microphone, session or relay until an authorised Talk open.
+      if(dialog||talk){
         installTalk(file('talk'),cfg);
+        if(dialog)cfg.plugins.allow.push('browser','memory-core');
+      }
+      if(talk){
         cfg.browser.enabled=false;
         cfg.tools.allow=['session_status'];
       }
-      if(search==='web')stageSearchProvider(file('search'));
+      if(search===true||search==='web')stageSearchProvider(file('search'),search===true);
       write('config.json',cfg);
     }
     await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,
@@ -275,11 +298,11 @@ export function networkManager(docker,root,image){
     for(let i=0;i<15;i++){
       try{
         await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
-        return {network:bridge(k),talk:Boolean(talk),...(['web','x'].includes(search)?{search:true}:{}),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
+        return {network:bridge(k),talk:Boolean(talk||dialog),...([true,'web','x'].includes(search)?{search:true}:{}),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
           '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
-          ...(lookup?.tenant||[]),...(['web','x'].includes(search)?bind('search','/opt/lord/search'):[]),
+          ...(lookup?.tenant||[]),...([true,'web','x'].includes(search)?bind('search','/opt/lord/search'):[]),
           ...(search==='x'?bind('x-lease','/run/lord-x-lease'):[]),
-          ...(talk?bind('talk','/opt/lord/talk'):[]),
+          ...(talk||dialog?bind('talk','/opt/lord/talk'):[]),
           ...(repo?mount(join(src,'../native-github.mjs'),'/opt/lord/native-github.mjs'):[]),
           ...bind('resolv.conf','/etc/resolv.conf'),...bind('policies.json','/etc/chromium/policies/managed/lord.json')]};
       }catch{await sleep(150)}

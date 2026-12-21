@@ -25,11 +25,31 @@ This controller is intentionally host-owned. Review and test changes to `infra/e
 
 - In the admin AI report select the UTC month and compare the current chat and agent aliases with signed use. An overlap can reflect a changed rule or a specific account override. Separate aliases can still select the same upstream provider. Verify membership, order, weights and provider health in the private router.
 - A fresh untouched catalog can align the agent route only when both chat and agent aliases are visible on the active key. Existing administrator edits, overrides and disabled providers remain intact.
-- The estimator takes up to 24 same-owner, same-route measurements, adds the current prompt and projects calls. The final amount depends on actual tokens. Price inputs are cents per million, ledger costs are integer microdollars. Unknown pricing remains unavailable. The optional target has no effect on admission.
-- Distinguish queue wait, worker start to first reservation, gateway text, first web output and complete response. Report medians, p95 and sample counts. Compare prepared and cold requests separately. Never sum overlapping stage percentiles. Use the broker's lord-runtime-cold timing log to split preflight, volume, network, container, verification and gateway startup.
+- The estimator uses the latest 24 valid input and output pairs in 30 days for the same owner, channel and route. Each pair is projected for the current UTF-8 byte count, planned calls and reply cap. Nearest-rank median and p90 describe the projected totals. Small samples are flagged. With no history the UI shows a starting estimate and omits p90.
+- Configured cents per million tokens take priority, including explicit zero. Without a complete tariff, use the median blended cost per token from positive relay nano-USD amounts matched by work ID in the same sample. Missing telemetry leaves the price unavailable. The optional token target stays in the browser. Estimates neither reserve credit nor change admission or settlement. Ledger costs remain integer microdollars.
+- Distinguish queue wait, worker start to first reservation, gateway text, first web output and complete response. Report medians, p95 and sample counts. Compare prepared and cold requests separately. Never sum overlapping stage percentiles.
 - The live broker allows 84 seconds from initial preflight for an isolated gateway to reach core readiness. This is a failure deadline. A ready gateway accepts work immediately. The Docker image check remains active, with a 30-second startup interval when both API versions support it. After successful use, a plain workspace can stay warm for ten minutes while a spare launch still fits. Extra network grants and unused prewarms retain their five-minute idle timeout. Private viewer deadlines are unchanged.
 - For a test blocked by quota, open the authorized account in Admin → Members. Set **Extra tokens until reset** to the additional amount, review the resulting total and save. This value replaces the current supplement, expires at the next UTC plan boundary, and leaves the recurring cap, channel access and existing reservations in place. Enter zero to remove it early. Re-read the balance, resume the same attempt if safe and verify a single receipt. Never change a customer plan or purchase credit to clear a fixture.
 - For suspected login loss compare the device family, cookie lifetime, server expiry and OAuth callback origin. Check the WebView cookie store across process restarts. Sign out the other devices only on the account owner's instruction.
+
+### Reading the relay and cold-start reports
+
+Open **Admin → AI & costs → OmniRoute performance by channel**. Each Chat, Agent or Vision group covers signed result callbacks with a matching ledger entry in the selected UTC month. Older relays, failed dispatches and calls without a settled receipt can leave gaps. The tables show sample counts and nearest-rank P50 and P95. A dash means no measurement.
+
+| Metric | Measurement boundary |
+|---|---|
+| Relay queue | Time from a validated request entering the model relay queue until admission |
+| Policy and request setup | Permission checks, reservation and preparation of the filtered request before dispatch |
+| Response headers | Time from dispatch until OmniRoute returns headers |
+| First output or tool fragment | Time from dispatch until the first nonblank text or tool fragment. A non-streaming response is measured after the full JSON body is read. For visible text, use the separate chat timing panel. |
+| Router completion | Time from dispatch through reading and parsing the response, excluding any subsequent human approval |
+| Tool definitions sent | UTF-8 bytes of the permitted tool definitions after filtering, or zero when omitted |
+
+All three response timings share a starting point. A combo signal counts a trace header or a reported multi-route strategy. Its absence leaves the route undecided. Compare the reported numeric router builds with the expected rollout and check the private router for the actual selected provider.
+
+The optional OmniRoute estimate totals only positive reported prices for the sample count shown. The relay stores integer nanodollars separately in `relay_timings.nanoUSD`. These estimates never change token charges, ledger prices or margin. A missing estimate stays unknown. The internal work reference is unique and follows deletion of its ledger row. Only bounded measurements, a combo flag and a validated numeric version accompany that reference. The report omits identifiers, request and response content, provider traces and headers. A telemetry write failure leaves the settlement and job state alone.
+
+**Workspace cold starts** uses the broker's latest 64 live launch attempts since restart, independent of the month filter. Check ready and failed counts first. Stage durations cover successful starts only, from preflight through storage, network, container, verification and OpenClaw readiness. If the panel is empty, check broker availability and the host's `lord-runtime-cold` log before inferring a startup time. This report reads existing measurements without waking a workspace.
 
 ## Smoke test checklist
 
@@ -41,3 +61,19 @@ This controller is intentionally host-owned. Review and test changes to `infra/e
 6. Save a private note, edit, disable and delete it. Save an editable draft, verify download, then check a stale revision and another account are rejected.
 7. Share only synthetic text. Open the generated link on the public origin as a guest. Check that `/api/shared-result` stays on the application host with no redirect and sends the key only in a same-origin POST body to `/api/public-result`. Browser cookies for the front proxy can travel normally. The route must omit account lookup and never issue a session. A proxy refusal should offer a retry, while a revoked link should show unavailable. Confirm no account or conversation appears. Revoke the link and verify the guest loses access. Leave real customer results private. Retire any earlier `/result` links and issue replacements from Studio. The legacy proxy can redirect those old paths to the blog.
 8. For Talk, distinguish a service connection from microphone, speech recognition, inference and playback. Test images, video, linked services and native device handoffs only with configured test accounts and appropriate credits.
+
+## Repeatable acceptance on a private account
+
+1. Record the web, worker, tenant and router versions independently. Verify the selected plan has distinct chat and agent aliases. A selected alias does not prove which upstream model a provider ultimately used.
+2. With the workspace asleep, time a short chat until first visible text and completion. Repeat the same prompt three times in new threads. Label the cold run separately. Check the policy, queue, headers, first content and completion readings in Admin. These are overlapping intervals measured from different start points. Do not sum them.
+3. On a clean, unscoped account, open the Talk connection check. Opening the provider must not recreate the workspace, grant the microphone or start a paid media job. Compare the cold-boot counter before and after. Then test speech recognition on a physical device with permission.
+4. Submit the same arithmetic task with “without tools” as its own instruction. Check that the agent receipt has zero forwarded tool bytes, a distinct agent route and a single settlement. Repeat with an approved browser read on a public URL. Review and reject an action, then verify that it did not run.
+5. Run the [team acceptance steps](parallel-team.ar.md), record separate participant durations and confirm the leader uses only successful, included replies. For research, verify the original page, publication year and PDF page against a cited passage. A preview or URL alone does not establish a factual claim.
+6. Test a private [Studio snapshot](studio-sharing.md) in a signed-out browser. Revoke it and confirm the same URL is no longer readable. Revoke a second device at the account screen and confirm it cannot refresh data.
+7. End a paid trial before changing production defaults. Keep operator credits distinct from provider funds and member plans. Never put account tokens, draft contents, signing keys or raw inference headers in a public report.
+
+## Runtime settings
+
+The zero-grant tenant loads the device speech adapter with the existing dialog role. Its internal delegation role can start only the listed specialists. Host-specific browsing, repository reads and search retain dedicated scopes. The ordinary chat role receives no tool catalog. Explicit skill selection reads reviewed material on demand. Routine turns skip repeated bootstrap context and omit automatic skill listings. Check [the setup](../infra/tenant/live/network.mjs) against the pinned release before changing any constraints.
+
+The model relay requests no additional router memory, caching or logging and generates an opaque affinity tag for a given owner, channel, session and route. The router decides which headers it supports. Never treat a header request as a retention guarantee. Aggregate reports use confirmed observations only. Review native and independent session delivery separately during rollout.

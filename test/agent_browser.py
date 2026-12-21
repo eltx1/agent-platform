@@ -18,7 +18,9 @@ class Broker(BaseHTTPRequestHandler):
  def do_POST(self):
   data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
   self.server.calls.append(data)
-  if data.get("format") == "site":
+  if data.get("prompt","").startswith("Studio deck fixture"):
+   result = "```slides\nOverview\nFirst item\n---\nNext steps\nSecond item\n```"
+  elif data.get("format") == "site":
    result = json.dumps({"language": "ar", "theme": "ink", "brand": "North", "title": "تصميم", "summary": "صفحة اختبار", "button": "المزيد", "sections": [{"title":"أعمالنا","body":"مثال"}]})
   elif data.get("format") == "csv":
    result = "item,qty\nTea,2"
@@ -304,6 +306,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     data=reply.json()
     data['engine']['enabled']=True
     data['engine']['work']=True
+    data['engine']['acpSource']=True
     data['engine']['python']=True
     data['engine']['parallelTeam']=True
     data['projects']=[{'id':'demo','name':'Sandbox'}]
@@ -346,6 +349,18 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    capture('studio-slides')
    pick('Lord Skills')
    expect(tools.locator('.lord-card')).to_have_count(18)
+   tools.get_by_text('Analyze CSV on this device',exact=True).click()
+   tools.get_by_label('Analysis',exact=True).select_option(label='Ad yield audit')
+   csv_file=tools.get_by_label('Choose a UTF-8 CSV',exact=True)
+   csv_file.set_input_files({'name':'private.csv','mimeType':'text/csv','buffer':b'who,requests,matched,impressions,revenue\nPRIVATE_FIXTURE,100,90,80,0.40'})
+   local=tools.locator('.csv-summary')
+   expect(local.get_by_role('row',name='eCPM 5.0000')).to_have_count(1)
+   expect(local).not_to_contain_text('PRIVATE_FIXTURE')
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   csv_file.set_input_files({'name':'bad.csv','mimeType':'text/csv','buffer':b'requests,matched,impressions,revenue\n100,90,80,=2+2'})
+   expect(local).to_contain_text('Check encoding')
+   expect(tools.get_by_role('button',name='Explain totals with Lord')).to_have_count(0)
+   tools.get_by_text('Analyze CSV on this device',exact=True).click()
    tools.get_by_label('Filter skills',exact=True).fill('incident')
    expect(tools.locator('.lord-card')).to_have_count(1)
    pick('Instructions')
@@ -368,6 +383,33 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.locator('.lord-budget')).to_contain_text('Above target')
    expect(tools.locator('.lord-budget')).to_contain_text('≈ 300')
    page.unroute('**/api/lord',quote_response)
+   tools.get_by_text('Use a document with a skill',exact=True).click()
+   tools.get_by_label('Skill document',exact=True).set_input_files({'name':'confidential.txt','mimeType':'text/plain','buffer':b'PRIVATE_DOCUMENT'})
+   review=tools.get_by_label('Review and edit the extract',exact=True)
+   expect(review).to_have_value('PRIVATE_DOCUMENT')
+   consent=tools.get_by_label('Include this text when running a card',exact=True)
+   expect(consent).not_to_be_checked()
+   consent.check()
+   with page.expect_request(lambda req: req.url.endswith('/api/lord') and req.post_data_json.get('action')=='estimate') as amended:
+    pick('Estimate')
+   assert amended.value.post_data_json['bytes']==quote.value.post_data_json['bytes']+len('PRIVATE_DOCUMENT')
+   assert 'PRIVATE_DOCUMENT' not in amended.value.post_data
+   review.fill('edited')
+   expect(consent).not_to_be_checked()
+   pick('Clear extract')
+   expect(review).to_have_value('')
+   tools.get_by_label('Make a template from a completed task',exact=True).select_option(index=1)
+   tools.get_by_label('Name',exact=True).fill('Reusable notes')
+   tools.get_by_label('Reusable instructions',exact=True).fill('Prepare {{project}} and {{الفترة}} for {{project}}')
+   tools.get_by_label('project',exact=True).fill('Fixture')
+   tools.get_by_label('الفترة',exact=True).fill('April')
+   expect(tools.get_by_text('Prepare Fixture and April for Fixture',exact=True)).to_be_visible()
+   with page.expect_request(lambda req: req.url.endswith('/api/lord') and req.post_data_json.get('action')=='save') as draft:
+    pick('Save')
+   assert draft.value.post_data_json['body']=='Prepare {{project}} and {{الفترة}} for {{project}}'
+   assert 'April' not in draft.value.post_data
+   pick('Reusable notes')
+   expect(tools.get_by_label('project',exact=True)).to_have_value('')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    pick('Lord Computer')
    expect(tools.get_by_role('button',name='Code & Python',exact=True)).to_be_visible()
@@ -401,8 +443,14 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
       return route.fulfill(json={'url':'https://www.iana.org/','title':'IANA','text':'Verified extract <img src=x onerror=alert(1)>','truncated':True})
      assert mode=='web'
      return route.fulfill(json={'items':[{'title':'IANA','text':'Source','url':'https://www.iana.org/','date':''}],'via':'gateway'})
+    if action in ('enrich','passage'):
+     payload=route.request.post_data_json
+     assert payload['ticket']=='preview' and payload['index']==0
+     if action=='passage':assert payload['part']==0
+     return route.fulfill(json={'text':'Alternate page passage' if action=='passage' else 'Best page passage',
+       'part':0 if action=='passage' else 1,'total':2,'revision':2 if action=='passage' else 1,'truncated':True})
     assert action=='research'
-    route.fulfill(json={'ticket':'preview','checked':'2026-12-18','via':['native','crossref'],'items':[
+    route.fulfill(json={'ticket':'preview','revision':0,'checked':'2026-12-18','via':['native','crossref'],'failed':['pmc'],'items':[
       {'title':'Study '+str(i),'url':'https://source'+str(i)+'.org','text':'Abstract','date':'2025'} for i in [1,2]]})
    # Search the actual saved tasks, before any work-tools fixture is installed.
    pick('Memory')
@@ -474,6 +522,13 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    pick('Balance dates and domains')
    expect(compare).to_be_enabled()
    expect(tools.get_by_label('Study 1',exact=True)).to_be_checked()
+   expect(tools.get_by_text('Some queries could not finish at Europe PMC',exact=True)).to_be_visible()
+   tools.get_by_role('button',name='Fetch page',exact=True).first.click()
+   expect(tools.get_by_text('Best page passage',exact=True)).to_be_visible()
+   pick('Previous passage')
+   expect(tools.get_by_text('Alternate page passage',exact=True)).to_be_visible()
+   expect(tools.get_by_role('button',name='Next passage',exact=True)).to_be_visible()
+   expect(compare).to_be_enabled()
    print('PASS per-result origin, editable deep plan and manual source balancing')
    tools.get_by_label('Search terms',exact=True).fill('Selected')
    pick('Search notes')
@@ -580,6 +635,17 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    tools.get_by_label('Thinking level').scroll_into_view_if_needed()
    capture('native-session')
+   pick('Lord Studio')
+   tools.get_by_text('Create from a brief',exact=True).click()
+   tools.get_by_label('Output file',exact=True).select_option('pptx')
+   tools.get_by_label('File brief',exact=True).fill('Studio deck fixture')
+   pick('Generate draft with Agent')
+   runs.get_by_role('button',name='Edit or share',exact=True).click(timeout=12000)
+   expect(tools.get_by_label('Format',exact=True)).to_have_value('pptx')
+   expect(tools.locator('.lord-slide')).to_have_count(2)
+   assert broker.calls[-1].get('context') is None
+   assert '```slides' in broker.calls[-1]['prompt']
+   print('PASS Studio brief through worker and isolated test broker to editable slides')
    page.keyboard.press('Escape')
    page.locator('#lang').click()
    page.goto(origin+'/#agent-workspace')
@@ -587,6 +653,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    capture('workspace-ar')
    page.keyboard.press('Escape')
+   page.unroute_all(behavior='wait')
    assert not errors, errors
    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  finally:

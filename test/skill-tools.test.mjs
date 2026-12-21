@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {skillData,templateFields,renderTemplate} from '../public/skill-tools.js';
+import {workOperation} from '../infra/tenant/native-work.mjs';
+import {skills} from '../infra/tenant/native-skills.mjs';
+import {approvedSkills,validatePlan} from '../lib/task-controls.mjs';
+
+test('CSV execution uses weighted totals, decimal arithmetic and never transmits header values, identifiers or raw cells',()=>{
+  const report=skillData('private,requests,matched,impressions,revenue,currency\nSECRET,100,95,80,0.30,USD\n"=SUM(1,2)",900,700,620,0.1,USD','ad-yield');
+  assert.deepEqual(report,{rows:2,requests:'1000',matched:'795',impressions:'700',revenue:'0.4',matchPercent:'79.5000',
+    impressionsPerRequestPercent:'70.0000',eCPM:'0.5714'});
+  assert.doesNotMatch(JSON.stringify(report),/private|SECRET|USD|SUM/);
+  const ads=skillData('impressions,clicks,conversions,cost,revenue\n٤٠,٢,٠,٠٫٠٥,0.15','campaign');
+  assert.equal(ads.costPerConversion,null);
+  assert.equal(ads.costPerClick,'0.0250');
+  assert.equal(ads.clickThroughPercent,'5.0000');
+  assert.equal(ads.returnOnAdSpend,'3.0000');
+  const shares=skillData('revenue,adjustments,publisher\n1.2,0.20,0.8\n2.000001,0.000001,1.60','publisher');
+  assert.equal(shares.net,'3');assert.equal(shares.company,'0.6');assert.equal(shares.publisherPercentOfNet,'80.0000');
+  const funnel=skillData('visits,leads,orders\n120,4,1','metrics');
+  assert.equal(funnel.visitToOrderPercent,'0.8333');assert.equal(funnel.leadToOrderPercent,'25.0000');
+  const quality=skillData('name,comment\n"fixed","foo,bar"\n"fixed","foo,bar"\n"empty",','quality');
+  assert.deepEqual(quality,{rows:3,columns:2,blankCells:1,rowsWithBlanks:1,exactRepeatRows:1});
+});
+
+test('CSV rejects ambiguous totals, mixed currencies, malformed amounts, invalid publisher payments and oversized files',()=>{
+  for(const csv of [
+    'revenue,adjustments,publisher\n1.2,0.5,0.99',
+    'revenue,adjustments,publisher\n1,0,=1+0',
+    'revenue,adjustments,publisher\n1,0,0.0000001',
+    'revenue,adjustments,publisher\n1,0,-1',
+    'revenue,adjustments,publisher,currency\n1,0,1,EUR\n1,0,1,USD',
+    'revenue,adjustments,publisher,Revenue\n1,0,1,2',
+    'revenue,adjustments,publisher,gross\n1,0,1,2',
+    'revenue,adjustments,publisher\n1,,0.8'
+  ])assert.throws(()=>skillData(csv,'publisher'));
+  assert.throws(()=>skillData('visits,leads,orders\n1.20,0,0','metrics'));
+  assert.throws(()=>skillData('a,b\n1,2','constructor'));
+  assert.throws(()=>skillData('a,b\n'+'a'.repeat(524288)+',3','quality'));
+  assert.throws(()=>skillData('a,b\n'+'1,2\n'.repeat(10001),'quality'));
+});
+
+test('template substitution keeps Arabic labels, repeated variables and metacharacters literal, without expanding nested input',()=>{
+  const template='اكتب عن {{العميل}} في {{period}} ثم راجع {{العميل}}';
+  assert.deepEqual(templateFields(template),['العميل','period']);
+  assert.throws(()=>renderTemplate(template,new Map()),/missing/);
+  const values=new Map([['العميل','{{period}} $&'],['period','April']]);
+  assert.equal(renderTemplate(template,values),'اكتب عن {{period}} $& في April ثم راجع {{period}} $&');
+  assert.equal(renderTemplate('unchanged',new Map()),'unchanged');
+  assert.throws(()=>renderTemplate(template,new Map([...values,['period','x'.repeat(1480)]])),/length/);
+  assert.throws(()=>renderTemplate(Array.from({length:11},(_,i)=>'{{n'+i+'}}').join(''),values),/fields/);
+});
+
+test('native skill-creator is review-only and every approved guide requires current bundled provenance and eligibility',async()=>{
+  assert.ok(approvedSkills.includes('skill-creator'));
+  for(const skill of approvedSkills){
+    const job={workspaceId:randomUUID(),role:'platform',action:'run.guide',skill};
+    const filePath='/app/skills/'+skill+'/SKILL.md',calls=[];
+    const entry={name:skill,skillKey:skill,source:'openclaw-bundled',bundled:true,modelVisible:true,eligible:true,
+      disabled:false,blockedByAllowlist:false,blockedByAgentFilter:false,filePath,missing:{bins:[],anyBins:[],config:[],env:[],os:[]}};
+    const rpc=async(method,args)=>{
+      calls.push(method);assert.equal(args.agentId,'platform');
+      if(method==='skills.status')return {skills:[entry],agentId:'platform',workspaceDir:'/home/node/.openclaw/workspace'};
+      assert.equal(args.path,filePath);
+      return {name:skill,path:filePath,content:'Text instructions'};
+    };
+    validatePlan({skill},'platform',()=>true);
+    assert.throws(()=>validatePlan({skill},'platform',k=>k!=='executeSkills'),/forbidden/);
+    assert.deepEqual(await workOperation(job,rpc,skills),{guide:'Text instructions'});
+    assert.deepEqual(calls,['skills.status','skills.files.get']);
+    entry.eligible=false;
+    await assert.rejects(workOperation(job,rpc,skills));
+    entry.eligible=true;entry.source='openclaw-managed';
+    await assert.rejects(workOperation(job,rpc,skills));
+    assert.equal(calls.filter(x=>x==='skills.files.get').length,1);
+  }
+  for(const skill of ['healthcheck','clawhub','create-template','tmux'])assert.throws(()=>validatePlan({skill},'platform',()=>true));
+});

@@ -9,7 +9,7 @@ import {research} from '../lib/work-research.mjs';
 function fixture(t){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id TEXT PRIMARY KEY);INSERT INTO users VALUES('a'),('b');CREATE TABLE sessions(token TEXT PRIMARY KEY,user TEXT,expires INTEGER);CREATE TABLE work(id TEXT PRIMARY KEY,user TEXT,title TEXT,result TEXT,mode TEXT,created INTEGER);CREATE TABLE agent_jobs(id TEXT,owner TEXT,state TEXT);CREATE TABLE agent_options(job TEXT,format TEXT);CREATE TABLE ai_models(route TEXT);CREATE TABLE ai_ledger(owner TEXT,channel TEXT,route TEXT,work TEXT,created INTEGER);");
+  db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id TEXT PRIMARY KEY);INSERT INTO users VALUES('a'),('b');CREATE TABLE sessions(token TEXT PRIMARY KEY,user TEXT,expires INTEGER);CREATE TABLE work(id TEXT PRIMARY KEY,user TEXT,title TEXT,result TEXT,mode TEXT,created INTEGER);CREATE TABLE agent_jobs(id TEXT,owner TEXT,state TEXT);CREATE TABLE agent_options(job TEXT,format TEXT);CREATE TABLE ai_models(route TEXT);CREATE TABLE ai_ledger(owner TEXT,channel TEXT,route TEXT,work TEXT PRIMARY KEY,created INTEGER);");
   return db;
 }
 test('member renewals have absolute bounds, revocation is account-scoped and legacy sessions never extend',t=>{

@@ -1,5 +1,5 @@
 // The server owns both the cursor and the exact previous result. The client
-// supplies only a revision for the checkpoint the member actually reviewed.
+// supplies a revision and optional guidance for the next text-only stage.
 export function workflowPanel({root,field,button,add,row,request,launch,open,current,tr:t,status,enabled}){
   const recipes={
     editorial:[t('كتابة مستند','Write a document'),t('المخطط','Outline'),t('المسودة','Draft'),t('التحرير النهائي','Final edit')],
@@ -56,6 +56,7 @@ export function workflowPanel({root,field,button,add,row,request,launch,open,cur
       }
       if(usage)panel.append(add('small',(usage.estimated?'≈ ':'')+usage.tokens+' '+t('توكن','tokens')));
       if(step.approved)panel.append(add('small',t('تمت الموافقة','Approved')+' · '+new Date(step.approved).toLocaleString()));
+      if(step.note)panel.append(add('p',t('توجيهك للمرحلة التالية','Your guidance for the next step')+' — '+step.note));
       panel.append(row(button(t('فتح المهمة','Open task'),()=>current()&&launch(step.job))));
       root.append(panel);
     }
@@ -64,8 +65,15 @@ export function workflowPanel({root,field,button,add,row,request,launch,open,cur
     if(f.state==='draft')bar.append(button(t('مراجعة المهمة','Review task'),()=>open('reviews')));
     if(f.state==='review'&&enabled){
       root.append(add('small',t('راجع النتيجة كاملة. الموافقة تُرسلها للمرحلة التالية وتستهلك من رصيدك.','Review the full result. Approval shares it with the next step and uses your allowance.')));
+      const note=field(root,t('توجيه اختياري للمرحلة التالية','Optional guidance for the next step'),'','area',340);
+      note.rows=2;note.dir='auto';
       const go=button(t('موافقة وبدء ','Approve and start ')+names[f.stage+2],
-        ()=>api({action:'approve',id:f.id,revision:f.revision},show),'primary');
+        async()=>{
+          const value=note.value.trim();
+          note.readOnly=true;
+          try{await api({action:'approve',id:f.id,revision:f.revision,...(value?{note:value}:{})},show)}
+          finally{note.readOnly=false}
+        },'primary');
       root.append(go);
     }else if(!enabled&&f.state==='review'){
       root.append(add('small',t('الاستئناف غير متاح في الباقة أو مساحة العمل الحالية.','Resume is unavailable for the current plan or workspace.')));
@@ -81,8 +89,9 @@ export function workflowPanel({root,field,button,add,row,request,launch,open,cur
   function follow(f){
     const frame=serial;
     setTimeout(()=>{
-      if(current()&&frame===serial&&document.visibilityState==='visible')
-        api({action:'get',id:f.id},r=>r.revision!==f.revision?show(r):follow(f));
+      if(!current()||frame!==serial)return;
+      if(document.visibilityState!=='visible')return follow(f);
+      api({action:'get',id:f.id},r=>r.revision!==f.revision?show(r):follow(f));
     },5500);
   }
   function home(){

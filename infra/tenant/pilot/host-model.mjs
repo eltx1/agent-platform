@@ -277,7 +277,30 @@ export function textTurn(request){
   const {tools,tool_choice,parallel_tool_calls,...rest}=request;
   return {...rest,messages};
 }
-async function protectedTurn({owner,scope,key,body,signal,transport,url,res,policy,opens,tabs,now}){
+// The local router must not create a second memory/skills layer or a
+// cross-workspace response cache. Use separate affinity keys even when
+// two users open identical conversations. Do not forward user-supplied IDs.
+export function routerHeaders(key,owner,scope,selected,ticket){
+  const thread=scope||selected.jobId||selected.call;
+  const session=thread&&createHmac('sha256',key).update(JSON.stringify(
+    ['lord-route-v1',owner,scope?'chat':'agent',thread,selected.route,ticket||''])).digest('hex');
+  return {Authorization:'Bearer '+key,'Content-Type':json,'X-OmniRoute-No-Memory':'true',
+    'X-OmniRoute-No-Cache':'true','X-OmniRoute-No-Log':'true',...(session?{'X-Session-Id':session}:{})};
+}
+// Positive router values are estimates only. Never copy raw provider
+// names, session tags, errors, identifiers or pricing headers to a member.
+export function routerStats(headers){
+  const price=headers.get('x-omniroute-response-cost');
+  const usd=/^\d{1,4}(?:\.\d{1,10})?$/.test(price)?Number(price):0;
+  const version=headers.get('x-omniroute-version');
+  const strategy=headers.get('x-omniroute-decision')?.match(/(?:^|;\s*)strategy=([a-z0-9-]{1,36})(?:;|$)/)?.[1];
+  return {combo:headers.has('x-omniroute-combo-trace')||Boolean(strategy&&strategy!=='single'),
+    ...(usd>0?{nanoUSD:Math.round(usd*1e9)}:{}),
+    ...(/^v?\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)?{version}:{})};
+}
+async function protectedTurn({owner,scope,key,body,signal,transport,url,res,policy,opens,tabs,now,queueMs}){
+  const policyStart=now();
+  const timing={queueMs};
   if(!/^[a-f0-9]{64}$/.test(owner))throw Error('Missing owner');
   const request=JSON.parse(body.payload);
   const currentMessage=request.messages.at(-1);
@@ -351,7 +374,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
     last.content=[...text,...images.map(url=>({type:'image_url',image_url:{url}}))];
   }
   const decide=async data=>{
-    let result=await query({action:'result',call:selected.call,...data});
+    let result=await query({action:'result',call:selected.call,...data,timing});
     if(result.ticket){
       const until=Date.now()+45000,ticket=result.ticket;
       if(opening)opening.ticket=ticket;
@@ -368,9 +391,18 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   }
   let raw;
   const clock=modelDeadline(signal,!!scope);
+  const started=now();
+  timing.policyMs=Math.round(started-policyStart);
+  timing.toolBytes=request.tools?.length?Buffer.byteLength(JSON.stringify(request.tools)):0;
+  const progress=()=>{
+    timing.firstMs??=Math.round(now()-started);
+    clock.progress();
+  };
   try{
     const upstream=await transport(url,{method:'POST',redirect:'error',signal:clock.signal,
-      headers:{Authorization:'Bearer '+key,'Content-Type':json},body:JSON.stringify(request)});
+      headers:routerHeaders(key,owner,scope,selected,teamTicket),body:JSON.stringify(request)});
+    timing.headerMs=Math.round(now()-started);
+    Object.assign(timing,routerStats(upstream.headers));
     const media=upstream.headers.get('content-type')?.split(';')[0];
     if(!upstream.ok||media!==json&&!(request.stream&&media===sse)){
       console.warn('lord-relay upstream '+upstream.status);
@@ -378,12 +410,14 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
         await query({action:'rejected',call:selected.call}).catch(()=>{});
       await upstream.body?.cancel();throw Error('Upstream unavailable');
     }
-    if(media===sse)raw=stream=await liveCompletion(upstream,res,clock.progress);
+    if(media===sse)raw=stream=await liveCompletion(upstream,res,progress);
     else{
       let size=0;const chunks=[];
       for await(const bytes of upstream.body){if((size+=bytes.length)>2097152)throw Error('Too large');chunks.push(bytes)}
       raw=JSON.parse(Buffer.concat(chunks).toString());
+      timing.firstMs=Math.round(now()-started);
     }
+    timing.completeMs=Math.round(now()-started);
   }finally{
     // Model timers never shorten a human approval window.
     clock.close();
@@ -493,11 +527,12 @@ export function modelBridge(settings,transport=fetch,{policy=consult,parallelism
       const body=validated(Buffer.concat(chunks),model);
       chunks.length=0;
       if(!body)return fail(400);
+      const queued=now();
       release=await admit(ac.signal,expires);
       if(!release||now()>=expires)return fail(504);
       ac.signal.throwIfAborted();
       const owner=req.headers['x-lord-owner'];
-      if(owner!==undefined)return await protectedTurn({owner,scope:req.headers['x-lord-chat'],key,body,signal:ac.signal,transport,url,res,policy,opens,tabs,now});
+      if(owner!==undefined)return await protectedTurn({owner,queueMs:Math.round(now()-queued),scope:req.headers['x-lord-chat'],key,body,signal:ac.signal,transport,url,res,policy,opens,tabs,now});
       const upstream=await transport(url,{method:'POST',redirect:'error',signal:ac.signal,
         headers:{Authorization:'Bearer '+key,'Content-Type':json},body:body.payload});
       const type=upstream.headers.get('content-type')?.split(';')[0];

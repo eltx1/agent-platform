@@ -22,15 +22,22 @@ export async function workOperation(job,rpc,inventory,notes){
     if(current.error||!current.note)return current;
     // Only use the index to rank text still in this member's managed note.
     // Never return arbitrary snippets, file names, old notes or sessions.
-    let related=false;
+    let related=false,searchMode;
     try{
       const data=await rpc('memory.search',{agentId:role,query:job.query,maxResults:8});
-      related=data.agentId===role&&data.results.some(r=>r.path==='MEMORY.md'&&r.score>=0.4&&
-        typeof r.snippet==='string'&&r.snippet.includes(JSON.stringify(current.note).slice(1,-1)));
+      if(data.agentId===role&&Array.isArray(data.results)){
+        if(['fts-only','hybrid'].includes(data.searchMode))searchMode=data.searchMode;
+        // Match the exact JSON literal emitted by native-memory, including
+        // escaped delimiters. An old index row containing a subword is stale.
+        const literal=JSON.stringify(current.note).replace(/[<>\x60]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+        related=data.results.slice(0,8).some(r=>r?.path==='MEMORY.md'&&Number.isFinite(r.score)&&r.score>=0.4&&
+          typeof r.snippet==='string'&&r.snippet.split(/\r?\n/).some(line=>line.trim()===literal||
+            (!searchMode&&line.trim()===current.note)));
+      }
     }catch{}
-    return {...current,related};
+    return {...current,related,...(searchMode?{searchMode}:{})};
   }
-  if(job.action!=='run.guide'||!['diagram-maker','creative-project','visualize','spike','summarize'].includes(job.skill))throw Error();
+  if(job.action!=='run.guide'||!['diagram-maker','creative-project','visualize','spike','summarize','skill-creator'].includes(job.skill))throw Error();
   const report=await rpc('skills.status',{agentId:role});
   const index=await inventory({workspaceId,role,action:'skills.status'},async()=>report);
   if(!index.items.some(x=>x.id===job.skill&&x.state==='eligible'))throw Error();
@@ -181,10 +188,109 @@ export function previewStream(user,job,attempt,key,transport=fetch){
   };
 }
 
-// Keep one pool lease per owner. The children share only the selected brief.
-// The gateway's OpenAI-compatible user field binds a unique session per role
-// and attempt. Never let one child abort or append to its sibling's session.
-export async function parallelTeam({plan,lead,grants,messages,session,execute,abort,finish,group}){
+// Serialized into the tenant, alongside withGateway only. A successful
+// agent.wait is bound to the exact session created by sessions_spawn.
+// No histories, session labels, credentials or model names leave this RPC.
+export async function subagentOperation(job,hello,rpc){
+  const {action,role}=job;
+  const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(x);
+  const prefix='agent:'+role+':subagent:';
+  const check=({key,runId})=>typeof key==='string'&&key.startsWith(prefix)&&uuid(key.slice(prefix.length))&&uuid(runId);
+  if(!['coding','research','marketing','data'].includes(role))throw Error('Invalid child role');
+  if(action==='team.spawn'){
+    if(typeof job.parent!=='string'||!/^[a-f0-9]{64}$/.test(job.parent)||
+       typeof job.task!=='string'||!job.task.trim()||job.task.length>16000||
+       !/^\[\[lord-team-[a-f0-9]{64}\]\]\n/.test(job.task))throw Error('Invalid assignment');
+    const methods=hello?.features?.methods;
+    if(!Array.isArray(methods)||!['tools.invoke','agent.wait','sessions.describe','sessions.abort'].every(m=>methods.includes(m)))
+      return {unsupported:true};
+    const reply=await rpc('tools.invoke',{name:'sessions_spawn',agentId:'delegator',
+      sessionKey:'agent:delegator:lord-team:'+job.parent,idempotencyKey:job.parent+'-'+role,
+      args:{agentId:role,runtime:'subagent',mode:'run',context:'isolated',blind:true,
+        expectsCompletionMessage:false,cleanup:'keep',runTimeoutSeconds:90,task:job.task}});
+    // An explicit missing tool on a mixed-version rollout precedes dispatch.
+    // A disconnect, approval request or uncertain response can never replay.
+    if(reply?.ok===false&&reply.toolName==='sessions_spawn'&&reply.error?.code==='not_found')return {unsupported:true};
+    const d=reply?.output?.details;
+    const ref={key:d?.childSessionKey,runId:d?.runId};
+    if(reply?.ok!==true||reply.source!=='core'||reply.toolName!=='sessions_spawn'||!check(ref)||
+       d.status!=='accepted'||d.mode!=='run'||d.context!=='isolated'||d.expectsCompletionMessage!==false||
+       d.resolvedRuntime!=='openclaw'||d.resolvedModel!=='pilot/lord-pilot')throw Error('Unverified spawn');
+    return ref;
+  }
+  if(!check(job))throw Error('Invalid child reference');
+  const {key,runId}=job;
+  if(action==='team.stop'){
+    const ack=await rpc('sessions.abort',{key,agentId:role,runId});
+    return {stopped:ack?.ok===true&&ack.status==='aborted'&&ack.abortedRunId===runId};
+  }
+  if(action!=='team.wait')throw Error('Unsupported child operation');
+  const result=await rpc('agent.wait',{runId,timeoutMs:7500});
+  if(result?.runId!==runId)throw Error('Wrong child run');
+  if(['pending','timeout'].includes(result.status))return {pending:true};
+  const receipt=result.terminalReceipt,answer=result.terminalReply;
+  if(result.status!=='ok'||result.stopReason!=='stop'||receipt?.runId!==runId||!uuid(receipt.sessionId)||
+     receipt.terminalDisposition!=='visible'||receipt.effective?.provider!=='pilot'||receipt.effective?.model!=='lord-pilot'||
+     !Array.isArray(receipt.successfulToolNames)||receipt.successfulToolNames.length||
+     answer?.disposition!=='visible'||typeof answer.text!=='string'||!answer.text.trim())throw Error('Unverified child response');
+  const {session:s}=await rpc('sessions.describe',{key,agentId:role,includeLastMessage:false,includeDerivedTitles:false});
+  if(s?.key!==key||s.agentId!==role||s.sessionId!==receipt.sessionId||s.createdVia!=='spawn'||
+     s.createdActor?.id!=='delegator'||s.subagentRole!=='leaf'||s.spawnDepth!==1||s.abortedLastRun!==false)
+    throw Error('Unverified child session');
+  return {text:answer.text.trim().slice(0,3600)};
+}
+
+// Keep one pool lease per owner. An abort requested while a child is being
+// registered waits for its exact reference. Never target a sibling or replay
+// a turn with an unknown outcome on a different transport.
+export function teamChild({role,parent,prompt,invoke,fallback,abort,now=()=>performance.now()}){
+  const registered=Promise.withResolvers();
+  let stopping=false,stopRequest,mode='session';
+  const stop=()=>{
+    stopping=true;
+    return stopRequest??=registered.promise.then(async ref=>{
+      if(ref?.unsupported)return abort();
+      if(!ref)return false;
+      const r=await invoke({action:'team.stop',role,...ref});
+      return r?.stopped===true;
+    }).catch(()=>false);
+  };
+  async function run(){
+    const task=[prompt.at(-1).content,...prompt.filter(m=>m.role==='system').map(m=>m.content)].join('\n');
+    let ref;
+    try{
+      const r=await invoke({action:'team.spawn',role,parent,task});
+      if(r?.unsupported===true&&Object.keys(r).length===1)ref={unsupported:true};
+      else if(typeof r?.key==='string'&&typeof r?.runId==='string')ref={key:r.key,runId:r.runId};
+      else throw Error('Missing child');
+    }finally{registered.resolve(ref)}
+    if(ref.unsupported){
+      if(stopping)throw Error('Cancelled before dispatch');
+      return fallback();
+    }
+    mode='subagent';
+    const until=now()+97000;
+    try{
+      while(now()<until){
+        const r=await invoke({action:'team.wait',role,...ref});
+        if(r?.pending===true){
+          // OpenClaw may report 'pending' immediately when the lane is full.
+          await new Promise(resolve=>setTimeout(resolve,250));
+          continue;
+        }
+        if(typeof r?.text!=='string'||!r.text.trim()||r.text.length>3600)throw Error('Incomplete child');
+        return r.text;
+      }
+      throw Error('Child timeout');
+    }catch(error){
+      await stop();
+      throw error;
+    }
+  }
+  return {run,stop,mode:()=>mode};
+}
+
+export async function parallelTeam({plan,lead,grants,messages,session,execute,abort,finish,group,invoke}){
   const {team,parts,checkpoint=[]}=plan;
   const notes=new Map(checkpoint.map(x=>[x.role,x.text]));
   const tickets=new Map(grants.map(x=>[x.role,x.ticket]));
@@ -198,13 +304,17 @@ export async function parallelTeam({plan,lead,grants,messages,session,execute,ab
     // transmit the brief, focus and evidence together in its final user turn.
     const prompt=[...all.filter(m=>m.role==='system'),{role:'user',content:'[[lord-team-'+ticket+']]\n'+
       all.filter(m=>m.role==='user').map(m=>m.content).join('\n')}];
+    const start=performance.now();
+    const fallback=()=>execute(role,user,prompt),cancel=()=>abort(role,user);
+    const child=invoke&&role!==lead?teamChild({role,parent:session(lead),prompt,invoke,fallback,abort:cancel}):null;
     let result='';
     try{
-      const answer=await group.turn(role,()=>abort(role,user),()=>execute(role,user,prompt));
+      const answer=await group.turn(role,child?.stop??cancel,child?.run??fallback);
       if(!answer.aborted&&typeof answer.result==='string')result=answer.result.trim();
     }catch{/* A failure is never a usable assessment. Keep verified siblings. */}
     const text=result.slice(0,3600);
-    const {outcome}=await finish(ticket,text);
+    const {outcome}=await finish(ticket,text,{mode:role===lead?'lead':child?.mode()??'session',
+      elapsedMs:Math.max(0,Math.round(performance.now()-start))});
     if(outcome==='cancelled'&&role!==lead)return;
     if(outcome!=='done'||!text)throw Error('Incomplete assessment');
     if(role!==lead)notes.set(role,text);
@@ -228,8 +338,8 @@ export async function parallelTeam({plan,lead,grants,messages,session,execute,ab
 }
 export function teamReporter(user,job,attempt,key,transport=fetch){
   const owner=createHash('sha256').update('lord-runtime-v1:'+user).digest('hex');
-  return async(ticket,text)=>{
-    const body=JSON.stringify({owner,job,attempt,action:'team.finish',ticket,text,at:Date.now(),nonce:randomUUID()});
+  return async(ticket,text,delivery)=>{
+    const body=JSON.stringify({owner,job,attempt,action:'team.finish',ticket,text,delivery,at:Date.now(),nonce:randomUUID()});
     const signature=createHmac('sha256',key).update('lord-reader/1\n'+body).digest('hex');
     const r=await transport('http://127.0.0.1:24417/_local/agent-policy',{method:'POST',body,redirect:'error',
       headers:{'x-lord-reader':'1','x-lord-signature':signature},signal:AbortSignal.timeout(6000)});

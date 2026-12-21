@@ -10,6 +10,7 @@ import {agentPolicy} from '../lib/agent-policy.mjs';
 import {aiControl} from '../lib/ai-control.mjs';
 import {studio} from '../lib/studio.mjs';
 import {controls,validatePlan} from '../lib/task-controls.mjs';
+import {teamBrief} from '../lib/team-turns.mjs';
 import {keyOf} from '../infra/tenant/pool.mjs';
 import {runRegistry,parallelTeam,teamReporter,subagentOperation,teamChild} from '../infra/tenant/native-work.mjs';
 import {validRequest} from '../infra/tenant/native.mjs';
@@ -18,6 +19,17 @@ import {teamTicketOf} from '../infra/tenant/pilot/host-model.mjs';
 const lead='coding',team=['data','marketing'];
 const part=role=>({role,focus:role===lead?'':'Only '+role,limit:8192,output:512});
 const make=()=>({team,parts:[...team,lead].map(part)});
+test('each lead owns its specialty within the same final call and the broker accepts a full brief',()=>{
+  const input='س'.repeat(1500);
+  for(const [role,field] of [['coding','software engineering'],['data','data analysis'],['research','research'],['marketing','marketing']]){
+    const prompt=teamBrief(input,role);
+    assert.ok(prompt.startsWith(input+'\n')&&prompt.length<=2000);
+    assert.ok(prompt.includes('lead is the '+field));
+    assert.match(prompt,/one integrated answer/);
+  }
+  assert.throws(()=>teamBrief(input,'platform'),/invalid/);
+  assert.throws(()=>teamBrief(input+'x','data'),/invalid/);
+});
 test('role order, scope, limits, output and independent focus are checked before dispatch',()=>{
   const plan=make();
   validatePlan(plan,lead,()=>true);
@@ -257,7 +269,7 @@ test('native RPC accepts only a quiet isolated run, its exact session and visibl
 test('parallel native children settle once before synthesis and expose only method and elapsed time',async t=>{
   const f=fixture(t),release=Promise.withResolvers(),children=new Map(),parent='a'.repeat(64);
   const run=f.registry.parallel('a','j',2,group=>parallelTeam({
-    plan:f.ctl.plan('j'),lead,grants:f.grants,messages:[{role:'user',content:'Review'}],group,
+    plan:f.ctl.plan('j'),lead,grants:f.grants,messages:[{role:'user',content:teamBrief('Review',lead)}],group,
     session:role=>role===lead?parent:'b'.repeat(64),abort:assert.fail,finish:f.reporter(2),
     invoke:async job=>{
       const {role}=job;
@@ -279,6 +291,7 @@ test('parallel native children settle once before synthesis and expose only meth
     execute:async(role,user,messages)=>{
       assert.equal(role,lead);
       assert.equal(user,parent);
+      assert.match(messages.at(-1).content,/lead is the software engineering/);
       assert.match(JSON.stringify(messages),/note-data/);
       assert.match(JSON.stringify(messages),/note-marketing/);
       const {call}=await f.select(teamTicketOf(messages));

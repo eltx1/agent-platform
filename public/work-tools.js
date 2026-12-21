@@ -287,7 +287,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
     if(ready&&rights.team&&roles.length>1){
       const box=panel();root.append(box);
       box.append(add('h3','Lord AI Teams'),add('strong',t('فريق لمهمة واحدة','One task, multiple specialists')),
-        add('small',t('كل متخصص يراجع الطلب بشكل مستقل، والقائد يجمع النتيجة. كل استدعاء بيستهلك من رصيد الباقة.','Each specialist reviews the brief independently. The lead combines their findings. Each call uses the plan allowance.')));
+        add('small',t('كل متخصص يراجع الجزء الخاص بيه. في التشغيل المتوازي القائد ينفّذ تخصصه ويدمج النتائج في رد واحد. كل استدعاء بيستهلك من رصيد الباقة.','Each specialist reviews their part. In parallel mode the lead handles their own specialty and combines the findings in one reply. Each call uses your allowance.')));
       const lead=field(box,t('قائد المهمة','Lead specialist'),roles[0][0],roles),others=panel();
       box.append(others);
       const boxes=roles.map(([key,label])=>[key,choice(others,label)]);

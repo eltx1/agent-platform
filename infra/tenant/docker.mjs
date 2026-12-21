@@ -149,6 +149,17 @@ function coldTiming(){
     }
   };
 }
+// OVH can still be booting at 60s. The full cold launch, including volume
+// checks, must leave headroom under the 90s preparation timeout. No request
+// goes to a live-but-unready gateway and a recovery cannot reset the budget.
+export function coldDeadline(live,started,now){
+  return live?started+84000:now+60000;
+}
+export function startProbeArgs(versions){
+  const parts=versions.split(' ');
+  return parts.length===2&&parts.every(v=>/^1\.\d+$/.test(v)&&Number(v.slice(2))>=44)
+    ?['--health-start-period=84s','--health-start-interval=30s']:[];
+}
 export async function dockerPool(){
   const root=realpathSync(process.env.LORD_RUNTIME_DIR);
   const live=process.env.LORD_TENANT_LIVE==='1';
@@ -166,6 +177,9 @@ export async function dockerPool(){
   }
   const info=JSON.parse(await docker(['info','--format','{{json .}}']));
   checkDaemon(info);
+  // Keep the image health check. Avoid repeatedly spawning its extra Node
+  // process during startup while the broker is checking /readyz directly.
+  const probeArgs=live?startProbeArgs(await docker(['version','--format','{{.Client.APIVersion}} {{.Server.APIVersion}}']).catch(()=>'')):[];
   checkStorage(process.env.LORD_RUNTIME_DIR,info.DockerRootDir,pilotDir||live);
   const lease=claimStore(root);
   const links=live?networkManager(docker,root,image):null;
@@ -248,7 +262,7 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
-      const timing=coldTiming();
+      const started=performance.now(),timing=coldTiming();
       let ready=false;
       try{
         await timing.phase('preflight_ms',preflight);
@@ -259,12 +273,12 @@ export async function dockerPool(){
         signal?.throwIfAborted();
         const link=await timing.phase('network_ms',()=>links?.prepare(k,mode,hosts));
         const args=options(k,mode,link?.config||config,pilotDir,link);
-        args.splice(1,0,sandbox());
+        args.splice(1,0,sandbox(),...probeArgs);
         signal?.throwIfAborted();
         const container=await timing.phase('container_ms',()=>docker(args,{OPENCLAW_GATEWAY_TOKEN:randomBytes(32).toString('hex')}));
         const verify=()=>verifyRuntime(k,mode);
         const recover=startupCheck(k,container,docker,verify);
-        const deadline=performance.now()+60000;
+        const deadline=coldDeadline(live,started,performance.now());
         await timing.phase('verify_ms',async()=>{
           try{await verify()}catch(e){if(!await recover(deadline-performance.now()))throw e;}
         });
@@ -275,7 +289,7 @@ export async function dockerPool(){
       }finally{if(live)timing.report(ready);}
     }
   };
-  const runtime=live?pool(withMemoryReservations(driver),{max:null}):pool(driver);
+  const runtime=live?pool(withMemoryReservations(driver),{max:null,usedPlainIdle:600000}):pool(driver);
   setInterval(()=>runtime.sweep().catch(()=>console.error('Runtime cleanup pending')),10000).unref();
   return runtime;
 }

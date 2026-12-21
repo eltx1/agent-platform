@@ -19,7 +19,7 @@ const descriptor={publisher:'writer',version:'1.0.2',slug:'writing-guide'};
 const sha=createHash('sha256').update(guide).digest('hex');
 const release={version:descriptor.version,files:[{path:'SKILL.md',sha256:sha,size:Buffer.byteLength(guide)}],
   security:{status:'clean',hasWarnings:false,hasScanResult:true}};
-function registry({file=guide,version=release,publisher=descriptor.publisher}={}){
+function registry({file=guide,version=release,publisher=descriptor.publisher,reads=[],guidePath='SKILL.md'}={}){
   return publicSkills(async(url,options)=>{
     assert.equal(url.origin,'https://clawhub.ai');
     assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
@@ -31,7 +31,8 @@ function registry({file=guide,version=release,publisher=descriptor.publisher}={}
     assert.equal(url.searchParams.get('ownerHandle'),descriptor.publisher);
     if(url.pathname.endsWith('/file')){
       assert.equal(url.searchParams.get('version'),descriptor.version);
-      assert.equal(url.searchParams.get('path'),'SKILL.md');
+      reads.push(url.searchParams.get('path'));
+      assert.equal(reads.at(-1),guidePath);
       return new Response(file);
     }
     if(url.pathname.endsWith('/versions/'+descriptor.version))return Response.json({version});
@@ -55,7 +56,30 @@ test('ClawHub accepts only native publisher, version and validated release file 
   await assert.rejects(registry({file:'x'.repeat(18001)}).inspect(descriptor),/registry_unavailable/);
 });
 
-function fixture(t){
+test('only one verified guide crosses the registry boundary even when documentation precedes it',async()=>{
+  const reads=[];
+  for(const guidePath of ['SKILL.md','skill.md']){
+    const files=[{path:'LICENSE'}, {path:'README.zh-CN.md'}, {...release.files[0],path:guidePath},
+      {path:'CHANGELOG.md'}, {path:'_meta.json'}];
+    const catalog=registry({version:{...release,files},reads,guidePath});
+    assert.deepEqual(await catalog.inspect(descriptor),{...descriptor,sha,body:guide,omitted:4});
+  }
+  assert.deepEqual(reads,['SKILL.md','skill.md']);
+});
+test('ambiguous guides, scripts, nested files and unverified bundles remain ineligible',async()=>{
+  const reads=[];
+  for(const extra of ['skill.md','SKILL.md','../README.md','bin/run.sh','lib/a.py','setup.json','README.md.exe','docs/SKILL.md','README.md/../payload']){
+    const files=[...release.files,{path:extra}];
+    await assert.rejects(registry({reads,version:{...release,files}}).inspect(descriptor),/skill_ineligible/);
+  }
+  const files=[...release.files,{path:'README.md'}];
+  for(const security of [null,{...release.security,hasWarnings:true},{...release.security,status:'pending'}]){
+    await assert.rejects(registry({reads,version:{...release,files,security}}).inspect(descriptor),/skill_ineligible/);
+  }
+  assert.deepEqual(reads,[]);
+  await assert.rejects(registry({version:{...release,files},file:guide+'!'}).inspect(descriptor),/skill_ineligible_digest/);
+});
+function fixture(t,catalog=registry()){
   const db=new DatabaseSync(':memory:'),a=randomUUID(),b=randomUUID();
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -77,7 +101,7 @@ function fixture(t){
   const jobs=agentJobs(db,product,{routing,mode:'worker'});
   const engine={status:async()=>flags,canUse:(_,key)=>!denied.has(key)};
   const desk=studio(db,{jobs,canUse:engine.canUse});
-  const lib=skillLibrary(db,{jobs,desk,engine,product,catalog:registry()});
+  const lib=skillLibrary(db,{jobs,desk,engine,product,catalog});
   t.after(async()=>{await jobs.stop();db.close();if(old===undefined)delete process.env.AGENT_EXTENDED_PROTOCOL;else process.env.AGENT_EXTENDED_PROTOCOL=old});
   return {tasks,denied,flags,db,jobs,call:(d,owner=a,valid=()=>true)=>lib.action({id:owner},d,valid),
     admin:(d,owner=b)=>lib.admin({id:owner},d),a,b,tick:async()=>{t.mock.timers.tick(1000);await next()}};
@@ -256,4 +280,16 @@ test('release rejections distinguish files, verification, size, and dependencies
     ['digest',{files:[{...release.files[0],sha256:'3'.repeat(64)}]}]
   ])await assert.rejects(registry({version:{...release,...patch}}).inspect(descriptor),
     e=>e.status===409&&e.code==='skill_ineligible_'+reason);
+});
+
+
+test('an inspection is not a grant when the publisher changes the file list before review',async t=>{
+  const reads=[],files=[...release.files,{path:'README.md'}];
+  const {call,admin}=fixture(t,registry({reads,version:{...release,files}}));
+  const preview=await call({action:'inspect',...descriptor});
+  assert.equal(preview.omitted,1);
+  files.push({path:'setup.sh'});
+  await assert.rejects(call({action:'request',...descriptor,sha:preview.sha}),/skill_ineligible_attachments/);
+  assert.deepEqual(reads,['SKILL.md']);
+  assert.deepEqual(admin({action:'queue',after:null}).items,[]);
 });

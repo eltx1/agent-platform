@@ -638,6 +638,13 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
         done:tr('اكتمل','Complete'),failed:tr('لم يكتمل','Incomplete')};
       const list=element('section',undefined,'run-approval');
       list.append(element('strong',tr('أجزاء الفريق','Parallel team')));
+      if(['paused','uncertain'].includes(job.state)){
+        const billed=c.parts.filter(p=>p.used>0&&['failed','settled','running'].includes(p.state));
+        if(billed.length)list.append(element('p',tr(
+          'اتسجّل استهلاك من غير نتيجة مؤكدة للأدوار دي. الاستئناف ممكن يستهلك توكنات جديدة للأجزاء الناقصة فقط وللدمج.',
+          'Usage was recorded without a confirmed result for these roles. Resuming can use more tokens for unfinished parts and synthesis.'
+        )+' '+billed.map(p=>roles[p.role]).join(' · ')));
+      }
       for(const p of c.parts){
         const leader=!c.team.includes(p.role);
         const line=element('div',undefined,'suite-row');
@@ -746,7 +753,8 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     const act=async action=>{
       if(!dialog.open||selected!==job.id||session!==owner()||!box.isConnected)return;
       if(action==='steer'&&!input.value.trim())return input.focus();
-      if(action==='resume'&&!confirm(tr('راجعت نتائج الخطوات الخارجية؟ هنستأنف التحليل من غير تكرارها. الردود الجديدة ممكن تستهلك توكنات.','Have you checked any external effects? Resume analysis without repeating those actions. New responses may use tokens.')))return;
+      if(action==='resume'&&!confirm(c.parts?tr('هنحتفظ بالتقييمات المؤكدة ونكمّل الأجزاء الناقصة والدمج. الاستدعاءات الجديدة بتستهلك توكنات. نكمّل؟','Keep confirmed assessments and resume the unfinished parts and synthesis? New calls use tokens.'):
+        tr('راجعت نتائج الخطوات الخارجية؟ هنستأنف التحليل من غير تكرارها. الردود الجديدة ممكن تستهلك توكنات.','Have you checked any external effects? Resume analysis without repeating those actions. New responses may use tokens.')))return;
       const controls=box.querySelectorAll('button,textarea');
       controls.forEach(b=>b.disabled=true);
       let ok=false;

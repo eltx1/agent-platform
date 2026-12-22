@@ -292,7 +292,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     }
     $('siteIdea').hidden=!agentExtended;
     $('workspaceStarterActions').classList.toggle('compact',!agentExtended);
-    $('agentMode').textContent=tr('الوكيل','Agent');$('chatMode').textContent=tr('الدردشة','Chat');
+    $('agentMode').lastElementChild.textContent=tr('الوكيل','Agent');$('chatMode').lastElementChild.textContent=tr('الدردشة','Chat');
     $('threadRail').setAttribute('aria-label',tr('المحادثات','Conversations'));
     $('workspaceModes').setAttribute('aria-label',tr('طريقة العمل','Workspace modes'));
     $('promptLabel').textContent=cmp?tr('اسم المقارنة','Comparison name'):match?tr('اسم المراجعة','Report name'):main?tr('وصف المهمة','Task instructions'):tr('رسالتك','Your message');

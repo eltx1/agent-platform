@@ -31,14 +31,6 @@ body:not(.guest) .settings #account{
  max-width:min(16ch,30vw);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:var(--line);
 }
 body:not(.guest) main{width:min(1120px,calc(100% - 48px));margin:clamp(20px,4vw,52px) auto 52px}
-body:not(.guest) .workspace-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-block-end:16px}
-body:not(.guest) .workspace-toolbar .switch{
- direction:inherit;display:flex;flex-wrap:wrap;gap:3px;padding:4px;border:1px solid var(--line);border-radius:13px;
-}
-body:not(.guest) .workspace-toolbar .switch button{min-height:44px;font-size:.88rem;box-shadow:none}
-body:not(.guest) .workspace-toolbar .switch [aria-pressed=true]{background:var(--card);color:var(--ws-key);box-shadow:inset 0 0 0 1px var(--line)}
-body:not(.guest) .task-library{min-height:44px;background:var(--card);font-weight:700;white-space:nowrap}
-body:not(.guest) .task-library::before{content:'↗';margin-inline-end:.45rem;color:var(--ws-key)}
 body:not(.guest) .hero{
  min-height:174px;background:var(--card);color:var(--ink);padding:clamp(20px,4vw,44px);border-radius:var(--ws-radius);
  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1rem;align-items:center;
@@ -134,9 +126,6 @@ body:not(.guest) .agent-runs .result{margin-block:.5rem}
  body:not(.guest) main{width:calc(100% - 24px);margin-block:16px 32px}
  body:not(.guest) .hero{min-height:135px;padding:16px}
  body:not(.guest) .hero h1{font-size:clamp(1.65rem,7.5vw,2.6rem)}
- body:not(.guest) .workspace-toolbar{gap:5px;margin-block-end:10px;align-items:stretch}
- body:not(.guest) .workspace-toolbar .switch button,body:not(.guest) .task-library{padding-inline:.55rem;font-size:.8rem}
- body:not(.guest) .task-library{align-self:center}
  body:not(.guest) #workspaceStarterActions{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}
  body:not(.guest) #threadRail{margin:0 0 10px;padding:5px;border-radius:12px;scrollbar-width:thin;align-items:center}
  body:not(.guest) #threadRail .chat-search{flex-basis:150px}
@@ -197,8 +186,6 @@ html[data-theme=dark] body.guest #social {
 #privateBrowser .browser-controls {display:flex;gap:.5rem;flex-wrap:wrap}
 #privateBrowser [data-action=erase] {color:#b93638}
 #privateScreen:not(:empty) {height:min(62dvh,680px);background:#111}
-#openBrowser[hidden] {display:none}
-.workspace-toolbar:has(#openBrowser:not([hidden])) {flex-wrap:wrap;gap:.4rem}
 
 /* Management and membership share the same mobile controls and contrast. */
 #center .admin-tabs{gap:5px;padding-block-end:14px;border-block-end:1px solid var(--line)}

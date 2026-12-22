@@ -36,7 +36,7 @@ class Element extends EventTarget{
 function fixture(t,{ar=false,live=true}={}){
   const dialog=new Element('dialog');
   const els={privateBrowser:dialog};
-  for(const id of ['privateScreen','privateStatus','openBrowser','closeBrowser','privateTitle','privateInfo']){
+  for(const id of ['privateScreen','privateStatus','openBrowser','browserToolLabel','closeBrowser','privateTitle','privateInfo']){
     els[id]=new Element('div');
     dialog.append(els[id]);
   }

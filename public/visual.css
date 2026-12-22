@@ -97,13 +97,6 @@ body.guest #quickFind {display:none}
 body:not(.guest) header nav .destination a {border-radius:12px}
 body:not(.guest) header nav .destination a[aria-current=page] {background:var(--peach);color:var(--vermillion)}
 body:not(.guest) header .settings #account {background:var(--soft);border-radius:14px}
-#desk .workspace-toolbar {padding:4px;background:none;border:0;box-shadow:none}
-#desk .workspace-toolbar .switch {background:var(--soft);padding:4px;border:1px solid var(--line);border-radius:40px}
-#desk .workspace-toolbar .switch button {border-radius:36px}
-#desk .workspace-toolbar .switch button[aria-pressed=true] {background:var(--card);color:var(--ink);box-shadow:0 2px 6px #28190712}
-#desk .workspace-toolbar .task-library {border-radius:26px}
-#desk #openStudio {background:var(--card);box-shadow:inset 0 0 0 1px var(--line)}
-#desk #openStudio::before {content:none}
 #desk .workspace-meta {color:var(--muted);font-size:.82rem}
 #desk:not(.conversation-mode) .hero {
   flex-direction:column;justify-content:center;text-align:center;align-items:center;gap:4px;
@@ -143,8 +136,6 @@ html[lang=en] #desk:not(.conversation-mode) .hero h1 {letter-spacing:-.054em}
 @media(max-width:650px){
   body:not(.guest)>header {padding:calc(.35rem + env(safe-area-inset-top,0px)) 10px .25rem;gap:2px}
   body:not(.guest) header .settings {gap:2px;flex:1;justify-content:flex-end}
-  #desk .workspace-toolbar {padding:0;gap:3px}
-  #desk .workspace-toolbar .switch {padding:2px}
   #desk:not(.conversation-mode) .hero {padding:14px 0 22px;gap:2px}
   #desk:not(.conversation-mode) .hero:before,#desk.conversation-mode #messages>h2:only-child::before {width:82px;height:56px}
   #desk:not(.conversation-mode) .hero h1 {font-size:clamp(1.32rem,5.6vw,1.75rem)}
@@ -183,7 +174,6 @@ html[lang=en] #desk:not(.conversation-mode) .hero h1 {letter-spacing:-.054em}
     clip-path:polygon(50% 0,100% 17%,95% 65%,80% 85%,50% 100%,20% 85%,5% 65%,0 17%,50% 0,50% 10%,11% 23%,16% 62%,29% 79%,50% 90%,71% 79%,84% 62%,89% 23%,50% 10%)
   }
   #quickFind {min-width:38px}
-  #desk .workspace-toolbar :is(#openStudio,#openBrowser,#runsButton) {border-radius:16px}
 }
 /* Keep sign-in reachable when the focused example reflows below the pitch. */
 @media(max-width:745px) and (min-height:540px) {

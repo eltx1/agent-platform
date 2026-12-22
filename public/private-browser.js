@@ -494,7 +494,7 @@ export function privateBrowser({request,language,owner}){
     live=nextLive;
     binding=next;
     button.hidden=!binding;
-    button.textContent=copy('المتصفح','Browser');
+    el('browserToolLabel').textContent=copy('المتصفح','Browser');
     el('privateTitle').textContent=copy('متصفحك الخاص','Your browser');
     el('closeBrowser').textContent=copy('إغلاق','Close');
     el('privateInfo').textContent=live?copy(

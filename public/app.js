@@ -473,8 +473,8 @@ function balanceView(){
  link.hidden=!b?.enabled;
  link.replaceChildren();
  if(!link.hidden){
-   const bar=node('progress','');bar.max=b.cap||1;bar.value=Math.min(b.cap,b.used+b.held);
-   bar.setAttribute('aria-label',ar?'التوكنات المستخدمة والمحجوزة':'Used and reserved tokens');
+   const bar=node('progress','');bar.max=b.cap||1;bar.value=Math.min(b.cap,b.remaining);
+   bar.setAttribute('aria-label',ar?'التوكنات المتاحة':'Tokens remaining');
    const note=node('span',n(b.remaining)+(ar?' توكن متاح':' tokens left'));
    const reset=new Date(b.resetAt).toLocaleString(language,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
    link.append(note,bar,node('small',(ar?'التجديد ':'Resets ')+reset));
@@ -618,10 +618,11 @@ function composer(){
  $('voiceOpen').hidden=agent||!state.voice;
  if(agent||!state.voice)voiceUI.clear();
  for(const [key,ar,en] of [['voice','صوت','Voice'],['image','صورة','Image'],['video','فيديو','Video']]){
-   $(key+'Open').querySelector('span').textContent=language==='ar'?ar:en;
+   $(key+'Open').querySelector('span').textContent=$(key+'Open').title=language==='ar'?ar:en;
  }
- $('chatAttachment').hidden=agent;$('runsButton').hidden=!agent;
+ $('chatAttachment').hidden=agent;
  $('desk').classList.toggle('conversation-mode',!agent);
+ $('desk').setAttribute('aria-labelledby',agent?'heading':'chatMode');
  $('historyList').parentElement.hidden=!agent||!state.work.length;
  threadView().catch(report);
  $('agentMode').setAttribute('aria-pressed',String(agent));$('chatMode').setAttribute('aria-pressed',String(!agent));
@@ -729,10 +730,11 @@ const showBrowser=privateBrowser({request,language:()=>language,owner:()=>state.
 function render(){
  showBrowser(state);studioUI.sync();
  guestExperience.render(language);video.refresh();runs.sync();
- $('runsButton').textContent=language==='ar'?'مهامي':'My tasks';
+ $('runsButton').lastElementChild.textContent=language==='ar'?'مهامي':'My tasks';
  for(const id of ['runsButton','openBrowser','openStudio']){
    const control=$(id);
-   if(control.textContent)control.title=control.textContent;
+   control.title=control.textContent.trim();
+   control.setAttribute('aria-label',control.title);
  }
  $('imageSample').textContent=language==='ar'?'تجربة صورة ألوان':'Try a sample image';
  $('attachmentLabel').textContent=language==='ar'?'إرفاق مستند أو صورة':'Attach a document or image';
@@ -1222,6 +1224,17 @@ function switchMode(next){
 }
 $('agentMode').onclick=()=>switchMode('agent');
 $('chatMode').onclick=()=>switchMode('chat');
+$('workspaceModes').addEventListener('keydown',event=>{
+ if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+ const first=$('agentMode'),last=$('chatMode'),rtl=language==='ar';
+ const target={Home:first,End:last,ArrowLeft:rtl?last:first,ArrowRight:rtl?first:last}[event.key];
+ if(!target)return;
+ event.preventDefault();
+ if(event.repeat)return;
+ target.click();
+ // A cancelled attachment warning keeps focus on the original mode.
+ $('workspaceModes').querySelector('[aria-pressed=true]').focus({preventScroll:true});
+});
 $('runsButton').onclick=()=>state.user?runs.open():auth();
 $('freeTool').onclick=()=>{
  if(tool==='compare'&&($('left').value||$('right').value)&&!mayReplace())return;
@@ -1401,3 +1414,29 @@ setInterval(async()=>{
  checkingJobs=true;
  try{const latest=await request('/api/state');if(state.user?.handle===handle&&latest.user?.handle===handle){state.work=latest.work;history();}}catch{}finally{checkingJobs=false;}
 },5000);
+
+// Android resizes the layout around the IME. WKWebView can resize only the
+// visual viewport. Keep Send reachable without scrolling the prompt offscreen.
+let editorFrame;
+function fitEditor(){
+ if(document.activeElement!==$('prompt')||editorFrame)return;
+ editorFrame=requestAnimationFrame(()=>{
+   editorFrame=0;
+   const field=$('prompt'),view=window.visualViewport;
+   if(document.activeElement!==field||innerWidth>820||(view&&view.scale!==1))return;
+   const top=view?.offsetTop||0,height=view?.height||innerHeight;
+   const nav=document.querySelector('header nav').getBoundingClientRect();
+   const bottom=Math.min(top+height,nav.height?nav.top:Infinity);
+   const delta=Math.min($('submit').getBoundingClientRect().bottom+10-bottom,
+     field.getBoundingClientRect().top-top-10);
+   if(delta>0)window.scrollBy({top:Math.ceil(delta),behavior:'instant'});
+ });
+}
+$('prompt').addEventListener('focus',fitEditor);
+window.addEventListener('resize',fitEditor);
+window.visualViewport?.addEventListener('resize',fitEditor);
+if('ResizeObserver' in window){
+ const editorLayout=new ResizeObserver(fitEditor);
+ editorLayout.observe($('workForm'));
+ editorLayout.observe($('prepareStatus').parentElement);
+}

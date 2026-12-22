@@ -30,8 +30,13 @@ with sync_playwright() as p:
 
         def available(route):
             response = route.fetch()
-            route.fulfill(response=response, json={**response.json(), 'agentReady': True,
-                          'agentExtended': True, 'inference': True, 'privateBrowser': True, 'privateBrowserLive': True, 'passwordSignup': False})
+            data = response.json()
+            if data.get('user'):
+                data['user']['membership']['tokens'] = dict(enabled=True, cap=50000, used=11000,
+                    held=1000, remaining=38000, resetAt=2000000000000, period='day')
+            route.fulfill(response=response, json={**data, 'agentReady': True, 'voice': True,
+                          'agentExtended': True, 'inference': True, 'privateBrowser': True,
+                          'browserBinding': 'fixture', 'privateBrowserLive': True, 'passwordSignup': False})
 
         def capture(label):
             path = output / f'{label}-{width}.png'
@@ -40,6 +45,16 @@ with sync_playwright() as p:
             if overflow > 1:
                 errors.append((label, width, 'overflow', overflow))
             if label in ['agent', 'chat']:
+                controls = page.locator('.workspace-toolbar button')
+                expect(controls).to_have_count(5)
+                expect(page.locator('#workspaceModes [aria-pressed=true]')).to_have_id(label + 'Mode')
+                for button in controls.all():
+                    expect(button.locator('svg')).to_be_visible()
+                    assert button.evaluate('''el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width >= 44 && r.height >= 44 && el.scrollWidth <= el.clientWidth + 1 &&
+                          el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+                    }'''), (width, label, button.get_attribute('id'))
                 visible = page.locator('#submit').evaluate("""button => {
                     const r=button.getBoundingClientRect();
                     const target=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
@@ -65,9 +80,39 @@ with sync_playwright() as p:
         expect(page.locator('#desk')).to_be_visible()
         page.evaluate('scrollTo(0,0)')
         capture('agent')
-        page.locator('#chatMode').click()
-        expect(page.locator('#prompt')).to_be_visible()
+        agent, chat, prompt = (page.locator('#' + key) for key in ('agentMode', 'chatMode', 'prompt'))
+        rtl = page.locator('html').get_attribute('dir') == 'rtl'
+        frame = chat.bounding_box()
+        chat.click()
+        expect(prompt).to_be_visible()
         capture('chat')
+        assert chat.bounding_box() == frame, (width, 'mode shifted', frame, chat.bounding_box())
+        prompt.fill('Lord AI • مسودة')
+        chat.press('ArrowRight' if rtl else 'ArrowLeft')
+        expect(agent).to_be_focused()
+        expect(agent).to_have_attribute('aria-pressed', 'true')
+        expect(prompt).to_have_value('Lord AI • مسودة')
+        agent.press('ArrowLeft' if rtl else 'ArrowRight')
+        expect(chat).to_be_focused()
+        expect(chat).to_have_attribute('aria-pressed', 'true')
+        expect(prompt).to_have_value('Lord AI • مسودة')
+        if width <= 420:
+            # Simulate the Android content area after the keyboard has opened.
+            for mode in (chat, agent):
+                mode.click()
+                prompt.focus()
+                page.set_viewport_size({'width': width, 'height': 430})
+                page.wait_for_function('''() => {
+                    const field = document.getElementById('prompt').getBoundingClientRect();
+                    const send = document.getElementById('submit');
+                    const r = send.getBoundingClientRect();
+                    return field.top >= 0 && r.bottom <= innerHeight &&
+                        send.contains(document.elementFromPoint(r.x+r.width/2,r.bottom-8));
+                }''')
+                prompt.blur()
+                page.set_viewport_size({'width': width, 'height': height})
+                page.evaluate('scrollTo(0,0)')
+        prompt.fill('')
         for dest, target in [('social', '#feedTitle'), ('plans', '#center .plan-grid'),
                              ('wallet', '#center .wallet-summary'), ('admin', '#center .admin-heading')]:
             page.locator('#'+dest+'Nav').click()

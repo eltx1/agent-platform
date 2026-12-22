@@ -1,20 +1,5 @@
 /* The task brief and its controls share one surface on all screen sizes. */
 body:has(#desk:not([hidden])){background:var(--bg)}
-#desk:not(.conversation-mode){max-width:942px;margin-inline:auto}
-#desk .workspace-toolbar{justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-block-end:14px}
-#desk .workspace-toolbar .switch{margin-inline-end:auto;background:var(--soft);border:0;border-radius:13px}
-#desk .workspace-toolbar .switch button{min-width:6.25rem;min-height:40px;color:var(--muted);font-weight:610}
-#desk .workspace-toolbar .switch button[aria-pressed=true]{box-shadow:var(--lift);border-radius:10px;background:var(--card);color:var(--ink)}
-#desk :is(#runsButton,#openBrowser){
-  display:flex;align-items:center;gap:9px;min-height:44px;border-radius:12px;
-  background:var(--card);color:var(--ink);font-size:.88rem;font-weight:610;
-}
-#desk :is(#runsButton,#openBrowser):hover{background:var(--soft)}
-#desk #openBrowser::before{
-  content:"";width:15px;height:12px;flex:none;border:1.6px solid currentColor;border-radius:4px;margin:0;
-  background:linear-gradient(currentColor,currentColor) center 3px/100% 1px no-repeat;color:var(--teal)
-}
-#desk #runsButton::before{content:"";width:15px;height:15px;flex:none;border:1.6px solid currentColor;border-radius:50%;margin:0;background:linear-gradient(currentColor,currentColor) 50% 32%/1.5px 5px no-repeat,linear-gradient(currentColor,currentColor) 64% 55%/4px 1.5px no-repeat}
 #desk:not(.conversation-mode) .hero{
   display:flex;flex-direction:column;align-items:center;gap:14px;background:none;border:0;
   text-align:center;min-height:auto;padding:clamp(28px,8vh,106px) 0 28px;overflow:visible;
@@ -114,8 +99,6 @@ html[data-theme=dark] #desk .recent-task [data-state=complete]{background:#23403
  #desk #workspaceStarters{margin-block-start:20px}
  #desk .send-key{display:none}
  #desk #taskMeter:not(:empty){padding-inline-start:0;border-inline-start:0}
- #desk :is(#runsButton,#openBrowser){gap:6px;padding-inline:10px;font-size:.8rem}
- #desk .workspace-toolbar{gap:6px}
  #desk:not(.conversation-mode) .hero{padding:26px 0 22px;gap:9px}
  #desk .hero h1{font-size:clamp(1.55rem,6.8vw,2.2rem)}
  #desk:not(.conversation-mode) .composer{padding:15px 14px 11px;border-radius:19px}
@@ -125,8 +108,6 @@ html[data-theme=dark] #desk .recent-task [data-state=complete]{background:#23403
  #desk #workspaceStarterActions.compact small{display:none}
  #desk .workspace-starter{font-size:.85rem}
  #desk .workspace-starter svg{width:27px;height:27px;padding:5px}
- #desk .workspace-toolbar .switch button{min-width:4.4rem}
- #desk #runsButton{padding-inline:8px}
  #desk #agentFoot{font-size:.73rem}
  #desk:not(.conversation-mode) .composer-bottom{gap:6px}
  #desk #agentRunOptions{flex:1 1 auto}
@@ -137,19 +118,11 @@ html[data-theme=dark] #desk .recent-task [data-state=complete]{background:#23403
 }
 @media(max-width:560px){
  #desk #agentRunOptions{flex-basis:100%;min-inline-size:0}
- #desk .workspace-toolbar .switch button{min-width:56px;padding-inline:9px}
- #desk .workspace-toolbar .switch{gap:0;padding:3px}
- #desk :is(#runsButton,#openBrowser){padding-inline:7px}
  #desk #workspaceStarterTitle{font-size:.93rem}
  #desk #agentFormat{max-width:100%}
  #desk :is(#freeTool,#saveTask){margin-inline:0 auto}
  #desk .reconcile-inputs{grid-template-columns:minmax(0,1fr);gap:8px}
  #desk .reconcile-inputs button{min-height:48px}
-}
-@media(max-width:390px){
-
- #desk .workspace-toolbar .switch button{min-width:52px;padding-inline:6px}
- #desk .workspace-toolbar:has(#openBrowser:not([hidden])) .switch{flex-wrap:nowrap}
 }
 @media(max-width:360px){
  #desk .workspace-starter small{display:none}
@@ -215,7 +188,7 @@ body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
 #desk.conversation-mode .composer-bottom{margin:0;justify-content:end}
 #desk.conversation-mode #visibility{font-size:.75rem;flex:initial}
 #desk.conversation-mode #messages{
- height:clamp(260px,calc(100dvh - 266px),910px);max-height:none;overflow:auto;overscroll-behavior:contain;
+ max-height:none;overflow:auto;overscroll-behavior:contain;
  scrollbar-gutter:stable;padding-inline:8px;margin:0 0 10px;border:0;scroll-padding-block-start:60px
 }
 #desk.conversation-mode #messages>h2:only-child{height:100%;min-height:0}
@@ -244,11 +217,8 @@ body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
 }
 #desk .chat-turns .chat-to-task:hover{background:var(--mist)}
 #desk #threadRail .rail-toggle{display:none}
-#desk #openStudio{border-radius:12px;font-size:.88rem;font-weight:610}
 @media(max-width:740px){
- #desk .workspace-toolbar{margin-block-end:10px}
  #desk .workspace-starter{padding:8px 10px}
- #desk #openStudio{font-size:.8rem}
 }
 @media(max-width:650px){
  #desk.conversation-mode #chatLayout{margin-top:0}
@@ -263,20 +233,11 @@ body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
  #desk #threadRail .chat-search,#desk #threadRail>button:not(:first-of-type,.rail-toggle){flex-basis:100%;max-width:100%}
  #desk #threadRail .chat-check-send{color:var(--teal);background:var(--mist)}
  #desk #threadRail>button{font-size:.85rem}
- #desk.conversation-mode #messages{height:clamp(200px,calc(100dvh - 386px),740px);padding-inline:3px;scrollbar-gutter:auto}
+ #desk.conversation-mode #messages{padding-inline:3px;scrollbar-gutter:auto}
  #desk.conversation-mode #workForm{padding:10px 10px 7px;border-radius:18px}
  #desk.conversation-mode #prompt{min-height:34px}
  #desk.conversation-mode #visibility{display:none}
 }
-@media(max-width:500px){
- #desk .workspace-toolbar{gap:4px;flex-wrap:nowrap}
- #desk .workspace-toolbar .switch{flex:none}
- #desk :is(#runsButton,#openBrowser){justify-content:center;min-width:44px;min-height:44px;gap:0;padding:0;font-size:0}
- #desk #openStudio{padding-inline:9px}
- #desk #openStudio::before{content:none}
-}
 @media(max-width:350px){
- #desk #openStudio{font-size:.73rem;white-space:normal;padding-inline:4px;line-height:1.2}
- #desk #openStudio,#desk :is(#runsButton,#openBrowser){min-width:40px}
  #desk .workspace-starter{font-size:.76rem;padding:7px;gap:4px}
 }

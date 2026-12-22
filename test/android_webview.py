@@ -1,9 +1,10 @@
-"""Verify a fresh guest launch in the debug app on the CI emulator."""
+"""Verify guest launch and member mode switching on the disposable CI emulator."""
 import http.client
 import http.server
 import json
 from pathlib import Path
 import re
+import secrets
 import ssl
 import subprocess
 import sys
@@ -12,8 +13,8 @@ import time
 import xml.etree.ElementTree as ET
 
 
-class GuestProxy(http.server.BaseHTTPRequestHandler):
-    """Serve the local guest application over HTTPS. Never forward credentials."""
+class WebViewProxy(http.server.BaseHTTPRequestHandler):
+    """Serve the local app over HTTPS. Never accept credentials from the client."""
 
     def log_message(self, *args):
         pass
@@ -24,6 +25,8 @@ class GuestProxy(http.server.BaseHTTPRequestHandler):
         headers = {k: self.headers[k] for k in ("User-Agent", "Accept-Language", "X-Lord-View")
                    if self.headers.get(k)}
         headers["Host"] = "localhost:8443"
+        if self.path == "/api/state" and self.server.member:
+            headers["Cookie"] = self.server.member
         upstream = http.client.HTTPConnection("127.0.0.1", 4173, timeout=10)
         try:
             upstream.request("GET", self.path, headers=headers)
@@ -41,11 +44,13 @@ class GuestProxy(http.server.BaseHTTPRequestHandler):
         if self.path.split("?")[0] in ("/", "/app.js", "/aurora.css", "/api/state"):
             print(self.path.split("?")[0], response.status, flush=True)
         if response.status == 200 and self.path == "/api/state":
+            user = json.loads(body)["user"]
+            expected = user and user.get("handle") == "mobilefixture" if self.server.member else user is None
             revision = response.getheader("X-Lord-Assets", "")
             if (re.fullmatch(r"[a-f0-9]{16}", revision)
                     and headers.get("X-Lord-View") == revision
                     and "AgentPlatformAndroid/1" in headers.get("User-Agent", "").split()
-                    and json.loads(body)["user"] is None):
+                    and expected):
                 self.server.current.set()
 
 
@@ -64,10 +69,49 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=15)
 
 
+def local_member():
+    # This account exists only in the CI shell's disposable SQLite database.
+    conn = http.client.HTTPConnection("127.0.0.1", 4173, timeout=10)
+    try:
+        conn.request("POST", "/api/register",
+                     json.dumps({"handle": "mobilefixture", "password": secrets.token_hex(16)}),
+                     {"Host": "localhost:8443", "Origin": "https://localhost:8443",
+                      "Content-Type": "application/json"})
+        res = conn.getresponse()
+        cookie = res.getheader("Set-Cookie", "").split(";")[0]
+        if res.status != 200 or not cookie.startswith("workspace="):
+            raise RuntimeError("Cannot prepare the local WebView fixture")
+        return cookie
+    finally:
+        conn.close()
+
+
+def wait_for_text(*labels):
+    path = "/sdcard/lord-member.xml"
+    for _ in range(12):
+        try:
+            adb("shell", "rm", "-f", path)
+            adb("shell", "uiautomator", "dump", path)
+            root = ET.fromstring(adb("exec-out", "cat", path))
+            for node in root.iter("node"):
+                if node.get("package") != "new.ai.lordai.net":
+                    continue
+                words = [node.get(k, "").strip() for k in ("text", "content-desc")]
+                if any(label in words for label in labels):
+                    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+                    if x2 > x1 and y2 > y1:
+                        return str((x1+x2)//2), str((y1+y2)//2)
+        except (subprocess.CalledProcessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise RuntimeError("Missing visible WebView text " + labels[0])
+
+
 def verify(folder, screenshot):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(folder / "server.pem", folder / "server.key")
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 8443), GuestProxy) as server:
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 8443), WebViewProxy) as server:
+        server.member = None
         server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         server.current = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -92,7 +136,19 @@ def verify(folder, screenshot):
             if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) < 8192:
                 raise RuntimeError("Invalid Android screenshot")
             screenshot.write_bytes(png)
-            print("Guest WebView displayed the landing page using the current interface.")
+            print("Guest WebView displayed the landing page using the current interface.", flush=True)
+            adb("shell", "am", "force-stop", "new.ai.lordai.net")
+            server.member = local_member()
+            server.current.clear()
+            adb("shell", "am", "start", "-W", "-n", "new.ai.lordai.net/net.lordai.mobile.WorkspaceActivity")
+            if not server.current.wait(60):
+                raise RuntimeError("Member WebView did not load the current local interface")
+            wait_for_text("Agent", "الوكيل")
+            adb("shell", "input", "tap", *wait_for_text("Chat", "الدردشة"))
+            wait_for_text("New conversation", "محادثة جديدة")
+            adb("shell", "input", "tap", *wait_for_text("Agent", "الوكيل"))
+            wait_for_text("Private workspace", "مساحة العمل الخاصة")
+            print("Member WebView rendered Agent, opened Chat and switched back to Agent.")
         finally:
             server.shutdown()
 

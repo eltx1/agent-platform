@@ -103,3 +103,44 @@ test('operator compares separate live windows with a selected month and counts m
   clock.mock.mockImplementation(()=>Date.parse('2026-12-03T00:05Z'));
   assert.equal(row().day.distinct,null);
 });
+
+test('discounted and tiny calls retain exact sub-microdollar cost, freeze prices and reject missing splits',()=>{
+  const {a,save}=fixture(),admin={id:'op'};
+  const model={action:'model',provider:'Gateway',route:'private-v3',enabled:true,vision:true,input:1.25,cached:0.01,output:5};
+  save(model);
+  const policy=a.select('Starter','chat');
+  save({...model,input:150,cached:null});
+  for(let i=0;i<1000;i++){
+    const usage={prompt_tokens:2,completion_tokens:1,prompt_tokens_details:{cached_tokens:1}};
+    a.meter('call'+i,'a',policy,usage);
+  }
+  a.meter('call0','a',policy,null);
+  const report=a.read(admin);
+  assert.equal(report.usage[0].cachedTokens,1000);
+  assert.equal(report.financials.cost,62.6);
+  assert.equal(report.financials.margin,-62.6);
+  assert.equal(report.accounts[0].cost,62.6);
+  assert.equal(report.days.reduce((sum,x)=>sum+x.cost,0),62.6);
+  a.meter('missing','a',policy,{input_tokens:100,output_tokens:1});
+  a.meter('invalid','a',policy,{input_tokens:1,output_tokens:1,input_tokens_details:{cached_tokens:2}});
+  assert.equal(a.read(admin).totals.unpriced,2);
+  assert.equal(a.read(admin).financials.margin,null);
+  assert.throws(()=>save({...model,input:1.234}));
+});
+test('monthly reconciliation replaces rate totals once and preserves prior evidence',()=>{
+  const {a,save}=fixture(),admin={id:'op'};
+  const record={action:'invoice',month:'2021-01',cents:222,confirm:true,note:'statement'};
+  assert.throws(()=>save({...record,month:new Date().toISOString().slice(0,7)}));
+  assert.throws(()=>save({...record,confirm:false}));
+  assert.throws(()=>save({...record,cents:-1}));
+  assert.throws(()=>a.write({id:'user'},record),/forbidden/);
+  save(record);
+  const read=()=>a.read(admin,record.month);
+  assert.equal(read().financials.margin,-2220000);
+  assert.equal(read().totals.expense,0);
+  save({...record,cents:111});
+  assert.equal(read().financials.margin,-1110000);
+  save({...record,cents:null});
+  assert.equal(read().financials.basis,'rates');
+  assert.equal(read().financials.margin,0);
+});

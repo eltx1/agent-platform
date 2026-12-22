@@ -10,7 +10,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  const date=el('input');date.type='month';date.value=d.month;date.setAttribute('aria-label',tr('الشهر','Month'));
  date.onchange=()=>reload(date.value).catch(()=>notify(tr('تعذر تحميل التقرير','Report unavailable')));
  box.append(date,stats);
- const money=n=>new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:6}).format(n);
+ const money=n=>new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:10}).format(n);
  const displayCost=(cost,calls,unknown)=>{
    if(calls>0&&unknown===calls)return tr('التكلفة غير معروفة','Cost unknown');
    const value=money((cost??0)/1e6);
@@ -18,10 +18,23 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  };
  const t=d.totals;
  const totalCalls=d.usage.reduce((sum,line)=>sum+line.calls,0);
- for(const [label,n] of [[tr('الإيراد المسجل','Recorded revenue'),t.income/100],[tr('مصروفات إضافية','Other expenses'),t.expense/100],[tr('تكلفة الاستخدام المحسوبة','Metered cost'),null],[tr('الهامش الجزئي','Partial margin'),t.margin/1e6]]){
-   const tile=el('div',label);tile.append(el('strong',n===null?displayCost(t.costs,totalCalls,t.unpriced):money(n)));stats.append(tile);
+ const f=d.financials||{},invoice=f.basis==='invoice',pending=tr('غير مكتمل','Pending');
+ const marginLabel=invoice?tr('هامش الفاتورة','Invoice margin'):f.complete?tr('هامش تقديري','Estimated margin'):tr('الهامش الجزئي','Partial margin');
+ const margin=value=>f.complete&&!invoice&&value!=null?money(value/1e6):'—';
+ const tiles=[
+   [tr('صافي الإيراد المسجل','Net recorded revenue'),money(t.income/100)],
+   [tr('مصروفات إضافية','Other expenses'),money(t.expense/100)],
+   [invoice?tr('فواتير النماذج','Model invoices'):tr('تكلفة الاستخدام المحسوبة','Metered cost'),invoice?money(f.cost/1e6):displayCost(t.costs,totalCalls,t.unpriced)],
+   [marginLabel,f.margin==null?pending:money(f.margin/1e6)]
+ ];
+ for(const [label,value] of tiles){
+   const tile=el('div',label);tile.append(el('strong',value));stats.append(tile);
  }
- box.append(el('p',tr('التوقيت UTC. الهامش يستبعد أي تكلفة غير معروفة. عدد الطلبات غير المسعّرة ','UTC month. Margin excludes unknown costs. Unpriced calls ')+t.unpriced+tr(' · مهام بدون قياس ',' · Unmetered tasks ')+t.tasks,'muted'));
+ box.append(el('p',tr('الشهر بتوقيت UTC. طلبات مسعّرة ','UTC month. Priced calls ')+(totalCalls-t.unpriced)+' / '+totalCalls+
+   tr(' · مهام بدون قياس ',' · Unmetered tasks ')+t.tasks+tr(' · إيصالات بلا قيد ',' · Unmatched receipts ')+(f.missing??0)+
+   tr(' · قياسات قديمة مقربة ',' · Legacy rounded calls ')+(f.legacy??0),'muted'));
+ if(f.margin==null)box.append(el('p',tr('الهامش محجوب لحين اكتمال التسعير والقياس أو تسجيل إجمالي الفواتير بعد نهاية الشهر.','Margin is pending complete pricing and usage or a closed-month invoice total.'),'attention'));
+ if(invoice)box.append(el('p',tr('إجمالي الفواتير يحل محل تكلفة التوكنات لهذا الشهر. لا يوزّع على الأيام والباقات.','Invoices replace the monthly token cost. No allocation to individual days or plans.')));
  function section(title,open=false){
    const detail=el('details');detail.open=open;detail.append(el('summary',title));box.append(detail);return detail;
  }
@@ -43,7 +56,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  const table=el('table'),scroll=el('div',null,'cost-scroll');
  const add=(cells,kind='td')=>{const row=el('tr');for(const value of cells)row.append(el(kind,value));table.append(row)};
  add([tr('التاريخ','Date'),tr('استدعاءات','Calls'),tr('توكنات مقاسة','Measured tokens'),tr('غير مسعّرة','Unpriced'),tr('التكلفة','Cost'),tr('الهامش الجزئي','Partial margin')],'th');
- for(const x of d.days||[])add([x.day,x.calls,x.tokens.toLocaleString(),x.unknown,displayCost(x.cost,x.calls,x.unknown),money(x.margin/1e6)]);
+ for(const x of d.days||[])add([x.day,x.calls,x.tokens.toLocaleString(),x.unknown,displayCost(x.cost,x.calls,x.unknown),margin(x.margin)]);
  if(d.days?.length){scroll.append(table);daily.append(scroll)}else daily.append(el('p',tr('لا توجد عمليات مسجّلة في الشهر ده.','No activity recorded for this month.')));
  const links=section(tr('إعداد الربط الخارجي','Integration setup'),true);
  for(const [id,name] of [['gmail','Gmail'],['drive','Drive'],['github','GitHub']]){
@@ -85,8 +98,8 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      else node.type=type;
      if(type==='checkbox')node.checked=!!value;
      else {node.value=value??'';node.required=type!=='number';node.readOnly=fixed}
-     if(type==='number'){node.min=0;node.step='0.01'}
-     values[key]=()=>type==='checkbox'?node.checked:type==='number'?node.value===''?null:Math.round(Number(node.value)*100):node.value.trim();
+     if(type==='number'){node.min=0;node.step=action==='model'?'0.0001':'0.01'}
+     values[key]=()=>type==='checkbox'?node.checked:type==='number'?node.value===''?null:action==='model'?Math.round(Number(node.value)*10000)/100:Math.round(Number(node.value)*100):node.value.trim();
      wrap.append(node);form.append(wrap);
    }
    const save=el('button',tr('حفظ','Save'));save.type='submit';form.append(save);parent.append(form);
@@ -94,13 +107,24 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      event.preventDefault();if(save.disabled||!active())return;
      const payload={action,version:d.version,...extra};
      for(const [k,read] of Object.entries(values))payload[k]=read();
-     if(!confirm(tr('تأكيد حفظ التغيير؟','Save this change?')))return;
+     if(action==='invoice'&&payload.cents==null&&!f.invoice?.note)return;
+     const warning=action==='invoice'?(payload.cents==null?tr('إلغاء تسوية الفواتير لشهر ','Clear the invoice total for '):
+        tr('استبدال تكلفة النماذج للشهر بإجمالي ','Use total model invoices of ')+money(payload.cents/100)+' · ')+d.month+'?':tr('تأكيد حفظ التغيير؟','Save this change?');
+     if(!confirm(warning))return;
      save.disabled=true;
      try{await request(q,payload);await reload();notify(tr('تم الحفظ','Saved'))}
      catch{notify(tr('راجع القيم وحدّث الصفحة قبل إعادة المحاولة','Check the values and refresh before retrying'))}
      finally{save.disabled=false}
    };
  }
+ const settlement=section(tr('تسوية فواتير النماذج','Reconcile model invoices'));
+ settlement.append(el('p',tr('سجّل مجموع فواتير كل مزوّدي النماذج لشهر مغلق مرة واحدة. لا تسجّل المبالغ نفسها ضمن المصروفات. اترك المبلغ فارغًا لإلغاء تسوية سابقة.','For a closed month enter the combined model bill from all providers. Do not duplicate it in expenses. Clear the amount to reverse a reconciliation.')));
+ if(f.invoice)settlement.append(el('p',[d.month,f.invoice.cents==null?tr('ملغاة','Reversed'):money(f.invoice.cents/100),f.invoice.note].join(' · ')));
+ if(f.closed)edit(settlement,'invoice',[
+   ['cents',tr('إجمالي الفواتير بالدولار','Total invoices in USD'),invoice?f.invoice.cents/100:null,'number'],
+   ['note',tr('مرجع التسوية','Reconciliation reference'),'']
+ ],{month:d.month,confirm:true});
+ else settlement.append(el('small',tr('متاح بعد إغلاق الشهر بتوقيت UTC.','Available once the UTC month ends.')));
  const finance=section(tr('الهامش حسب الباقة','Margin by plan'));
  const planName=code=>code||tr('عام أو غير موزع','General or unallocated');
  finance.append(el('p',tr('لا توزّع المصروفات العامة على الباقات تلقائيًا.','Shared expenses remain in the general row.')));
@@ -108,8 +132,8 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    const card=el('article',null,'ai-plan-line');
    card.append(el('strong',planName(p.plan)));
    const planCalls=d.usage.reduce((sum,line)=>sum+(line.plan===p.plan?line.calls:0),0);
-   for(const [name,amount] of [[tr('المتحصلات','Receipts'),p.income/100],[tr('المرتجعات','Refunds'),p.refund/100],[tr('المصروفات','Expenses'),p.expense/100],[tr('تكلفة الاستخدام','Usage cost'),null],[tr('الهامش الجزئي','Partial margin'),p.margin/1e6]]){
-     card.append(el('span',name+' '+(amount===null?displayCost(p.costs,planCalls,p.unknown):money(amount))));
+   for(const [name,amount] of [[tr('المتحصلات','Receipts'),p.income/100],[tr('المرتجعات','Refunds'),p.refund/100],[tr('المصروفات','Expenses'),p.expense/100],[tr('تكلفة الاستخدام','Usage cost'),null], [tr('الهامش الجزئي','Partial margin'),margin(p.margin)]]){
+     card.append(el('span',name+' '+(amount===null?displayCost(p.costs,planCalls,p.unknown):typeof amount==='string'?amount:money(amount))));
    }
    if(p.unknown)card.append(el('small',p.unknown+tr(' طلب غير مسعر',' unpriced calls')));
    finance.append(card);
@@ -218,7 +242,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    }
  }else unpriced.append(el('p',tr('مفيش طلبات غير مسعّرة في الشهر ده.','No unpriced calls this month.')));
  const use=section(tr('تفاصيل الاستخدام','Usage breakdown'));
- for(const x of d.usage)use.append(el('p',[x.plan,x.channel,x.provider,x.route,x.calls+tr(' طلب',' calls'),(x.input??'?')+' / '+(x.output??'?')+' tokens',displayCost(x.cost,x.calls,x.unpriced),x.unpriced+tr(' غير مسعّر',' unpriced')].join(' · ')));
+ for(const x of d.usage)use.append(el('p',[x.plan,x.channel,x.provider,x.route,x.calls+tr(' طلب',' calls'),(x.input??'?')+' / '+(x.output??'?')+' tokens',x.cachedTokens+tr(' كاش',' cached'),displayCost(x.cost,x.calls,x.unpriced),x.unpriced+tr(' غير مسعّر',' unpriced')].join(' · ')));
  const members=section(tr('الاستهلاك حسب الحساب','Usage by account'));
  for(const m of d.accounts)members.append(el('p',['@'+m.handle,m.calls+tr(' طلب',' calls'),(m.input??'?')+' / '+(m.output??'?')+' tokens',displayCost(m.cost,m.calls,m.unknown),m.unknown+tr(' غير مسعّر',' unpriced')].join(' · ')));
  const ledger=section(tr('سجّل دفعة أو مصروف','Record a payment or expense'));
@@ -243,11 +267,11 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    }catch{message.textContent=tr('تعذّر تحميل القائمة. يمكنك إدخال مسار متصل يدويًا.','Catalog unavailable. You can enter a connected route manually.')}
    finally{read.disabled=false}
  };
- models.append(read,message,routeList);
+ models.append(el('p',tr('أدخل حتى ٤ منازل عشرية لكل مليون توكن. اترك سعر الكاش فارغًا إذا كان بنفس سعر الإدخال. للمسارات متغيرة التكلفة استخدم الفاتورة الشهرية.','Enter up to four decimals per million tokens. Leave cached input blank for the regular rate. Reconcile variable-price routes from invoices.')),read,message,routeList);
  for(const m of [...d.models,{}])edit(models,'model',[
    ['route',m.route?tr('المسار','Route'):tr('مسار جديد','New route'),m.route,'text',!!m.route],
    ['provider',tr('المزود','Provider'),m.provider||d.providers[0].name,d.providers.map(x=>x.name)],
-   ['input',tr('إدخال','Input'),m.input==null?null:m.input/100,'number'],['output',tr('إخراج','Output'),m.output==null?null:m.output/100,'number'],
+   ['input',tr('إدخال','Input'),m.input==null?null:(m.input/100).toFixed(4),'number'],['cached',tr('إدخال من الكاش','Cached input'),m.cached==null?null:(m.cached/100).toFixed(4),'number'],['output',tr('إخراج','Output'),m.output==null?null:(m.output/100).toFixed(4),'number'],
    ['vision',tr('يقرأ الصور','Vision'),m.vision,'checkbox'],on(m.enabled)]);
  const exceptions=section(tr('تخصيص صلاحيات حساب','Account permissions'));
  exceptions.append(el('p',tr('اختر deny لإيقاف الخدمة أو route لتخصيص مسار أو inherit للعودة لإعداد الباقة. الإيقاف على مستوى الباقة يظل ساريًا.','Use deny to disable access, route to pin a model or inherit to restore plan settings. A disabled plan channel remains closed.')));

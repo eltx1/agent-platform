@@ -31,7 +31,7 @@ with sync_playwright() as p:
         def available(route):
             response = route.fetch()
             route.fulfill(response=response, json={**response.json(), 'agentReady': True,
-                          'agentExtended': True, 'inference': True, 'privateBrowserLive': True})
+                          'agentExtended': True, 'inference': True, 'privateBrowser': True, 'privateBrowserLive': True, 'passwordSignup': False})
 
         def capture(label):
             path = output / f'{label}-{width}.png'
@@ -49,7 +49,13 @@ with sync_playwright() as p:
                     errors.append((label, width, 'submit obscured'))
 
         page.route('**/api/state', available)
+        # Exercise the real local Google challenge and UI without opening an external account.
+        def sdk(route):
+            route.fulfill(content_type="text/javascript", headers={"Access-Control-Allow-Origin": "*"},
+                          body="export const initializeApp=x=>x, initializeAuth=()=>({}), inMemoryPersistence={}, browserPopupRedirectResolver={}")
+        page.route("https://www.gstatic.com/firebasejs/*/*.js", sdk)
         page.goto(base)
+        expect(page.locator('#googleButton button')).to_be_enabled()
         expect(page.locator('#guestTitle')).to_be_visible()
         capture('welcome')
         page.locator('#account').click()

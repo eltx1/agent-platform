@@ -247,10 +247,10 @@ html #desk:not(.conversation-mode) .hero h1{margin:0;color:#fff;font-weight:650;
 #social #socialTabs .filterbar {border:0;background:transparent;padding:0;gap:6px}
 #social #socialTabs .filterbar :is(a,button){border-radius:999px;padding-inline:14px;min-height:42px}
 #social #socialTabs .filterbar :is([aria-pressed=true],[aria-current=page],.active) {background:var(--primary);color:var(--primary-ink)}
-#social :is(article.post,#postForm),#center :is(.panel,.admin-ui .ai-box>details) {border-radius:20px;border:1px solid var(--line);background:var(--card);box-shadow:var(--lift)}
+#social :is(article.post,#postForm),#center :is(.panel:not(.wallet-summary),.admin-ui .ai-box>details) {border-radius:20px;border:1px solid var(--line);background:var(--card);box-shadow:var(--lift)}
 #social article.post {padding:clamp(16px,2.2vw,26px)}
 #social .post>p {line-height:1.8}
-#center .panel.wallet-summary,#center .admin-ui .admin-live {background:var(--sky);color:#fff;border:0;border-radius:22px}
+#center section.panel.wallet-summary,#center .admin-ui .admin-live {background:var(--sky);color:#fff;border:0;border-radius:22px}
 #center .admin-live :is(small,.admin-action),#center .wallet-summary h2{color:#d5dafa}
 #center .wallet-summary::after {border-color:#a4abee99;box-shadow:0 0 0 22px #838cfa21,0 0 0 50px #9baff712}
 #center .admin-ui .admin-tabs button[aria-pressed=true],dialog.suite-dialog .tools-navigation button[aria-pressed=true] {background:var(--primary);color:var(--primary-ink);border-color:transparent}

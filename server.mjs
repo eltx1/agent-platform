@@ -2,6 +2,7 @@ import {generation} from './lib/generation.mjs';
 import {talkStarts} from './lib/talk-start.mjs';
 import {checkAllowance} from './lib/token-budget.mjs';
 import {release,serviceBuild,releaseBuild,hostReleaseProbe} from './lib/worker-release.mjs';
+import {interfaceDigest,linkedHomes,viewSignals} from './lib/interface-delivery.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
 import {releaseReceiptPublicKey} from './lib/release-receipt-pin.mjs';
 import {memberSessions} from './lib/member-sessions.mjs';
@@ -129,6 +130,7 @@ for (const [path, [file]] of staticFiles) {
   assetBodies.set(path, bytes);
   assetsHash.update(file).update(bytes);
 }
+const uiDigest=interfaceDigest(name=>assetBodies.get(name==='index.html'?'/':'/'+name));
 const assetRevision = assetsHash.digest('hex').slice(0, 16);
 for (const [path, [, type]] of staticFiles) {
   const source = assetBodies.get(path);
@@ -152,6 +154,8 @@ for (const language of ['en','ar']) {
     .replace('<body class="guest intro-page">','<body data-member>')
     .replace('<section id="landing"','<section id="landing" hidden'))});
 }
+const views=viewSignals(assetRevision);
+const uiLinked=linkedHomes(homes,assetRevision);
 const readLanguage = db.prepare('SELECT language FROM account_languages WHERE user=?');
 const accountLanguage = user => user ? readLanguage.get(user.id)?.language ?? null : null;
 const fail = (status, code) => Object.assign(new Error(code), {status, code});
@@ -579,6 +583,7 @@ async function api(req,res,path) {
   if(req.method==='POST'&&path==='/_local/media-generation')return creative.relay(req,res);
   if(path===receiptPath){
     if(!canReadReceipt(req))throw fail(404,'not_found');
+    if(uiLinked)res.setHeader('X-Lord-Interface',uiDigest);
     const build=releaseBuild(db);
     const reply={web:build?.web??null,worker:build?.worker??null,aligned:build?.aligned??null};
     if(build?.aligned&&routing.live){
@@ -729,6 +734,10 @@ async function api(req,res,path) {
     const days=Number(new URL(req.url,origin).searchParams.get('days'));
     res.setHeader('Cache-Control','private, no-store');
     return json(res,200,product.budget.history(user.id,days));
+  }
+  if(req.method==='GET'&&(path==='/api/state'||path==='/api/usage')){
+    res.setHeader('X-Lord-Assets',assetRevision);
+    if(user)views.observe(req.headers);
   }
   if(req.method==='GET'&&path==='/api/usage'){
     if(!user)throw fail(401,'login');
@@ -897,7 +906,7 @@ async function api(req,res,path) {
     return json(res,200,{...thread,...page,...(billed.tokens!=null?{tokenUsage:billed}:{}),
       entries:page.entries.map(item=>({...ai.clean(user,item),...product.budget.receipt(user.id,item.id)}))});
   }
-  if(req.method==='GET'&&path==='/api/admin/operations')return json(res,200,await controlRoom.status(user));
+  if(req.method==='GET'&&path==='/api/admin/operations')return json(res,200,{...await controlRoom.status(user),interfaceStatus:{linked:uiLinked,...views.read()}});
   if(req.method==='GET'&&path==='/api/member-wallet'){
     if(!user)throw fail(401,'login');
     return json(res,200,accounts.get(user));

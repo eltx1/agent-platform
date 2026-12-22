@@ -2,7 +2,8 @@
 // and belong only to the production receipt request, never to GitHub or redirects.
 import {liveReceiptOrigin,receiptPath} from '../lib/release-receipt.mjs';
 import {confirmPromotedRelease,receiptSigner} from '../infra/check-release-receipt.mjs';
-import {appendFileSync} from 'node:fs';
+import {interfaceDigest} from '../lib/interface-delivery.mjs';
+import {appendFileSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 export function edgeTransport(env,send=fetch){
@@ -38,19 +39,28 @@ const safe=new Set([
   'Incomplete Cloudflare Access configuration.',
   'Cloudflare challenged the monitor.',
   'Receipt redirected. Check Access policy.',
-  'Production denied the monitor.'
+  'Production denied the monitor.',
+  'The running interface does not match the reviewed files.'
 ]);
 export async function monitor(env,send=fetch){
-  const transport=edgeTransport(env,send);
+  const deliver=edgeTransport(env,send);
+  const expected=interfaceDigest(name=>readFileSync(new URL('../public/'+name,import.meta.url)));
+  let matches=false;
+  const transport=async(url,options)=>{
+    const response=await deliver(url,options);
+    if(url===liveReceiptOrigin+receiptPath)matches=response.headers.get('x-lord-interface')===expected;
+    return response;
+  };
   await confirmPromotedRelease({gitToken:env.REPO_READ_TOKEN,trigger:env.TRIGGER_REVISION,
     authorize:receiptSigner(env.RELEASE_RECEIPT_SIGNING_KEY),transport});
+  if(!matches)throw Error('The running interface does not match the reviewed files.');
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   let summary;
   try{
     await monitor(process.env);
-    summary='Production verified. The web server and active worker both match the promoted commit.';
+    summary='Production verified. The web and worker match the promoted commit. Interface files and localized entry points match the checkout.';
     console.log(summary);
   }catch(error){
     const reason=safe.has(error.message)?error.message:'The private production receipt is unavailable.';

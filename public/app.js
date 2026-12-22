@@ -198,6 +198,24 @@ function authFailure(error){
 }
 function node(tag,value,cls){const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
 import {estimateBox} from './lord.js';
+// Reuse the existing state and usage checks. Never force a WebView reload,
+// interrupt a running task or persist a device identifier.
+const currentAssets=new URL(import.meta.url).searchParams.get('v');
+let updatePrompted=false;
+function checkInterface(next){
+ if(updatePrompted||!currentAssets||!next||next===currentAssets||!/^[a-f0-9]{16}$/.test(next))return;
+ updatePrompted=true;
+ const ar=language==='ar',bar=node('aside','','interface-update');
+ bar.setAttribute('role','status');
+ const apply=node('button',ar?'تحديث':'Refresh'),later=node('button',ar?'لاحقًا':'Later');
+ apply.type=later.type='button';
+ later.onclick=()=>bar.remove();
+ apply.onclick=()=>{
+   if(confirm(ar?'احفظ أي مسودات قبل تحديث الصفحة. تحدّث دلوقتي؟':'Save any drafts first. Refresh the page now?'))location.reload();
+ };
+ bar.append(node('span',ar?'فيه إصدار جديد للواجهة':'A new interface is ready'),apply,later);
+ document.body.append(bar);
+}
 async function request(path,data){
  if(changesWorkspace(path,data)){
    chatWarmup.stop();
@@ -213,11 +231,17 @@ async function request(path,data){
  const nativeRequest=['/api/talk','/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
  const deliveryLookup=path.startsWith('/api/chat/status?');
  const bounded=deliveryLookup||path.startsWith('/api/conversation?')||path.startsWith('/api/agent/run?')||path.startsWith('/api/agent/runs')||path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const viewCheck=!data&&(path==='/api/state'||path==='/api/usage');
+ if(viewCheck&&currentAssets&&getComputedStyle(document.documentElement).getPropertyValue('--sky').trim()){
+   const sheet=document.querySelector('link[rel="stylesheet"][href^="/aurora.css?"]');
+   if(sheet?.sheet&&new URL(sheet.href).searchParams.get('v')===currentAssets)options.headers={'X-Lord-View':currentAssets};
+ }
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),deliveryLookup?4000:nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
  try{
    const response=await fetch(path,options);
+   if(viewCheck&&response.ok)checkInterface(response.headers.get('x-lord-assets'));
    if(path.startsWith('/api/chat/status?'))checkChatResponse(response);
    if(!authRequest&&path!=='/api/state'){
      const value=await response.json();

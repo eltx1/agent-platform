@@ -317,3 +317,14 @@ dialog.suite-dialog .suite-panel :is(.workspace-section,.lord-card,.work-source)
     height:auto;grid-template-rows:clamp(95px,24dvh,260px) auto
   }
 }
+
+/* Keep the refresh action out of the composer and the mobile navigation. */
+body .interface-update {
+  position:fixed;z-index:1200;inset-block-start:calc(env(safe-area-inset-top,0px) + 10px);
+  left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;
+  width:max-content;max-width:calc(100vw - 20px);padding:8px 10px 8px 14px;
+  background:var(--card);color:var(--ink);box-shadow:var(--lift);
+  border:1px solid var(--line);border-radius:18px;font-size:.9rem;line-height:1.4
+}
+body .interface-update button {flex:none;padding:0 10px;min-height:44px;background:var(--primary);color:var(--primary-ink);border-radius:12px;border:0}
+body .interface-update button:last-child {background:var(--soft);color:var(--ink)}

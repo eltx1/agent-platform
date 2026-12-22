@@ -396,7 +396,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
       if(refreshing||seq!==sequence||!state().user?.admin)return;
       refreshing=true;
       try{
-        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting,build,hostCheck}=await request('/api/admin/operations');
+        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting,build,hostCheck,interfaceStatus}=await request('/api/admin/operations');
         if(seq!==sequence)return;
         const healthy=automatic&&enrolled===accounts,applied=w?.online&&w.version===p.version;
         const stateLabel=!w?.online?tr('لا توجد إشارة حديثة من عامل المهام','No recent worker heartbeat'):
@@ -418,6 +418,15 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
           for(const [title,value] of [[tr('الويب','Web'),build.web],[tr('المهام','Worker'),build.worker]]){
             const code=el('code',value||'—');code.dir='ltr';code.style.overflowWrap='anywhere';
             live.append(group('admin-line',el('small',title),code));
+          }
+          if(interfaceStatus){
+            live.append(el('strong',tr('وصول الواجهة الحالية','Current interface delivery')));
+            live.append(el('small',interfaceStatus.linked?tr('ملفات الواجهة مرتبطة بالعربي والإنجليزي','Assets linked in English and Arabic'):tr('راجع ملفات الواجهة','Check interface files')));
+            for(const [label,key] of [[tr('المتصفح','Browser'),'web'],['Android','android']]){
+              live.append(group('admin-line',el('small',label),el('span',interfaceStatus[key]?tr('وصلت إشارة','Signal received'):tr('لا توجد إشارة بعد','No signal yet'))));
+            }
+            live.append(el('small',tr('إشارات من جلسات مسجّلة منذ بدء خدمة الويب. لا تثبت شكل الشاشة على الجهاز.',
+              'Signed-in client reports since web startup. They cannot confirm how the screen looks on a device.')));
           }
           if(hostCheck){
             const ok=hostCheck.state==='aligned'&&build.aligned&&build.web===hostCheck.selected;

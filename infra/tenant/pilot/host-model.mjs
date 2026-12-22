@@ -78,7 +78,10 @@ async function consult(data,key,signal){
 export function openClawUsage(source){
   const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000000;
   const input=source?.prompt_tokens??source?.input_tokens,output=source?.completion_tokens??source?.output_tokens;
-  const total=source?.total_tokens,cache=source?.prompt_tokens_details?.cached_tokens;
+  const total=source?.total_tokens;
+  const promptCache=source?.prompt_tokens_details?.cached_tokens,inputCache=source?.input_tokens_details?.cached_tokens;
+  // Keep the token receipt even if an inconsistent split prevents a discount.
+  const cache=promptCache!=null&&inputCache!=null&&promptCache!==inputCache?undefined:promptCache??inputCache;
   if(!count(input)||!count(output)||input+output===0)return;
   return {prompt_tokens:input,completion_tokens:output,total_tokens:count(total)&&total?total:input+output,
     ...(count(cache)&&cache<=input?{prompt_tokens_details:{cached_tokens:cache}}:{})};
@@ -427,7 +430,12 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   const message={role:'assistant',content:typeof reply.content==='string'?reply.content:null};
   let detail='',opening;
   receipt=openClawUsage(raw.usage);
-  const usage=receipt??{...(Number.isSafeInteger(raw.usage?.total_tokens)?{total_tokens:raw.usage.total_tokens}:{}),prompt_tokens:raw.usage?.prompt_tokens??raw.usage?.input_tokens,completion_tokens:raw.usage?.completion_tokens??raw.usage?.output_tokens};
+  let usage=receipt??{...(Number.isSafeInteger(raw.usage?.total_tokens)?{total_tokens:raw.usage.total_tokens}:{}),prompt_tokens:raw.usage?.prompt_tokens??raw.usage?.input_tokens,completion_tokens:raw.usage?.completion_tokens??raw.usage?.output_tokens};
+  // The signed callback needs to distinguish separately billed writes.
+  // Do not attach internal pricing flags to OpenClaw's token receipt.
+  if([raw.usage?.input_tokens_details,raw.usage?.prompt_tokens_details].some(d=>
+    [d?.cache_write_tokens,d?.cache_write_tokens_details?.ttl_30m_tokens,d?.cache_write_tokens_details?.ttl_12h_tokens]
+      .some(n=>n!=null&&n!==0)))usage={...usage,unpriced_cache_write:true};
   if(!usage.total_tokens&&!(Number.isSafeInteger(usage.prompt_tokens)&&Number.isSafeInteger(usage.completion_tokens)&&usage.prompt_tokens+usage.completion_tokens>0)){
     // The signed fallback approximates sent text, without charging for base64 or unused output.
     const text=JSON.stringify(request,(_k,v)=>typeof v==='string'&&v.startsWith('data:image/jpeg;base64,')?'':v);

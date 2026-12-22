@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {aiControl,identityReply,forbidOverrides,gatewayCatalog} from '../lib/ai-control.mjs';
+import {compareRequest} from '../public/ai-admin.js';
 test('operator route discovery is fixed to loopback and only returns valid unique route names',async()=>{
   let calls=0;
   const read=async(url,options)=>{
@@ -22,6 +23,22 @@ function fixture(){
   const a=aiControl(db,{admin:u=>u?.id==='op',model:'private-v3'});
   return {a,db,save:d=>a.write({id:'op'},{...d,version:a.read({id:'op'}).version})};
 }
+test('admin text quotes split cache writes, honor the exact long-context boundary and never change balances or pricing',()=>{
+  const {a}=fixture(),op={id:'op'};
+  const before=a.read(op);
+  assert.throws(()=>a.read({id:'member'}),/forbidden/);
+  const quote=usage=>compareRequest(before.reference,{input:10000,cached:2000,write30:0,write12:0,output:1000,...usage});
+  assert.deepEqual(quote({}).map(x=>[x.route,x.usd]),[['openai/gpt-6-luna',0.00132],['openai/gpt-6.2-astra',0.1048]]);
+  assert.equal(quote({input:272000})[0].long,false);
+  const long=quote({input:272001,write30:500,write12:500})[1];
+  assert.equal(long.long,true);
+  assert.equal(long.usd,((269001*8+2000*0.4+500*10+500*20)*2+60000)/1e6);
+  for(const bad of [{cached:10001},{cached:9999,write30:1,write12:1},{cached:-1},{write30:0.5},{output:NaN}])
+    assert.equal(quote(bad),null);
+  assert.deepEqual(a.read(op).totals,before.totals);
+  assert.deepEqual(a.read(op).models,before.models);
+  assert.equal(a.read(op).version,before.version);
+});
 test('only operator can change routes, rates and view usage, stale writes cannot override policy',()=>{
   const {a,save}=fixture();
   assert.throws(()=>a.read('member'),/forbidden/);
@@ -181,4 +198,81 @@ test('zero or absent router predictions leave incomplete periods pending',()=>{
   const d=a.read({id:'op'});
   assert.deepEqual(d.forecast,{quoted:1,unknown:3,routerCost:0.001,cost:null,margin:null});
   assert.equal(d.financials.cost,null);
+});
+
+import {openClawUsage} from '../infra/tenant/pilot/host-model.mjs';
+test('relay preserves cache hits and explicit misses in both usage formats without disclosing provider metadata',()=>{
+  const {a,save}=fixture(),op={id:'op'};
+  save({action:'model',provider:'Gateway',route:'private-v3',enabled:true,vision:true,input:100,cached:25,output:200});
+  const policy=a.select('Starter','chat');
+  const sample=(key,hits)=>({input_tokens:100,output_tokens:10,[key]:{cached_tokens:hits,internal:'private'}});
+  for(const [work,key,hits] of [['new','input_tokens_details',60],['miss','input_tokens_details',0],['old','prompt_tokens_details',20]]){
+    const receipt=openClawUsage(sample(key,hits));
+    assert.deepEqual(receipt,{prompt_tokens:100,completion_tokens:10,total_tokens:110,prompt_tokens_details:{cached_tokens:hits}});
+    a.meter(work,'a',policy,receipt);
+  }
+  const d=a.read(op);
+  assert.equal(d.usage[0].cachedTokens,80);
+  assert.equal(d.financials.cost,300);
+  for(const raw of [sample('input_tokens_details',201),sample('input_tokens_details','0'),
+    {...sample('input_tokens_details',0),prompt_tokens_details:{cached_tokens:1}}]){
+    const clean=openClawUsage(raw);
+    assert.deepEqual(clean,{prompt_tokens:100,completion_tokens:10,total_tokens:110});
+    const id=String(a.read(op).totals.unpriced);
+    a.meter('relay-'+id,'a',policy,clean);
+    a.meter('direct-'+id,'a',policy,raw);
+  }
+  assert.equal(a.read(op).totals.unpriced,6);
+  assert.equal(a.read(op).financials.margin,null);
+});
+
+test('legacy or non-unique relay measurements cannot break Admin or duplicate metered costs',()=>{
+  const {a,db,save}=fixture(),op={id:'op'};
+  const measure=work=>a.meter(work,'a',a.select('Starter','agent'),{input_tokens:10,output_tokens:20});
+  measure('no-rate');
+  save({action:'model',provider:'Gateway',route:'private-v3',enabled:true,vision:true,input:100,output:200});
+  measure('priced');
+  db.exec('CREATE TABLE relay_timings(work TEXT PRIMARY KEY,completeMs INTEGER)');
+  const baseline=a.read(op);
+  assert.equal(baseline.totals.costs,50);
+  assert.equal(baseline.forecast.unknown,1);
+  db.exec(`DROP TABLE relay_timings;
+    CREATE TABLE relay_timings(work TEXT,part INTEGER,nanoUSD INTEGER,PRIMARY KEY(work,part));
+    INSERT INTO relay_timings VALUES ('no-rate',1,100),('no-rate',2,100),('priced',1,100),('priced',2,100)`);
+  const report=a.read(op);
+  assert.deepEqual(report.usage,baseline.usage);
+  assert.deepEqual(report.forecast,baseline.forecast);
+  assert.deepEqual(report.totals,baseline.totals);
+});
+
+test('separate cache writes remain unpriced while the relay preserves ordinary receipts and user token totals',async t=>{
+  const {modelBridge}=await import('../infra/tenant/pilot/host-model.mjs');
+  const {once}=await import('node:events');
+  const {a,save}=fixture(),op={id:'op'};
+  save({action:'model',provider:'Gateway',route:'private-v3',enabled:true,vision:true,input:100,cached:25,output:200});
+  const plan=a.select('Starter','agent');
+  const config={CHAT_GATEWAY_URL:'http://127.0.0.1:24128/v1/chat/completions',CHAT_GATEWAY_KEY:'fixture-key',CHAT_MODEL:'base'};
+  let source,index=0;
+  const policy=async d=>{
+    if(d.action==='select')return {route:plan.route,call:'fixture',limit:512};
+    assert.equal(d.action,'result');
+    a.meter('relay-'+index,'a',plan,d.usage);
+    return {allow:true};
+  };
+  const server=modelBridge(config,async()=>Response.json({usage:source,choices:[{message:{content:'Done'}}]}),{policy});
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+  for(const fields of [{cache_write_tokens:0},{cache_write_tokens:20},{cache_write_tokens_details:{ttl_12h_tokens:20}}]){
+    index++;
+    source={input_tokens:100,output_tokens:10,input_tokens_details:{cached_tokens:20,...fields}};
+    a.meter('direct-'+index,'a',plan,source);
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/v1/chat/completions',{method:'POST',
+      headers:{'content-type':'application/json','x-lord-owner':'a'.repeat(64)},
+      body:JSON.stringify({model:'lord-pilot',messages:[{role:'user',content:'test'}]})});
+    assert.equal(response.status,200);
+    assert.deepEqual((await response.json()).usage,{prompt_tokens:100,completion_tokens:10,total_tokens:110,prompt_tokens_details:{cached_tokens:20}});
+  }
+  const report=a.read(op);
+  assert.equal(report.totals.unpriced,4);
+  assert.equal(report.totals.costs,210);
+  assert.equal(report.financials.margin,null);
 });

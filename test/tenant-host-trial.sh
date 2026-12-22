@@ -39,6 +39,7 @@ useradd -M -U -s /usr/sbin/nologin agent-web
 install -d -m 0700 -o agent-web -g agent-web "$base/web-data"
 cat >/etc/agent-platform/web.env <<'ENV'
 APP_ORIGIN=https://lordai.net
+LORD_FIREBASE_GOOGLE=0
 PORT=24417
 HOST=127.0.0.1
 AGENT_WORKER_MODE=external
@@ -255,6 +256,8 @@ echo '::endgroup::'
 node "$stage/infra/tenant/live/rollout.mjs" shared "$(id -u agent-tenant)"
 # This machine has only a local model fixture. Exercise the actual web and
 # external worker services together after the switch and broker restart.
+# The disposable runner disables Firebase in its own web.env so the local
+# password enrollment fixture never requires a production Google account.
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';

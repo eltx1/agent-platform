@@ -33,23 +33,6 @@ jobs:
           RELEASE_RECEIPT_SIGNING_KEY: ${{ secrets.LORD_RELEASE_RECEIPT_SIGNING_KEY }}
           REPO_READ_TOKEN: ${{ github.token }}
           TRIGGER_REVISION: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          node --input-type=module <<'JS'
-          import {confirmPromotedRelease,receiptSigner} from './infra/check-release-receipt.mjs';
-          try{
-            const {RELEASE_RECEIPT_SIGNING_KEY:key,REPO_READ_TOKEN:gitToken,TRIGGER_REVISION:trigger}=process.env;
-            await confirmPromotedRelease({gitToken,trigger,authorize:receiptSigner(key)});
-            console.log('Production verified: both services are running the promoted revision.');
-          }catch(error){
-            const safe=new Set([
-              'This run no longer matches the promoted revision.',
-              'The promoted revision changed during this check.',
-              'The promoted revision is not yet confirmed on both running services.',
-            ]);
-            const message=error.message==='Receipt blocked by Cloudflare challenge'?
-              'Cloudflare challenged the monitor. Production verification is unavailable.':
-              safe.has(error.message)?error.message:'The private production receipt is unavailable.';
-            console.error('::error::'+message);
-            process.exitCode=1;
-          }
-          JS
+          LORD_CF_ACCESS_CLIENT_ID: ${{ secrets.LORD_CF_ACCESS_CLIENT_ID }}
+          LORD_CF_ACCESS_CLIENT_SECRET: ${{ secrets.LORD_CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/production-monitor.mjs

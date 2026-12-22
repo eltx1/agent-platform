@@ -46,3 +46,22 @@ expire or revoke a compromised signer before the public pin is removed.
   Exit 0 means both versions matched, exit 1 means not yet confirmed, and exit 2
   means invalid/unavailable. Redirects are refused. This verifies the web and
   task worker builds, not the engine images or functional task results.
+
+## Cloudflare and on-host evidence
+
+The monitor records a validated Ray ID for blocked requests. Use it in
+Cloudflare Security Events to identify the exact rule and action. A bot
+challenge is a failed verification even if promotion succeeded. No challenge
+page, redirect or unauthenticated health check qualifies as a receipt.
+
+If the receipt URL is protected by a Cloudflare Access application, use a
+dedicated Service Auth policy for that path and supply both
+`LORD_CF_ACCESS_CLIENT_ID` and `LORD_CF_ACCESS_CLIENT_SECRET` in the protected
+GitHub environment. Leave both unset without Access. Access identity does
+not override WAF or Bot Fight Mode. Keep the main site protections in place.
+The service credentials are never forwarded across redirects or to GitHub.
+
+An authenticated administrator can also use **Operations → Running release**
+to compare the full web and worker hashes with the promoted SHA. This reads
+the running application directly. The worker must have sent a heartbeat in
+the last 15 seconds. Aligned hashes alone do not confirm the latest release.

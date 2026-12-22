@@ -36,7 +36,6 @@ jobs:
           image='system-images;android-35;google_apis;x86_64'
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$sdk/sdkmanager" 'platform-tools' 'emulator' 'platforms;android-36' "$image"
-          echo no | "$sdk/avdmanager" create avd -n lord_guest -k "$image" -d pixel_6
       - name: Check rendered guest page and asset revision
         run: bash test/android_webview.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

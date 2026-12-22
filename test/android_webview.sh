@@ -42,13 +42,27 @@ cat > "$debug/res/xml/guest_trust.xml" <<'XML'
 </network-security-config>
 XML
 
-gradle -p "$tmp/mobile/android" assembleDebug -PworkspaceOrigin=https://localhost:8443
+export ANDROID_AVD_HOME="$tmp/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+device="$ANDROID_AVD_HOME/lord_guest.avd"
+echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+    -n lord_guest -k 'system-images;android-35;google_apis;x86_64' -d pixel_6 -p "$device"
+test -s "$device/config.ini"
+# CLI tools and the Linux emulator can default to different preferences roots.
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$device" > "$ANDROID_AVD_HOME/lord_guest.ini"
+"$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lord_guest
+adb start-server
 "$ANDROID_HOME/emulator/emulator" -avd lord_guest -port 5554 -no-window -no-audio \
-    -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on > "$tmp/emulator.log" 2>&1 &
+    -no-snapshot -no-boot-anim -gpu swiftshader -accel on > "$tmp/emulator.log" 2>&1 &
 avd_pid=$!
+gradle -p "$tmp/mobile/android" assembleDebug -PworkspaceOrigin=https://localhost:8443
+kill -0 "$avd_pid" || { tail -n 20 "$tmp/emulator.log"; exit 1; }
 timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 2; done' ||
     { tail -n 12 "$tmp/emulator.log"; exit 1; }
 adb shell wm dismiss-keyguard
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb install -t "$tmp/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
 adb reverse tcp:8443 tcp:8443
 HOST=127.0.0.1 PORT=4173 APP_ORIGIN=https://localhost:8443 DB_PATH="$tmp/guest.sqlite" node server.mjs &

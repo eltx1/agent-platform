@@ -38,6 +38,8 @@ class GuestProxy(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+        if self.path.split("?")[0] in ("/", "/app.js", "/aurora.css", "/api/state"):
+            print(self.path.split("?")[0], response.status, flush=True)
         if response.status == 200 and self.path == "/api/state":
             revision = response.getheader("X-Lord-Assets", "")
             if (re.fullmatch(r"[a-f0-9]{16}", revision)

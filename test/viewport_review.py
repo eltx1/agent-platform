@@ -96,6 +96,22 @@ with sync_playwright() as p:
         expect(chat).to_be_focused()
         expect(chat).to_have_attribute('aria-pressed', 'true')
         expect(prompt).to_have_value('Lord AI • مسودة')
+        if width <= 420:
+            # Simulate the Android content area after the keyboard has opened.
+            for mode in (chat, agent):
+                mode.click()
+                prompt.focus()
+                page.set_viewport_size({'width': width, 'height': 430})
+                page.wait_for_function('''() => {
+                    const field = document.getElementById('prompt').getBoundingClientRect();
+                    const send = document.getElementById('submit');
+                    const r = send.getBoundingClientRect();
+                    return field.top >= 0 && r.bottom <= innerHeight &&
+                        send.contains(document.elementFromPoint(r.x+r.width/2,r.bottom-8));
+                }''')
+                prompt.blur()
+                page.set_viewport_size({'width': width, 'height': height})
+                page.evaluate('scrollTo(0,0)')
         prompt.fill('')
         for dest, target in [('social', '#feedTitle'), ('plans', '#center .plan-grid'),
                              ('wallet', '#center .wallet-summary'), ('admin', '#center .admin-heading')]:

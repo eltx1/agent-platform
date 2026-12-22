@@ -163,7 +163,9 @@ html[lang=ar] .guest .arrival .pitch h1{font-family:inherit;letter-spacing:norma
   #desk.conversation-mode #workForm {scroll-margin-block-end:96px}
   @media(max-height:510px) {
     body:not(.guest):has(:is(input,textarea):focus) header nav {display:none}
-    body:not(.guest):has(:is(input,textarea):focus){padding-bottom:10px}
+    html body:not(.guest):has(:is(input,textarea):focus) {padding-bottom:10px}
+    body:not(.guest):has(#prompt:focus) main {margin-bottom:0}
+    body:not(.guest):has(#prompt:focus) .site-footer {display:none}
   }
 }
 /* A task starts in the same place on every device. */

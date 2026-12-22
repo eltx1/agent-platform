@@ -1414,3 +1414,29 @@ setInterval(async()=>{
  checkingJobs=true;
  try{const latest=await request('/api/state');if(state.user?.handle===handle&&latest.user?.handle===handle){state.work=latest.work;history();}}catch{}finally{checkingJobs=false;}
 },5000);
+
+// Android resizes the layout around the IME. WKWebView can resize only the
+// visual viewport. Keep Send reachable without scrolling the prompt offscreen.
+let editorFrame;
+function fitEditor(){
+ if(document.activeElement!==$('prompt')||editorFrame)return;
+ editorFrame=requestAnimationFrame(()=>{
+   editorFrame=0;
+   const field=$('prompt'),view=window.visualViewport;
+   if(document.activeElement!==field||innerWidth>820||(view&&view.scale!==1))return;
+   const top=view?.offsetTop||0,height=view?.height||innerHeight;
+   const nav=document.querySelector('header nav').getBoundingClientRect();
+   const bottom=Math.min(top+height,nav.height?nav.top:Infinity);
+   const delta=Math.min($('submit').getBoundingClientRect().bottom+10-bottom,
+     field.getBoundingClientRect().top-top-10);
+   if(delta>0)window.scrollBy({top:Math.ceil(delta),behavior:'instant'});
+ });
+}
+$('prompt').addEventListener('focus',fitEditor);
+window.addEventListener('resize',fitEditor);
+window.visualViewport?.addEventListener('resize',fitEditor);
+if('ResizeObserver' in window){
+ const editorLayout=new ResizeObserver(fitEditor);
+ editorLayout.observe($('workForm'));
+ editorLayout.observe($('prepareStatus').parentElement);
+}

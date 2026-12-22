@@ -222,3 +222,37 @@ test('Kimi selection needs a verified active NVIDIA connection even at preview',
   active=true;
   assert.equal((await configure('kimi',null,'fixture',send)).preview[0][4],'nvidia/moonshotai/kimi-k3.1-pro');
 });
+
+test('NIM pair preserves existing slots, rejects duplicates and can be safely undone',async()=>{
+  const routes=expandedCombos(),before=structuredClone(routes);
+  let active=false,writes=0;
+  const send=async(url,opts)=>{
+    if(url.endsWith('login'))return login();
+    if(url.endsWith('/providers?provider=nvidia'))return Response.json({connections:[{provider:'nvidia',isActive:active}]});
+    if(opts.method==='GET')return Response.json({combos:routes});
+    assert.equal(opts.method,'PUT');
+    assert.ok(url.endsWith('/combos/b'));
+    Object.assign(routes[1],JSON.parse(opts.body));
+    writes++;
+    return Response.json({});
+  };
+  const run=(mode,rev)=>configure(mode,rev,'fixture',send);
+  await assert.rejects(run('chat-nim'));
+  active=true;
+  const {revision}=await run('chat-nim');
+  await assert.rejects(run('chat-nim','stale'));
+  assert.equal(writes,0);
+  const saved=await run('chat-nim',revision);
+  assert.equal(writes,1);
+  assert.deepEqual(routes[0],before[0]);
+  const models=routes[1].models.slice();
+  assert.deepEqual(models.splice(2,2).map(m=>m.model),['nvidia/z-ai/glm-5.3-flash','nvidia/moonshotai/kimi-k3.1-pro']);
+  assert.deepEqual(models,before[1].models);
+  await assert.rejects(run('chat-nim'));
+  assert.doesNotThrow(()=>plan(routes,'chat-luna'));
+  const drift=structuredClone(routes);
+  drift[1].models[2].weight=9;
+  assert.throws(()=>plan(drift,'undo-chat-nim'));
+  await run('undo-chat-nim',saved.revision);
+  assert.deepEqual(routes,before);
+});

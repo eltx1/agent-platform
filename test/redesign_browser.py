@@ -28,9 +28,34 @@ def capture(page, label):
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME_BIN"),
                                 args=["--no-sandbox"])
+    errors = []
+    # WebView contract simulation at the local test origin, not a device test.
+    shell = browser.new_page(viewport={"width": 360, "height": 760},
+                             locale="en-US", user_agent="AgentPlatformAndroid/2",
+                             reduced_motion="reduce", service_workers="block")
+    shell.on("pageerror", lambda error: errors.append(str(error)))
+    def next_version(route):
+        response = route.fetch()
+        headers = dict(response.headers)
+        assert route.request.headers.get("x-lord-view") == headers["x-lord-assets"]
+        headers["x-lord-assets"] = "cafefeed" * 2
+        route.fulfill(response=response, headers=headers)
+    shell.route(ORIGIN + "/api/state", next_version)
+    shell.goto(ORIGIN)
+    expect(shell.locator(".interface-update")).to_be_visible()
+    assert shell.locator("#landing .sky-art").evaluate("""el => {
+        const pixels=el.getContext("2d").getImageData(0,0,el.width,el.height);
+        return pixels.data.some(x=>x!==0) && getComputedStyle(el).display!=="none";
+    }""")
+    reflows(shell, "android-update")
+    shell.once("dialog", lambda dialog: dialog.dismiss())
+    shell.locator(".interface-update button").first.click()
+    expect(shell.locator(".interface-update")).to_be_visible()
+    shell.locator(".interface-update button").last.click()
+    expect(shell.locator(".interface-update")).to_have_count(0)
+    shell.close()
     page = browser.new_page(viewport={"width": 320, "height": 760},
                             locale="ar-EG", reduced_motion="reduce")
-    errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(ORIGIN)
     expect(page.locator("#guestTitle")).to_be_visible()

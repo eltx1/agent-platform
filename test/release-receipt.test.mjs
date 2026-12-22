@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {mkdtemp,rm} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
+import {interfaceDigest} from '../lib/interface-delivery.mjs';
 import {createServer,request} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -63,6 +65,7 @@ test('remote receipt is disabled by default even with a correctly signed request
   const get=await fixture(t,null);
   const r=await get(receiptPath,auth());
   assert.equal(r.status,404);
+  assert.equal(r.headers['x-lord-interface'],undefined);
   assert.deepEqual(r.body,{error:'not_found'});
   assert.equal(r.headers['cache-control'],'no-store');
 });
@@ -76,6 +79,7 @@ test('only the receipt credential and canonical HTTPS route can return release s
   ]){
     const r=await get(path,headers,method);
     assert.equal(r.status,404);
+    assert.equal(r.headers['x-lord-interface'],undefined);
     assert.deepEqual(r.body,{error:'not_found'});
     assert.equal(r.headers['cache-control'],'no-store');
     assert.equal(r.headers['access-control-allow-origin'],undefined);
@@ -84,6 +88,8 @@ test('only the receipt credential and canonical HTTPS route can return release s
   const r=await get(receiptPath,{...signed,Origin:'https://other.example'});
   assert.equal((await get(receiptPath,signed)).status,404,'same signed request cannot be replayed');
   assert.equal(r.status,200);
+  assert.equal(r.headers['x-lord-interface'],interfaceDigest(name=>
+    readFileSync(new URL('../public/'+name,import.meta.url))));
   // A normal checkout cannot masquerade as a versioned OVH process.
   assert.deepEqual(r.body,{web:null,worker:null,aligned:null});
   assert.equal(r.headers['cache-control'],'no-store');

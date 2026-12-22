@@ -2,7 +2,8 @@
 // and belong only to the production receipt request, never to GitHub or redirects.
 import {liveReceiptOrigin,receiptPath} from '../lib/release-receipt.mjs';
 import {confirmPromotedRelease,receiptSigner} from '../infra/check-release-receipt.mjs';
-import {appendFileSync} from 'node:fs';
+import {interfaceDigest,interfaceFiles} from '../lib/interface-delivery.mjs';
+import {appendFileSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 export function edgeTransport(env,send=fetch){
@@ -31,6 +32,24 @@ export function edgeTransport(env,send=fetch){
   };
 }
 
+// The workflow executes trusted main. It may be ahead of the promoted build,
+// including on manual runs. Fetch only data at the validated, immutable SHA.
+async function promotedDigest(sha,env,send){
+  if(env.GITHUB_SHA===sha)
+    return interfaceDigest(name=>readFileSync(new URL('../public/'+name,import.meta.url)));
+  const files=new Map();
+  for(const name of interfaceFiles){
+    const url='https://api.github.com/repos/eltx1/agent-platform/contents/public/'+name+'?ref='+sha;
+    const response=await send(url,{
+      headers:{Authorization:'Bearer '+env.REPO_READ_TOKEN,Accept:'application/vnd.github.raw+json'},
+      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(9000)
+    });
+    if(response.status!==200)throw Error('The promoted interface files are unavailable.');
+    files.set(name,Buffer.from(await response.arrayBuffer()));
+  }
+  return interfaceDigest(name=>files.get(name));
+}
+
 const safe=new Set([
   'This run no longer matches the promoted revision.',
   'The promoted revision changed during this check.',
@@ -38,19 +57,31 @@ const safe=new Set([
   'Incomplete Cloudflare Access configuration.',
   'Cloudflare challenged the monitor.',
   'Receipt redirected. Check Access policy.',
-  'Production denied the monitor.'
+  'Production denied the monitor.',
+  'The promoted interface files are unavailable.',
+  'The running interface does not match the reviewed files.'
 ]);
 export async function monitor(env,send=fetch){
-  const transport=edgeTransport(env,send);
+  const deliver=edgeTransport(env,send);
+  let observed;
+  const transport=async(url,options)=>{
+    const response=await deliver(url,options);
+    if(url===liveReceiptOrigin+receiptPath)observed=response.headers.get('x-lord-interface');
+    return response;
+  };
   await confirmPromotedRelease({gitToken:env.REPO_READ_TOKEN,trigger:env.TRIGGER_REVISION,
-    authorize:receiptSigner(env.RELEASE_RECEIPT_SIGNING_KEY),transport});
+    authorize:receiptSigner(env.RELEASE_RECEIPT_SIGNING_KEY),transport,
+    async verifyInterface(sha){
+      if(!observed||observed!==await promotedDigest(sha,env,send))
+        throw Error('The running interface does not match the reviewed files.');
+    }});
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   let summary;
   try{
     await monitor(process.env);
-    summary='Production verified. The web server and active worker both match the promoted commit.';
+    summary='Production verified. The web, worker, interface files and localized entry points match the promoted commit.';
     console.log(summary);
   }catch(error){
     const reason=safe.has(error.message)?error.message:'The private production receipt is unavailable.';

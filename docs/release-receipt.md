@@ -82,3 +82,24 @@ A Cloudflare challenge keeps that result unconfirmed. To diagnose, inspect
 the Ray ID in Security → Analytics → Events. The standard Bot Fight Mode
 runs separately from custom rules and cannot be excluded with a path rule.
 Keep protection enabled. See [Cloudflare's product limitations](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/).
+
+### Checking the interface
+
+The signed monitor checks an additional digest on the authenticated response.
+It hashes the loaded sources for the home page, Aurora stylesheet, artwork,
+application, workspace and pricing UI. Both member and guest entry points in
+Arabic and English must reference the current asset revision. GitHub checks
+that digest against the exact promoted revision after verifying the active web
+and worker. If the trusted checkout is newer, the monitor reads only the six
+source files at the promoted commit through GitHub. It never executes them.
+It then rechecks the promoted ref before reporting success.
+The response body still contains no user or request data. This verifies the
+origin and cannot demonstrate device rendering or cache behavior.
+
+Admin → Operations also distinguishes web and Android signals from signed-in
+clients. The app reuses state and usage requests to indicate the version of
+the stylesheet loaded with its JS. Only two booleans are kept in memory per
+web process. These signals are untrusted, reset on restart and are never used
+for access or automatic promotion. Absence is inconclusive. A stale open page
+offers a manual refresh when it sees a newer version, with a draft warning.
+Tabs opened before this feature need one normal fresh navigation first.

@@ -25,3 +25,17 @@ The money figures use USD and do not change a member's quota.
   record the same charge in expenses. A correction supersedes the previous
   total. Clearing it with a new reference reverses it. Changes retain an
   audit record. Reports show no guessed breakdown by day or plan.
+
+### Variable route forecasts
+
+Admin → AI also joins the chosen UTC month's ledger to the relay measurements
+by the unique settled call ID. A positive router estimate covers only a call
+without a recorded cost. Explicit zero tariffs and fractional rates take priority.
+Route totals show the covered fraction. Estimates do not change past receipts,
+user balances, or recorded margin. There is no extrapolation from recent averages.
+
+The forecast combines priced costs and available estimates only when all costs
+and receipts are accounted for and no invoice overrides the month. Counts of
+remaining unknown calls exclude estimates. Open holds and missing receipts are
+shown separately. The API reports forecast costs and margin in microdollars,
+and per-group quoteNanoUSD in nanodollars. Unavailable totals are null.

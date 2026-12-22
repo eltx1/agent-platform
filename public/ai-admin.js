@@ -38,6 +38,19 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  function section(title,open=false){
    const detail=el('details');detail.open=open;detail.append(el('summary',title));box.append(detail);return detail;
  }
+ const forecast=d.forecast;
+ if(forecast&&t.unpriced>0&&!invoice){
+   const estimate=section(tr('توقعات التكلفة من OmniRoute','OmniRoute cost forecast'),true);
+   estimate.append(el('p',tr('طلبات لها تقدير فقط ','Estimate only ')+forecast.quoted+' / '+t.unpriced+
+     tr(' · بدون سعر أو تقدير ',' · No rate or estimate ')+forecast.unknown));
+   if(forecast.routerCost!=null)estimate.append(el('p',tr('تكلفة الطلبات المقدّرة وحدها ','Estimated calls alone ')+money(forecast.routerCost/1e6)));
+   if(forecast.cost!=null){
+     estimate.append(el('strong',tr('إجمالي التكلفة المتوقع ','Projected model cost ')+money(forecast.cost/1e6)+
+       tr(' · الهامش المتوقع ',' · Projected margin ')+money(forecast.margin/1e6)));
+   }
+   estimate.append(el('p',tr('نستخدم التقدير مرة واحدة للطلب اللي ملوش سعر مسجّل. الإجمالي المتوقع يحتاج كل الإيصالات والتكاليف. التقدير لا يغيّر الرصيد أو الفواتير.',
+    'Each estimate fills one missing rate. Projections require complete receipts and cost coverage. Estimates never change balances or invoices.'),'muted'));
+ }
  const timing=section(tr('سرعة أول نص في الشات','Time to first chat text'),true);
  const timings=el('div',null,'ai-stats'),seconds=x=>x==null?'—':(x/1000).toFixed(2)+(tr(' ث',' s'));
  for(const row of d.performance||[]){
@@ -226,8 +239,8 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  for(const x of d.usage){
    if(!x.unpriced)continue;
    const key=JSON.stringify([x.provider,x.route]);
-   const row=grouped.get(key)||{provider:x.provider,route:x.route,count:0};
-   row.count+=x.unpriced;grouped.set(key,row);
+   const row=grouped.get(key)||{provider:x.provider,route:x.route,count:0,quoted:0,nanoUSD:0};
+   row.count+=x.unpriced;row.quoted+=x.quoted||0;row.nanoUSD+=x.quoteNanoUSD||0;grouped.set(key,row);
  }
  if(grouped.size){
    unpriced.append(el('p',tr(
@@ -238,7 +251,10 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      const pricing=!config?tr('المسار غير موجود في الإعداد الحالي','Route not listed in current settings'):
        config.input==null||config.output==null?tr('سعر الإدخال أو الإخراج ناقص حاليًا','Current input or output rate is missing'):
        tr('السعر الحالي موجود؛ راجع الإيصال والتسعير وقت التنفيذ','Current rates present; check the original receipt and rates');
-     unpriced.append(el('p',[row.provider,row.route,row.count+tr(' غير مسعّر',' unpriced'),pricing].join(' · ')));
+     const line=[row.provider,row.route,row.count+tr(' غير مسعّر',' unpriced'),pricing];
+     if(row.quoted&&Number.isSafeInteger(row.nanoUSD))line.push(tr('تقدير ','Estimate ')+money(row.nanoUSD/1e9)+
+       tr(' لعدد ',' for ')+row.quoted+' / '+row.count);
+     unpriced.append(el('p',line.join(' · ')));
    }
  }else unpriced.append(el('p',tr('مفيش طلبات غير مسعّرة في الشهر ده.','No unpriced calls this month.')));
  const use=section(tr('تفاصيل الاستخدام','Usage breakdown'));

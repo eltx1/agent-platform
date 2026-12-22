@@ -1,7 +1,7 @@
 import {generation} from './lib/generation.mjs';
 import {talkStarts} from './lib/talk-start.mjs';
 import {checkAllowance} from './lib/token-budget.mjs';
-import {release,serviceBuild,releaseBuild} from './lib/worker-release.mjs';
+import {release,serviceBuild,releaseBuild,hostReleaseProbe} from './lib/worker-release.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
 import {releaseReceiptPublicKey} from './lib/release-receipt-pin.mjs';
 import {memberSessions} from './lib/member-sessions.mjs';
@@ -264,7 +264,8 @@ const flows=workflows(db,{jobs,desk,engine:engineLink});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository,measure:stages.measure});
 setInterval(()=>{try{tools.expire();output.clean();product.budget.sweep()}catch{alerts.failure()}},60000).unref();
 setInterval(()=>{try{desk.tick()}catch{alerts.failure()}},15000).unref();
-const controlRoom=operations(db,{admin:product.admin,routing,browser});
+const hostProbe=hostReleaseProbe(db);
+const controlRoom=operations(db,{admin:product.admin,routing,browser,hostProbe});
 const alerts=monitor(db,{admin:product.admin,status:controlRoom.status,live:routing.live&&routing.all});
 const requests=userRequests(db,product.admin);
 const android=androidSettings(db,product.admin);
@@ -1315,4 +1316,10 @@ if(routing.live&&chatEnabled&&chatModel==='chat'&&db.prepare('SELECT version FRO
     if(routes.includes('chat')&&routes.includes('agent'))alignAgent(db,'apply');
   }).catch(()=>{/* Unavailable or edited catalog. Leave routing intact. */});
 }
+if(release)server.once('listening',()=>{
+  void hostProbe.poll();
+  const timer=setInterval(hostProbe.poll,12000);
+  timer.unref();
+  server.once('close',()=>clearInterval(timer));
+});
 server.listen(Number(process.env.PORT||4173),process.env.HOST||'127.0.0.1');

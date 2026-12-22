@@ -396,7 +396,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
       if(refreshing||seq!==sequence||!state().user?.admin)return;
       refreshing=true;
       try{
-        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting,build}=await request('/api/admin/operations');
+        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting,build,hostCheck}=await request('/api/admin/operations');
         if(seq!==sequence)return;
         const healthy=automatic&&enrolled===accounts,applied=w?.online&&w.version===p.version;
         const stateLabel=!w?.online?tr('لا توجد إشارة حديثة من عامل المهام','No recent worker heartbeat'):
@@ -418,6 +418,24 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
           for(const [title,value] of [[tr('الويب','Web'),build.web],[tr('المهام','Worker'),build.worker]]){
             const code=el('code',value||'—');code.dir='ltr';code.style.overflowWrap='anywhere';
             live.append(group('admin-line',el('small',title),code));
+          }
+          if(hostCheck){
+            const ok=hostCheck.state==='aligned'&&build.aligned&&build.web===hostCheck.selected;
+            const stateLabel={
+              'web-pending':tr('الويب لم يتحول للإصدار المختار','Web switch pending'),
+              'health-failed':tr('فشل فحص الويب الداخلي','Local web check failed'),
+              'changed':tr('تغير الإصدار أثناء الفحص','Target changed during the check'),
+              'worker-pending':tr('العامل لم يؤكد الإصدار','Worker switch pending'),
+              'no-heartbeat':tr('لا توجد إشارة حديثة من العامل','No recent worker heartbeat'),
+              'stale':tr('نتيجة الفحص قديمة','Check expired')
+            }[hostCheck.state]||tr('لم يتأكد الإصدار المحلي','Local version unconfirmed');
+            live.append(group('admin-line',el('strong',ok?tr('تطابق الإصدار محليًا','Local release verified'):stateLabel,ok?'ok':'attention'),
+              el('small',new Date(hostCheck.checkedAt).toLocaleTimeString(lang()))));
+            if(hostCheck.selected){
+              const code=el('code',hostCheck.selected);code.dir='ltr';code.style.overflowWrap='anywhere';
+              live.append(group('admin-line',el('small',tr('الإصدار المختار على الخادم','Selected host revision')),code));
+            }
+            live.append(el('small',tr('الفحص الداخلي لا يختبر الوصول عبر Cloudflare.','Local checks do not measure public Cloudflare access.')));
           }
           live.append(el('small',tr('قارن الإصدار برقم النشر على GitHub. التطابق بين الخدمتين وحده لا يثبت اكتمال النشر.','Compare both revisions with the promoted GitHub commit. Older services may also agree.')));
           summary.append(live);

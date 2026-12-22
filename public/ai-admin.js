@@ -1,3 +1,16 @@
+// Apply the long-context multiplier to the whole request. Cache reads and
+// writes are disjoint portions of total input, never extra prompt tokens.
+export function compareRequest(reference,{input,cached,write30,write12,output}){
+ const ordinary=input-cached-write30-write12;
+ if(ordinary<0||![input,cached,write30,write12,output].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=10000000))return null;
+ const long=input>reference.threshold;
+ return reference.rates.map(rate=>{
+   const usd=(ordinary*rate.input+cached*rate.cached+write30*rate.write30+write12*rate.write12)*(long?2:1)
+     +output*rate.output*(long?1.5:1);
+   return {route:rate.route,usd:usd/1e6,long};
+ });
+}
+
 export async function aiAdmin({root,request,tr,notify,active},month=''){
  const q='/api/admin/ai',d=await request(q+'?month='+encodeURIComponent(month));
  if(!active())return;
@@ -269,6 +282,39 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  providers.append(el('p',tr('استخدم المسارات المفعلة على البوابة الخاصة. لا تكتب مفاتيح الوصول هنا.','Use routes already connected to the private gateway. Never enter keys here.')));
  const on=x=>['enabled',tr('مفعّل','Enabled'),x,'checkbox'];
  for(const p of [...d.providers,{}])edit(providers,'provider',[['name',p.name?tr('الاسم','Name'):tr('مزود جديد','New provider'),p.name,'text',!!p.name],on(p.enabled)]);
+ if(d.reference?.rates?.length){
+   const panel=section(tr('قارن تكلفة طلب نصي واحد','Compare a single text request'));
+   panel.append(el('p',tr('أسعار Standard المباشرة بالدولار لكل مليون توكن في ','Direct Standard prices in USD per million tokens as of ')+d.reference.date+
+     tr('. المقارنة لا تغيّر تسعير المسارات أو الفواتير أو الرصيد.','. This comparison leaves route prices, invoices and balances unchanged.')));
+   const labels={input:tr('إجمالي الإدخال','Total input'),cached:tr('قراءة الكاش','Cache reads'),write30:tr('كتابة ٣٠ دقيقة','30 min writes'),write12:tr('كتابة ١٢ ساعة','12 h writes'),output:tr('الإخراج','Output')};
+   const scroll=el('div',null,'cost-scroll'),table=el('table');
+   const row=(cells,tag='td')=>{const line=el('tr');for(const cell of cells)line.append(el(tag,cell));table.append(line)};
+   row([tr('المسار المباشر','Direct route'),tr('إدخال عادي','Regular input'),...Object.values(labels).slice(1)],'th');
+   for(const rate of d.reference.rates)row([rate.route,...Object.keys(labels).map(key=>money(rate[key]))]);
+   scroll.append(table);
+   panel.append(scroll,el('p',tr('الكاش جزء من إجمالي الإدخال. بعد ٢٧٢ ألف توكن إدخال، تتضاعف أسعار الإدخال والكاش ويزيد الإخراج ٥٠٪ للطلب كله.',
+     'Include cache reads and writes in total input. Above 272,000 input tokens, input and cache prices double and output rises 50% for the whole request.')));
+   const fields={},grid=el('div',null,'ai-stats'),results=el('div',null,'ai-stats');
+   results.setAttribute('role','status');
+   for(const [key,label] of Object.entries(labels)){
+     const wrap=el('label',label),field=el('input');
+     field.type='number';field.min='0';field.step='1';field.max='10000000';field.value='0';
+     field.setAttribute('aria-label',label);fields[key]=field;wrap.append(field);grid.append(wrap);
+   }
+   function recalc(){
+     const totals=compareRequest(d.reference,Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.valueAsNumber])));
+     results.replaceChildren();
+     if(!totals){results.append(el('p',tr('اكتب أعدادًا صحيحة موجبة أو صفرًا. إجمالي الكاش لا يتجاوز الإدخال.',
+       'Enter whole nonnegative counts. Cache totals must fit within input.')));return}
+     for(const quote of totals){
+       const line=el('div',quote.route);
+       line.append(el('strong',money(quote.usd)),el('small',quote.long?tr('سياق طويل','Long context'):tr('سياق قصير','Short context')));
+       results.append(line);
+     }
+   }
+   grid.addEventListener('input',recalc);
+   panel.append(grid,results);recalc();
+ }
  const models=section(tr('الموديلات وأسعار المليون توكن بالدولار','Models and USD per million tokens'));
  const routeList=el('datalist');routeList.id='gateway-route-choices';
  const read=el('button',tr('تحميل المسارات المتاحة','Load available routes'));read.type='button';

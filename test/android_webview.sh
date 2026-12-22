@@ -2,6 +2,8 @@
 # Run only on the disposable CI emulator. No Play, Firebase or release inputs.
 set -euo pipefail
 : "${RUNNER_TEMP:?}" "${ANDROID_HOME:?}"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+adb version
 export ANDROID_SERIAL=emulator-5554
 tmp=$(mktemp -d "$RUNNER_TEMP/lord-guest.XXXXXXXX")
 cleanup() {

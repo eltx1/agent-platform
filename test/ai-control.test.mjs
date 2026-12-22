@@ -18,9 +18,9 @@ test('operator route discovery is fixed to loopback and only returns valid uniqu
 });
 function fixture(){
   const db=new DatabaseSync(':memory:');
-  db.exec("CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT); INSERT INTO users VALUES('a','mohamed'); CREATE TABLE plans(code TEXT PRIMARY KEY); INSERT INTO plans VALUES ('Starter'),('Business');CREATE TABLE audit(actor,action,target,created);CREATE TABLE agent_jobs(id,state)");
+  db.exec("CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT); INSERT INTO users VALUES('a','mohamed'); CREATE TABLE plans(code TEXT PRIMARY KEY); INSERT INTO plans VALUES ('Starter'),('Business');CREATE TABLE audit(actor,action,target,created);CREATE TABLE agent_jobs(id,state);CREATE TABLE agent_events(created)");
   const a=aiControl(db,{admin:u=>u?.id==='op',model:'private-v3'});
-  return {a,save:d=>a.write({id:'op'},{...d,version:a.read({id:'op'}).version})};
+  return {a,db,save:d=>a.write({id:'op'},{...d,version:a.read({id:'op'}).version})};
 }
 test('only operator can change routes, rates and view usage, stale writes cannot override policy',()=>{
   const {a,save}=fixture();
@@ -143,4 +143,42 @@ test('monthly reconciliation replaces rate totals once and preserves prior evide
   save({...record,cents:null});
   assert.equal(read().financials.basis,'rates');
   assert.equal(read().financials.margin,0);
+});
+
+import {stageTimings} from '../lib/stage-timings.mjs';
+test('OmniRoute estimates fill missing prices once without changing the ledger, free calls or billed margin',()=>{
+  const {a,db,save}=fixture(),op={id:'op'},read=()=>a.read(op);
+  const model={action:'model',provider:'Gateway',route:'private-v3',enabled:true,vision:true};
+  const measure=key=>a.meter(key,'a',a.select('Starter','chat'),{input_tokens:100,output_tokens:20});
+  measure('combo');
+  assert.equal(read().forecast.unknown,1);
+  const stages=stageTimings(db);
+  const quote=(work,nanoUSD)=>stages.relay(work,{queueMs:2,policyMs:3,headerMs:4,firstMs:5,completeMs:6,toolBytes:0,combo:true,nanoUSD});
+  quote('absent',123);
+  quote('combo',12345);quote('combo',99999);
+  save({...model,input:0,output:0});measure('free');quote('free',500000);
+  save({...model,input:1,output:5});measure('priced');quote('priced',500000);
+  const d=read();
+  assert.equal(d.financials.margin,null);
+  assert.equal(d.totals.costs,2);
+  assert.equal(d.totals.unpriced,1);
+  assert.deepEqual(d.forecast,{quoted:1,unknown:0,routerCost:12.345,cost:14.345,margin:-14.345});
+  db.exec("CREATE TABLE token_calls(id,owner,created,status,charged); INSERT INTO token_calls VALUES('hold','a',unixepoch()*1000,'held',0)");
+  assert.equal(read().forecast.margin,null);
+  db.exec("DELETE FROM token_calls; UPDATE ai_ledger SET created=1609459200000");
+  assert.equal(read().forecast.quoted,0);
+  assert.equal(a.read(op,'2021-01').forecast.cost,14.345);
+  save({action:'invoice',month:'2021-01',cents:55,confirm:true,note:'statement'});
+  assert.equal(a.read(op,'2021-01').forecast.cost,null);
+  assert.equal(a.read(op,'2021-01').financials.cost,550000);
+});
+test('zero or absent router predictions leave incomplete periods pending',()=>{
+  const {a,db}=fixture(),stages=stageTimings(db);
+  for(const [work,nanoUSD] of [['covered',1],['zero',0],['unknown',null],['invalid',-1]]){
+    a.meter(work,'a',a.select('Starter','chat'),{input_tokens:25,output_tokens:10});
+    stages.relay(work,{queueMs:2,policyMs:3,headerMs:4,completeMs:6,toolBytes:0,combo:true,nanoUSD});
+  }
+  const d=a.read({id:'op'});
+  assert.deepEqual(d.forecast,{quoted:1,unknown:3,routerCost:0.001,cost:null,margin:null});
+  assert.equal(d.financials.cost,null);
 });

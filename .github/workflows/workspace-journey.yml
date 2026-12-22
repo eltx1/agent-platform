@@ -1,0 +1,17 @@
+name: Lord workspace journey
+on:
+  pull_request:
+    paths: ['server.mjs', 'lib/**', 'test/workspace_journey.py', '.github/workflows/workspace-journey.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reconcile-and-share:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: python3 test/workspace_journey.py

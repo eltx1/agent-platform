@@ -53,13 +53,14 @@ test -s "$device/config.ini"
 # CLI tools and the Linux emulator can default to different preferences roots.
 printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$device" > "$ANDROID_AVD_HOME/lord_guest.ini"
 "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx lord_guest
+# Keep the D8 peak separate from the emulator and free the Gradle VM first.
+gradle --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8" \
+    -p "$tmp/mobile/android" assembleDebug -PworkspaceOrigin=https://localhost:8443
 adb start-server
 "$ANDROID_HOME/emulator/emulator" -avd lord_guest -port 5554 -no-window -no-audio \
-    -no-snapshot -no-boot-anim -gpu swiftshader -accel on > "$tmp/emulator.log" 2>&1 &
+    -cores 2 -memory 2048 -no-snapshot -no-boot-anim -gpu swiftshader -accel on > "$tmp/emulator.log" 2>&1 &
 avd_pid=$!
-gradle -p "$tmp/mobile/android" assembleDebug -PworkspaceOrigin=https://localhost:8443
-kill -0 "$avd_pid" || { tail -n 20 "$tmp/emulator.log"; exit 1; }
-timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 2; done' ||
+timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do kill -0 "$1" || exit 1; sleep 2; done' _ "$avd_pid" ||
     { tail -n 12 "$tmp/emulator.log"; exit 1; }
 adb shell wm dismiss-keyguard
 adb shell settings put global window_animation_scale 0
@@ -70,4 +71,7 @@ adb reverse tcp:8443 tcp:8443
 HOST=127.0.0.1 PORT=4173 APP_ORIGIN=https://localhost:8443 DB_PATH="$tmp/guest.sqlite" node server.mjs &
 web_pid=$!
 curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/health >/dev/null
-python3 test/android_webview.py "$tmp" "$RUNNER_TEMP/lord-android-guest.png"
+python3 test/android_webview.py "$tmp" "$RUNNER_TEMP/lord-android-guest.png" || {
+    adb logcat -d -t 500 'chromium:E' 'AndroidRuntime:E' '*:S' | tail -n 30
+    exit 1
+}

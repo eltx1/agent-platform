@@ -43,7 +43,7 @@ export async function checkRelease(expected,authorize,{transport=fetch}={}){
 
 // Only CI calls this. Read the trusted ref before and after the receipt, and
 // never turn a receipt for one release into success for a superseding release.
-export async function confirmPromotedRelease({gitToken,trigger='',authorize,transport=fetch,pause=delay}){
+export async function confirmPromotedRelease({gitToken,trigger='',authorize,transport=fetch,pause=delay,verifyInterface}){
   if(!gitToken||typeof authorize!=='function')throw Error('Monitoring credential is unavailable.');
   if(trigger&&!revision(trigger))throw Error('Invalid triggering revision.');
   async function staging(){
@@ -61,6 +61,7 @@ export async function confirmPromotedRelease({gitToken,trigger='',authorize,tran
   for(let i=0;i<16;i++){
     const build=await checkRelease(expected,authorize,{transport});
     if(build.verified){
+      if(verifyInterface)await verifyInterface(expected);
       if(await staging()!==expected)throw Error('The promoted revision changed during this check.');
       return;
     }

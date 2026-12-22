@@ -28,6 +28,7 @@ def capture(page, label):
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("CHROME_BIN"),
                                 args=["--no-sandbox"])
+    errors = []
     # WebView contract simulation at the local test origin, not a device test.
     shell = browser.new_page(viewport={"width": 360, "height": 760},
                              locale="en-US", user_agent="AgentPlatformAndroid/2",
@@ -55,7 +56,6 @@ with sync_playwright() as p:
     shell.close()
     page = browser.new_page(viewport={"width": 320, "height": 760},
                             locale="ar-EG", reduced_motion="reduce")
-    errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(ORIGIN)
     expect(page.locator("#guestTitle")).to_be_visible()

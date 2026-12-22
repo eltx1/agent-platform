@@ -89,7 +89,10 @@ The signed monitor checks an additional digest on the authenticated response.
 It hashes the loaded sources for the home page, Aurora stylesheet, artwork,
 application, workspace and pricing UI. Both member and guest entry points in
 Arabic and English must reference the current asset revision. GitHub checks
-that digest against its own checkout after verifying the active web and worker.
+that digest against the exact promoted revision after verifying the active web
+and worker. If the trusted checkout is newer, the monitor reads only the six
+source files at the promoted commit through GitHub. It never executes them.
+It then rechecks the promoted ref before reporting success.
 The response body still contains no user or request data. This verifies the
 origin and cannot demonstrate device rendering or cache behavior.
 

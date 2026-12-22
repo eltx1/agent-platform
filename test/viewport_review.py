@@ -74,6 +74,9 @@ with sync_playwright() as p:
             expect(page.locator(target).first).to_be_visible()
             page.evaluate('scrollTo(0,0)')
             capture(dest)
+            if dest == 'wallet':
+                assert page.locator('#center .wallet-summary').evaluate(
+                    "e=>getComputedStyle(e).backgroundImage.includes('gradient')"), width
         page.locator('#theme').click()
         page.locator('#agentNav').click()
         page.locator('#agentMode').click()

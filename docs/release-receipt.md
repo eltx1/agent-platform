@@ -65,3 +65,20 @@ An authenticated administrator can also use **Operations → Running release**
 to compare the full web and worker hashes with the promoted SHA. This reads
 the running application directly. The worker must have sent a heartbeat in
 the last 15 seconds. Aligned hashes alone do not confirm the latest release.
+
+## Automatic origin checks
+
+Every 12 seconds a production web process checks the selected host revision,
+the fixed loopback health endpoint and the active worker heartbeat. The target
+must stay stable across the check. An invalid target, stalled heartbeat,
+rollback or an observation older than 30 seconds cannot show as verified.
+Results stay in memory and are visible in Admin → Operations. No new public
+endpoint, credentials, host privileges or worker restarts are needed.
+
+The origin check and GitHub verification answer different questions.
+The local result establishes convergence on the selected host commit.
+A signed external check also compares the live services with release/staging.
+A Cloudflare challenge keeps that result unconfirmed. To diagnose, inspect
+the Ray ID in Security → Analytics → Events. The standard Bot Fight Mode
+runs separately from custom rules and cannot be excluded with a path rule.
+Keep protection enabled. See [Cloudflare's product limitations](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/).

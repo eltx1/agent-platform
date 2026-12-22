@@ -80,3 +80,25 @@ test('an idle Linux worker follows the ready release in place, retaining one PID
     assert.equal(run.status,0,run.stderr);
     assert.deepEqual(run.stdout.trim().split('\n'),['old '+run.pid,'ready '+run.pid]);
   });
+
+test('host probe requires a stable target, real health and fresh worker, and expires old results',async t=>{
+  const {hostReleaseProbe}=await import('../lib/worker-release.mjs');
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());ensureOperations(db);
+  let target=a,time=Date.now(),check=async()=>true;
+  const probe=hostReleaseProbe(db,{loaded:a,read:()=>target,now:()=>time,check:sha=>check(sha)});
+  const expect=async state=>{await probe.poll();assert.equal(probe.status().state,state)};
+  assert.equal(probe.status(),undefined);
+  await expect('no-heartbeat');
+  recordWorker(db,b);workerHeartbeat(db,{version:0},1);time=Date.now();
+  await expect('worker-pending');
+  recordWorker(db,a);
+  await expect('aligned');
+  time+=16000;assert.equal(probe.status().state,'worker-pending');
+  time+=16000;assert.equal(probe.status().state,'stale');
+  time=Date.now();target=b;await expect('web-pending');
+  target=a;check=async()=>false;await expect('health-failed');
+  check=async()=>{throw Error('local check unavailable')};await expect('unavailable');
+  check=async()=>{target=c;return true};await expect('changed');
+  target=a;check=async()=>true;await expect('aligned');
+  target=b;assert.equal(probe.status().state,'changed');
+});

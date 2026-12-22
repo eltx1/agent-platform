@@ -322,7 +322,8 @@ with sync_playwright() as p:
     demo.goto(origin+'/#agent')
     balance = demo.locator('#tokenBalance')
     expect(balance).to_be_visible()
-    expect(balance.locator('progress')).to_have_js_property('value',300)
+    # The bar and the adjacent label describe the same available balance.
+    expect(balance.locator('progress')).to_have_js_property('value',700)
     assert demo.evaluate('document.documentElement.scrollWidth <= innerWidth')
     if demo.locator('html').get_attribute('lang')=='ar':
         demo.locator('#lang').click()

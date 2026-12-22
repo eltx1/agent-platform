@@ -167,16 +167,109 @@ html[lang=ar] .guest .arrival .pitch h1{font-family:inherit;letter-spacing:norma
   }
 }
 /* A task starts in the same place on every device. */
-html #desk:not(.conversation-mode) {max-width:1060px}
-#desk .workspace-toolbar .switch {background:var(--soft);border:1px solid var(--line);padding:4px;border-radius:15px}
-#desk .workspace-toolbar .switch button[aria-pressed=true] {background:var(--primary);color:var(--primary-ink)}
-#desk .workspace-toolbar :is(#openStudio,#openBrowser,#runsButton){background:var(--card);border:1px solid var(--line);box-shadow:none}
-#desk .workspace-toolbar :is(#openStudio,#openBrowser,#runsButton):hover {color:var(--vermillion);border-color:var(--cue)}
+html #desk {max-width:1060px;margin-inline:auto}
+/* Mode selection owns the flexible space. Keep utility actions on the same
+   row at 320px, including when the private browser is available. */
+.workspace-toolbar {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;margin-block-end:18px;
+  container-type:inline-size
+}
+.workspace-toolbar button {
+  display:flex;align-items:center;justify-content:center;gap:9px;min-height:44px;padding:6px 12px;
+  border:0;background:transparent;box-shadow:none;color:var(--muted);font-size:.94rem;line-height:1.3;
+  font-weight:650;letter-spacing:normal;border-radius:99px
+}
+.workspace-toolbar .line-icon {width:21px;height:21px}
+#workspaceModes {
+  flex:1;min-width:0;max-width:320px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  border-radius:99px;padding:4px;gap:2px;background:var(--card);border:1px solid var(--line);box-shadow:var(--lift)
+}
+#workspaceModes button {min-width:0;min-height:46px;padding-inline:4px;position:relative}
+#workspaceModes button[aria-pressed=true] {
+  color:white;background:linear-gradient(115deg,#393ec2,#6460e8);
+  box-shadow:0 3px 9px #393ec236,inset 0 1px 0 #ffffff35
+}
+#workspaceModes #chatMode[aria-pressed=true] {
+  background:linear-gradient(115deg,#086360,#098276);box-shadow:0 3px 9px #096d6633,inset 0 1px 0 #ffffff38
+}
+#agentMode[aria-pressed=true] path:first-child {fill:#fff}
+#chatMode[aria-pressed=true] path:first-child {fill:#ffffff22}
+.workspace-tools {display:flex;align-items:center;gap:4px}
+.workspace-tools button {color:var(--ink);font-size:.86rem;font-weight:560;gap:7px}
+.workspace-tools svg {color:var(--muted)}
+.workspace-tools:has(button:not([hidden])) {border-inline-start:1px solid var(--line);padding-inline-start:6px}
+@media(hover:hover) {
+  .workspace-tools button:hover,#workspaceModes button[aria-pressed=false]:hover {background:var(--soft);color:var(--ink)}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .workspace-toolbar button {transition:background-color .15s,color .15s,transform .15s}
+  .workspace-toolbar button:active {transform:scale(.96)}
+  #workspaceModes [aria-pressed=true] svg {animation:mode-in .24s ease-out}
+}
+@keyframes mode-in {from {transform:rotate(-15deg) scale(.75)}}
+@media(max-width:1000px) {
+  .workspace-toolbar {gap:6px;margin-block-end:12px}
+  .workspace-tools {gap:0}
+  .workspace-tools:has(button:not([hidden])) {padding-inline-start:0;border:0}
+  .workspace-tools button {width:44px;padding:0}
+  .workspace-tools span {display:none}
+  #workspaceModes {padding:3px}
+  #workspaceModes button {min-height:44px;font-size:.92rem;gap:6px}
+}
+@container (max-width:350px) {
+  #workspaceModes button {font-size:.84rem;gap:4px;padding-inline:1px}
+  #workspaceModes svg {width:17px;height:17px}
+}
+@media(forced-colors:active) {
+  #workspaceModes [aria-pressed=true] {outline:2px solid Highlight;outline-offset:-3px}
+}
+
+/* Cost controls and media wrap according to the space inside the composer. */
+.prompt-options {
+  grid-column:1/-1;display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  container-type:inline-size
+}
+.prompt-options:has(#tokenPlan[hidden] + #creativeTools[hidden]) {display:none}
+#desk #tokenPlan {width:auto}
+#desk #tokenPlan:has(details[open]) {flex-basis:100%}
+#desk .lord-budget {margin:0}
+#desk .lord-budget summary {min-height:44px;line-height:1.5;padding-block:12px;font-size:.82rem}
+#desk .creative-tools {padding:0;gap:3px}
+#desk .creative-tools button {min-width:44px;min-height:44px;border:0;border-radius:14px;padding:0 10px;background:var(--soft)}
+#desk .creative-tools button:hover {background:var(--peach)}
+@container (max-width:525px) {
+  #desk .creative-tools button {padding:0;justify-content:center;position:relative}
+  #desk .creative-tools button span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #desk .creative-tools svg {width:20px;height:20px}
+}
+@container (max-width:310px) {
+  #desk #tokenPlan {flex:1 1 80px}
+  #desk .lord-budget summary {line-height:1.3;padding-block:5px;align-content:center}
+}
+#desk #tokenBalance {gap:4px 10px;min-height:44px}
+#desk #tokenBalance progress {appearance:none;border:0;border-radius:10px;background:var(--line);overflow:hidden}
+#desk #tokenBalance progress::-webkit-progress-bar {background:var(--line)}
+#desk #tokenBalance progress::-webkit-progress-value {background:currentColor;border-radius:10px}
+#desk #tokenBalance progress::-moz-progress-bar {background:currentColor;border-radius:10px}
+#desk #tokenBalance progress {width:clamp(44px,13vw,92px);height:6px}
+#desk .workspace-meta {margin-inline:6px}
+@media(max-width:500px) {
+  #desk #tokenBalance {display:grid;grid-template-columns:auto 1fr;column-gap:8px;width:100%;row-gap:5px;align-content:center;font-size:.8rem}
+  #desk #tokenBalance progress {width:100%;grid-column:1/-1;grid-row:2}
+  #desk #tokenBalance small {text-align:end}
+  #desk #tokenBalance .balance-advice {grid-column:1/-1;text-align:start}
+  #desk .workspace-meta {margin-block:-6px 9px}
+}
 #desk:not(.conversation-mode) .hero {
   background:var(--sky);display:flex;align-items:flex-start;justify-content:center;position:relative;isolation:isolate;
   text-align:start;border-radius:29px;overflow:hidden;color:#fff;padding:40px 5% 98px;margin:0;min-height:239px
 }
 #desk:not(.conversation-mode) .hero::before {content:none}
+#desk:not(.conversation-mode) .hero::after {
+  content:"";position:absolute;inset-inline-end:8%;top:19%;width:clamp(56px,10%,120px);aspect-ratio:1.5;
+  background:url(/flight.svg) center/contain no-repeat;filter:drop-shadow(0 5px 13px #ff95564f)
+}
+[dir=rtl] #desk:not(.conversation-mode) .hero::after {transform:scaleX(-1)}
 #desk:not(.conversation-mode) .hero .sky-art {inset-inline-end:-9%;top:0;width:61%;height:100%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 36%)}
 #desk:not(.conversation-mode) .hero .hero-text{width:65%;max-width:none;text-align:start;display:grid;gap:12px}
 #desk:not(.conversation-mode) .hero .eyebrow:not(:empty){display:flex;color:#ccdaff;font-size:.75rem;line-height:1.5;letter-spacing:.06em;margin:0}
@@ -206,7 +299,15 @@ html #desk:not(.conversation-mode) .hero h1{margin:0;color:#fff;font-weight:650;
 #desk .history #historyList {border-radius:18px;padding-inline:16px}
 #desk .history #historyList .entry>summary {min-height:56px}
 #desk.conversation-mode #threadRail {border:1px solid var(--line);background:var(--card)}
-#desk.conversation-mode #messages>h2:only-child::before {background:url(/flight.svg) center/64% no-repeat,var(--sky);height:96px;width:96px;border-radius:32px;box-shadow:0 10px 24px #10183224}
+#desk.conversation-mode #messages>h2:only-child {
+  background:radial-gradient(ellipse closest-side,var(--mist),transparent);border-radius:16px
+}
+#desk.conversation-mode #messages>h2:only-child::before {
+  background:url(/flight.svg) center/68% no-repeat,linear-gradient(140deg,#122444,#0a716b);
+  height:80px;width:80px;border-radius:28px 28px 28px 7px;box-shadow:0 9px 20px #09454a20
+}
+#desk.conversation-mode #workForm:focus-within {border-color:var(--teal);box-shadow:0 0 0 3px var(--mist)}
+#desk.conversation-mode #submit {background:linear-gradient(120deg,#098276,#086360);box-shadow:0 4px 12px #096d6621}
 #desk.conversation-mode .composer {background:transparent;box-shadow:none}
 #desk.conversation-mode #workForm {box-shadow:var(--lift);background:var(--card);border:1px solid var(--line)}
 #desk .chat-turns .bubble.mine {background:var(--peach);color:var(--ink);border:0}
@@ -217,6 +318,7 @@ html #desk:not(.conversation-mode) .hero h1{margin:0;color:#fff;font-weight:650;
   #desk:not(.conversation-mode) .hero{border-radius:22px;min-height:157px;padding:24px 20px 62px}
   #desk:not(.conversation-mode) .hero .sky-art {width:62%;inset-inline-end:-19%;height:88%;mask-image:linear-gradient(90deg,transparent,#000 50%)}
   #desk:not(.conversation-mode) .hero .hero-text {width:74%;gap:7px}
+  #desk:not(.conversation-mode) .hero::after {inset-inline-end:6%;top:23%;width:18%}
   #desk:not(.conversation-mode) .hero .eyebrow:not(:empty){font-size:.7rem;letter-spacing:0}
   html #desk:not(.conversation-mode) .hero h1{font-size:clamp(1.3rem,5.9vw,1.85rem);letter-spacing:normal;line-height:1.35}
   #desk:not(.conversation-mode) #chatLayout {margin-block-start:-39px;width:94%}
@@ -234,7 +336,6 @@ html #desk:not(.conversation-mode) .hero h1{margin:0;color:#fff;font-weight:650;
 @media(max-width:380px) {
   html body:not(.guest)>header{padding-inline:8px}
   #desk:not(.conversation-mode) #chatLayout{width:96%}
-  #desk .workspace-toolbar .switch button{min-width:46px;font-size:.77rem;padding-inline:6px}
   #desk #workspaceStarterActions .workspace-starter{padding:10px}
   #desk #workspaceStarterActions .workspace-starter small{font-size:.72rem}
 }
@@ -274,31 +375,39 @@ dialog.suite-dialog .suite-panel :is(.workspace-section,.lord-card,.work-source)
     border-radius:22px 22px 0 0;margin:0;padding-bottom:max(14px,env(safe-area-inset-bottom))
   }
 }
-/* The message list takes only the space left by the real composer. */
-#desk.conversation-mode .composer {
-  display:grid;grid-template-rows:minmax(78px,1fr) auto;
-  height:clamp(370px,calc(100dvh - 176px),1140px)
+/* Give the message scroller the space left by the actual toolbar, quota,
+   history and editor. Long forms can still grow the document normally. */
+#desk.conversation-mode {
+  display:flex;flex-direction:column;min-height:min(1220px,calc(100dvh - 62px))
 }
-#desk.conversation-mode .composer #messages {height:auto;min-height:0;margin:0 0 9px;padding-block:0}
+#desk.conversation-mode #chatLayout {flex:1;align-items:stretch;margin-block-start:0}
+#desk.conversation-mode .chat-column {display:flex;flex-direction:column}
+#desk.conversation-mode .composer {
+  display:flex;flex-direction:column;flex:1;padding:0;border:0
+}
+#desk.conversation-mode .composer #messages {flex:1 0 78px;min-height:0;margin:0 0 9px;padding-block:0}
+#desk.conversation-mode #workForm {flex:none}
+@media(min-width:821px) and (max-width:1199px) {
+  #desk.conversation-mode {min-height:calc(100dvh - 200px)}
+}
+@media(max-width:650px) {
+  #desk.conversation-mode #chatLayout {display:flex;flex-direction:column}
+  #desk.conversation-mode #threadRail {align-self:stretch;flex-shrink:0}
+  #desk.conversation-mode .chat-column {flex:1}
+}
 #desk.conversation-mode .composer #messages>h2:only-child{margin:0;gap:10px}
 #desk.conversation-mode #threadRail .chat-search {flex-wrap:wrap}
 #desk.conversation-mode #threadRail .chat-search input {flex:1 1 9em}
 #desk.conversation-mode #threadRail .chat-search button {flex:1}
 #desk.conversation-mode #prompt {padding-block:8px;min-height:46px}
 @media(max-width:820px) {
-  #desk.conversation-mode .composer {height:clamp(335px,calc(100dvh - 322px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),1040px)}
-  #desk.conversation-mode #messages>h2:only-child::before {width:60px;height:60px;border-radius:20px}
+  /* 59px header, 14px top margin and 78px reserved for bottom navigation. */
+  #desk.conversation-mode {min-height:calc(100dvh - 151px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+  #desk.conversation-mode #messages>h2:only-child::before {width:60px;height:60px;border-radius:20px 20px 20px 6px}
   #desk.conversation-mode #messages>h2:only-child{font-size:1.08rem}
-  #desk.conversation-mode #chatLayout {margin-block-start:0}
   #desk.conversation-mode #threadRail:not(.expanded){background:none;border-color:transparent}
-  #desk .workspace-toolbar .switch{padding:2px}
 }
-@media(max-width:500px){
-  #desk .workspace-toolbar:has(#openBrowser:not([hidden])) {flex-wrap:nowrap;gap:3px}
-  #desk .workspace-toolbar :is(#runsButton,#openBrowser){width:44px;flex-shrink:0;font-size:0;padding:0}
-  #desk .workspace-toolbar #openStudio{padding-inline:4px;min-width:0;white-space:normal}
-}
-@media(max-height:760px){
+@media(max-height:660px){
   #desk.conversation-mode #messages>h2:only-child::before{display:none}
 }
 /* An expanded editor can fill the window. Return the dock to the end of
@@ -313,8 +422,8 @@ dialog.suite-dialog .suite-panel :is(.workspace-section,.lord-card,.work-source)
   body:not(.guest):has(#desk:not([hidden]) :is(#chatAttachment[open]:not([hidden]),#tokenPlan details[open],#reconcileFields:not([hidden]),#compareFields:not([hidden])))>header nav {
     position:absolute;inset:auto 0 0
   }
-  #desk.conversation-mode .composer:has(:is(#chatAttachment[open],#tokenPlan details[open])) {
-    height:auto;grid-template-rows:clamp(95px,24dvh,260px) auto
+  #desk.conversation-mode .composer:has(:is(#chatAttachment[open],#tokenPlan details[open])) #messages {
+    flex-basis:clamp(95px,24dvh,260px)
   }
 }
 

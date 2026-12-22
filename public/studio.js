@@ -47,7 +47,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    if(owner!==handle){
      modal.close();serial++;owner=handle;draft='';selected='';role='coding';content.replaceChildren();
    }
-   trigger.hidden=!handle;trigger.textContent=tr('أدوات العمل','Work tools');
+   trigger.hidden=!handle;trigger.lastElementChild.textContent=tr('أدوات العمل','Work tools');
    if(handle&&['#tools','#agent-workspace'].includes(location.hash)){
      const section=location.hash==='#agent-workspace'?'workspace':'links';
      history.replaceState(null,'','#agent');open(section).catch(report);

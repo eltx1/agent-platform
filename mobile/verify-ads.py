@@ -42,7 +42,7 @@ def android(path):
     root = ET.parse(path).getroot()
     require(root.get("package") == ANDROID_PACKAGE, "wrong Android package")
     prefix = "{http://schemas.android.com/apk/res/android}"
-    require(root.get(prefix+"versionName") == "1.1.4" and root.get(prefix+"versionCode") == "8", "wrong Android version")
+    require(root.get(prefix+"versionName") == "1.1.5" and root.get(prefix+"versionCode") == "9", "wrong Android version")
     for kind, component in [("activity", "WorkspaceActivity"), ("activity", "PreferencesActivity"), ("service", "LordMessaging")]:
         require(any(item.get(prefix+"name") == ANDROID_NAMESPACE+"."+component
                     for item in root.findall("./application/"+kind)), "wrong component " + component)
@@ -65,7 +65,7 @@ def verify_bundle(path):
         manifest = bundle.read("base/manifest/AndroidManifest.xml")
         require(ANDROID_PACKAGE.encode() in manifest and IOS_BUNDLE.encode() not in manifest,
                 "wrong Android package")
-        require(b"1.1.4" in manifest, "unexpected Android version in bundle")
+        require(b"1.1.5" in manifest, "unexpected Android version in bundle")
         dex = [n for n in bundle.namelist() if re.fullmatch(r"base/dex/classes[0-9]*\.dex", n)]
         required = {b"Lnet/lordai/mobile/GoogleLogin;", b"LordGoogle",
                     b"Lcom/google/android/libraries/identity/googleid/GetSignInWithGoogleOption;",

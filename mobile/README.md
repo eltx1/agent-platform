@@ -116,7 +116,7 @@ and [iOS UMP guide](https://developers.google.com/ad-manager/mobile-ads-sdk/ios/
 
 ## Lord AI Android release
 
-Version 1.1.4 (8) includes the Google Credential Manager bridge.
+Version 1.1.5 (9) retains the Google Credential Manager bridge.
 The release check inspects its code and the Play Services provider in the
 bundle alongside the Firebase app ID, package, shortcut and ad configuration.
 Use the same upload certificate as 1.1.3 (7) and verify both signed outputs.

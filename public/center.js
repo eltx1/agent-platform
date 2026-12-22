@@ -396,7 +396,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
       if(refreshing||seq!==sequence||!state().user?.admin)return;
       refreshing=true;
       try{
-        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting}=await request('/api/admin/operations');
+        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting,build}=await request('/api/admin/operations');
         if(seq!==sequence)return;
         const healthy=automatic&&enrolled===accounts,applied=w?.online&&w.version===p.version;
         const stateLabel=!w?.online?tr('لا توجد إشارة حديثة من عامل المهام','No recent worker heartbeat'):
@@ -410,6 +410,18 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
             el('small',tr('آخر تحديث ','Updated ')+new Date(now).toLocaleTimeString(lang()))),
           el('p',healthy?tr('عزل الحسابات الجديدة تلقائي.','Automatic isolation is on for new accounts.'):
             tr('راجع تغطية العزل وإعداد الحسابات الجديدة.','Check enrollment coverage and automatic isolation.'),healthy?'muted':'attention'));
+        if(build?.web){
+          const live=section(tr('الإصدار العامل الآن','Running release'));
+          const label=build.aligned===true?tr('الخدمتان على نفس الإصدار','Services aligned'):
+            build.aligned===false?tr('الإصداران مختلفان','Versions differ'):tr('إصدار العامل غير مؤكد','Worker not confirmed');
+          live.append(el('strong',label,build.aligned?'ok':'attention'));
+          for(const [title,value] of [[tr('الويب','Web'),build.web],[tr('المهام','Worker'),build.worker]]){
+            const code=el('code',value||'—');code.dir='ltr';code.style.overflowWrap='anywhere';
+            live.append(group('admin-line',el('small',title),code));
+          }
+          live.append(el('small',tr('قارن الإصدار برقم النشر على GitHub. التطابق بين الخدمتين وحده لا يثبت اكتمال النشر.','Compare both revisions with the promoted GitHub commit. Older services may also agree.')));
+          summary.append(live);
+        }
         const runtime=section(tr('الموارد المشتركة','Shared resources'));
         if(r){
           runtime.append(group('admin-metrics',

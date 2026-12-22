@@ -174,3 +174,29 @@ test('CI polls only the fixed endpoints and catches a stale trigger or supersedi
     assert.equal(calls.length,c.calls);
   }
 });
+
+test('monitor scopes optional service credentials and fails closed on an edge challenge or login redirect',async()=>{
+  const {edgeTransport}=await import('../scripts/production-monitor.mjs');
+  const vars={LORD_CF_ACCESS_CLIENT_ID:'fixture-id',LORD_CF_ACCESS_CLIENT_SECRET:'fixture-secret'};
+  const url=liveReceiptOrigin+receiptPath;
+  const opts={headers:{Authorization:'signed-request'},redirect:'error'};
+  assert.throws(()=>edgeTransport({...vars,LORD_CF_ACCESS_CLIENT_SECRET:''}),/Incomplete/);
+  const requests=[];
+  const transport=edgeTransport(vars,async(u,o)=>{requests.push(o);return Response.json({ok:true})});
+  await transport('https://api.github.com/repos/eltx1/agent-platform',opts);
+  await transport(url,opts);
+  assert.deepEqual(requests[0].headers,{Authorization:'signed-request'});
+  assert.equal(requests[1].headers['CF-Access-Client-Secret'],'fixture-secret');
+  assert.equal(requests[1].headers.Authorization,opts.headers.Authorization);
+  assert.equal(requests[1].redirect,'manual');
+  assert.deepEqual(opts.headers,{Authorization:'signed-request'});
+  const result=h=>edgeTransport({},async(u,o)=>{
+    assert.deepEqual(o.headers,opts.headers);
+    return new Response(null,h);
+  })(url,opts);
+  await assert.rejects(result({status:302,headers:{location:'https://example.org'}}),/redirected/);
+  await assert.rejects(result({status:403,headers:{'cf-ray':'unexpected-content'}}),e=>!e.ray&&/denied/.test(e.message));
+  const ray='0000aaaa0000bbbb-CAI';
+  await assert.rejects(result({status:403,headers:{'cf-ray':ray,'cf-mitigated':'challenge'}}),
+    e=>e.ray===ray&&/challenged/.test(e.message));
+});

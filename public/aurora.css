@@ -301,3 +301,19 @@ dialog.suite-dialog .suite-panel :is(.workspace-section,.lord-card,.work-source)
 @media(max-height:760px){
   #desk.conversation-mode #messages>h2:only-child::before{display:none}
 }
+/* An expanded editor can fill the window. Return the dock to the end of
+   the page so it never intercepts a file picker, PDF page control or Send. */
+@media(max-width:820px) {
+  body:not(.guest):has(#desk:not([hidden]) :is(#chatAttachment[open]:not([hidden]),#tokenPlan details[open],#reconcileFields:not([hidden]),#compareFields:not([hidden]))) {
+    position:relative;min-height:100dvh
+  }
+  html body:not(.guest):has(#desk:not([hidden]) :is(#chatAttachment[open]:not([hidden]),#tokenPlan details[open],#reconcileFields:not([hidden]),#compareFields:not([hidden])))>header {
+    position:static;transform:none;contain:none;backdrop-filter:none
+  }
+  body:not(.guest):has(#desk:not([hidden]) :is(#chatAttachment[open]:not([hidden]),#tokenPlan details[open],#reconcileFields:not([hidden]),#compareFields:not([hidden])))>header nav {
+    position:absolute;inset:auto 0 0
+  }
+  #desk.conversation-mode .composer:has(:is(#chatAttachment[open],#tokenPlan details[open])) {
+    height:auto;grid-template-rows:clamp(95px,24dvh,260px) auto
+  }
+}

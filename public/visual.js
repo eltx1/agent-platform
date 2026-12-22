@@ -97,3 +97,47 @@ document.addEventListener('keydown',event=>{
     event.preventDefault();entry.click();
   }
 });
+
+// A local illustration of a folded ribbon. Sample each strand in 3D and
+// project it into a bounded backing store. Only the finished canvas moves.
+function drawSky(canvas) {
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  const W=canvas.width,H=canvas.height,pi=Math.PI;
+  let seed=361;
+  const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+  for(let i=0;i<152;i++){
+    const x=rand()*W,y=rand()*H,size=rand()**3*1.7+.3;
+    ctx.fillStyle='rgba(238,242,255,'+(.16+rand()*.64)+')';
+    ctx.fillRect(x,y,size,size);
+  }
+  const grad=ctx.createLinearGradient(0,0,W,H);
+  ['#50deff','#438bff','#9586ff','#cb90fa','#ff9784','#ffc684'].forEach((v,i)=>grad.addColorStop(i/5,v));
+  ctx.globalCompositeOperation='lighter';
+  ctx.strokeStyle=grad;
+  for(let band=0;band<2;band++){
+    for(let strand=0;strand<86;strand++){
+      const s=strand/85-.5;
+      ctx.globalAlpha=.17+.34*Math.abs(s);
+      ctx.lineWidth=strand%12===0?1.28:.56;
+      ctx.beginPath();
+      for(let j=0;j<=200;j++){
+        const t=j/200,angle=t*2.6*pi+.45+band*.68;
+        const z=s*Math.sin(angle)*154;
+        const x=875*t-30+z*.41;
+        const y=H*.56+Math.cos(t*2.05*pi+.32)*66-85*t+band*43+s*Math.cos(angle)*139+z*.32;
+        ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha=.85;
+  for(const [x,y,r] of [[520,53,7],[223,193,5],[710,229,8],[372,244,4]]){
+    ctx.fillStyle='#e7f4ff';
+    ctx.beginPath();
+    ctx.moveTo(x-r,y);ctx.quadraticCurveTo(x,y,x,y-r*1.5);
+    ctx.quadraticCurveTo(x,y,x+r,y);ctx.quadraticCurveTo(x,y,x,y+r*1.5);
+    ctx.quadraticCurveTo(x,y,x-r,y);ctx.fill();
+  }
+}
+document.querySelectorAll('canvas.sky-art').forEach(drawSky);

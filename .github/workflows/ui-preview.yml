@@ -1,0 +1,35 @@
+name: Lord interface review
+on:
+  pull_request:
+    paths: ['public/**', 'test/viewport_review.py', '.github/workflows/ui-preview.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ui-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install playwright==1.56.0
+      - name: Exercise local member and visitor screens
+        run: |
+          export CHROME_BIN="$(command -v google-chrome)"
+          export DB_PATH="$RUNNER_TEMP/interface.sqlite"
+          LORD_FIREBASE_GOOGLE=1 PLATFORM_ADMIN_ID=localadmin PORT=4173 node server.mjs &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl --silent --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/health
+          python test/viewport_review.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lord-ui-review
+          path: review/*.png
+          retention-days: 7

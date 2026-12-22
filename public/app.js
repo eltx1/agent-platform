@@ -243,7 +243,13 @@ Object.assign(labels.ar,{video_pending:'الفيديو لسه بيتجهّز. ج
 Object.assign(labels.en,{video_pending:'Video is still processing. Try publishing again shortly.',video_incomplete:'Upload incomplete. Try again.',reward_preview_changed:'Totals changed. Refresh and review the allocation.',reward_ineligible:'Creator program eligibility requirements are not met.',reward_funded:'This period already has a different approved budget.',insufficient_pool:'The period budget has insufficient funds.',community_name_used:'Community name already in use.',transfer_owner:'Transfer ownership to another member first.',community_member_missing:'User is not a community member.',video_invalid:'Choose an H.264 MP4 and add its description.',video_size:'Maximum video size is 16 MiB.',video_busy:'Another clip is processing. Try again shortly.',video_expired:'Upload expired. Select the clip again.',video_limit:'Video storage quota reached.',video_unavailable:'Video processing is unavailable.',task_cancelled:'Task already cancelled.',cannot_cancel:'Execution already started. Refresh the task.',not_found:'This item is unavailable.'});
 Object.assign(labels.ar,{daily_task_cap:'وصلت لحد مهام اليوم. موعد التجديد في الباقات.',monthly_chat_cap:'وصلت لحد رسائل الشهر. موعد التجديد في الباقات.',stale_policy:'تغيّرت إعدادات التشغيل. أعد تحميل الإعدادات.'});
 Object.assign(labels.en,{daily_task_cap:'Daily task limit reached. Check Plans for the reset time.',monthly_chat_cap:'Monthly chat limit reached. Check Plans for the reset time.',stale_policy:'Scheduling policy changed. Reload settings.'});
-function notify(msg){$('notice').textContent=msg;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4800)}
+function notify(msg){
+ const notice=$('notice');
+ notice.textContent=msg;
+ clearTimeout(noticeTimer);
+ noticeTimer=setTimeout(()=>notice.textContent='',4800);
+}
+$('notice').addEventListener('click',()=>{$('notice').textContent='';clearTimeout(noticeTimer)});
 Object.assign(labels.en,{chat_verify:'Browser verification needed. Keep this draft open and check your last send before retrying.',chat_connection:'Chat access interrupted. Keep this draft open and check your last send before retrying.'});
 Object.assign(labels.ar,{chat_verify:'الموقع طلب التحقق من المتصفح. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.',chat_connection:'تعذر الوصول للدردشة. سيب المسودة مفتوحة وافحص آخر إرسال قبل إعادة المحاولة.'});
 Object.assign(labels.en,{release_pending:'A service update is finishing. Your message was not sent. Please retry shortly.'});

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#faf9f6"><title>Lord AI</title><meta name="description" content="Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace."><link rel="canonical" href="https://lordai.net/"><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/landing.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-composer.css"><link rel="stylesheet" href="/agent-results.css">
+<html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101632"><title>Lord AI</title><meta name="description" content="Use Lord AI to turn notes into plans, draft emails and compare lists in your private workspace."><link rel="canonical" href="https://lordai.net/"><link rel="icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/ui.css"><link rel="stylesheet" href="/landing.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/agent-composer.css"><link rel="stylesheet" href="/agent-results.css">
 <link rel="stylesheet" href="/experience.css"><link rel="stylesheet" href="/user-requests.css">
 <link rel="stylesheet" href="/admin.css">
 <link rel="stylesheet" href="/tools.css">
@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/ad-manager.css">
 <link rel="stylesheet" href="/placements.css">
 <link rel="stylesheet" href="/creative.css"><link rel="stylesheet" href="/lord.css">
-<link rel="stylesheet" href="/login-policy.css"><link rel="stylesheet" href="/surfaces.css"><link rel="stylesheet" href="/visual.css">
+<link rel="stylesheet" href="/login-policy.css"><link rel="stylesheet" href="/surfaces.css"><link rel="stylesheet" href="/visual.css"><link rel="stylesheet" href="/aurora.css">
 <script type="module" src="/app.js"></script><script type="module" src="/visual.js"></script></head>
 <body class="guest intro-page">
 <button class="skip-link" type="button" data-copy="skip">Skip to content</button>
@@ -35,6 +35,7 @@
 <section id="landing" aria-labelledby="guestTitle">
   <div class="arrival">
     <div class="pitch">
+      <canvas aria-hidden="true" class="sky-art" width="820" height="330"></canvas>
       <p class="product-type" data-copy="productType">Private AI workspace</p>
       <h1 id="guestTitle"><span data-copy="headline">Put your Agent</span> <em data-copy="headlineEnd">to work.</em></h1>
       <p class="lead" data-copy="lead">Turn meeting notes into a plan, draft a client email or compare files. Save your work and pick it up on any device.</p>
@@ -42,7 +43,9 @@
         <a class="launch" href="#signup"><span data-copy="signup">Create account</span><span class="direction-arrow" aria-hidden="true">→</span></a>
         <button id="previewScroll" type="button" data-copy="previewScroll" aria-controls="workspaceExample">See an example</button>
       </div>
+    </div>
       <div id="quickAccess">
+      <div class="arrival-brand"><img src="/icon-192.png" width="40" height="40" alt=""><strong dir="ltr">Lord AI</strong></div>
       <p id="enrollmentNotice" hidden></p>
       <div class="welcome-actions"><a href="#signup" data-copy="signup">Create account</a><a class="login-link" href="#login" data-copy="login">Sign in</a></div>
       <form id="authForm" method="post" aria-labelledby="authTitle"><div class="dialog-head"><h2 id="authTitle"></h2><button type="button" id="close" aria-label="Close">×</button></div><div id="googleAccess" hidden><div id="googleButton" tabindex="-1"></div><p id="googleHint"></p><span id="googleOr"></span></div><div id="authPasswordFields" hidden><label><span id="handleLabel"></span><input id="handle" autocapitalize="none" spellcheck="false" autocomplete="username" aria-describedby="authError" pattern="(?=.{3,32}$)[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*" minlength="3" maxlength="32" required dir="ltr"></label><div class="pass-field"><label for="password"><span id="passLabel"></span></label><input id="password" type="password" minlength="10" maxlength="160" aria-describedby="authError" autocapitalize="none" spellcheck="false" required><button type="button" id="showPassword" data-label="showPassword" aria-label="Show password" aria-pressed="false" aria-controls="password"><svg class="line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button></div></div><p id="authError" role="alert"></p><button id="authGo" hidden disabled class="primary"></button><button type="button" id="authSwitch"></button></form>
@@ -51,7 +54,6 @@
         <p id="authStatus" role="status" aria-live="polite"></p>
       </div>
       </div>
-    </div>
     <section class="demo" id="workspaceExample" aria-labelledby="demoTitle">
       <div class="demo-top">
         <img class="paper-model" alt="" src="/flight.svg" width="340" height="225">
@@ -94,6 +96,7 @@
   </div>
   <div class="workspace-meta" hidden><a id="tokenBalance" href="#plans" hidden></a><span id="prepareStatus" role="status" hidden></span></div>
   <div class="hero">
+    <canvas class="sky-art" aria-hidden="true" width="820" height="330"></canvas>
     <img class="workspace-emblem" src="/lord-mark.png" width="48" height="43" alt="">
     <div class="hero-text"><p class="eyebrow" id="spaceLabel"></p><h1 id="heading"></h1><p id="subtitle"></p></div>
   </div>

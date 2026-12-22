@@ -72,3 +72,12 @@ body.lord-public{background:#faf9f6;color:#201f1c}
   .lord-public article,.lord-public td,.lord-public th{border-color:#403e38}
   .lord-public th{background:#302f2c}
 }
+.lord-public{background:#f4f6fd;color:#131d3a}
+.lord-public main{border-radius:22px;box-shadow:0 18px 64px #1e2c5f12}
+.lord-public main header {color:#1f2a50}
+.lord-public main header strong b{color:#4d54d7}
+@media(prefers-color-scheme:dark){
+  .lord-public{background:#0b1020;color:#ebefff}
+  .lord-public main{background:#161e35;border-color:#334166}
+  .lord-public main header,.lord-public main header strong b{color:#c2cbff}
+}

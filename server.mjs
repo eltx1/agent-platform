@@ -99,7 +99,7 @@ staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
 staticFiles.set('/privacy.html',['privacy.html','text/html']);
 staticFiles.set('/privacy-ar.html',['privacy-ar.html','text/html']);
 staticFiles.set('/privacy.css',['privacy.css','text/css']);
-for(const file of ['surfaces.css','visual.css','visual.js','login-policy.css','user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
+for(const file of ['aurora.css','surfaces.css','visual.css','visual.js','login-policy.css','user-requests.css','delete-account.js','report-answer.js','chat-delivery.js'])
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 // The production vhost redirects extensionless paths outside /api/ to the
 // legacy blog. Never let a browser carry a result capability to that host.

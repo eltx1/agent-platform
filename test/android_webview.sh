@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Run only on the disposable CI emulator. No Play, Firebase or release inputs.
+set -euo pipefail
+: "${RUNNER_TEMP:?}" "${ANDROID_HOME:?}"
+export ANDROID_SERIAL=emulator-5554
+tmp=$(mktemp -d "$RUNNER_TEMP/lord-guest.XXXXXXXX")
+cleanup() {
+    if [[ -n ${web_pid:-} ]]; then kill "$web_pid" 2>/dev/null || true; fi
+    if [[ -n ${avd_pid:-} ]]; then
+        timeout 5 adb reverse --remove tcp:8443 >/dev/null 2>&1 || true
+        timeout 5 adb emu kill >/dev/null 2>&1 || kill "$avd_pid" 2>/dev/null || true
+    fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+# The debug overlay and single-use CA exist only in the temporary build tree.
+cp -R mobile "$tmp/mobile"
+debug="$tmp/mobile/android/app/src/debug"
+mkdir -p "$debug/res/raw" "$debug/res/xml"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Lord ephemeral guest CA' \
+    -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign' \
+    -keyout "$tmp/ca.key" -out "$debug/res/raw/guest_ca.pem" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
+    -keyout "$tmp/server.key" -out "$tmp/server.csr" 2>/dev/null
+openssl x509 -req -in "$tmp/server.csr" -CA "$debug/res/raw/guest_ca.pem" \
+    -CAkey "$tmp/ca.key" -set_serial 1 -days 1 -out "$tmp/server.pem" \
+    -extfile <(printf '%s\n' 'subjectAltName=DNS:localhost' 'extendedKeyUsage=serverAuth' 'basicConstraints=CA:FALSE')
+rm "$tmp/ca.key"
+cat > "$debug/AndroidManifest.xml" <<'XML'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:networkSecurityConfig="@xml/guest_trust"/>
+</manifest>
+XML
+cat > "$debug/res/xml/guest_trust.xml" <<'XML'
+<network-security-config>
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="false">localhost</domain>
+    <trust-anchors><certificates src="@raw/guest_ca"/></trust-anchors>
+  </domain-config>
+</network-security-config>
+XML
+
+gradle -p "$tmp/mobile/android" assembleDebug -PworkspaceOrigin=https://localhost:8443
+"$ANDROID_HOME/emulator/emulator" -avd lord_guest -port 5554 -no-window -no-audio \
+    -no-snapshot -no-boot-anim -gpu swiftshader_indirect -accel on > "$tmp/emulator.log" 2>&1 &
+avd_pid=$!
+timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 2; done' ||
+    { tail -n 12 "$tmp/emulator.log"; exit 1; }
+adb shell wm dismiss-keyguard
+adb install -t "$tmp/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+adb reverse tcp:8443 tcp:8443
+HOST=127.0.0.1 PORT=4173 APP_ORIGIN=https://localhost:8443 DB_PATH="$tmp/guest.sqlite" node server.mjs &
+web_pid=$!
+curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/health >/dev/null
+python3 test/android_webview.py "$tmp" "$RUNNER_TEMP/lord-android-guest.png"

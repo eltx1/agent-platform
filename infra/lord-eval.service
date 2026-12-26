@@ -1,0 +1,17 @@
+[Unit]
+Description=Lord AI private model evaluations
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/agent-platform/web.env
+EnvironmentFile=-/etc/agent-platform/tenant-pilot/app.env
+EnvironmentFile=-/etc/agent-platform/tenant-live/app.env
+StandardInput=file:/srv/agent-platform/releases/current/lib/model-evals.mjs
+ExecStart=/usr/bin/docker exec -i --env CHAT_GATEWAY_KEY agent-platform-engines-omniroute-1 node --input-type=module -
+TimeoutStartSec=300
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes

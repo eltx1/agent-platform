@@ -344,6 +344,17 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    ['route',tr('المسار','Route'),o.route||d.models[0]?.route,d.models.map(m=>m.route)]
  ]);
  if(d.models.length){rules();for(const o of d.overrides)rules(o)}
+ const routing=section(tr('التوجيه الذكي حسب المهمة','Intelligent routing'),true);
+ routing.append(el('p',tr('اختر كومبو لكل مهمة. اختيار المسار الأساسي يلغي التخصيص. تظل استثناءات الحساب والصور كما هي. اضبط Auto Balanced وأعضاء كل مجموعة من OmniRoute.','Select a combo by task. Choose the base route to reset. Account pins and image routes take precedence. Manage Auto Balanced and pool members in OmniRoute.')));
+ const labels={simple:tr('محادثة سريعة','Fast chat'),reasoning:tr('تحليل عميق','Reasoning'),coding:tr('برمجة','Coding'),browser:tr('تصفح وأدوات','Browser and tools'),document:tr('مستندات','Documents'),json:'JSON',summary:tr('تلخيص','Summary'),review:tr('مراجعة مستقلة','Verification')};
+ const activeRoutes=d.models.filter(m=>m.enabled&&d.providers.some(p=>p.name===m.provider&&p.enabled)).map(m=>m.route);
+ for(const base of new Set(d.rules.filter(r=>r.channel!=='vision').map(r=>r.route))){
+   for(const kind of d.routingKinds||[]){
+     if(kind==='review'&&!d.rules.some(r=>r.route===base&&r.channel==='chat'))continue;
+     const route=d.routingRules.find(x=>x.base===base&&x.kind===kind)?.route??base;
+     edit(routing,'routing',[['route',base+' · '+labels[kind],route,[...new Set([base,...activeRoutes,route])]]],{base,kind});
+   }
+ }
  const access=section(tr('الصلاحيات حسب الباقة','Plan permissions'),true);
  access.append(el('p',tr('تحتاج مسارات الإيجنت المخصصة إلى تفعيل الربط على مضيف العزل.','Custom agent routing requires the isolated host integration.')));
  for(const r of d.rules)edit(access,'access',[['route',r.plan+' · '+r.channel,r.route,d.models.map(x=>x.route)],on(r.enabled)],{plan:r.plan,channel:r.channel});

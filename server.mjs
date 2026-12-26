@@ -53,6 +53,7 @@ import { wallet } from './lib/wallet.mjs';
 import { subscriptionEvents } from './lib/subscriptions.mjs';
 import { asDocx, asXlsx, asPptx } from './lib/agent-office.mjs';
 import { readCsv } from './lib/agent-csv.mjs';
+import {taskKind} from './lib/task-routing.mjs';
 import {aiControl,identity,identityReply,answerFilter,forbidOverrides,gatewayCatalog} from './lib/ai-control.mjs';
 import { agentJobs } from './lib/agent-jobs.mjs';
 import { renderSitePage, siteSourceZip } from './lib/agent-site-artifact.mjs';
@@ -242,7 +243,7 @@ const accounts=memberWallet(db);
 const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
-const jobs=agentJobs(db,product,{routing,authorize:chatModel?((user,id,e,local)=>ai.admit(user,id,e,local)):null});
+const jobs=agentJobs(db,product,{routing,authorize:chatModel?ai.admit:null});
 const engineLink=engine(db,{product,ai,routing});
 const pairingRequest=pairingPanel(engineLink);
 const validDmSession=db.prepare('SELECT 1 FROM sessions WHERE token=? AND user=? AND expires>?');
@@ -381,6 +382,7 @@ async function chat(req,res,user,data) {
   if (!requestPattern.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
   const file=files.parse(data.file,true);
+  const kind=taskKind(prompt,{attachment:Boolean(file)});
   const talk=data.talkId===undefined?null:talkKey(req,user,data.talkId);
   if(talk&&(file||data.voice!==true))throw fail(400,'invalid');
   const thread=data.thread?threads.get(user.id,data.thread).id:null;
@@ -406,7 +408,7 @@ async function chat(req,res,user,data) {
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
     if(data.voice===true&&!creative.voice(access.code))throw fail(403,'service_disabled');
-    policy=ai.select(access.code,file?.images?'vision':'chat',user.id);
+    policy=ai.select(access.code,file?.images?'vision':'chat',user.id,kind);
     if(!checkAllowance(access,'chat')&&access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
     outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
     if(previous){
@@ -484,7 +486,7 @@ async function chat(req,res,user,data) {
           valid:()=>{
           if(principal(req)?.id!==user.id)return false;
           const e=product.entitlement(user.id,Date.now(),false);
-          return (data.voice!==true||creative.voice(e.code))&&(!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id).route===policy.route;
+          return (data.voice!==true||creative.voice(e.code))&&(!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id,kind).route===policy.route;
         }});
       }catch{
         setState('rejected');
@@ -503,7 +505,7 @@ async function chat(req,res,user,data) {
     const content=!native&&file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
     const response=native?nativeResponse:(localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:policy.route,...(policy.route==='chat'?{safety_identifier:hash('lord-chat-safety-v1:'+hash('lord-runtime-v1:'+user.id))}:{}),messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
+      body:JSON.stringify({model:policy.route,...((policy.route==='chat'||policy.route.startsWith('lord-ir-'))?{safety_identifier:hash('lord-chat-safety-v1:'+hash('lord-runtime-v1:'+user.id))}:{}),messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)||native&&response.status===409){

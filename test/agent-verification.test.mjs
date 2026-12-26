@@ -139,3 +139,43 @@ test('a correction cannot replace content supporting a passing requirement',asyn
   assert.equal(out.report.repaired,false);
   assert.equal(out.report.passed,false);
 });
+
+test('live JSON repair with overlapping structural quotes still requires complete fresh evidence',async()=>{
+  const raw='{"total":41}',fixed='{"total":42}';
+  const verdict=(text,ok)=>({covered:ok,checks:[{id:0,ok:true,quote:text},{id:1,ok,quote:ok?'42':''}],
+    edits:ok?[]:[{id:1,from:'41',to:'42'}]});
+  for(const covered of [false,true]){
+    const out=await verifyResult({...base,raw,title:'JSON only, total of 17 and 25',ask:scripted(
+      {requirements:['JSON only','total']},verdict(raw,false),{...verdict(fixed,true),covered})});
+    assert.ok(out.report.repaired);
+    assert.equal(out.report.passed,covered);
+    assert.equal(out.result,covered?fixed:undefined);
+  }
+});
+
+test('live Python in JSON planner omitted assertions, recover only the test plan and reuse passing cell',async()=>{
+  let cells=0;
+  const phases=[];
+  const next=scripted({requirements:['code','answer'],json:true,python:false,tests:''},
+    {python:true,tests:'assert double(14)==28'},
+    {covered:false,checks:[{id:0,ok:true,quote:'return n*2'},{id:1,ok:false}],edits:[{id:1,from:27,to:28}]},
+    {covered:true,checks:[{id:0,ok:true,quote:'return n*2'},{id:1,ok:true,quote:'28'}]});
+  const out=await verifyResult({...base,title:'Return Python code and double(14) as JSON only',
+    raw:'{"code":"def double(n): return n*2","answer":27}',
+    ask:async(prompt,data,phase)=>{
+      phases.push(phase);
+      if(phase!=='review'){
+        assert.deepEqual(data.pythonInterface,['def double(n):']);
+        assert.equal(data.format,undefined);
+        assert.match(prompt,/python=true/);
+      }
+      return next();
+    },cell:async code=>{
+      cells++;
+      assert.equal(spawnSync('python3',['-I','-S','-c',code]).status,0);
+      return {state:'done'};
+    }});
+  assert.equal(JSON.parse(out.result).answer,28);
+  assert.equal(cells,1);
+  assert.deepEqual(phases,['plan','tests','review','review']);
+});

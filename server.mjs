@@ -503,7 +503,7 @@ async function chat(req,res,user,data) {
     const content=!native&&file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
     const response=native?nativeResponse:(localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json'},
-      body:JSON.stringify({model:policy.route,messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
+      body:JSON.stringify({model:policy.route,...(policy.route==='chat'?{safety_identifier:hash('lord-chat-safety-v1:'+hash('lord-runtime-v1:'+user.id))}:{}),messages:[identity,...context,{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)||native&&response.status===409){

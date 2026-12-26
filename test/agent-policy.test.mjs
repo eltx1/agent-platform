@@ -78,6 +78,10 @@ test('trusted relay binds usage and exact actions to one owner and one live task
   assert.deepEqual(await reader(snapshot),{ok:true});
   await assert.rejects(reader(snapshot),/forbidden/);
   assert.equal((await signed({action:'select'})).page.snapshot,snapshot.text);
+  assert.equal(db.prepare("SELECT snapshot FROM agent_page_proof WHERE job='k' AND owner='a'").get().snapshot,snapshot.text);
+  db.exec("SAVEPOINT verify_cleanup;UPDATE agent_jobs SET state='uncertain' WHERE id='k'");
+  assert.equal(db.prepare("SELECT * FROM agent_page_proof WHERE job='k'").get(),undefined);
+  db.exec("ROLLBACK TO verify_cleanup;RELEASE verify_cleanup");
   await assert.rejects(signed({action:'select'}),/forbidden/);
   db.exec("UPDATE work SET title='Next request' WHERE id='k'");
   const {call:second}=await signed({action:'select'});

@@ -7,3 +7,9 @@ The SQLite worker checkpoints the candidate before review, validated requirement
 A browser action approval is not evidence of completion. Before releasing a reviewed operation other than a single open, the policy persists a unique job and payload digest. The same payload cannot be released twice in that job. For previously approved tools, review the external service and select the outcome before resuming. Unknown outcomes never trigger automatic resend. Resumed analysis has no browser write grant. Distinct tasks, changed payloads, manual actions and independent integrations are outside the deduplication boundary. No provider delivery is inferred from a timeout. For Gmail and publishing, verify in Sent or the destination service before authorizing any new job.
 
 Run node --test test/agent-checkpoints.test.mjs test/agent-policy.test.mjs test/parallel-team.test.mjs for the recovery checks.
+
+### Verifying results outside the model
+
+The signed page reader supplies a temporary snapshot scoped to the approved job, owner and URL. The worker gives this untrusted evidence to the read-only audit and drops the snapshot on leaving the running state. A CSV audit uses a parsed round-trip representation with the serialized export conventions disclosed. Formula escaping stays in the delivered file.
+
+On approved Google writes, the database claims the owner, connector, Google account and normalized title/body before sending. An identical confirmation is always read-only, even after a restart. A missing remote ID triggers a search by Message-ID (Gmail drafts) or private app property (Drive). Missing, ambiguous, deleted or inaccessible results remain unconfirmed. To recheck, preview and confirm the same content. Identical content cannot be recreated automatically even after deletion. A draft receipt does not establish email delivery. Generic browser posts and sends still require checking the destination.

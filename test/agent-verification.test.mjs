@@ -179,3 +179,27 @@ test('live Python in JSON planner omitted assertions, recover only the test plan
   assert.equal(cells,1);
   assert.deepEqual(phases,['plan','tests','review','review']);
 });
+
+test('CSV reviewer sees lossless cells and repairs only the wrong amount',async()=>{
+  let n=0;
+  const checked=await verifyResult({...base,format:'csv',raw:'```csv\nitem,amount\n"Tea, hot",17\nMilk,22\n```',normalize:safeCsv,
+    ask:async(_,data,phase)=>{
+      if(phase==='plan')return JSON.stringify(plan);
+      assert.ok(data.deliverable.startsWith('item,amount\n"Tea, hot",17\nMilk,'));
+      return JSON.stringify(n++?pass('Milk,23'):{covered:true,checks:[{id:0,ok:false,quote:''}],edits:[{id:0,from:'Milk,22',to:'Milk,23'}]});
+    }});
+  assert.equal(checked.report.passed,true);
+  assert.equal(checked.result,safeCsv('item,amount\n"Tea, hot",17\nMilk,23'));
+  assert.equal(n,2);
+});
+test('browser evidence reaches audit only, never the persisted report',async()=>{
+  const browserProof={url:'https://example.com/',snapshot:'Main heading: Example Domain\nprivate page text'};
+  const {report}=await verifyResult({...base,raw:'Example Domain',browserProof,ask:async(_,data,phase)=>{
+    if(phase==='plan'){assert.equal(data.browserProof,undefined);return JSON.stringify(plan)}
+    assert.deepEqual(data.browserProof,browserProof);
+    return JSON.stringify(pass('Example Domain'));
+  }});
+  assert.equal(report.passed,true);
+  assert.equal(report.evidence.browser,true);
+  assert.ok(!JSON.stringify(report).includes('private page text'));
+});

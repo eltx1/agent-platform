@@ -28,8 +28,19 @@ function fixture(t,p){
       const emailAddress=identity+'@example.org';
       return Response.json({emailAddress,user:{permissionId:identity,emailAddress}});
     }
-    if(method!=='POST')throw Error();
-    f.out.push({url,body,headers});
+    if(method!=='POST'){
+      f.reads=(f.reads||0)+1;
+      if(f.unavailable||!f.out.length)throw Error();
+      const marker=f.out.at(-1).marker;
+      if(url.includes('example-id?'))return Response.json({id:'example-id',message:{id:'msg',labelIds:f.invalid?['SENT']:['DRAFT']},
+        trashed:false,appProperties:{lordOperation:f.invalid?'wrong':marker}});
+      if(!new URL(url).searchParams.get('q')?.includes(marker))throw Error();
+      return Response.json({[p==='gmail'?'drafts':'files']:f.ambiguous?[{id:'a'},{id:'b'}]:[{id:'example-id'}]});
+    }
+    const marker=p==='gmail'?Buffer.from(JSON.parse(body).message.raw,'base64url').toString().match(/Message-ID: <([a-f0-9]+)@lordai.net>/)[1]:
+      JSON.parse(body.split('\r\n\r\n')[1].split('\r\n')[0]).appProperties.lordOperation;
+    assert.match(marker,/^[a-f0-9]{48}$/);
+    f.out.push({url,body,headers,marker});
     if(f.lost)throw Error('response lost');
     return Response.json({id:'example-id'});
   };
@@ -109,7 +120,7 @@ for(const p of ['gmail','drive']){
       assert.equal(url,'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id');
       const boundary=headers['Content-Type'].split('boundary=')[1];
       const [,meta,part]=body.split('--'+boundary);
-      assert.deepEqual(JSON.parse(meta.split('\r\n\r\n')[1]),{name:proposal.title,mimeType:'text/plain'});
+      assert.deepEqual(JSON.parse(meta.split('\r\n\r\n')[1]),{name:proposal.title,mimeType:'text/plain',appProperties:{lordOperation:f.out[0].marker}});
       assert.equal(part.split('\r\n\r\n')[1],proposal.body+'\r\n');
     }
   });
@@ -118,9 +129,21 @@ for(const p of ['gmail','drive']){
     const old=approval((await f.run(proposal)).ticket);
     const d=approval((await f.run({...proposal,body:'changed'})).ticket);
     await assert.rejects(f.run(old),/stale/);
-    f.lost=true;
+    f.lost=true;f.unavailable=true;
     await assert.rejects(f.run(d),/external_failed/);
     await assert.rejects(f.run(d),/stale/);
     assert.equal(f.out.length,1);
+  });
+
+  test(p+' reconciles a lost POST, then verifies identical requests without writing again',async t=>{
+    const f=fixture(t,p);await f.link();await f.link(true);
+    f.lost=true;
+    const save=async()=>f.run(approval((await f.run(proposal)).ticket));
+    f.ambiguous=true;await assert.rejects(save(),/unconfirmed/);
+    f.ambiguous=false;
+    assert.deepEqual(await save(),{created:false,verified:true,existing:true});
+    f.invalid=true;await assert.rejects(save(),/unconfirmed/);
+    assert.equal(f.out.length,1);
+    assert.equal(f.reads,4);
   });
 }

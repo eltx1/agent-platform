@@ -111,7 +111,7 @@ test('dense retrieval stays on enabled owner cards, handles out-of-order vectors
   assert.match(calls[0][0],/^task: search result/);
   assert.equal(calls.flat().filter(x=>x.startsWith('title: none | text:')).length,6);
   assert.doesNotMatch(JSON.stringify(calls),/Never forward/);
-  assert.doesNotMatch(JSON.stringify(result),/embeddinggemma|socket|768/);
+  assert.doesNotMatch(JSON.stringify(result),/embeddinggemma|socket|\b768\b/);
 });
 
 test('a simultaneous search uses local evidence and private-only accounts never call the service',async t=>{

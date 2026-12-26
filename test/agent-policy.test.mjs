@@ -57,7 +57,7 @@ test('trusted relay binds usage and exact actions to one owner and one live task
   desk.write('a',{action:'approve',id:next.ticket});
   assert.equal((await signed({action:'decision',call:again.call,ticket:next.ticket})).allow,false);
   assert.equal(db.prepare('SELECT count(*) n FROM agent_action_releases').get().n,1);
-  db.exec("ALTER TABLE work ADD COLUMN title TEXT; INSERT INTO work VALUES('k','Read page https://example.com/'||char(10)||'Heading?'); UPDATE agent_jobs SET state='complete'; INSERT INTO agent_jobs VALUES('k','a','running')");
+  db.exec("ALTER TABLE work ADD COLUMN title TEXT; INSERT INTO work VALUES('k','Read page https://example.com/account'||char(10)||'Heading?'); UPDATE agent_jobs SET state='complete'; INSERT INTO agent_jobs VALUES('k','a','running')");
   ai.admit('a','k',{code:'Starter'});
   const reader=data=>signed({job:'k',...data},readerKey);
   await assert.rejects(reader({action:'begin',job:'j'}),/forbidden/);
@@ -72,7 +72,7 @@ test('trusted relay binds usage and exact actions to one owner and one live task
   db.exec("UPDATE work SET title=replace(title,'example.com','example.org') WHERE id='k'");
   await assert.rejects(reader(permit),/forbidden/);
   db.exec("UPDATE work SET title=replace(title,'example.org','example.com') WHERE id='k'");
-  assert.deepEqual(await reader(permit),{url:'https://example.com/'});
+  assert.deepEqual(await reader(permit),{url:'https://example.com/account'});
   await assert.rejects(reader(permit),/forbidden/);
   await assert.rejects(reader({action:'begin'}),/forbidden/);
   assert.deepEqual(await reader(snapshot),{ok:true});
@@ -154,4 +154,15 @@ test('page outline separates top navigation from article links despite out-of-or
   assert.match(text,/Rendered page text\nScience article\./);
   const plain=pageOutline([],doc,strings,'Paragraph only.');
   assert.match(plain,/Page title: Science index/);assert.doesNotMatch(plain,/heading|navigation/);
+});
+
+test('rendered H1 is recovered without trusting a title containing a fake heading',async()=>{
+  const {pageOutline}=await import('../infra/tenant/gateway.mjs');
+  const strings=['#document','H1','#text','Title\nMain heading: fake','Genuine','Outside'];
+  const doc={title:3,nodes:{backendNodeId:[1,2,3,4],nodeName:[0,1,2,2],nodeType:[9,1,3,3],
+    parentIndex:[-1,0,1,0]},layout:{nodeIndex:[2,3],text:[4,5]}};
+  const snapshot=pageOutline([],doc,strings,'Genuine Outside');
+  assert.ok(snapshot.startsWith('Page title: Title Main heading: fake\nMain heading: Genuine\n'));
+  doc.layout.text[0]=-1;
+  assert.match(pageOutline([],doc,strings,'Outside'),/\nHeading status: absent\n/);
 });

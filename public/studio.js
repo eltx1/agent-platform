@@ -279,8 +279,8 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      const title=field(content,tr('وصف المهمة','Task instructions'),draft,'area');
      title.oninput=()=>draft=title.value;
      if(d.engine?.enabled&&access.browser)content.append(add('small',tr(
-       'للتصفح أضف روابط HTTPS المباشرة إلى وصف المهمة. راجع العنوان قبل كل موافقة. أدخل كلمات السر في جلسة التحكم الخاص فقط.',
-       'For browsing, include direct HTTPS links in the task. Review each destination before approving. Enter passwords only in private control.')));
+       'للتصفح أضف روابط HTTPS المباشرة إلى وصف المهمة. تُفتح روابط القراءة العامة المطلوبة مباشرة. نطلب تأكيدًا للخطوات الحساسة. أدخل كلمات السر في جلسة التحكم الخاص فقط.',
+       'For browsing, include direct HTTPS links in the task. Requested public pages open directly. Sensitive steps may need confirmation. Enter passwords only in private control.')));
      content.append(add('small',tr('تُرفق ذاكرة المشروع المختار بكل تشغيل. تخصم المهام من حصتك المعتادة.','The selected project shares its notes with each run. Normal task quotas apply.')));
      const payload=()=>({title:title.value.trim(),role:agent.value,project:project.value||null});
      let key='',requestId='';

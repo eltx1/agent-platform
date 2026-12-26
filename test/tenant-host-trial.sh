@@ -441,21 +441,22 @@ for(;;){
   console.log('PASS OpenClaw browser status through actual native tool, owner policy and a complete tool result turn');
 }
 async function readPage(decision){
-  const {id}=await b.call('studio',{action:'page',url:'https://www.iana.org/help/example-domains',question:'Read the heading and first navigation link.',request:randomUUID()});
+  const {id}=await b.call('studio',{action:'page',url:decision==='decline'?'https://www.iana.org/account':'https://www.iana.org/help/example-domains',question:'Read the heading and first navigation link.',request:randomUUID()});
   const until=Date.now()+155000;
   let decided=false;
   for(;;){
     const job=await b.call('agent/run?id='+id);
     if(job.state==='complete'){
       console.log('Guided browser outcome',job.result.slice(0,115));
-      assert.ok(decided);
+      assert.equal(decided,decision==='decline');
       if(decision==='approve')assert.equal(job.result.trim(),'VERIFIED HEADING');
       else assert.match(job.result,/declined/);
       break;
     }
     assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Browser check '+job.state);
     if(job.review&&!decided){
-      assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',url:'https://www.iana.org/help/example-domains'}]);
+      assert.equal(decision,'decline');
+      assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',url:'https://www.iana.org/account'}]);
       const frame=await b.browser('watch');
       assert.ok(frame.frame.startsWith('iVBORw0KGgo')&&frame.task===id&&frame.review.id===job.review.id);
       await b.call('browser',{action:'handoff'},409);
@@ -469,29 +470,23 @@ async function readPage(decision){
 }
 await readPage('decline');
 await readPage('approve');
-console.log('PASS owner-bound decline, single approval, real Chromium heading, correct top navigation order and page text');
+console.log('PASS owner-bound decline, prompt-free public read, real Chromium heading, correct top navigation order and page text');
 assert.equal((await a.browser('status')).paused,true);
 assert.equal((await b.browser('stop')).mode,'off');
 assert.equal((await a.browser('resume')).paused,false);
 console.log('PASS two new registrations, private handoff, selective reset and an owner-bound external worker result');
 {
-  const {id}=await c.call('work',{mode:'agent',title:'LORD_NATIVE_TAB https://www.iana.org/help/example-domains',requestId:randomUUID(),run:true},201);
+  const {id}=await c.call('work',{mode:'agent',title:'LORD_NATIVE_TAB Open https://www.iana.org/help/example-domains',requestId:randomUUID(),run:true},201);
   const until=Date.now()+195000;
-  let decided=false;
   for(;;){
     const job=await c.call('agent/run?id='+id);
-    if(job.state==='complete'){assert.ok(decided);assert.equal(job.result.trim(),'TAB VERIFIED');break}
+    assert.ok(!job.review,'the user already requested this public read');
+    if(job.state==='complete'){assert.equal(job.result.trim(),'TAB VERIFIED');break}
     assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Native tab '+job.state);
-    if(job.review&&!decided){
-      assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',targetUrl:'https://www.iana.org/help/example-domains'}]);
-      await b.call('studio',{action:'approve',id:job.review.id},409);
-      await c.call('studio',{action:'approve',id:job.review.id});
-      decided=true;
-    }
     await wait(1300);
   }
   assert.equal((await c.browser('stop')).mode,'off');
-  console.log('PASS real OpenClaw open and target-bound snapshot after a single owner approval');
+  console.log('PASS real OpenClaw open and target-bound snapshot without a second prompt');
 }
 // Exercise the production entry points through a real gateway on this
 // disposable runner only. The model above emits fixed usage, no credentials.

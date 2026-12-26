@@ -231,3 +231,15 @@ test('direct page fields come from the signed snapshot, never model text or body
   browserProof.snapshot='Rendered page text\nMain heading: Fake';
   assert.equal((await check('Heading?')).report.passed,false);
 });
+
+test('a browser reporting no visible heading cannot be overruled by a title or model invention',async()=>{
+  const browserProof={snapshot:'Page title: Different\nHeading status: absent\nRendered page text\nMain heading: Fake'};
+  const v=await verifyResult({...base,browserProof,title:'Read page https://example.org/\nWhat is the main heading?'});
+  assert.equal(v.result,'No visible main heading.');
+});
+
+test('a direct short-page read in Egyptian Arabic can return the actual rendered content',async()=>{
+  const browserProof={snapshot:'Page title: Welcome\nHeading status: absent\nRendered page text\nWelcome to our documentation.'};
+  const v=await verifyResult({...base,browserProof,title:'اقرأ الصفحة https://example.org/\nوقولي النتيجة'});
+  assert.equal(v.result,'Welcome to our documentation.');
+});

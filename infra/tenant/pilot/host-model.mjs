@@ -107,6 +107,18 @@ const browserCall=(args,id=callId())=>({type:'function',id,function:{name:'brows
 const passive=new Set(['status','tabs','snapshot','screenshot']);
 const permitted=new Set([...passive,'start','stop','open','navigate','focus','close','text','act','dialog']);
 const disallowedArgs=new Set(['browser','systemProfile','into','domains','profileId','dashboard','node','fn','path','paths','inputRef','actions','__proto__','constructor','prototype']);
+// No click, keystroke, script or navigation is implicit in these operations.
+function passiveStep(args){
+  if(passive.has(args.action))return true;
+  const keys=(v,list)=>Object.keys(v).every(k=>list.includes(k));
+  const base=['action','targetId','timeoutMs','target','profile'];
+  if(['start','focus'].includes(args.action))return keys(args,base);
+  if(args.action!=='act')return false;
+  const req=args.request??args;
+  if(args.request&&!keys(args,[...base,'request']))return false;
+  if(req.kind==='scrollIntoView')return keys(req,[...base,'kind','ref']);
+  return req.kind==='wait'&&Number.isInteger(req.timeMs)&&req.timeMs>=0&&req.timeMs<=10000&&keys(req,[...base,'kind','timeMs']);
+}
 function browserRequest(args){
   if(!args||Array.isArray(args)||!permitted.has(args.action))throw Error();
   if(args.profile!==undefined&&args.profile!=='openclaw')throw Error();
@@ -384,7 +396,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
       const until=Date.now()+45000,ticket=result.ticket;
       if(opening)opening.ticket=ticket;
       do{
-        await wait(900,undefined,{signal});
+        if(result.waiting||!result.direct)await wait(900,undefined,{signal});
         result=await query({action:'decision',ticket,call:selected.call});
       }while(result.waiting&&Date.now()<until);
     }
@@ -458,7 +470,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
         if(tool.type!=='function'||tool.function?.name!=='browser')throw Error();
         const value=tool.function.arguments;
         const args=browserRequest(typeof value==='string'?JSON.parse(value):value);
-        if(!passive.has(args.action))changes.push(args);
+        if(!passiveStep(args))changes.push(args);
         if(args.action==='open'&&selected.jobId){
           if(reply.tool_calls.length!==1)throw Error();
           opening={job:selected.jobId,url:args.targetUrl??args.url};

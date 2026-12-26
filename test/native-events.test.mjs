@@ -167,3 +167,67 @@ test('open task refreshes the timeline in either language on progress alone and 
   assert.equal(dialog.open,false);
   assert.equal(body.querySelector('.run-live-step'),undefined);
 });
+
+import {scopedOpen,publicReadUrl,directRead} from '../lib/read-scope.mjs';
+import {sensitive} from '../lib/studio.mjs';
+test('a public read never creates a review or owner decision and the signed permit is single-use',async t=>{
+  const {db,reader,kinds,policy,analyze}=fixture(t);
+  db.exec("UPDATE work SET title='Read page https://example.org/help'||char(10)||'Heading?' WHERE id='b'");
+  const {ticket}=await reader({action:'begin'});
+  assert.equal(policy.pending('bob','b'),null);
+  assert.deepEqual(await reader({action:'permit',ticket}),{url:'https://example.org/help'});
+  await assert.rejects(reader({action:'permit',ticket}),/forbidden/);
+  await reader({action:'snapshot',ticket,text:'Main heading: Hello'});
+  const result=await analyze({action:'select'});
+  assert.equal(result.page.snapshot,'Main heading: Hello');
+  await assert.rejects(reader({action:'begin'}),/forbidden/);
+  assert.deepEqual(kinds('bob','b'),['page-released','page-read','page-analysis']);
+});
+
+test('native OpenClaw open is prompt-free for a requested public URL, keeping finishOpen bound',async t=>{
+  const {db,model,policy}=fixture(t);
+  db.exec("UPDATE work SET title='Open https://example.com and read the heading' WHERE id='a'");
+  const url='https://example.com/';
+  const {call}=await model({action:'select',bindBrowser:true});
+  const detail=JSON.stringify([{action:'open',targetUrl:url}]);
+  const {ticket,direct}=await model({action:'result',call,browser:true,detail});
+  assert.equal(direct,true);
+  assert.equal(policy.pending('alice','a'),null);
+  assert.deepEqual(await model({action:'decision',call,ticket}),{allow:true});
+  const turn=await model({action:'select',bindBrowser:true});
+  const finish={action:'finishOpen',call:turn.call,url,ticket};
+  assert.deepEqual(await model(finish),{allow:true});
+  await assert.rejects(model(finish),/forbidden/);
+  const next=await model({action:'select',bindBrowser:true});
+  await model({action:'result',call:next.call,browser:true,detail:detail.replace('example.com','other.org')});
+  assert.ok(policy.pending('alice','a'));
+});
+test('writing a post and ordering data are distinct from publishing or buying',()=>{
+  for(const title of ['Return CSV rows in that order.','Write a Facebook post','Summarize the book'])assert.equal(sensitive(title),false);
+  for(const title of ['Write a post and publish it','Place an order','Book a hotel','انشر التقرير','Send the report'])assert.equal(sensitive(title),true);
+});
+
+test('public read scope is specific to the supplied URL and single read action',()=>{
+  const title='Compare https://example.com/ and https://docs.example.org/help';
+  const ask=(url,extra={})=>JSON.stringify([{action:'open',targetUrl:url,...extra}]);
+  assert.ok(scopedOpen(title,ask('https://example.com')));
+  assert.ok(scopedOpen(title,ask('https://docs.example.org/help')));
+  for(const url of ['https://docs.example.org/other','https://other.example.com/','https://example.com/?from=private',
+    'https://example.com/#x','https://example.com/%2elogout','https://127.1','https://intranet.local',
+    'https://example.com/logout','https://example.com/account','https://example.com/checkout','https://example.com/delete']){
+    assert.equal(scopedOpen(title,ask(url)),false,url);
+    if(!url.endsWith('other')&&!url.includes('other.example'))assert.equal(publicReadUrl(url),null,url);
+  }
+  for(const extra of [{action:'act'},{targetId:'another'},{request:{kind:'click'}},{url:'https://example.com'}])
+    assert.equal(scopedOpen(title,ask('https://example.com',extra)),false);
+  assert.equal(scopedOpen('Do not open https://example.com',ask('https://example.com')),false);
+  assert.equal(scopedOpen(title,JSON.stringify([{action:'open',url:'https://example.com'},{action:'act'}])),false);
+});
+
+test('direct read accepts single Arabic and English questions, retaining multi-step work',()=>{
+  assert.equal(directRead('افتح موقع example.com وقولي العنوان'),'اقرأ الصفحة https://example.com/\nوقولي العنوان');
+  assert.equal(directRead('Open example.com and tell me the title'),'Read page https://example.com/\nand tell me the title');
+  for(const text of ['Open example.com and click submit','Open example.com and compare https://another.org',
+    'Open example.com/login','Open example.com?delete=1','Do not open example.com','افتح example.com واضغط وقولي النتيجة'])
+    assert.equal(directRead(text),text);
+});

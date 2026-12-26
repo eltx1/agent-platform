@@ -41,11 +41,30 @@ export function pageOutline(nodes,doc,strings,visible){
   records.sort((a,b)=>a.pos-b.pos);
   const top=records.filter(v=>v.area==='header'&&v.role==='link').map(v=>v.label.slice(0,180)).slice(0,40);
   const headings=records.filter(v=>v.role==='heading');
-  const first=headings.find(h=>h.pos===primary)||headings[0];
+  let first=headings.find(h=>h.pos===primary);
+  // Chromium can omit an accessible name. Recover the visible text of
+  // the actual heading, without using the tab title or hidden descendants.
+  if(!first&&primary>=0&&doc.layout){
+    const fragments=[];
+    for(let i=0;i<doc.layout.text.length;i++){
+      const t=doc.layout.text[i],node=doc.layout.nodeIndex[i];
+      if(t<0||tree.nodeType[node]!==3)continue;
+      let inside=false,blocked=false;
+      for(let p=node;p>=0;p=tree.parentIndex[p]){
+        if(p===primary)inside=true;
+        if(['INPUT','TEXTAREA','SELECT','SCRIPT','STYLE','NOSCRIPT'].includes(strings[tree.nodeName[p]]))blocked=true;
+      }
+      if(inside&&!blocked)fragments.push(strings[t]);
+    }
+    const label=fragments.join(' ').replace(/\s+/g,' ').trim();
+    if(label)first={label};
+  }
+  first??=headings[0];
   const result=[];
-  const title=strings[doc.title]?.trim();
+  const title=strings[doc.title]?.replace(/\s+/g,' ').trim();
   if(title)result.push('Page title: '+title.slice(0,400));
   if(first)result.push('Main heading: '+first.label.slice(0,400));
+  if(!first)result.push('Heading status: absent');
   if(top.length)result.push('Top navigation links in order: '+JSON.stringify(top));
   for(const [area,group] of [['header','Header'],['content','Main content'],['navigation','Other navigation'],['footer','Footer']]){
     const items=records.filter(v=>v.area===area&&v.role!=='StaticText').map(v=>v.role+': '+v.label);
@@ -178,7 +197,7 @@ async function readPage(k,{job,ar}){
     let step;
     const until=Date.now()+45000;
     do{
-      await delay(850);
+      if(step?.waiting)await delay(850);
       step=await ask({action:'permit',ticket});
     }while(step.waiting&&Date.now()<until);
     if(!step.url)return ar?'اترفضت خطوة المتصفح أو انتهت المهلة. الخطوة ما اتنفذتش.':'The browser step was declined or expired. No page was opened.';

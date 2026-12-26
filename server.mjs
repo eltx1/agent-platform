@@ -1,3 +1,4 @@
+import {directRead} from './lib/read-scope.mjs';
 import {generation} from './lib/generation.mjs';
 import {talkStarts} from './lib/talk-start.mjs';
 import {checkAllowance} from './lib/token-budget.mjs';
@@ -1215,7 +1216,9 @@ async function api(req,res,path) {
   if(path==='/api/work'){
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');
-    const title=field(data.title,2000);
+    let title=field(data.title,2000);
+    if(mode==='agent'&&data.run===true&&!data.file&&!data.previous&&!data.sourceEntry&&
+       (!data.format||['auto','txt'].includes(data.format))&&!sensitive(title))title=directRead(title);
     if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}
     const result=mode==='compare'?JSON.stringify(compare(field(data.left,12000),field(data.right,12000))):'';
     if(mode==='compare')return json(res,201,{id:product.compareWork(user.id,data.requestId??randomUUID(),title,result)});

@@ -114,3 +114,15 @@ test('warm browser scopes do not survive a change of task hosts, diagnostics nev
   assert.deepEqual(starts,[['a.example.org'],['b.example.org'],[]]);
   await runtime.drain();
 });
+
+test('routine OpenClaw setup and scrolling stay passive while clicks and input require a decision',async t=>{
+  const h=await harness(t);
+  for(const args of [{action:'start'},{action:'focus',targetId:'a'},{action:'act',request:{kind:'scrollIntoView',ref:'b'}},
+    {action:'act',kind:'wait',timeMs:800}]){
+    await h.post(args);assert.equal(h.decisions.at(-1).detail,'');
+  }
+  for(const args of [{action:'act',kind:'click',ref:'b'},{action:'act',request:{kind:'type',text:'test'}},
+    {action:'act',kind:'wait',timeMs:200,request:{kind:'click',ref:'x'}}]){
+    await h.post(args);assert.deepEqual(JSON.parse(h.decisions.at(-1).detail),[args]);
+  }
+});

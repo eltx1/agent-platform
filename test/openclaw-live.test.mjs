@@ -181,7 +181,7 @@ for(const state of ['approved','declined'])test('signed browser review is live, 
 });
 test('a signed page review cannot release a page under a different attempt',async t=>{
   const {db,send,count,decide}=signedRelay(t);
-  db.prepare('UPDATE work SET title=?').run('Read page https://example.org/\nSummarize this');
+  db.prepare('UPDATE work SET title=?').run('Read page https://example.org/account\nSummarize this');
   const page=data=>send({job:'j',...data},{key:'reader',reader:true});
   const {ticket}=await page({action:'begin'});
   assert.equal(count(),1);

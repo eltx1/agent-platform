@@ -5,7 +5,7 @@ import {setImmediate as nextTick} from 'node:timers/promises';
 import {agentJobs} from '../lib/agent-jobs.mjs';
 import {conversations} from '../lib/conversations.mjs';
 
-function fixture(t,{online=false,legacy=false}={}){
+function fixture(t,{online=false,legacy=false,verify=null}={}){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   t.mock.timers.enable({apis:['setInterval']});
@@ -30,7 +30,7 @@ function fixture(t,{online=false,legacy=false}={}){
     INSERT INTO usage_agent VALUES ('a','reservation','old','2025-01');
   `);
   const chats=conversations(db);
-  return {db,jobs:agentJobs(db,product),usage,chats};
+  return {db,jobs:agentJobs(db,product,{verify}),usage,chats};
 }
 
 test('owner-only history paginates across equal timestamps and older drafts',t=>{
@@ -104,4 +104,24 @@ test('legacy in-flight run survives restart with a truthful timeline and retains
   assert.equal(run.events[1].created,20);
   assert.throws(()=>jobs.cancel('a','old'),{code:'cannot_cancel'});
   assert.equal(usage('a'),1);
+});
+
+test('review gate holds a draft, persists owner-only evidence and never repeats dispatch',async t=>{
+  let finish;
+  const {jobs}=fixture(t,{online:true,verify:()=>new Promise(resolve=>{finish=resolve})});
+  const {id}=jobs.draft('a','Return JSON only');
+  const calls=t.mock.method(globalThis,'fetch',async()=>Response.json({taskId:id,workspaceId:'a',result:'wrong'}));
+  jobs.enqueue('a',id);
+  t.mock.timers.tick(1000);
+  await nextTick();
+  assert.equal(jobs.detail('a',id).state,'running');
+  assert.throws(()=>jobs.artifact('a',id));
+  finish({report:{passed:false,reason:'mismatch',checks:[false]}});
+  await nextTick();
+  const detail=jobs.detail('a',id);
+  assert.equal(detail.state,'uncertain');
+  assert.equal(detail.verification.reason,'mismatch');
+  assert.throws(()=>jobs.detail('b',id));
+  assert.throws(()=>jobs.artifact('a',id));
+  assert.equal(calls.mock.callCount(),1);
 });

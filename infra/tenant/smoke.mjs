@@ -9,13 +9,14 @@ import {workOperation} from './native-work.mjs';
 import {mkdtempSync,writeFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {keyOf} from './pool.mjs';
-import {options,sandbox,desktop,agentFrame,runCell} from './docker.mjs';
+import {options,sandbox,desktop,agentFrame,runCell,reopenSite} from './docker.mjs';
 import {checkViewer} from './smoke-viewer.mjs';
 import {waitForGateway,inferMedia} from './gateway.mjs';
 import {checkLimits,checkVolume,checkNetworks,ownerLabel} from './guards.mjs';
 import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:120000}).trim();
+assert.deepEqual(await reopenSite('<!doctype html><main><h1>Preview</h1><a href="#details">Go</a><section id="details"><article>Text</article></section></main>'),{opened:true});
 assert.deepEqual(await runCell('from statistics import mean\nprint(mean([4,8,12]))'),{state:'done',output:'8\n'});
 assert.deepEqual(await runCell('import csv, io\nprint(sum(int(r["n"]) for r in csv.DictReader(io.StringIO(input_text))))',
   'label,n\n"أ",9\n"ب",7'),{state:'done',output:'16\n'});

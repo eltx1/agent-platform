@@ -400,3 +400,45 @@ export async function runCell(code,input){
     if(stopped)await execute('docker',['rm','-f',id],{timeout:3000,env}).catch(()=>{});
   }
 }
+
+// Reopen the exported index in a disposable browser. No tenant mounts, network,
+// agent credentials, model-supplied URL, or reused browser profile.
+export async function inspectSite(){
+  const {createServer}=await import('node:http');
+  const {execFile}=await import('node:child_process');
+  const chunks=[];
+  for await(const chunk of process.stdin)chunks.push(chunk);
+  const html=Buffer.concat(chunks).toString();
+  const server=createServer((req,res)=>{
+    if(req.url!=='/')return res.writeHead(404).end();
+    res.writeHead(200,{'content-type':'text/html; charset=utf-8',
+      'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"});
+    res.end(html);
+  });
+  server.listen(0,'127.0.0.1',()=>{
+    execFile('/usr/bin/chromium',['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
+      '--user-data-dir=/tmp/profile','--dump-dom','http://127.0.0.1:'+server.address().port+'/'],
+      {timeout:10000,maxBuffer:262144},(error,dom)=>{
+        const ok=!error&&dom.includes('<main>')&&dom.includes('<h1>')&&dom.includes('href="#details"')&&
+          dom.includes('id="details"')&&dom.includes('<article>')&&dom.split('<article>').length===html.split('<article>').length;
+        process.stdout.write(ok?'ok':'failed',()=>process.exit(0));
+      });
+  });
+}
+export async function reopenSite(html){
+  const id='lord-site-'+randomBytes(16).toString('hex');
+  const env={PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST};
+  const args=['run',sandbox(),'--rm','-i','--pull=never','--name',id,'--user=node','--network=none',
+    '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--cpus=1',
+    '--memory=384m','--memory-swap=384m','--tmpfs=/tmp:rw,nosuid,nodev,size=128m','--log-driver=none',
+    '--entrypoint=/usr/bin/timeout',image,'-s','KILL','14','/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin',
+    'node','-e','('+inspectSite+')()'];
+  const call=execute('docker',args,{env,timeout:17000,maxBuffer:8192});
+  call.child.stdin.on('error',()=>{});
+  call.child.stdin.end(html);
+  try{return {opened:(await call).stdout==='ok'}}
+  catch{
+    await execute('docker',['rm','-f',id],{env,timeout:3000}).catch(()=>{});
+    throw Error('Browser unavailable');
+  }
+}

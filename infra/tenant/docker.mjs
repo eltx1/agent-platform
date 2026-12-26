@@ -417,11 +417,12 @@ export async function inspectSite(){
   });
   server.listen(0,'127.0.0.1',()=>{
     execFile('/usr/bin/chromium',['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
+      '--disable-extensions','--disable-dev-shm-usage','--disable-component-update','--no-default-browser-check',
       '--user-data-dir=/tmp/profile','--dump-dom','http://127.0.0.1:'+server.address().port+'/'],
-      {timeout:10000,maxBuffer:262144},(error,dom)=>{
+      {timeout:24000,killSignal:'SIGKILL',maxBuffer:524288},(error,dom)=>{
         const ok=!error&&dom.includes('<main>')&&dom.includes('<h1>')&&dom.includes('href="#details"')&&
           dom.includes('id="details"')&&dom.includes('<article>')&&dom.split('<article>').length===html.split('<article>').length;
-        process.stdout.write(ok?'ok':'failed',()=>process.exit(0));
+        process.stdout.write(ok?'ok':error?'launch':'dom',()=>process.exit(0));
       });
   });
 }
@@ -431,14 +432,19 @@ export async function reopenSite(html){
   const args=['run',sandbox(),'--rm','-i','--pull=never','--name',id,'--user=node','--network=none',
     '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--cpus=1',
     '--memory=384m','--memory-swap=384m','--tmpfs=/tmp:rw,nosuid,nodev,size=128m','--log-driver=none',
-    '--entrypoint=/usr/bin/timeout',image,'-s','KILL','14','/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin',
+    '--entrypoint=/usr/bin/timeout',image,'-s','KILL','30','/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin',
     'node','-e','('+inspectSite+')()'];
-  const call=execute('docker',args,{env,timeout:17000,maxBuffer:8192});
+  const call=execute('docker',args,{env,timeout:52000,killSignal:'SIGKILL',maxBuffer:8192});
   call.child.stdin.on('error',()=>{});
   call.child.stdin.end(html);
-  try{return {opened:(await call).stdout==='ok'}}
-  catch{
-    await execute('docker',['rm','-f',id],{env,timeout:3000}).catch(()=>{});
-    throw Error('Browser unavailable');
+  let result;
+  try{result=await call}
+  catch(error){
+    await execute('docker',['rm','-f',id],{env,timeout:3000,killSignal:'SIGKILL'}).catch(()=>{});
+    // Never propagate command arguments, browser output or HTML into logs.
+    const reason=error.killed?'deadline':Number.isInteger(error.code)?'exit '+error.code:'transport';
+    throw Error('Site container unavailable: '+reason);
   }
+  if(result.stdout==='launch')throw Error('Chromium failed to render the local preview');
+  return {opened:result.stdout==='ok'};
 }

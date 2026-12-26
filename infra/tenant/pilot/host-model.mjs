@@ -342,6 +342,8 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(!selected.probe){
     if(!selected.route||!selected.call)throw Error('Policy unavailable');
     request.model=selected.route;
+    // Bind chat abuse tracking to the authenticated workspace, never to a thread or a client field.
+    if(scope&&selected.route==='chat')request.safety_identifier=createHash('sha256').update('lord-chat-safety-v1:'+owner).digest('hex');
     request.max_tokens=selected.limit;
   }
   request.stream=Boolean(selected.liveText&&body.stream);

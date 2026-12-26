@@ -245,7 +245,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     const node=content.querySelector('.run-current .run-delta');
     if(!node||!feed||feed.id!==selected||owner()!==session)return;
     const stick=content.scrollHeight-content.scrollTop-content.clientHeight<90;
-    node.textContent=feed.text;
+    node.textContent=feed.text?(lang()==='ar'?'مسودة أثناء التنفيذ':'Draft in progress')+'\n'+feed.text:'';
     node.hidden=!feed.text;
     if(stick)content.scrollTop=content.scrollHeight;
   }
@@ -908,6 +908,26 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     }
     if(job.state==='queued')answer.append(button(t('cancel'),()=>action('/api/agent/cancel',job.id),'run-cancel'));
     if(job.state==='cancelled'&&!job.control?.resumes)answer.append(element('p',t('cancelled'),'muted'));
+    if(job.verification){
+      const ar=lang()==='ar',v=job.verification;
+      const notes=[];
+      if(v.passed){
+        notes.push((ar?'تمت مراجعة المتطلبات':'Requirements reviewed')+' · '+v.checks.length+'/'+v.checks.length);
+        if(v.repaired)notes.push(ar?'تم التصحيح وإعادة الفحص':'Corrected and rechecked');
+        if(v.evidence.python==='done')notes.push(ar?'نجحت اختبارات Python':'Python tests passed');
+        if(v.evidence.browser)notes.push(ar?'تم فتح الصفحة في المتصفح':'Page opened in browser');
+        if(v.evidence.file)notes.push(ar?'تم فحص الملف':'File checked');
+      }else{
+        const reasons={
+          mismatch:['النتيجة لم تستوفِ كل المتطلبات','The result did not meet all requirements'],
+          quota:['الرصيد لا يكفي لإكمال المراجعة','Insufficient tokens to finish the review'],
+          sandbox:['تعذّر إكمال الفحص في البيئة المعزولة','Sandbox check unavailable'],
+          review:['تعذّر تأكيد النتيجة','Review inconclusive']
+        };
+        notes.push((reasons[v.reason]||reasons.review)[ar?0:1]);
+      }
+      answer.append(element('p',notes.join(' · '),v.passed?'muted':'attention run-limit-review'));
+    }
     if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
     if(job.state==='complete'){
       if(job.control?.parts?.some(p=>p.replyLimitReached)){

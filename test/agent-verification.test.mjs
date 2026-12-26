@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {spawnSync} from 'node:child_process';
+import {verifyResult,reopen,needsReview} from '../lib/agent-verification.mjs';
+import {verificationRuntime} from '../lib/verification-runtime.mjs';
+import {siteSourceZip} from '../lib/agent-site-artifact.mjs';
+import {safeCsv} from '../lib/agent-csv.mjs';
+import {aiControl} from '../lib/ai-control.mjs';
+import {platform} from '../lib/platform.mjs';
+import {subscriptionEvents} from '../lib/subscriptions.mjs';
+
+const pass=quote=>({covered:true,checks:[{id:0,ok:true,quote}]});
+const base={format:'txt',title:'give answer',raw:'42',normalize:s=>s};
+const scripted=(...answers)=>async()=>JSON.stringify(answers.shift());
+const plan={requirements:['Answer']};
+
+test('short ordinary messages stay cheap, substantial and structured tasks are checked',()=>{
+  assert.equal(needsReview('hello','txt',null,'hi'),false);
+  for(const title of ['JSON فقط','اكتب كود','١- اقرأ ٢- لخص','x'.repeat(220)])assert.ok(needsReview(title,'txt',null,''));
+  assert.ok(needsReview('hi','site',null,''));
+});
+
+test('model approval cannot override malformed strict JSON; repair receives a new audit',async()=>{
+  const raw='Done: {"score":14}';
+  const bad=await verifyResult({...base,title:'JSON فقط',raw,ask:scripted(plan,pass('14'))});
+  assert.equal(bad.report.passed,false);
+  const good=await verifyResult({...base,title:'JSON only',raw,ask:scripted(plan,
+    {...pass('14'),edits:[{id:-1,from:'Done: ',to:''}]},pass('14'))});
+  assert.equal(good.result,'{"score":14}');
+  assert.equal(good.report.evidence.json,true);
+  assert.equal(good.report.repaired,true);
+});
+
+test('14 real passing assertions do not excuse a wrong conclusion, no rerun of unchanged code',async()=>{
+  const tests=Array.from({length:14},(_,i)=>'assert double('+i+') == '+2*i).join('\n');
+  const raw='```python\ndef double(n): return n*2\n```\nAnswer: 27';
+  let calls=0;
+  const cell=async code=>{
+    calls++;
+    assert.equal(code.split('assert ').length,15);
+    assert.equal(spawnSync('python3',['-I','-S','-c',code]).status,0);
+    return {state:'done'};
+  };
+  const audit=ok=>({covered:true,checks:[{id:0,ok:true,quote:'return n*2'},{id:1,ok,quote:ok?'28':''}],
+    edits:[{id:1,from:'27',to:'28'}]});
+  const out=await verifyResult({...base,raw,cell,title:'Write double(n) and give double(14)',
+    ask:scripted({requirements:['code','answer'],tests},audit(false),audit(true))});
+  assert.equal(out.result,raw.replace('27','28'));
+  assert.equal(calls,1);
+  assert.ok(out.report.passed);
+});
+
+test('reject missing, duplicate and fabricated evidence, ambiguous edit or second failure',async()=>{
+  for(const audit of [{covered:true,checks:[]},pass('fake'),{covered:false,checks:pass('42').checks},
+    {covered:true,checks:[...pass('42').checks,...pass('42').checks]},
+    {covered:true,checks:[{id:0,ok:false}],edits:[{id:0,from:'4',to:'9'}]}]){
+    const out=await verifyResult({...base,raw:'42 42',ask:scripted(plan,audit)});
+    assert.equal(out.report.passed,false);
+    assert.equal(out.result,undefined);
+  }
+  const fail={covered:true,checks:[{id:0,ok:false}],edits:[{id:0,from:'42',to:'43'}]};
+  const out=await verifyResult({...base,ask:scripted(plan,fail,fail,pass('43'))});
+  assert.equal(out.report.passed,false);
+  assert.ok(out.report.repaired);
+});
+
+test('reopens the actual site export, refuses corruption or an unavailable browser',async()=>{
+  const raw=JSON.stringify({language:'en',theme:'ink',brand:'Demo',title:'Heading',summary:'Hi',button:'Go',sections:[{title:'X',body:'Y'}]});
+  for(const opened of [true,false]){
+    const out=await verifyResult({...base,format:'site',raw,ask:scripted(plan,pass('Heading')),
+      openSite:async html=>opened&&html.includes('<h1>Heading</h1>')});
+    assert.equal(out.report.passed,opened);
+  }
+  const bytes=siteSourceZip('safe');
+  bytes[40]^=1;
+  assert.throws(()=>reopen(bytes,'index.html'));
+  assert.throws(()=>reopen(siteSourceZip('test'),'other'));
+});
+
+test('spreadsheet and document exports survive independent decompression and CRC checks',async()=>{
+  const sheet=await verifyResult({...base,format:'csv',raw:'a,b\n1,=2',normalize:safeCsv,ask:scripted(plan,pass('1'))});
+  assert.equal(sheet.report.evidence.file,'xlsx');
+  assert.match(sheet.result,/'=2/);
+  const doc=await verifyResult({...base,title:'docx',ask:scripted(plan,pass('42'))});
+  assert.equal(doc.report.evidence.file,'docx');
+});
+
+test('two admin-selected routes, no tool grants, billed once each under the same job, quota fails closed',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT UNIQUE);
+    INSERT INTO users VALUES('a','member');
+    CREATE TABLE inference_uses(user,period,state);
+    CREATE TABLE posts(id TEXT PRIMARY KEY,user,body);
+    CREATE TABLE work(id TEXT PRIMARY KEY,user,mode,title,result,created);
+    CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state,created,updated);`);
+  const product=platform(db,5,null,{live:true,active:true});
+  subscriptionEvents(db);
+  aiControl(db,{model:'chat',admin:()=>false});
+  db.exec("INSERT INTO ai_models VALUES('agent','Gateway',1,0,NULL,NULL); UPDATE ai_access SET route='agent' WHERE channel='agent'");
+  const routes=[];
+  const run=verificationRuntime(db,{allowed:()=>true},{CHAT_GATEWAY_URL:'http://localhost'},async(url,options)=>{
+    const body=JSON.parse(options.body);
+    routes.push(body.model);
+    assert.equal(body.tools,undefined);
+    return Response.json({choices:[{message:{content:JSON.stringify(routes.length===1?plan:pass('42'))},finish_reason:'stop'}],
+      usage:{prompt_tokens:40,completion_tokens:20}});
+  });
+  const input={...base,job:{owner:'a',id:'job'},active:()=>true};
+  const out=await run(input);
+  assert.equal(out.result,'42');
+  assert.deepEqual(routes,['agent','chat']);
+  assert.equal(product.budget.receipt('a','job').tokenUsage.tokens,120);
+  assert.equal(db.prepare('SELECT count(*) n FROM ai_ledger').get().n,2);
+  db.exec("UPDATE token_plans SET cap=1 WHERE plan='Starter'");
+  assert.equal((await run(input)).report.reason,'quota');
+  assert.equal(routes.length,2);
+});
+
+test('a changed Python implementation in JSON is tested again before release',async()=>{
+  const runs=[];
+  const out=await verifyResult({...base,title:'Python in JSON only',raw:'{"code":"def double(n): return n+2"}',
+    cell:async code=>{
+      runs.push(code);
+      return {state:spawnSync('python3',['-I','-S','-c',code]).status===0?'done':'error'};
+    },
+    ask:scripted({...plan,python:true,tests:'assert double(3) == 6'},
+      {covered:true,checks:[{id:0,ok:false}],edits:[{id:0,from:'n+2',to:'n*2'}]},pass('n*2'))});
+  assert.equal(runs.length,2);
+  assert.equal(out.report.evidence.python,'done');
+  assert.equal(JSON.parse(out.result).code,'def double(n): return n*2');
+});
+
+test('a correction cannot replace content supporting a passing requirement',async()=>{
+  const out=await verifyResult({...base,raw:'keep wrong',
+    ask:scripted({requirements:['first','second']},{covered:true,
+      checks:[{id:0,ok:true,quote:'keep'},{id:1,ok:false}],edits:[{id:1,from:'keep wrong',to:'replacement'}]})});
+  assert.equal(out.report.repaired,false);
+  assert.equal(out.report.passed,false);
+});

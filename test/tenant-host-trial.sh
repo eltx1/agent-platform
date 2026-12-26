@@ -90,6 +90,15 @@ createServer(async(q,r)=>{
   const stream=JSON.parse(data).stream;
   const common={id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),model:'synthetic'};
   const payload=JSON.parse(data),guided=payload.messages?.[0]?.content?.includes('provided browser snapshot');
+  if(payload.messages?.[0]?.content?.startsWith('You are a read-only auditor.')){
+    if(payload.tools||payload.messages.length!==2)return r.writeHead(422).end();
+    const packet=JSON.parse(payload.messages[1].content);
+    const audit=packet.requirements?
+      {covered:true,checks:[{id:0,ok:true,quote:packet.deliverable.trim()}]}:{requirements:['Return the fixture answer']};
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',
+      usage:{prompt_tokens:7,completion_tokens:3,total_tokens:10},
+      choices:[{index:0,message:{role:'assistant',content:JSON.stringify(audit)},finish_reason:'stop'}]}));
+  }
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('LORD_HUB_TRIAL'))){
     const input=JSON.stringify(payload.messages.filter(m=>m.role==='user'));
     // Require the reviewed bytes to pass all the way through OpenClaw.
@@ -555,7 +564,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   for(;;){
     const run=await c.call('agent/run?id='+task.id);
     if(run.state==='complete'){
-      assert.equal(run.result.trim(),'BUDGET RECEIPT');assert.equal(run.tokenUsage.tokens,40);
+      assert.equal(run.result.trim(),'BUDGET RECEIPT');assert.equal(run.tokenUsage.tokens,60);assert.ok(run.verification.passed);
       break;
     }
     assert.ok(['queued','running'].includes(run.state)&&Date.now()<acpLimit,'ACP reply '+run.state);
@@ -563,8 +572,8 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   }
   assert.equal(db.prepare('SELECT count(*) n FROM task_acp_turns WHERE job=?').get(task.id).n,0);
   assert.equal(db.prepare("SELECT count(*) n FROM agent_activity WHERE job=? AND kind='agent-request'").get(task.id).n,1);
-  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+206);
-  console.log('PASS isolated OpenClaw ACP coding session, one receipt and no duplicate task');
+  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+226);
+  console.log('PASS isolated OpenClaw ACP coding session, one execution and two review receipts');
   {
     // Seed only the public registry response. No network access, real
     // publisher, operator login or new permissions on the web service.
@@ -595,7 +604,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
       const run=await c.call('agent/run?id='+task.id);
       if(run.state==='complete'){
         assert.equal(run.result.trim(),'GUIDE RECEIVED');
-        assert.equal(run.tokenUsage.tokens,40);
+        assert.equal(run.tokenUsage.tokens,60);assert.ok(run.verification.passed);
         break;
       }
       assert.ok(['queued','running'].includes(run.state)&&Date.now()<end,'Text skill '+run.state);
@@ -603,7 +612,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
     }
     lib.admin(reviewer,{action:'revoke',id,sha});
     await c.call('skill-library',{...request,request:randomUUID()},409);
-    assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+246);
+    assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+286);
     console.log('PASS ClawHub fixture review, owner installation, real OpenClaw delivery, single receipt and revocation');
   }
   assert.equal((await c.browser('stop')).mode,'off');
@@ -671,13 +680,13 @@ console.log('PASS two new registrations, private handoff, selective reset and an
         assert.deepEqual(job.control.parts.map(x=>x.delivery),['subagent','subagent','lead']);
         assert.ok(job.control.parts.every(x=>Number.isSafeInteger(x.elapsedMs)&&x.elapsedMs>=0));
         assert.deepEqual(job.control.parts.map(x=>x.used),[40,40,40]);
-        assert.equal(job.tokenUsage.tokens,120);
+        assert.equal(job.tokenUsage.tokens,140);assert.ok(job.verification.passed);
         break;
       }
       assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Parallel team '+job.state+' '+states.join(','));
       await wait(1000);
     }
-    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+120);
+    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+140);
     const request={action:'start',request:randomUUID(),recipe:'editorial',brief:'LORD_BUDGET_TRIAL_FLOW'};
     let f=await b.call('workflows',request);
     assert.equal((await b.call('workflows',request)).id,f.id);
@@ -698,10 +707,10 @@ console.log('PASS two new registrations, private handoff, selective reset and an
         await b.call('workflows',next,409);
       }
     }
-    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+240);
+    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+320);
     console.log('PASS OpenClaw and Lobster SDK, three real stages, two approvals, no duplicate spend');
     assert.equal((await b.browser('stop')).mode,'off');
-    console.log('PASS OpenClaw sessions_spawn, two isolated children, lead synthesis and three signed receipts');
+    console.log('PASS OpenClaw sessions_spawn, two isolated children, lead synthesis and two verification calls');
   }
   db.prepare("UPDATE token_plans SET cap=160 WHERE plan='Starter'").run();
   await a.call('chat',{title:request.title,requestId:randomUUID()},429);

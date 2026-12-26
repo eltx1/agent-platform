@@ -456,9 +456,9 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         form.hidden=true;
         review.replaceChildren(add('small',t('جارٍ الحفظ…','Saving…')));
         try{
-          await call({action:'confirmCreate',approved:true,ticket:r.ticket});
+          const saved=await call({action:'confirmCreate',approved:true,ticket:r.ticket});
           name.value='';body.value='';
-          review.replaceChildren(add('strong',mail?t('حُفظت المسودة في Gmail ولم تُرسل.','Saved to Gmail drafts. No email sent.'):
+          review.replaceChildren(add('strong',saved?.existing?t('تم التحقق من وجود العنصر السابق في Google دون إنشاء نسخة جديدة.','Verified the existing item in Google. No duplicate created.'):mail?t('حُفظت المسودة في Gmail ولم تُرسل.','Saved to Gmail drafts. No email sent.'):
             t('تم إنشاء الملف في Drive.','File created in Drive.')));
         }catch{
           review.replaceChildren(add('small',t('تعذر تأكيد الحفظ. راجع حسابك في Google قبل المحاولة مجددًا.','Save unconfirmed. Check Google before trying again.')));

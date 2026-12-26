@@ -1,0 +1,8 @@
+[Unit]
+Description=Discover new Lord models and refresh due evaluations
+[Timer]
+OnActiveSec=3s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+[Install]
+WantedBy=timers.target

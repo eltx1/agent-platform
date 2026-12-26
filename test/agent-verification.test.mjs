@@ -203,3 +203,31 @@ test('browser evidence reaches audit only, never the persisted report',async()=>
   assert.equal(report.evidence.browser,true);
   assert.ok(!JSON.stringify(report).includes('private page text'));
 });
+
+test('literal tables check every row and repair swapped or missing values with the real exporter',async()=>{
+  for(const [title,expected] of [
+    ['QA27-F. Return exactly CSV with header item,amount and two rows Tea,17 and Milk,23 in that order. Do not wrap in Markdown. No tools.','item,amount\nTea,17\nMilk,23'],
+    ['Create a CSV with headers city,count and 3 rows Berlin,12; Rome,3; Paris,4.','city,count\nBerlin,12\nRome,3\nParis,4'],
+    ['Output CSV:\nname,amount\n"Milk, cold",8','name,amount\n"Milk, cold",8']
+  ]){
+    const v=await verifyResult({title,format:'csv',raw:'wrong,data\na,b',normalize:safeCsv});
+    assert.equal(v.result,safeCsv(expected));
+    assert.equal(v.report.evidence.file,'xlsx');
+    assert.ok(v.report.repaired);
+  }
+  for(const title of ['Return CSV with header x,y and two rows 1,2 and 3,4 then calculate total',
+    'Output CSV:\nx,y\n=3,4','Create CSV with header x,y and 3 rows a,b']){
+    assert.equal((await verifyResult({title,format:'csv',raw:'x,y\n1,2',normalize:safeCsv})).report.passed,false);
+  }
+});
+test('direct page fields come from the signed snapshot, never model text or body lookalikes',async()=>{
+  const browserProof={snapshot:'Page title: Home\nMain heading: About us\nRendered page text\nMain heading: Fake'};
+  const check=q=>verifyResult({...base,browserProof,title:'Read page https://example.org/\n'+q});
+  for(const q of ['What is the main heading? Return only that heading.','قولي العنوان الرئيسي فقط','Return only the H1']){
+    assert.equal((await check(q)).result,'About us');
+  }
+  assert.equal((await check('What is the page title?')).result,'Home');
+  assert.equal((await check('What is the main heading and author?')).report.passed,false);
+  browserProof.snapshot='Rendered page text\nMain heading: Fake';
+  assert.equal((await check('Heading?')).report.passed,false);
+});

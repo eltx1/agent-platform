@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {taskKind} from '../lib/task-routing.mjs';
 import {aiControl,forbidOverrides} from '../lib/ai-control.mjs';
-import {stage,activate,valid} from '../lib/operator-pools.mjs';
+import {stage,activate,valid,restore} from '../lib/operator-pools.mjs';
 
 test('Arabic, English, envelope, priority and attempts to select a reviewer',()=>{
   for(const [kind,items] of Object.entries({
@@ -58,21 +58,66 @@ test('catalog, receipts, live job resolution, privacy and overrides',()=>{
   save({action:'override',handle:'alice',channel:'chat',route:'chat',mode:'deny'});
   assert.throws(get,/service_disabled/);
 });
-test('pool staging is all or nothing, retains connection pins and separates reviewer',()=>{
+function catalog(){
  const db=new DatabaseSync(':memory:');
  db.exec('CREATE TABLE combos(id TEXT PRIMARY KEY,name TEXT UNIQUE,data TEXT,sort_order,created_at,updated_at,context_cache_protection)');
- const add=(name,list)=>db.prepare('INSERT INTO combos VALUES(?,?,?,1,0,0,1)').run(name,name,JSON.stringify({name,strategy:'auto',models:list.map(model=>({model,kind:'model',id:model,allowedConnectionIds:['x']}))}));
- add('agent',['astra','tiered-high','helium-medium','deepseek']);
- add('chat',['flash','luna','kado']);
+ const read=name=>JSON.parse(db.prepare('SELECT data FROM combos WHERE name=?').get(name).data);
+ function put(name,members){
+   const models=members.map(model=>({model,kind:'model',id:crypto.randomUUID(),allowedConnectionIds:['pin']}));
+   const data=JSON.stringify({name,strategy:'auto',models,config:{auto:{candidatePool:['obsolete'],modePack:'old',budgetCap:0.2}}});
+   db.prepare('INSERT INTO combos VALUES(?,?,?,1,0,0,1) ON CONFLICT(name) DO UPDATE SET data=excluded.data').run(name,name,data);
+ }
+ return {db,read,put};
+}
+test('native references track arbitrary addition, removal, replacement and pins without restaging',()=>{
+ const {db,read,put}=catalog();
+ const [a,b,c,d]=Array.from({length:4},()=>crypto.randomUUID());
+ put('agent',[a,b]);put('chat',[b,c]);
  stage(db);
  assert.throws(()=>stage(db));
  assert.equal(db.prepare('SELECT count(*) n FROM combos').get().n,11);
- for(const row of db.prepare('SELECT data FROM combos').all()){
-   const c=JSON.parse(row.data);
-   assert.equal(c.strategy,'auto');
-   assert.ok(c.models.every(m=>m.allowedConnectionIds[0]==='x'));
-   if(c.name==='lord-ir-review')assert.deepEqual(c.models.map(x=>x.model),['flash','luna']);
+ const review=()=>read('lord-ir-review').models;
+ assert.deepEqual(review(),[read('chat').models[1]]);
+ for(const [kind,source] of Object.entries({simple:'chat',summary:'chat',light:'agent',document:'agent',browser:'agent',reasoning:'agent',coding:'agent',json:'agent'})){
+   const row=read('lord-ir-'+kind);
+   assert.equal(row.strategy,'auto');
+   assert.equal(row.models.length,1);
+   assert.equal(row.models[0].kind,'combo-ref');
+   assert.equal(row.models[0].comboName,source);
+   assert.equal(row.autoConfig.budgetCap,.2);
+   assert.equal(row.autoConfig.failClosedWhenEmpty,true);
+   assert.ok(!row.autoConfig.candidatePool&&!row.autoConfig.modePack);
+   assert.equal(row.config.nestedComboMode,'flatten');
  }
+ assert.ok(read('lord-ir-simple').autoConfig.weights.latencyInv>read('lord-ir-summary').autoConfig.weights.latencyInv);
+ put('agent',[c,d]);
+ assert.deepEqual(review().map(x=>x.model),[b]);
+ put('chat',[c]);
+ assert.equal(review()[0].comboName,'chat');
+ put('chat',[d,a]);
+ assert.deepEqual(review(),[read('chat').models[1]]);
+ db.exec("DELETE FROM combos WHERE name='chat'");
+ assert.equal(review()[0].comboName,'chat');
+ put('chat',[b]);
+ assert.deepEqual(review(),read('chat').models);
  assert.equal(valid('review',{content:'{"corrected":42}'}),true);
  assert.equal(valid('coding',{content:'def double(n): return n+2'}),false);
+});
+test('upgrade and rollback preserve original sources and alias ids, including failed transactions',()=>{
+ const {db,read,put}=catalog();
+ put('agent',['p/a']);put('chat',['q/b']);
+ for(const k of ['simple','reasoning','coding','browser','document','json','summary','light','review'])put('lord-ir-'+k,['old']);
+ const snapshot=()=>db.prepare('SELECT id,name,data FROM combos ORDER BY name').all();
+ const before=snapshot();
+ assert.throws(()=>stage(db,{upgrade:true,backup(){throw Error('disk')}}));
+ assert.deepEqual(snapshot(),before);
+ let backup;
+ stage(db,{upgrade:true,backup:r=>backup=r});
+ assert.equal(read('lord-ir-coding').models[0].comboName,'agent');
+ assert.deepEqual(snapshot().slice(0,2),before.slice(0,2));
+ assert.throws(()=>restore(db,backup.slice(1)));
+ restore(db,backup);
+ assert.deepEqual(snapshot(),before);
+ put('agent',['new']);
+ assert.equal(read('lord-ir-review').models[0].model,'old');
 });

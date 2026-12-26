@@ -345,7 +345,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  ]);
  if(d.models.length){rules();for(const o of d.overrides)rules(o)}
  const routing=section(tr('التوجيه الذكي حسب المهمة','Intelligent routing'),true);
- routing.append(el('p',tr('اختر كومبو لكل مهمة. اختيار المسار الأساسي يلغي التخصيص. تظل استثناءات الحساب والصور كما هي. اضبط Auto Balanced وأعضاء كل مجموعة من OmniRoute.','Select a combo by task. Choose the base route to reset. Account pins and image routes take precedence. Manage Auto Balanced and pool members in OmniRoute.')));
+ routing.append(el('p',tr('اختر كومبو لكل مهمة. اختيار المسار الأساسي يلغي التخصيص. تظل استثناءات الحساب والصور كما هي. المجموعات التلقائية تتبع تغييرات Chat وAgent في OmniRoute. يتوفر مراجع مستقل عند وجود مرشح منفصل.','Select a combo by task. Choose the base route to reset. Account pins and image routes take precedence. Automatic groups follow the live Chat and Agent pools in OmniRoute. Independent review depends on distinct candidates.')));
  const labels={simple:tr('محادثة سريعة','Fast chat'),reasoning:tr('تحليل عميق','Reasoning'),coding:tr('برمجة','Coding'),browser:tr('تصفح وأدوات','Browser and tools'),document:tr('مستندات','Documents'),json:'JSON',summary:tr('تلخيص','Summary'),review:tr('مراجعة مستقلة','Verification')};
  const activeRoutes=d.models.filter(m=>m.enabled&&d.providers.some(p=>p.name===m.provider&&p.enabled)).map(m=>m.route);
  for(const base of new Set(d.rules.filter(r=>r.channel!=='vision').map(r=>r.route))){

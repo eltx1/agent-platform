@@ -51,6 +51,12 @@ test('trusted relay binds usage and exact actions to one owner and one live task
   desk.write('a',{action:'approve',id:ticket});
   assert.deepEqual(await signed(check),{allow:true});
   await assert.rejects(signed(check),/forbidden/);
+  // A different call and approval must not release an identical action twice.
+  const again=await signed({action:'select'});
+  const next=await signed({action:'result',call:again.call,detail:'click button 1'});
+  desk.write('a',{action:'approve',id:next.ticket});
+  assert.equal((await signed({action:'decision',call:again.call,ticket:next.ticket})).allow,false);
+  assert.equal(db.prepare('SELECT count(*) n FROM agent_action_releases').get().n,1);
   db.exec("ALTER TABLE work ADD COLUMN title TEXT; INSERT INTO work VALUES('k','Read page https://example.com/'||char(10)||'Heading?'); UPDATE agent_jobs SET state='complete'; INSERT INTO agent_jobs VALUES('k','a','running')");
   ai.admit('a','k',{code:'Starter'});
   const reader=data=>signed({job:'k',...data},readerKey);

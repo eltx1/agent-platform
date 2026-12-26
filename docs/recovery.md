@@ -1,0 +1,9 @@
+# Recovering interrupted agent work
+
+OpenClaw owns the session and child execution. Lord reuses the owner and task session on a resumed turn. A confirmed specialist result already has a metered, signed checkpoint. Unknown child outcomes stay incomplete. The user can resume from My tasks after checking side effects and restoring quota. No unattended restart of user actions is performed.
+
+The SQLite worker checkpoints the candidate before review, validated requirements, successful mechanical inspection and a bounded correction. Only the most recent private payload is needed. A blank direction continues the pending audit without invoking the tool-enabled broker. File integrity, sandbox and browser checks run again against the current artifact. A new instruction or a confirmed mismatch invalidates the previous draft. Successful delivery and cancellation clear the payload. Session history and checkpoints are separate. Only the stage and save time are exposed. Existing plan, entitlement, resume-count and ownership checks apply.
+
+A browser action approval is not evidence of completion. Before releasing a reviewed operation other than a single open, the policy persists a unique job and payload digest. The same payload cannot be released twice in that job. For previously approved tools, review the external service and select the outcome before resuming. Unknown outcomes never trigger automatic resend. Resumed analysis has no browser write grant. Distinct tasks, changed payloads, manual actions and independent integrations are outside the deduplication boundary. No provider delivery is inferred from a timeout. For Gmail and publishing, verify in Sent or the destination service before authorizing any new job.
+
+Run node --test test/agent-checkpoints.test.mjs test/agent-policy.test.mjs test/parallel-team.test.mjs for the recovery checks.

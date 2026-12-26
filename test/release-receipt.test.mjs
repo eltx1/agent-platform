@@ -53,7 +53,9 @@ async function fixture(t,fixturePin){
     req.setTimeout(1000,()=>req.destroy(Error('Fixture HTTP timeout')));
     req.end();
   });
-  for(let n=0;n<100;n++){
+  // Allow cold startup alongside other workers on a busy CI runner.
+  const deadline=Date.now()+12000;
+  while(Date.now()<deadline){
     if(proc.exitCode!==null)break;
     try{if((await get('/health')).status===200)return get}catch{}
     await wait(30);

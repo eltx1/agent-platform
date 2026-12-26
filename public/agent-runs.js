@@ -642,6 +642,11 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     if(!c)return;
     const tr=(ar,en)=>lang()==='ar'?ar:en;
     const limits=[];
+    if(c.checkpoint){
+      const stage={draft:tr('المسودة','Draft'),requirements:tr('المتطلبات','Requirements'),
+        checked:tr('فحص النتيجة','Output checks'),repair:tr('التصحيح','Correction')}[c.checkpoint.stage];
+      answer.append(element('p',tr('آخر نقطة استعادة','Last checkpoint')+' · '+stage+' · '+new Date(c.checkpoint.saved).toLocaleString()));
+    }
     const roles={coding:tr('البرمجة','Programming'),research:tr('البحث','Research'),data:tr('البيانات','Data'),marketing:tr('التسويق','Marketing')};
     if(c.team?.length)answer.append(element('p',tr('المشاركون','Contributors')+' · '+c.team.map(x=>roles[x]).join(' + ')));
     if(c.parts?.length){
@@ -763,10 +768,20 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     input.placeholder=tr('اكتب توجيه جديد…','Add a new direction…');input.setAttribute('aria-label',input.placeholder);
     const feedback=element('small','');
     feedback.setAttribute('role','status');
+    let effect;
+    if(!running&&c.externalReview){
+      const label=element('label',tr('راجع العملية في الموقع الأصلي قبل الاستئناف. مش هنعيد الإجراء.','Check the original service before resuming. The action will not be repeated.'));
+      effect=element('select');
+      for(const [key,text] of [['',tr('نتيجة العملية الخارجية','External action outcome')],['confirmed',tr('تأكدت من التنفيذ','Confirmed completed')],['absent',tr('تأكدت أنها لم تتم','Confirmed not completed')],['unknown',tr('لم أتمكن من التأكد','Still unknown')]]){
+        const option=element('option',text);option.value=key;effect.append(option);
+      }
+      label.append(effect);box.append(label);
+    }
     const act=async action=>{
+      if(effect&&!effect.value){effect.focus();return}
       if(!dialog.open||selected!==job.id||session!==owner()||!box.isConnected)return;
       if(action==='steer'&&!input.value.trim())return input.focus();
-      if(action==='resume'&&!confirm(c.parts?tr('هنحتفظ بالتقييمات المؤكدة ونكمّل الأجزاء الناقصة والدمج. الاستدعاءات الجديدة بتستهلك توكنات. نكمّل؟','Keep confirmed assessments and resume the unfinished parts and synthesis? New calls use tokens.'):
+      if(action==='resume'&&!confirm(c.checkpoint&&!input.value.trim()?tr('هنكمل مراجعة المسودة المحفوظة. المراجعة ممكن تستهلك توكنات.','Continue checking the saved draft? Review may use tokens.'):c.parts?tr('هنحتفظ بالتقييمات المؤكدة ونكمّل الأجزاء الناقصة والدمج. الاستدعاءات الجديدة بتستهلك توكنات. نكمّل؟','Keep confirmed assessments and resume the unfinished parts and synthesis? New calls use tokens.'):
         tr('راجعت نتائج الخطوات الخارجية؟ هنستأنف التحليل من غير تكرارها. الردود الجديدة ممكن تستهلك توكنات.','Have you checked any external effects? Resume analysis without repeating those actions. New responses may use tokens.')))return;
       const controls=box.querySelectorAll('button,textarea');
       controls.forEach(b=>b.disabled=true);
@@ -774,7 +789,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
       feedback.textContent=action==='resume'?tr('جارٍ الاستئناف…','Resuming…'):tr('جارٍ طلب الإيقاف…','Requesting stop…');
       let problem;
       try{
-        await request('/api/agent/control',{id:job.id,attempt:c.attempt,action,direction:input.value,reviewed:action==='resume',
+        await request('/api/agent/control',{id:job.id,attempt:c.attempt,action,effect:effect?.value,direction:input.value,reviewed:action==='resume',
           ...(action==='resume'&&c.parts?{limits:limits.map(x=>typeof x==='number'?x:Number(x.value))}:{})});
         ok=true;
       }catch(e){problem=e.message}
@@ -797,6 +812,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
         box.addEventListener('focusin',prepareTask);
         box.addEventListener('pointerenter',prepareTask,{once:true});
       }
+      if(!running&&c.checkpoint)box.append(element('small',tr('سيب التوجيه فاضي لاستكمال المراجعة. كتابة توجيه جديد تبدأ مسودة جديدة.','Leave the direction blank to finish review. A new direction starts a new draft.')));
       box.append(element('small',tr('الاستئناف للتحليل فقط. التوجيه يوقف الدور الحالي ويكمل بعد تأكيد التوقف.','Resumes are analysis only. Redirect stops this turn and continues after confirmation.')),input,
         button(running?tr('إيقاف وتوجيه','Stop and redirect'):tr('استئناف المهمة','Resume task'),()=>act(running?'steer':'resume'),'primary'));
     }

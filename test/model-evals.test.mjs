@@ -66,11 +66,25 @@ test('per-task winners, balanced ties, regrade, membership reset and stale compl
 test('errors back off, leases expire, budget bounds traffic',()=>{
   const {db}=setup(),jobs=Array.from({length:27},()=>reserve(db,now));
   assert.equal(reserve(db,now),undefined);
-  const j=reserve(db,now+120001);
-  assert.ok(!finish(db,jobs[0],{score:1,ms:1},null,now+120002));
-  finish(db,j,null,'transport',now+120002);
+  const j=reserve(db,now+200001);
+  assert.ok(!finish(db,jobs[0],{score:1,ms:1},null,now+200002));
+  finish(db,j,null,'transport',now+200002);
   assert.equal(db.prepare("SELECT history FROM lord_eval WHERE status='retry-transport'").get().history,'[]');
   for(let i=0;i<422;i++)db.prepare('INSERT INTO lord_budget VALUES(?)').run(now);
   assert.equal(reserve(db,now+day-1),undefined);
   assert.ok(reserve(db,now+day+1));
+});
+test('learn service identifier per candidate, account for retries and avoid leaking messages',async()=>{
+  const {db}=setup(),j=reserve(db,now);
+  assert.equal(j.identity,false);
+  await assert.rejects(measure(j.m,'simple',11,async()=>new Response('requires safety_identifier',{status:400})),/^Error: identity$/);
+  finish(db,j,null,'identity',now);
+  const next=reserve(db,now);
+  assert.ok(next.identity);
+  await measure(next.m,'simple',11,async(url,options)=>{
+    assert.equal(JSON.parse(options.body).safety_identifier,'lord-evaluation-service-v1');
+    return Response.json({model:next.m.model,choices:[{message:{content:'OK-11'}}]});
+  },next.identity);
+  assert.equal(db.prepare('SELECT count(*) n FROM lord_budget').get().n,2);
+  await assert.rejects(measure(j.m,'simple',11,async()=>new Response('Function not found for account secret',{status:404})),/^Error: not-provisioned$/);
 });

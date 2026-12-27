@@ -424,21 +424,34 @@ export async function runCell(code,input){
 
 // Reopen the exported index in a disposable browser. No tenant mounts, network,
 // agent credentials, model-supplied URL, or reused browser profile.
-export async function inspectSite(){
+// Docker can keep its attached stdin open after the last byte. Bound
+// the read by the sender's byte count and include it in the watchdog.
+export async function readSite(stream,size){
+  if(!Number.isSafeInteger(size)||size<1||size>65536)throw Error('Invalid preview length');
+  const bytes=Buffer.alloc(size);
+  let offset=0;
+  for await(const chunk of stream){
+    if(offset+chunk.length>size)throw Error('Oversize preview');
+    offset+=chunk.copy(bytes,offset);
+    if(offset===size)return bytes.toString('utf8');
+  }
+  throw Error('Incomplete preview');
+}
+export async function inspectSite(size,read){
   const {createServer}=await import('node:http');
   const {spawn}=await import('node:child_process');
-  const chunks=[];
-  for await(const chunk of process.stdin)chunks.push(chunk);
-  const html=Buffer.concat(chunks).toString();
-  let chrome,done=false,served=false;
+  let chrome,done=false,served=false,stage='input';
   const finish=value=>{
     if(done)return;
     done=true;
     chrome?.kill('SIGKILL');
     process.stdout.write(value,()=>process.exit(0));
   };
-  const fail=()=>finish('launch');
+  const fail=()=>finish('launch-'+stage);
   setTimeout(fail,24000);
+  let html;
+  try{html=await read(process.stdin,size)}catch{return fail()}
+  stage='loopback';
   const server=createServer((req,res)=>{
     if(req.method!=='GET'||req.url!=='/')return res.writeHead(404).end();
     served=true;
@@ -451,6 +464,7 @@ export async function inspectSite(){
   const url='http://127.0.0.1:'+server.address().port+'/';
   // A renderer can finish before Chromium's background processes release
   // inherited output pipes. Inspect the live DOM over a private pipe instead.
+  stage='browser';
   chrome=spawn('/usr/bin/chromium',['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
     '--disable-extensions','--disable-dev-shm-usage','--disable-component-update','--no-default-browser-check',
     '--disable-sync','--disable-default-apps','--user-data-dir=/tmp/profile','--remote-debugging-pipe','about:blank'],
@@ -484,11 +498,13 @@ export async function inspectSite(){
     await send('Page.enable');
     await send('Page.setLifecycleEventsEnabled',{enabled:true});
     await send('Emulation.setScriptExecutionDisabled',{value:true});
+    stage='navigate';
     const nav=await send('Page.navigate',{url});
     if(nav.errorText||!nav.loaderId)return fail();
     while(!loaded.has(nav.loaderId))await new Promise(resolve=>setTimeout(resolve,40));
     const {frameTree:{frame}}=await send('Page.getFrameTree');
     if(!served||frame.unreachableUrl||frame.url!==url||frame.loaderId!==nav.loaderId)return fail();
+    stage='document';
     const {root:{nodeId}}=await send('DOM.getDocument',{depth:0});
     const count=async selector=>(await send('DOM.querySelectorAll',{nodeId,selector})).nodeIds.length;
     const ok=await count('main')&&await count('h1')&&await count('a[href="#details"]')&&await count('#details')&&
@@ -497,13 +513,14 @@ export async function inspectSite(){
   }catch{fail()}
 }
 export async function reopenSite(html){
+  if(typeof html!=='string'||!html||Buffer.byteLength(html)>65536)throw Error('Invalid preview size');
   const id='lord-site-'+randomBytes(16).toString('hex');
   const env={PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST};
-  const args=['run',sandbox(),'--rm','-i','--pull=never','--name',id,'--user=node','--network=none',
+  const args=['run',sandbox(),'--rm','--init','-i','--pull=never','--name',id,'--user=1000:1000','--network=none','--workdir=/tmp',
     '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--cpus=1',
     '--memory=640m','--memory-swap=640m','--tmpfs=/tmp:rw,nosuid,nodev,size=128m','--log-driver=none',
     '--entrypoint=/usr/bin/timeout',image,'-s','KILL','30','/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin',
-    'node','-e','('+inspectSite+')()'];
+    'node','--input-type=commonjs','-e','('+inspectSite+')('+Buffer.byteLength(html)+','+readSite+')'];
   const call=execute('docker',args,{env,timeout:52000,killSignal:'SIGKILL',maxBuffer:8192});
   call.child.stdin.on('error',()=>{});
   call.child.stdin.end(html);
@@ -515,6 +532,9 @@ export async function reopenSite(html){
     const reason=error.killed?'deadline':Number.isInteger(error.code)?'exit '+error.code:'transport';
     throw Error('Site container unavailable: '+reason);
   }
-  if(result.stdout==='launch')throw Error('Chromium failed to render the local preview');
+  if(!['ok','dom'].includes(result.stdout)){
+    const stage=/^launch-(input|loopback|browser|navigate|document)$/.exec(result.stdout)?.[1]??'unknown';
+    throw Error('Failed to verify preview at '+stage);
+  }
   return {opened:result.stdout==='ok'};
 }

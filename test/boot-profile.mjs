@@ -8,7 +8,7 @@ import {randomUUID,randomBytes} from 'node:crypto';
 import {configFor} from '../infra/tenant/live/network.mjs';
 import {installTalk,readyForDispatch} from '../infra/tenant/gateway.mjs';
 import assert from 'node:assert/strict';
-import {sandbox,launchEnv,reopenSite} from '../infra/tenant/docker.mjs';
+import {sandbox,launchEnv,reopenSite,fixtureBytecode} from '../infra/tenant/docker.mjs';
 if(process.env.LORD_PILOT_CI!=='1'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Not a fixture');
 // Exercise the real isolated renderer before benchmarking so a failure
 // identifies the component without waiting on five gateway launches.
@@ -19,6 +19,8 @@ const dir=mkdtempSync(join(tmpdir(),'lord-cold-'));
 const key=()=>randomBytes(32).toString('hex');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:91000,maxBuffer:4e6,stdio:['ignore','pipe','pipe'],
   env:{PATH:process.env.PATH,HOME:process.env.HOME,OPENCLAW_GATEWAY_TOKEN:key()}}).trim();
+const seed='lord-compile-'+randomUUID();
+docker('volume','create',seed);
 try{
   const cfg=configFor(key(),[],null,false,false,true);
   installTalk(dir+'/talk',cfg);
@@ -26,9 +28,7 @@ try{
   cfg.talk.agentId='platform';
   writeFileSync(dir+'/lord.json',JSON.stringify(cfg));
   chmodSync(dir,0o755);
-  // Keep the third variant on the disposable runner. Compare memory and
-  // actual readiness with identical application flags before any rollout.
-  for(const variant of ['baseline','candidate','candidate-gc32']){
+  for(const variant of ['build','seeded','plain','plain','seeded']){
     const name='lord-boot-'+randomUUID(),start=Date.now();
     try{
       docker('run','-d','--pull=never','--init','--name',name,'--network=none','--user=node',
@@ -37,8 +37,7 @@ try{
         '--mount','type=bind,src='+dir+'/lord.json,dst=/opt/lord/lord.json,readonly','-e','OPENCLAW_GATEWAY_TOKEN','-e','OPENCLAW_STATE_DIR=/home/node/.openclaw','-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json',
         '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','OPENCLAW_TELEMETRY=0','-e','OPENCLAW_GATEWAY_STARTUP_TRACE=1',
         '-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1','-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1',
-        ...(variant==='baseline'?[]:launchEnv),
-        ...(variant==='candidate-gc32'?['-e','NODE_OPTIONS=--max-semi-space-size=32']:[]),
+        ...launchEnv,...(variant==='plain'?[]:fixtureBytecode(seed,variant==='build')),
         '--entrypoint','/bin/sh','lord-tenant:2026.12.17','-ec',
         'umask 077; cp -R /opt/lord/test/talk /opt/lord/runtime/talk; exec /usr/local/bin/agent.sh');
       docker('exec',name,'node','-e',`
@@ -58,6 +57,11 @@ try{
       `);
       console.log('COLD-MIB',variant,'V8-limit current peak',heap);
       const trace=docker('logs',name);
+      if(variant!=='plain'){
+        const path=variant==='build'?'/opt/lord/runtime/browser':'/opt/lord/prebuilt';
+        const size=docker('exec',name,'du','-sk',path);
+        console.log('SEED-KIB',variant,size.split(/\s/)[0],trace.match(/BYTECODE-STATUS [0-9]+/g));
+      }
       for(const [,phase,duration] of trace.matchAll(/startup trace:\s+([a-zA-Z0-9._-]+) ([0-9.]+)ms/g)){
         if(Number(duration)>100)console.log('COLD-PHASE',variant,phase,duration);
       }
@@ -66,7 +70,7 @@ try{
       throw error;
     }finally{docker('rm','-f',name)}
   }
-}finally{rmSync(dir,{recursive:true,force:true})}
+}finally{docker('volume','rm',seed);rmSync(dir,{recursive:true,force:true})}
 
 // Admit the second runtime after the first has passed readiness, like the
 // real scheduler. Both must still be healthy under the combined load.

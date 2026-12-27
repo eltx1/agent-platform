@@ -39,6 +39,20 @@ export function sandbox(){
 // containers. Keep core RPC, model, browser, speech and memory plugins.
 export const launchEnv=['-e','OPENCLAW_SKIP_CHANNELS=1','-e','OPENCLAW_DISABLE_BUNDLED_SOURCE_OVERLAYS=1',
   '-e','OPENCLAW_DISABLE_BUNDLED_ENTRY_SOURCE_FALLBACK=1'];
+// Offline benchmark only. Populate V8 bytecode from the pinned, synthetic
+// gateway in a networkless container. Consumers can't update the source.
+export function fixtureBytecode(seed,build){
+  if(!/^lord-compile-[0-9a-f-]{36}$/.test(seed))throw Error('Bad fixture volume');
+  const location=build?'/opt/lord/runtime/browser':'/opt/lord/prebuilt';
+  const boot=`import * as m from 'node:module';
+    if(process.argv.includes('gateway')){
+      const r=m.enableCompileCache('${location}/modules');
+      console.log('BYTECODE-STATUS',r.status);
+      ${build?'setInterval(()=>m.flushCompileCache(),1200).unref();':''}
+    }`;
+  return ['--mount','type=volume,src='+seed+',dst='+location+(build?'':',readonly'),
+    '-e','NODE_OPTIONS=--import=data:text/javascript;base64,'+Buffer.from(boot).toString('base64')];
+}
 export function options(k,mode,config,pilotDir,link,scratch=false){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';

@@ -58,3 +58,12 @@ dialog.creation-dialog{width:min(94vw,540px);max-height:90dvh;overflow-y:auto;ov
 #voiceDialog :is(#voiceTest,#voiceDraft) .voice-actions{margin:8px auto 12px}
 #voiceDialog:has(#voiceTest[open]) .voice-orb,#voiceDialog[data-phase=reviewing] .voice-orb{width:65px;height:65px;margin:16px auto}
 .task-space .space-foot select{border:1px solid var(--line);border-radius:12px;color:inherit;background:var(--card);padding:6px;max-width:100%;min-height:44px}
+#voiceLocal{margin-top:10px;color:var(--teal);background:var(--mist)}
+.voice-local h2{margin-block-end:8px}
+.voice-local small{line-height:1.6}
+.voice-local p{overflow-wrap:anywhere;color:var(--teal)}
+.voice-local audio{display:block;width:100%;max-width:100%;margin:10px auto}
+.voice-local .voice-actions{justify-content:flex-start;margin-bottom:0}
+.voice-local button{min-height:44px}
+.voice-local label:not([hidden]){display:flex;align-items:center;gap:10px;margin-top:12px;font-size:.88rem}
+.voice-local label input{width:18px;height:18px;flex:none;accent-color:var(--teal)}

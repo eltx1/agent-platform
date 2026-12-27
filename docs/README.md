@@ -22,6 +22,7 @@ For release acceptance, start with [the platform test matrix](acceptance.md) and
 | Skills and coding | [ClawHub and ACP](skills-acp.ar.md) · [Agent tools](agent-tools.md) | [Review](../lib/skill-library.mjs) · [Native skills](../infra/tenant/native-skills.mjs) |
 | Multi-stage work | [Lobster](lobster-workflows.md) | [Workflow state](../lib/workflows.mjs) |
 | Connected services | [Channels and devices](channel-pairing.md) | [Delegated sources](../lib/work-sources.mjs) · [GitHub](../lib/github-workspace.mjs) |
+| On-device transcription | [Model delivery, limits and diagnostics](on-device-speech.md) · [Licenses](speech-licenses.md) | [Audio preparation](../public/offline-speech.js) · [Worker](../public/transcription-worker.js) · [Delivery](../lib/speech-delivery.mjs) |
 | Voice and media | [Talk and media](lord-voice-media.ar.md) | [Media controls](../public/creative.js) · [Talk](../public/voice.js) |
 | Inference and costs | [Routing](intelligent-routing.md) · [Rates and accounting](model-accounting.md) | [Model policy](../lib/ai-control.mjs) · [Cost calculation](../lib/model-cost.mjs) |
 | Ads and memberships | [Activation](ads-activation.md) · [Product settings](../README.md#product-configuration) | [Admin](../public/ai-admin.js) · [Quotas](../lib/token-budget.mjs) |

@@ -17,6 +17,10 @@ The stable runtime targets are [OpenClaw 2026.12.17](https://github.com/openclaw
 
 For a stable upgrade, keep the OpenClaw pin identical in [Compose](../infra/compose.yml), [the tenant Dockerfile](../infra/tenant/Dockerfile), [runtime tag](../infra/tenant/docker.mjs), staging helpers, CI and their test fixtures. Run the complete host trial. The installed controller accepts reviewed image template changes only. Do not bypass the host review by editing a local template during deployment.
 
+### Speech model delivery
+
+For the [optional local speech modes](on-device-speech.md), allocate about 255 MB on disk for both model sizes and shared runtime files. Keep the cache beside the web database out of backups. Test a cold download, a warm run, an aborted run and a private draft in a supported browser. The release receipt covers the two client entry points. A successful receipt alone cannot establish network access to the model hosts, microphone access or word accuracy.
+
 ### Standalone admin storage
 
 A running admin OpenClaw container can use the original named volume or the single private bind from `/opt/agent-platform/engines/claw-admin` to `/home/node/.openclaw`. The host controller validates the actual mount, its parents and the resolved Compose declaration before upgrading. A changed path, nested bind, writable ancestor or symlink stops deployment. Other bind mounts are unsupported. Docker and Compose must agree after recreation too. The admin directory stays in place. The protected backup covers the stopped service and failed migrations are kept separately during recovery.

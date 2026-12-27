@@ -208,6 +208,234 @@ export async function timedCaptions(file,duration){
   return result;
 }
 
+// Keep guesses outside the evidence until the user explicitly applies them.
+// Model segments use seconds relative to the selected audio, not the movie.
+export function speechDraft(result,from,to){
+  if(!Number.isFinite(from)||!Number.isFinite(to)||from<0||to<=from||to-from>120.001)throw Error('limit');
+  const text=typeof result?.text==='string'?result.text.trim():'';
+  if(!text)throw Error('no-speech');
+  const rows=[],segments=result.segments;
+  let previous=0;
+  if(Array.isArray(segments))for(const cue of segments){
+    const body=typeof cue?.text==='string'?cue.text.trim().replace(/\s+/g,' '):'';
+    if(!body||!Number.isFinite(cue.start)||!Number.isFinite(cue.end)||cue.start<previous||
+      cue.end<=cue.start||cue.end>to-from+.15)break;
+    const start=round(from+cue.start),end=round(Math.min(to,from+cue.end));
+    if(end<=start)break;
+    rows.push('['+start+'–'+end+'s] '+body);
+    previous=cue.start;
+  }
+  // Preserve every word if a device supplied only partial timing information.
+  const normalized=value=>value.replace(/\s/g,'');
+  const timed=rows.length>0&&rows.length===segments.length&&
+    normalized(segments.map(cue=>cue.text).join(''))===normalized(text);
+  const content=timed?rows.join('\n'):'[~'+round(from)+'–'+round(to)+'s] '+text;
+  if(content.length>10000)throw Error('long');
+  return {content,timed};
+}
+
+export function speechCues(text,duration){
+  const cues=[];
+  for(const line of text.split('\n')){
+    const m=/^\[(\d{1,4}(?:\.\d{1,3})?)[–-](\d{1,4}(?:\.\d{1,3})?)s\]\s+(.+)$/.exec(line.trim());
+    if(m&&+m[1]<+m[2]&&+m[2]<=duration+.05)cues.push({start:+m[1],end:+m[2],text:m[3]});
+  }
+  return cues;
+}
+
+// Prefer the already-decoded track, otherwise play only a bounded local
+// interval into our PCM worklet. No camera, microphone, upload or playback
+// through the speakers. Full movies are never read into an AudioBuffer.
+export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
+  signal.throwIfAborted();
+  if(!Number.isFinite(from)||!Number.isFinite(to)||from<0||to-from<.299||to-from>120.001)throw Error('limit');
+  if(buffer){
+    const start=Math.round(from*buffer.sampleRate),end=Math.min(buffer.length,Math.round(to*buffer.sampleRate));
+    if(end<=start)throw Error('audio');
+    if(start===0&&end===buffer.length)return buffer;
+    const part=new AudioBuffer({length:end-start,numberOfChannels:buffer.numberOfChannels,sampleRate:buffer.sampleRate});
+    for(let i=0;i<buffer.numberOfChannels;i++)part.copyToChannel(buffer.getChannelData(i).subarray(start,end),i);
+    return part;
+  }
+  if(!globalThis.AudioWorkletNode||!globalThis.AudioContext)throw Error('unsupported');
+  const audio=document.createElement('audio'),rate=16000;
+  const ctx=new AudioContext({sampleRate:rate});
+  const url=URL.createObjectURL(file);
+  let node,source,timeout,cancel;
+  try{
+    const max=Math.round((to-from)*rate),part=ctx.createBuffer(2,max,rate);
+    const samples=part.getChannelData(0),right=part.getChannelData(1);
+    const aborted=new Promise((_,reject)=>{
+      cancel=()=>reject(Error('audio'));
+      timeout=setTimeout(cancel,(to-from+15)*1000);
+      signal.addEventListener('abort',cancel,{once:true});
+    });
+    const ready=new Promise((resolve,reject)=>{
+      audio.onerror=()=>reject(Error('audio'));
+      audio.onloadedmetadata=()=>{
+        if(!Number.isFinite(audio.duration)||to>audio.duration+.05)return reject(Error('audio'));
+        if(!from)return resolve();
+        audio.onseeked=resolve;audio.currentTime=from;
+      };
+      audio.preload='auto';audio.src=url;
+    });
+    await Promise.race([Promise.all([ready,ctx.audioWorklet.addModule(new URL('./voice-pcm.js',import.meta.url)),ctx.resume()]),aborted]);
+    signal.throwIfAborted();
+    source=ctx.createMediaElementSource(audio);
+    node=new AudioWorkletNode(ctx,'talk-frames',{channelCount:2,channelCountMode:'explicit',processorOptions:{videoStereo:true}});
+    source.connect(node);node.connect(ctx.destination);
+    let count=0;
+    const played=new Promise((resolve,reject)=>{
+      const fail=()=>reject(Error('audio'));
+      audio.onerror=node.onprocessorerror=fail;
+      node.port.onmessage=e=>{
+        if(!Array.isArray(e.data)||e.data.length!==2)return fail();
+        const pcm=new Int16Array(e.data[0]),other=new Int16Array(e.data[1]);
+        const n=Math.min(pcm.length,max-count);
+        for(let i=0;i<n;i++){
+          samples[count]=pcm[i]/32768;
+          right[count++]=other[i]/32768;
+        }
+        progress(Math.round(100*count/max));
+        if(count>=max)resolve();
+      };
+      // The worklet posts in 300 ms blocks. Allow its final block to drain.
+      audio.onended=()=>{clearTimeout(timeout);timeout=setTimeout(()=>count>=max-rate*.35?resolve():fail(),450)};
+      audio.onplaying=()=>node.port.postMessage(true);
+      audio.play().catch(fail);
+    });
+    await Promise.race([played,aborted]);
+    signal.throwIfAborted();
+    if(!samples.some(s=>Math.abs(s)>.0001)&&!right.some(s=>Math.abs(s)>.0001))throw Error('audio');
+    return part;
+  }finally{
+    clearTimeout(timeout);signal.removeEventListener('abort',cancel);
+    audio.onerror=audio.onplaying=audio.onended=audio.onloadedmetadata=audio.onseeked=null;
+    audio.pause();audio.removeAttribute('src');audio.load();
+    if(node){node.port.close();node.disconnect()}
+    source?.disconnect();URL.revokeObjectURL(url);await ctx.close().catch(()=>{});
+  }
+}
+
+// No model or audio crosses the network on open. The optional helper fetches
+// its model only when the user presses the labelled download/run control.
+function localModelPanel({file,buffer,player,duration,lang,transcript,t,el,button,current,busy,lock}){
+  const panel=el('details',undefined,'video-local-model');
+  const summary=el('summary',t('تفريغ بتوقيت على الجهاز، نموذج اختياري','Timed transcription on device (optional model)'));
+  const status=el('p');status.setAttribute('role','status');
+  const about=el('small'),fields=el('div'),review=el('div');
+  fields.hidden=review.hidden=true;panel.append(summary,about,fields,status,review);
+  const number=(label,value)=>{
+    const box=el('label',label),input=el('input');
+    input.type='number';input.step='.01';input.min='0';input.max=duration;input.value=value;
+    box.append(input);fields.append(box);return input;
+  };
+  const start=number(t('من الثانية','From second'),0),end=number(t('إلى الثانية','To second'),Math.min(duration,120));
+  const here=button(t('من موضع التشغيل الحالي','Start at playhead'),()=>{
+    player.pause();start.value=round(player.currentTime);
+    end.value=round(Math.min(duration,+start.value+120));
+  });
+  const editLabel=el('label',t('مسودة التفريغ، راجع الكلمات والتوقيت','Draft transcript, check wording and times'));
+  const edit=el('textarea');edit.dir='auto';edit.rows=5;edit.maxLength=transcript.maxLength;editLabel.append(edit);
+  let helper,job,enhanced;
+  panel.ontoggle=async()=>{
+    if(!panel.open||helper||!current())return;
+    try{
+      const api=await import('./offline-speech.js');
+      if(!current()||!api.speechSupported())throw Error('unsupported');
+      helper=api;
+      about.textContent=t('تنزيل أول مرة حوالي '+api.speechDownloadMB+' ميجابايت. يحفظ المتصفح النموذج محليًا إن أمكن. لا يُرفع صوت أو فيديو، ولا تُخصم توكنات. اختر لحد ١٢٠ ثانية في كل مرة. كل خيارات العربية تستخدم اللغة نفسها في هذا النموذج.',
+        'First download about '+api.speechDownloadMB+' MB. The browser caches the model where possible. No audio or video upload and no token charge. Choose up to 120 seconds per pass. All Arabic locales use the same language setting in this model.');
+      if(api.speechEnhancedMB>0&&(!Number.isFinite(navigator.deviceMemory)||navigator.deviceMemory>=8)){
+        const quality=el('label',undefined,'video-model-quality');
+        enhanced=el('input');enhanced.type='checkbox';
+        quality.append(enhanced,t('استخدم نموذج Small متعدد اللغات، حوالي '+api.speechEnhancedMB+' ميجابايت إجمالًا. يحتاج ذاكرة أكبر ويناسب الكمبيوتر القوي.',
+          'Use the multilingual Small model, about '+api.speechEnhancedMB+' MB total. Needs more memory, recommended for capable desktops.'));
+        fields.insertBefore(quality,here);
+      }
+      fields.hidden=false;
+    }catch{
+      about.textContent=t('النموذج المحلي غير متاح هنا. استخدم ملف ترجمة أو الصق الحوار.','Local model unavailable here. Import captions or paste the dialogue.');
+    }
+  };
+  const label=t('تنزيل النموذج عند الحاجة والتفريغ محليًا','Download if needed and transcribe locally');
+  const reset=()=>{
+    edit.value=status.textContent='';review.hidden=true;
+    fields.hidden=false;lang.disabled=false;
+  };
+  const run=button(label,async()=>{
+    if(job){job.abort();return}
+    if(!current()||!helper||busy()||!review.hidden||lang.disabled)return;
+    const from=start.valueAsNumber,to=end.valueAsNumber;
+    if(!start.checkValidity()||!end.checkValidity()||!Number.isFinite(from)||!Number.isFinite(to)||to-from<.299||to-from>120.001){
+      status.textContent=t('اختر من ٠٫٣ إلى ١٢٠ ثانية داخل المقطع.','Choose 0.3 to 120 seconds within the clip.');return;
+    }
+    const options=enhanced?.checked?{quality:'small'}:{};
+    if(enhanced)enhanced.disabled=true;
+    job=new AbortController();
+    const {signal}=job,active=()=>current()&&!signal.aborted;
+    lock(job);player.pause();lang.disabled=start.disabled=end.disabled=here.disabled=true;
+    run.textContent=t('إلغاء التفريغ المحلي','Cancel local transcription');
+    const progress=(text,percent)=>{
+      if(active())status.textContent=text+(Number.isFinite(percent)?' '+Math.round(percent)+'%':'');
+    };
+    const extracting=t('استخراج صوت الجزء المحدّد على الجهاز…','Extracting selected audio on device…');
+    progress(extracting);
+    try{
+      const part=await speechExcerpt(file,buffer,from,to,signal,p=>progress(extracting,p));
+      signal.throwIfAborted();if(!current())return;
+      const result=await helper.recognizeSpeech(part,lang.value,signal,({phase,percent})=>{
+        progress(phase==='loading'?t('تجهيز النموذج…','Preparing model…'):t('تفريغ محلي…','Transcribing locally…'),percent);
+      },options);
+      signal.throwIfAborted();if(!current())return;
+      const draft=speechDraft(result,from,to);
+      edit.value=draft.content;
+      fields.hidden=true;review.hidden=false;
+      status.textContent=draft.timed?t('التوقيت تقديري بالنسبة للفيديو الأصلي. راجعه قبل الإضافة.','Times estimate positions in the original clip. Review before adding.'):
+        t('علامة ~ تخص نطاق الجزء بالكامل. لم يتوفر توقيت لكل جملة.','~ marks the whole selection. Individual cue timings were unavailable.');
+      if(result.gaps?.length){
+        const missing=result.gaps.map(g=>round(from+g.start)+'–'+round(from+g.end)+'s').join(' · ');
+        status.textContent+=' '+t('راجع الأجزاء اللي مظهرش ليها نص ','Review audio without a transcript at ')+missing;
+      }
+      edit.focus();
+    }catch(e){
+      if(!current())return;
+      const reason=signal.aborted||e.name==='AbortError'?'cancelled':e.message;
+      status.textContent=({
+        busy:t('هناك تفريغ آخر قيد التنفيذ. حاول بعد انتهائه.','Another transcription is running. Try again when it finishes.'),
+        cancelled:t('أُلغي التفريغ.','Transcription cancelled.'),
+        download:t('تعذّر تنزيل النموذج. تحقّق من الشبكة أو استورد ترجمة.','Model download failed. Check your connection or import captions.'),
+        audio:t('تعذّر استخراج صوت واضح من الجزء المحدّد.','Could not extract audible sound from the selection.'),
+        unsupported:t('هذا المتصفح لا يدعم التفريغ المحلي.','This browser cannot run local transcription.'),
+        'no-speech':t('لم يتعرّف النموذج على كلام. تحقق من اللغة والجزء المحدّد.','No words recognized. Check language and range.'),
+        timeout:t('انتهت المهلة. اختر جزءًا أقصر.','Timed out. Choose a shorter section.'),
+        long:t('النص طويل. اختر جزءًا أقصر.','Transcript too long. Choose a shorter section.'),
+        limit:t('اختر جزءًا أقصر من المقطع.','Choose a shorter section.')
+      })[reason]||t('تعذّر التفريغ على الجهاز. يمكنك استيراد الترجمة.','Local transcription failed. You can import captions.');
+    }finally{
+      job=null;lock(null);run.textContent=label;
+      start.disabled=end.disabled=here.disabled=false;
+      if(enhanced)enhanced.disabled=false;
+      lang.disabled=!review.hidden;
+    }
+  });
+  fields.append(here,run);
+  const apply=button(t('إضافة النص المراجع للحوار','Append reviewed text to dialogue'),()=>{
+    if(!current()||job||busy()||review.hidden||!edit.value.trim())return;
+    const content=[transcript.value.trim(),edit.value.trim()].filter(Boolean).join('\n');
+    if(content.length>transcript.maxLength){
+      status.textContent=t('اختصر الحوار إلى ١٠ آلاف حرف قبل الإضافة.','Shorten the combined dialogue to 10,000 characters.');return;
+    }
+    transcript.value=content;transcript.dispatchEvent(new Event('input'));
+    const next=+end.value;
+    reset();
+    if(next<duration-.3){start.value=next;end.value=round(Math.min(duration,next+120))}
+    transcript.focus();
+  });
+  review.append(editLabel,apply,button(t('تجاهل المسودة','Discard draft'),reset));
+  return panel;
+}
+
 export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sample}){
   const {frames,details,buffer}=data,audio=details.audio;
   const group=el('section',undefined,'lord-video');
@@ -293,12 +521,12 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
   const captions=el('input'),captionStatus=el('p');
   captions.type='file';captions.accept='.srt,.vtt';importLabel.append(captions);
   captionStatus.setAttribute('role','status');
-  let pending=false,recognition,importing=false,visualFrameSeconds;
-  const updateCaptions=()=>{captions.disabled=importing||!!recognition||!!transcript.value.trim()};
+  let pending=false,recognition,offlineJob,importing=false,visualFrameSeconds;
+  const updateCaptions=()=>{captions.disabled=importing||!!recognition||!!offlineJob||!!transcript.value.trim()};
   transcript.addEventListener('input',()=>{captionStatus.textContent='';updateCaptions()});
   captions.onchange=async()=>{
     const chosen=captions.files[0];
-    if(!current()||!chosen||recognition||importing||transcript.value.trim())return;
+    if(!current()||!chosen||recognition||offlineJob||importing||transcript.value.trim())return;
     importing=true;transcript.readOnly=true;updateCaptions();
     try{
       const result=await timedCaptions(chosen,details.duration);
@@ -349,17 +577,42 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
   });
   notes.oninput=update;
   update();
-  group.append(info,strip,scan,scanStatus,noteLabel,speechLabel,importLabel,captionStatus);
+  const lang=el('select'),langLabel=el('label',t('لغة الحوار','Spoken language'));
+  for(const v of ['ar-EG','ar-SA','ar-AE','ar-JO','en-US','en-GB','fr-FR','de-DE','es-ES'])lang.add(new Option(v,v));
+  lang.value=sample?'en-US':t('ar-EG','en-US');
+  langLabel.append(lang);
+  const native=el('div');
+  const model=localModelPanel({file,buffer,player,duration:details.duration,lang,transcript,t,el,button,current,
+    busy:()=>recognition||importing,lock:task=>{
+      offlineJob=task;native.inert=transcript.readOnly=!!task;updateCaptions();
+    }});
+  const cuePanel=el('details'),cueText=el('p');
+  let cues=[];
+  cuePanel.hidden=true;
+  transcript.addEventListener('input',()=>{
+    cues=speechCues(transcript.value,details.duration);
+    cueText.textContent='';cuePanel.hidden=!cues.length;
+    cuePanel.replaceChildren(el('summary',t('راجع الحوار مع الفيديو','Check dialogue against the video')));
+    for(const cue of cues.slice(0,40)){
+      const jump=button(cue.start+'s · '+cue.text.slice(0,84),()=>{
+        if(!current())return;
+        player.pause();player.currentTime=cue.start;player.scrollIntoView({block:'nearest'});
+      });
+      cuePanel.append(jump);
+    }
+    if(cues.length>40)cuePanel.append(el('small',t('أول ٤٠ توقيتًا.','First 40 cues shown.')));
+  });
+  player.addEventListener('timeupdate',()=>{
+    cueText.textContent=cues.filter(c=>player.currentTime>=c.start&&player.currentTime<c.end).map(c=>c.text).join(' ');
+  });
+  player.after(cueText);
+  group.append(info,strip,scan,scanStatus,noteLabel,langLabel,model,speechLabel,cuePanel,importLabel,captionStatus,native);
   if(buffer&&trackRecognizer()){
-    const lang=el('select');
-    lang.setAttribute('aria-label',t('لغة الحوار','Spoken language'));
-    for(const v of ['ar-EG','ar-SA','en-US','en-GB','fr-FR','de-DE','es-ES'])lang.add(new Option(v,v));
-    lang.value=sample?'en-US':t('ar-EG','en-US');
     const status=el('p');status.setAttribute('role','status');
     const draft=el('div'),suggestion=el('p');
     draft.hidden=true;suggestion.dir='auto';
     draft.append(suggestion,button(t('استخدام المسودة بعد المراجعة','Use reviewed draft'),()=>{
-      if(!current()||recognition||transcript.value.trim()||draft.hidden)return;
+      if(!current()||recognition||offlineJob||transcript.value.trim()||draft.hidden)return;
       transcript.value=suggestion.textContent;
       transcript.dispatchEvent(new Event('input'));
       transcript.focus();
@@ -367,7 +620,7 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
     const label=t('تفريغ صوت الفيديو على الجهاز','Transcribe video audio on device');
     const read=button(label,async()=>{
       if(recognition){recognition.abort();return}
-      if(!current()||importing||transcript.value.trim())return;
+      if(!current()||offlineJob||lang.disabled||importing||transcript.value.trim())return;
       install.hidden=draft.hidden=true;suggestion.textContent='';
       recognition=new AbortController();updateCaptions();
       lang.disabled=true;transcript.readOnly=true;
@@ -405,7 +658,7 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
       }
     });
     const install=button(t('تنزيل أو تفعيل حزمة اللغة في المتصفح','Download or enable browser speech language'),async()=>{
-      if(!current()||recognition||install.hidden)return;
+      if(!current()||recognition||offlineJob||lang.disabled||install.hidden)return;
       read.disabled=lang.disabled=install.disabled=true;
       status.textContent=t('جارٍ تجهيز اللغة على الجهاز…','Setting up speech on this device…');
       try{
@@ -422,20 +675,20 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
     const resetDraft=()=>{install.hidden=draft.hidden=true;status.textContent=suggestion.textContent=''};
     install.hidden=true;lang.onchange=resetDraft;
     transcript.oninput=()=>{resetDraft();read.disabled=install.disabled||!!transcript.value.trim()};
-    group.append(el('small',t('يتطلب حزمة لغة محلية مدعومة. لا نستخدم الميكروفون.','Requires an installed on-device speech language. No microphone needed.')),lang,read,status,draft,install);
-  }else if(buffer)group.append(el('small',t('التفريغ الآلي غير متاح في هذا المتصفح. يمكنك لصق النص أعلاه.','Automatic transcription unavailable on this browser. Paste your captions above.')));
+    native.append(el('small',t('يتطلب حزمة لغة محلية مدعومة. لا نستخدم الميكروفون.','Requires an installed on-device speech language. No microphone needed.')),read,status,draft,install);
+  }else if(buffer)native.append(el('small',t('محرك المتصفح غير متاح. جرّب النموذج الاختياري أو الصق الحوار.','Browser speech unavailable. Try the optional local model or paste captions.')));
   group.append(el('small',t('تستلم مهمة المونتاج القياسات والنصوص بعد مراجعتك.','The editing task receives measurements and reviewed text only.')));
   preview.replaceChildren(group);
   const previewUrl=URL.createObjectURL(file);
   player.src=previewUrl;
   const stop=()=>{
-    recognition?.abort();signal.removeEventListener('abort',stop);
+    recognition?.abort();offlineJob?.abort();signal.removeEventListener('abort',stop);
     player.pause();player.removeAttribute('src');player.load();URL.revokeObjectURL(previewUrl);
     group.remove();
   };
   signal.addEventListener('abort',stop,{once:true});
   return {stop,evidence(){
-    if(pending||recognition||importing)throw Error('pending');
+    if(pending||recognition||offlineJob||importing)throw Error('pending');
     if(!current())throw Error('video');
     return {...details,...(notes.value.trim()?{visualNotes:notes.value.trim(),visualFrameSeconds}:{}),
       ...(transcript.value.trim()?{captions:transcript.value.trim()}:{})};

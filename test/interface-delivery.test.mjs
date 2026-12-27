@@ -82,7 +82,7 @@ test('manual checks and delayed pushes verify only the promoted sources and rech
 
 test('the receipt covers each voice, editorial, browser and video entry point',()=>{
   const expected=interfaceDigest(read);
-  for(const path of ['agent-runs.js','agent-intent.js','studio.js','task-space.js','voice.js','creative.css','video-analysis.js','video-sample.js']){
+  for(const path of ['agent-runs.js','agent-intent.js','studio.js','task-space.js','voice.js','voice-pcm.js','creative.css','creative.js','video-analysis.js','video-sample.js','offline-speech.js','transcription-worker.js']){
     assert.notEqual(interfaceDigest(name=>name===path?Buffer.from('other build'):read(name)),expected,path);
   }
 });

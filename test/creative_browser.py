@@ -51,6 +51,7 @@ def check_creative(browser,origin):
    'items':[{'kind':'image','state':'ready','id':'local','created':1,'prompt':'Studio fixture'},{'kind':'video','state':'ready','id':'clip','created':1,'prompt':'Private clip'}]}))
  page.route('**/api/creations/file?id=local',lambda r:r.fulfill(body=png,content_type='image/png'))
  page.locator('#imageOpen').click()
+ expect(page.locator('#mediaList')).to_contain_text('Original size 32 × 16 px')
  page.get_by_text('Edit image',exact=True).click()
  page.get_by_role('button',name='Rotate',exact=True).click()
  page.locator('#mediaList details[open]').get_by_label('Aspect ratio').select_option(label='1:1')
@@ -105,6 +106,8 @@ def check_creative(browser,origin):
  check_voice_control(browser,origin)
  check_stale_review(browser,origin)
  check_task_interrupt(browser,origin)
+ from voice_local_browser import check_local_voice
+ check_local_voice(browser,origin)
 
 def check_live_voice(browser,origin):
  # Serve a deterministic Talk API to the real mobile UI. The separate
@@ -177,6 +180,7 @@ def check_voice_control(browser,origin):
        emit('interim','مسودة غير نهائية');
        if(!voicemsg)return;
        const words=voicemsg;voicemsg='';
+       if(words==='fixture-silence')return setTimeout(()=>emit('silence',''),60);
        setTimeout(()=>emit('done',words),60)
      }else setTimeout(()=>emit('done',''),30);
    }};""")
@@ -228,6 +232,11 @@ def check_voice_control(browser,origin):
  expect(dialog.locator('#voiceEdit')).to_have_value('تعديل مهم')
  assert not sent
  dialog.locator('#voiceEdit').fill('رسالة بعد التصحيح')
+ page.evaluate("voicemsg='fixture-silence'")
+ dialog.locator('#voiceRetry').click()
+ expect(dialog.locator('#voiceStatus')).to_contain_text('رجّعنا المسودة')
+ expect(dialog.locator('#voiceEdit')).to_have_value('رسالة بعد التصحيح')
+ assert not sent
  page.evaluate("voicemsg='وقّفي الصوت!'")
  with page.expect_request('**/api/chat') as event:
   dialog.locator('#voiceSend').click()

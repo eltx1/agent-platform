@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {dialogLease,configFor,networkManager,taskHosts} from '../infra/tenant/live/network.mjs';
 import {modelPeer} from '../infra/tenant/pilot/peer.mjs';
-import {pool,preparations,capacityScope} from '../infra/tenant/pool.mjs';
+import {pool,preparations,capacityScope,previousBoot,currentBoot} from '../infra/tenant/pool.mjs';
 
 const ownerKey='1'.repeat(64),token='a'.repeat(64),scope='b'.repeat(64),idle='-'.repeat(97);
 function fixture(t){
@@ -84,6 +84,15 @@ test('cold native inspection prepares the same zero-grant runtime as a subsequen
   assert.doesNotMatch(flags,/\.sock|LORD_PEER_|live\.mjs/);
   assert.match(flags,/modelPeer/);
   assert.deepEqual(JSON.parse(readFileSync(probe.config)).tools.deny,['*']);
+  for(const [label,variant] of [['d',previousBoot],['e',currentBoot]]){
+    const cold=await network.prepare(label.repeat(64),'agent',variant);
+    assert.doesNotMatch(peers.at(-1).join(' '),/\.sock|LORD_PEER_|live\.mjs/);
+    const actual=JSON.parse(readFileSync(cold.config));
+    assert.equal(cold.talk,true);
+    assert.ok(actual.agents.entries.dialog);
+    assert.equal(actual.agents.defaults.contextPruning.keepLastAssistants,variant===previousBoot?3:undefined);
+    assert.equal(actual.plugins.entries.browser?.enabled,variant===currentBoot?true:undefined);
+  }
 });
 test('per-owner exclusive lease rotates even in one thread and clears on errors',async t=>{
   const {run,read}=fixture(t);

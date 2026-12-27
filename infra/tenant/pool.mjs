@@ -6,9 +6,12 @@ export const keyOf=id=>{
 function busy(){throw Object.assign(Error('Workspace unavailable'),{status:409})}
 function full(){throw Object.assign(Error('All workspaces busy'),{status:409,capacity:true})}
 
-// Only this exact in-process object selects a local model fixture. A JSON
-// request cannot opt a customer into the test path.
+// Strict identity, never a request field. All probes get the same no-volume
+// treatment. The network driver uses a closed peer for these identities only.
 export const capacityScope=Object.freeze({scratch:true});
+export const previousBoot=Object.freeze({scratch:true});
+export const currentBoot=Object.freeze({scratch:true});
+export const isDiagnostic=scope=>scope===capacityScope||scope===previousBoot||scope===currentBoot;
 const ticketMs=45000,privateIdleMs=300000,privateLimitMs=900000;
 const monotonic=()=>Math.trunc(performance.now());
 
@@ -111,7 +114,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
       await lock(other,()=>stop(other));
     }
     if(draining)busy();
-    const entry={mode,diagnostic:hosts===capacityScope,scope:JSON.stringify(hosts??[]),touched:now(),live:false,starting:true};
+    const entry={mode,diagnostic:isDiagnostic(hosts),scope:JSON.stringify(hosts??[]),touched:now(),live:false,starting:true};
     entries.set(key,entry);
     try{
       const timing={admission_ms:Math.round(now()-stopped)};
@@ -190,7 +193,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
       const k=keyOf(id);
       return lock(k,async()=>{
         if(driver.paused(k)||entries.get(k)?.mode==='private')busy();
-        const entry=await launch(k,'agent',hosts,hosts===capacityScope);
+        const entry=await launch(k,'agent',hosts,isDiagnostic(hosts));
         try{
           if(draining||driver.paused(k))busy();
           entry.running=true;
@@ -342,12 +345,34 @@ export function preparations(runtime){
 // peer. No model relay, account, customer volume or caller-supplied input.
 // Keep admissions sequential, then release all admitted turns together.
 // The overlap interval excludes gateway startup and cleanup.
-export function capacityTest(runtime,clock=Date.now){
+export function capacityTest(runtime,clock=Date.now,elapsed=monotonic){
   let result={state:'idle'},active=false,next=0;
-  function snapshot(){return {...result,boots:[...(result.boots||[])],next}}
+  let comparison={state:'idle',boots:[]};
+  function snapshot(){
+    return {...result,boots:[...(result.boots||[])],next,comparison:{...comparison,boots:[...comparison.boots]}};
+  }
   function permitted(c){
     return runtime.testIdle()&&c.shared&&c.canStartAgent&&!c.starting&&!c.cpuPressure&&
       !c.draining&&!c.privateSessions&&c.availableMiB>=2688;
+  }
+  // Counterbalance launch order. Each primary reaches the regular readiness
+  // gate once, without a model turn. Shutdown is awaited but not timed.
+  async function runComparison(){
+    try{
+      for(const scope of [previousBoot,currentBoot,currentBoot,previousBoot]){
+        if(!permitted(runtime.capacity()))break;
+        const start=elapsed();
+        await runtime.run(randomUUID(),async()=>{
+          comparison.boots.push(Math.max(0,elapsed()-start));
+        },scope);
+      }
+      comparison.state=comparison.boots.length===4?'passed':'limited';
+    }catch{comparison.state='failed'}
+    finally{
+      comparison.finished=clock();
+      next=comparison.finished+300000;
+      active=false;
+    }
   }
   async function run(width){
     const gate=Promise.withResolvers(),tasks=[],intervals=[];
@@ -390,7 +415,13 @@ export function capacityTest(runtime,clock=Date.now){
       active=false;
     }
   }
-  return {snapshot,start(width){
+  return {snapshot,compare(){
+    if(active||clock()<next||!permitted(runtime.capacity()))return false;
+    active=true;
+    comparison={state:'starting',started:clock(),boots:[]};
+    void runComparison();
+    return true;
+  },start(width){
     if(!Number.isInteger(width)||width<2||width>4||active||clock()<next)return false;
     const cap=runtime.capacity();
     if(!permitted(cap))return false;

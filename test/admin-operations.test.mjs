@@ -246,3 +246,32 @@ test('host test is explicit and admin-only, never accepts a credential, width, o
   await assert.rejects(api.testCapacity(operator,{}),{status:409});
   assert.equal(fetch.mock.calls.filter(call=>call.arguments[0].endsWith('/capacity-test')).length,1);
 });
+test('only a fixed primary comparison reaches the broker with no account, prompts or model options',async t=>{
+  const {api,db,fetch,audit}=fixture(t,{live:true});
+  db.exec('CREATE TABLE inference_uses(state TEXT)');
+  db.prepare('INSERT INTO operation_heartbeat VALUES(1,0,?,3,3)').run(Date.now());
+  const diagnostic={state:'idle',boots:[],next:0};
+  const ready={...metrics,agents:0,starting:0,shared:true,privateSessions:0,lanes:1,native:1,work:1,canStartAgent:true,diagnostic};
+  const compare={compareBoots:true};
+  let posts=0;
+  fetch.mock.mockImplementation(async (url,o)=>{
+    if(url.endsWith('/capacity-test')){
+      assert.deepEqual(JSON.parse(o.body),compare);posts++;return Response.json({accepted:true},{status:202});
+    }
+    return Response.json(ready);
+  });
+  await assert.rejects(api.testCapacity({id:'fake'},compare),{status:403});
+  for(const input of [{compareBoots:1},{...compare,owner:'me'},{...compare,width:3},[],true])
+    await assert.rejects(api.testCapacity(operator,input),{status:400});
+  await assert.rejects(api.testCapacity(operator,compare),{status:409});
+  diagnostic.comparison={state:'passed',boots:[17000,15000,15500],owner:'a',file:'private'};
+  assert.equal((await api.status(operator)).runtime.diagnostic.comparison,undefined);
+  diagnostic.comparison.boots.push(17900);
+  assert.deepEqual((await api.status(operator)).runtime.diagnostic.comparison,
+    {state:'passed',boots:[17000,15000,15500,17900]});
+  diagnostic.comparison.state='starting';
+  for(const data of [compare,{}])await assert.rejects(api.testCapacity(operator,data),{status:409});
+  diagnostic.comparison.state='passed';
+  assert.deepEqual(await api.testCapacity(operator,compare),{ok:true});
+  assert.equal(posts,1);assert.equal(audit().at(-1).action,'boot-comparison');
+});

@@ -1,5 +1,5 @@
 import {recentTurns} from './conversation-tools.js';
-import {speechDevice,speechKey,stopTalking,voicePicker} from './voice.js';
+import {playbackHint,speechDevice,speechKey,stopTalking,voicePicker} from './voice.js';
 
 function el(tag,text='',cls=''){
   const n=document.createElement(tag);
@@ -201,7 +201,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
       }catch(error){
         if(!current()||error.message==='stopped')return;
         if(playback){
-          speech.textContent+=' · '+tr('تعذّر تشغيل الصوت.','Audio playback unavailable.');
+          speech.textContent+=' · '+(playbackHint(error.message,tr)||tr('تعذّر تشغيل الصوت.','Audio playback unavailable.'));
         }else{
           speech.textContent=explain?tr('تعذّر سماع السؤال. اكتبه هنا.','Could not hear the question. Type it here.'):
             tr('الصوت غير متاح. تقدر تكتب التوجيه في المهمة.','Voice is unavailable. Use the direction box instead.');

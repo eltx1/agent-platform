@@ -68,3 +68,4 @@ for(const role of ['private','agent']){
     if(cmd('ps','-a','--format','{{.Names}}').split('\n').includes(name))cmd('rm','-f',name);
   }
 }
+if(ci)await import('../../../test/boot-profile.mjs');

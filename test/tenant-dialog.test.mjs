@@ -51,9 +51,9 @@ test('cold native inspection prepares the same zero-grant runtime as a subsequen
       throw e;
     }
   }
-  let boots=0;
+  const peers=[];
   const docker=async ([command,action,...args])=>{
-    if(command==='run'){++boots;assert.ok(args.includes('LORD_PEER_DIALOG=1'));return ''}
+    if(command==='run'){peers.push(args);return ''}
     if(command==='exec'||command==='network'&&action==='create')return '';
     assert.equal(command+':'+action,'network:inspect');
     const key=args[0].slice('lord-net-'.length);
@@ -67,8 +67,18 @@ test('cold native inspection prepares the same zero-grant runtime as a subsequen
   assert.deepEqual(JSON.parse(readFileSync(initial.config)).agents.entries.dialog.tools,{deny:['*']});
   await runtime.run('owner',target=>{
     assert.equal(target,initial);
-    return target.dialog(scope,()=>assert.equal(boots,1));
+    return target.dialog(scope,()=>assert.equal(peers.length,1));
   },[]);
+  assert.ok(peers[0].includes('LORD_PEER_DIALOG=1'));
+  for(const [k,extra] of [[ownerKey,{}],[token,{chat:scope}]]){
+    const text=await network.prepare(k,'agent',{scratch:true,...extra});
+    const args=peers.at(-1);
+    assert.equal(args.includes('LORD_PEER_DIALOG=1'),false);
+    assert.equal(args.includes('LORD_PEER_CHAT='+scope),!!extra.chat);
+    assert.ok(args.includes('LORD_PEER_OWNER='+k));
+    assert.deepEqual(JSON.parse(readFileSync(text.config)).tools.deny,['*']);
+    assert.equal(text.talk,false);assert.equal(text.dialog,undefined);
+  }
 });
 test('per-owner exclusive lease rotates even in one thread and clears on errors',async t=>{
   const {run,read}=fixture(t);

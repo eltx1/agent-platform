@@ -151,12 +151,22 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
       contextInjection:'never',skills:[],tools:{deny:['*']}};
   }
   if(chat){
-    ensure(!repo&&!search&&!hosts.length);
-    // Chat only needs the platform session. Keep the allowed tool list
-    // explicit, even though the relay strips all tools for chat requests.
+    ensure((chat===true||chat==='scratch')&&!repo&&!search&&!hosts.length&&!dialog);
+    // A single text role must not boot the unrestricted package catalogue.
+    // Keep native memory support on older account threads. installTalk()
+    // installs only the device provider if this is a voice request.
+    config.plugins={allow:['memory-core']};
     config.browser.enabled=false;
     config.tools.allow=['session_status'];
     config.agents.entries={platform:entries.platform};
+    if(chat==='scratch'){
+      // Ephemeral writing and private turns have neither owner files nor
+      // tools. Exclude the entire bootstrap and skill catalogue as well.
+      config.plugins={enabled:false};
+      Object.assign(entries.platform,{contextInjection:'never',skills:[],tools:{deny:['*']}});
+      delete config.tools.allow;
+      config.tools.deny=['*'];
+    }
   }
   if(search){
     ensure(!repo&&!hosts.length&&!chat&&!dialog&&[true,'web','fetch','x'].includes(search));
@@ -266,7 +276,12 @@ export function networkManager(docker,root,image){
       return mount(path,'/run/'+name+'.sock');
     };
     const scratch=hosts?.scratch===true;
-    if(scratch){ensure(agent&&Object.keys(hosts).length===1);hosts=[]}
+    if(scratch){
+      const scoped=Object.hasOwn(hosts,'chat');
+      ensure(agent&&Object.hasOwn(hosts,'scratch')&&Object.keys(hosts).length===(scoped?2:1)&&
+        (!scoped||typeof hosts.chat==='string'&&valid(hosts.chat)));
+      hosts=scoped?{chat:hosts.chat}:[];
+    }
     const talk=hosts?.talk;
     if(talk){
       ensure(talk===true&&agent&&!hosts?.repository&&!hosts?.webSearch&&!hosts?.webTool);
@@ -289,7 +304,7 @@ export function networkManager(docker,root,image){
     if(agent){
       write('model.token',token);
       const xKey=search==='x'?xCredential(k):null;
-      const cfg=configFor(token,hosts,repo,search,Boolean(chat)||scratch,dialog,xKey);
+      const cfg=configFor(token,hosts,repo,search,scratch?'scratch':Boolean(chat),dialog,xKey);
       if(search==='x'){
         stageXProvider(file('search'));
         write('x-lease',{key:xKey,queryHash:xHash});

@@ -48,6 +48,7 @@ import { socialVideo } from './lib/social-video.mjs';
 import { chatFiles } from './lib/chat-files.mjs';
 import { postExtras } from './lib/post-extras.mjs';
 import { messaging } from './lib/messages.mjs';
+import {taskQuestion} from './lib/task-questions.mjs';
 import {temporaryMessages,instructionsSchema,instructions,saveInstructions,presentation} from './lib/chat-extras.mjs';
 import { conversations } from './lib/conversations.mjs';
 import { memberWallet } from './lib/member-wallet.mjs';
@@ -400,6 +401,13 @@ async function chat(req,res,user,data,transient=false) {
   if (!requestPattern.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
   const temporary=transient?temporaryMessages(identity,prompt,data):null;
+  let question,sideId;
+  if(data.taskQuestion!==undefined){
+    if(!temporary||data.expectedHandle!==user.handle||data.turns.length>3)throw fail(400,'invalid');
+    question=taskQuestion(db,agentAccess,user.id,data.taskQuestion);
+    temporary[0]={role:'system',content:identity.content+'\n'+question.instruction};
+    sideId=randomUUID(); // one disposable peer per question, chosen only here
+  }
   const file=files.parse(data.file,true);
   const kind=taskKind(prompt,{attachment:Boolean(file)});
   const talk=data.talkId===undefined?null:talkKey(req,user,data.talkId);
@@ -429,10 +437,10 @@ async function chat(req,res,user,data,transient=false) {
     }
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
-    if(data.voice===true&&!creative.voice(access.code))throw fail(403,'service_disabled');
+    if((question||data.voice===true)&&!creative.voice(access.code))throw fail(403,'service_disabled');
     policy=ai.select(access.code,file?.images?'vision':'chat',user.id,kind);
     if(!checkAllowance(access,'chat')&&access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
-    outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
+    outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity,question?512:Infinity);
     if(previous){
       db.prepare("UPDATE inference_uses SET state='reserved',period=? WHERE user=? AND request=?").run(day,user.id,id);
     }else if(temporary){
@@ -463,7 +471,7 @@ async function chat(req,res,user,data,transient=false) {
     // Isolated accounts never bypass OpenClaw during a rolling upgrade.
     // Reject before dispatch so the same request can safely be retried.
     const capacity=routing.live?await brokerCapacity(routing):null;
-    if(routing.live&&(capacity?.realtime!==1||temporary&&capacity.temporaryRelay!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
+    if(routing.live&&(capacity?.realtime!==1||question&&capacity.taskQuestions!==1||temporary&&capacity.temporaryRelay!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
       setState('rejected');
       throw fail(502,'provider_rejected');
     }
@@ -498,7 +506,7 @@ async function chat(req,res,user,data,transient=false) {
       const destination=routing.route(user.id);
       try{
         if(!destination?.isolated)throw Error('Private workspace unavailable');
-        nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,images:file?.images,temporary,presentation:style,
+        nativeTurn=output.reserve({owner:sideId??user.id,thread:current,policy,limit:outputBudget,images:file?.images,temporary,presentation:style,
           admit:estimate=>{
             const allowed=product.budget.hold(workId,user.id,policy,outputBudget,
               (Number.isSafeInteger(estimate)?estimate:4096)+1200*(file?.images?.length||0));
@@ -519,20 +527,20 @@ async function chat(req,res,user,data,transient=false) {
           valid:()=>{
           if(principal(req)?.id!==user.id)return false;
           const e=product.entitlement(user.id,Date.now(),false);
-          return (data.voice!==true||creative.voice(e.code))&&(!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id,kind).route===policy.route;
+          return (!question||question.valid()&&!res.destroyed)&&(!question&&data.voice!==true||creative.voice(e.code))&&(!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id,kind).route===policy.route;
         }});
       }catch{
         setState('rejected');
         throw fail(502,'provider_rejected');
       }
-      dialog=capacity.dialog===1&&prior?.dialog!==0;
+      dialog=!question&&capacity.dialog===1&&prior?.dialog!==0;
       if(prior?.dialog&&!dialog){
         setState('rejected');
         throw fail(502,'provider_rejected');
       }
       nativeResponse=await fetch(new URL('/chat',destination.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(270000),
         headers:{Authorization:'Bearer '+destination.key,'Content-Type':'application/json','Idempotency-Key':id},
-        body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,dialog,...(talk?{talk}:{}),
+        body:JSON.stringify({workspaceId:sideId??user.id,...(question?{questionFor:user.id}:{}),scope:nativeTurn.scope,request:id,dialog,...(talk?{talk}:{}),
           messages:temporary?[identity,{role:'user',content:'Private turn'}]:[identity,...context,{role:'user',content:userMessage}]})});
     }
     const content=!native&&file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
@@ -1252,6 +1260,7 @@ async function api(req,res,path) {
   if(path==='/api/message')return json(res,200,dm.send(user,data));
   if(path==='/api/private-chat'){
     forbidOverrides(data);
+    if(data.taskQuestion!==undefined)limit('task-question:'+user.id,6,60000);
     limit('private-chat:'+user.id,24,60000);
     return serveChat(req,res,user,data,true);
   }

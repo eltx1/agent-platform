@@ -135,3 +135,18 @@ test('agent arrival has its own short debounce and a mode change cancels it',t=>
   t.mock.timers.tick(1500);
   assert.equal(calls,1);
 });
+
+test('new chat shares the early zero-grant launch with Talk, unknown and legacy threads keep their mic window',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const warmup=composerWarmup();
+  let valid=true,started=0;
+  const plan=thread=>warmup.plan(()=>valid,()=>started++,'chat',thread);
+  plan(null);t.mock.timers.tick(259);assert.equal(started,0);
+  t.mock.timers.tick(1);assert.equal(started,1);
+  plan(null);valid=false;t.mock.timers.tick(260);assert.equal(started,1);
+  valid=true;
+  for(const thread of [undefined,'existing']){
+    plan(thread);t.mock.timers.tick(1399);assert.equal(started,1);
+    warmup.stop();t.mock.timers.tick(1);assert.equal(started,1);
+  }
+});

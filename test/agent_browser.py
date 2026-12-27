@@ -290,6 +290,20 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.evaluate("window.dictated='وصلتي لفين؟'")
    workspace.get_by_role('button',name='تحدّث',exact=True).click()
    page.wait_for_function("window.said?.includes('وصل نص الصفحة')")
+   questions=[]
+   def ask_agent(route):
+    questions.append(route.request.post_data_json)
+    route.fulfill(status=201,json={'answer':'قراءة الصفحة مؤكدة'})
+   page.route('**/api/private-chat',ask_agent)
+   for phrase in ['هل قرأ الصفحة؟','ما الدليل على ذلك؟']:
+    page.evaluate("text=>{window.said='';window.dictated=text}",phrase)
+    workspace.get_by_role('button',name='اسأل الإيجنت',exact=True).click()
+    expect(workspace.locator(':scope > p')).to_have_text('قراءة الصفحة مؤكدة')
+    assert page.evaluate("window.said")=='قراءة الصفحة مؤكدة'
+   assert questions[0]['turns']==[] and questions[1]['turns']==[['هل قرأ الصفحة؟','قراءة الصفحة مؤكدة']]
+   assert questions[0]['taskQuestion']['attempt']==now
+   assert 'sensitive' not in str(questions) and 'Export a table' not in str(questions)
+   assert len(broker.calls)==3
    page.evaluate("window.dictated='اكتب ملخص'")
    workspace.get_by_role('button',name='تحدّث',exact=True).click()
    expect(workspace).to_be_hidden()

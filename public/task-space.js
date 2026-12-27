@@ -1,3 +1,4 @@
+import {recentTurns} from './conversation-tools.js';
 import {speechDevice} from './voice.js';
 
 function el(tag,text='',cls=''){
@@ -16,7 +17,7 @@ export function spokenIntent(text){
   return /^(?:status|what(?:'s| is) (?:the )?status|progress|how is it going|الحالة|الموقف|التقدم|فين|وصلت[يى]? (?:لفين|فين)|ايه (?:الاخبار|الأخبار|الحالة))$/u.test(s)?'status':
     /^(?:tokens|usage|الاستهلاك|التوكنات|استهلكت كام)$/u.test(s)?'usage':'direction';
 }
-export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stream,controls}){
+export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stream,controls,refreshUsage}){
   const dialog=el('dialog','','task-space'),head=el('div','','space-head'),bar=el('div','','space-nav');
   const title=el('h2'),dismiss=action('',()=>dialog.close()),body=el('section','','space-body');
   const label=el('small'),foot=el('div','','space-foot'),speech=el('p','','muted');
@@ -25,12 +26,14 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   head.append(title,label,dismiss);dialog.append(head,bar,body,foot,speech);document.body.append(dialog);
   let selected,id,attempt,watchTimer,generation=0,lastShape='',speaking=false;
   const device=speechDevice();
+  let questionRequest,voiceEpoch=0,turns=[];
   const valid=()=>dialog.open&&get()?.id===id&&!document.hidden&&!document.getElementById('privateBrowser')?.open;
   function stopVoice(){
+    voiceEpoch++;questionRequest?.abort();questionRequest=null;
     device.stop();speaking=false;speech.textContent='';
   }
   function stop(){
-    generation++;clearTimeout(watchTimer);stopVoice();body.replaceChildren();lastShape='';
+    generation++;clearTimeout(watchTimer);stopVoice();turns=[];body.replaceChildren();lastShape='';
   }
   function close(){
     stop();if(dialog.open)dialog.close();
@@ -39,20 +42,43 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
     const step=(job.activity||[]).map(milestone).filter(Boolean).at(-1);
     return [state(job.state),job.review?tr('موافقتك مطلوبة','Approval needed'):step].filter(Boolean).join(' · ');
   }
-  function speak(ask){
+  function speak(ask,explain=false){
     if(!valid()||!capabilities().voice||speaking){stopVoice();return}
     const languages=lang()==='ar'?'ar-EG':'en-US';
-    const stamp=generation;
-    const current=()=>stamp===generation&&valid()&&speaking&&capabilities().voice;
+    const stamp=generation,session=++voiceEpoch,expectedHandle=capabilities().user?.handle;
+    const current=()=>stamp===generation&&voiceEpoch===session&&valid()&&speaking&&capabilities().voice&&
+      expectedHandle===capabilities().user?.handle&&attempt===get().control?.attempt;
     speaking=true;
     (async()=>{
       try{
         let intent='status';
         if(ask){
-          speech.textContent=tr('بسمعك… اسأل عن التقدم أو الاستهلاك، أو املي توجيه جديد.','Listening… Ask for status or usage, or dictate a direction.');
+          speech.textContent=explain?tr('بسمع سؤالك عن خطوات المهمة…','Listening for a question about progress…'):tr('بسمعك… اسأل عن التقدم أو الاستهلاك، أو املي توجيه جديد.','Listening… Ask for status or usage, or dictate a direction.');
           const heard=await device.perform('listen',languages,'',value=>{if(current())speech.textContent=value});
           if(!current())return;
           intent=spokenIntent(heard);
+          if(intent==='direction'&&explain){
+            if(!expectedHandle||!Number.isSafeInteger(attempt)||heard.length>2000)throw Error('invalid');
+            speech.textContent=tr('براجع حالة المهمة…','Checking task progress…');
+            const controller=questionRequest=new AbortController();
+            let result;
+            try{
+              result=await request('/api/private-chat',{taskQuestion:{id,attempt},title:heard,expectedHandle,
+                turns,requestId:crypto.randomUUID()},controller.signal);
+            }catch(err){
+              if(current())speech.textContent=err.message==='token_cap'?tr('الرصيد لا يكفي للسؤال.','Not enough tokens for this question.'):
+                tr('تعذّر تأكيد الرد. تقدر تسمع الحالة فورًا.','Could not confirm the reply. Hear status is still available.');
+              return;
+            }finally{
+              if(questionRequest===controller)questionRequest=null;
+              refreshUsage?.();
+            }
+            if(!current()||!result.answer)return;
+            turns=recentTurns([...turns,[heard,result.answer]]).slice(-3);
+            speech.textContent=result.answer;
+            try{await device.perform('speak',languages,result.answer.slice(0,900))}catch{} // keep the text if playback fails
+            return;
+          }
           if(intent==='direction'){
             const input=controls();
             if(!input||input.disabled||input.readOnly||!input.isConnected||input.value.length+heard.length+1>input.maxLength){
@@ -70,7 +96,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
         await device.perform('speak',languages,words);
       }catch(error){
         if(current()&&error.message!=='stopped')speech.textContent=tr('الصوت غير متاح. تقدر تكتب التوجيه في المهمة.','Voice is unavailable. Use the direction box instead.');
-      }finally{if(stamp===generation)speaking=false}
+      }finally{if(stamp===generation&&session===voiceEpoch)speaking=false}
     })();
   }
   function link(text,path){
@@ -228,8 +254,15 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
       const b=action(tr(ar,en),()=>choose(key));b.dataset.key=key;bar.append(b);
     }
     if(capabilities().voice){
+      const questions=Number.isSafeInteger(attempt)&&get().state!=='draft';
       foot.append(el('small',tr('خدمة الصوت ممكن تعالج كلامك عبر الإنترنت. التوجيهات بتتحفظ كمسودة.','Speech may be processed online. Directions stay as drafts.')),action(tr('تحدّث','Talk'),()=>speak(true)),action(tr('اسمع الحالة','Hear status'),()=>speak(false)),
         action(tr('أوقف الصوت','Stop audio'),stopVoice));
+      if(questions){
+        const ask=action(tr('اسأل الإيجنت','Ask agent'),()=>speak(true,true));
+        ask.className='task-question';
+        foot.append(ask,el('small',tr('اسأل الإيجنت عن الخطوات بصوتك. السؤال يستهلك توكنات ويشمل آخر ٣ جولات وحالة المهمة فقط. مفيش تنفيذ أو موافقات.',
+          'Ask agent uses tokens for a spoken explanation of recent steps. Only status and up to 3 recent turns are shared. No actions or approvals.')));
+      }
     }
     dialog.showModal();choose(tab);
   }

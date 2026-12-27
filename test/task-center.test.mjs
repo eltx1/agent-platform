@@ -94,3 +94,28 @@ test('Python diagnostics persist only allowlisted categories and submitted count
   assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM task_command_summary').all()),/SECRET|PrivateName|ValueError|SyntaxError|TypeError/);
   assert.deepEqual(log.list('b','two'),[]);
 });
+
+import {taskQuestion} from '../lib/task-questions.mjs';
+test('spoken questions use current owner and attempt, omit arbitrary content and lose access on stop',t=>{
+  const db=sandbox(t);
+  db.exec("CREATE TABLE task_controls(job,attempt,pending); INSERT INTO task_controls VALUES('two',222,NULL)");
+  const ref={id:'two',attempt:222};
+  const read=(owner,fields=ref)=>taskQuestion(db,{
+    pending:()=>({detail:'SECRET'}),
+    activity:()=>[{created:221,kind:'repository-list'},{created:222,kind:'agent-request'},
+      {created:225,kind:'page-read',text:'SECRET'},{created:226,kind:'SECRET'}]
+  },owner,fields,250);
+  for(const bad of [{...ref,attempt:223},{...ref,id:'other'},{...ref,title:'SECRET'},null])
+    assert.throws(()=>read('a',bad));
+  assert.throws(()=>read('b'));
+  const x=read('a');
+  assert.ok(x.valid());
+  assert.match(x.instruction,/"approvalPending":true/);
+  assert.match(x.instruction,/"recent":\["agent-request","page-read"\]/);
+  assert.doesNotMatch(x.instruction,/SECRET|Export a table|repository-list/);
+  db.exec("UPDATE task_controls SET pending='steer'");
+  assert.equal(x.valid(),false);
+  assert.throws(()=>read('a'));
+  db.exec("UPDATE task_controls SET pending=NULL,attempt=223");
+  assert.equal(x.valid(),false);
+});

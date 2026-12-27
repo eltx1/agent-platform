@@ -228,7 +228,7 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
   const current=ticket=>dialog.open&&owner()===session&&ticket===version;
   const number=n=>new Intl.NumberFormat(lang()).format(n);
 
-  const space=taskSpace({lang,tr,state:t,request,capabilities,
+  const space=taskSpace({lang,tr,state:t,request,capabilities,refreshUsage,
     milestone:e=>Object.hasOwn(milestones,e.kind)?milestones[e.kind][lang()==='ar'?0:1]:null,
     get:()=>dialog.open&&session===owner()?detail:null,stream:()=>feed?.id===selected?feed.text:'',
     controls:()=>content.querySelector('.work-controls textarea,.run-reply textarea')||footer.querySelector('.run-reply textarea')});

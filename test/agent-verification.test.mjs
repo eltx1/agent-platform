@@ -101,10 +101,12 @@ test('two admin-selected routes, no tool grants, billed once each under the same
   aiControl(db,{model:'chat',admin:()=>false});
   db.exec("INSERT INTO ai_models VALUES('agent','Gateway',1,0,NULL,NULL); UPDATE ai_access SET route='agent' WHERE channel='agent'");
   const routes=[];
+  let refused=0;
   const run=verificationRuntime(db,{allowed:()=>true},{CHAT_GATEWAY_URL:'http://localhost'},async(url,options)=>{
     const body=JSON.parse(options.body);
     routes.push(body.model);
     assert.equal(body.tools,undefined);
+    if(body.model==='chat'&&refused)return new Response(null,{status:refused});
     return Response.json({choices:[{message:{content:JSON.stringify(routes.length===1?plan:pass('42'))},finish_reason:'stop'}],
       usage:{prompt_tokens:40,completion_tokens:20}});
   });
@@ -114,6 +116,14 @@ test('two admin-selected routes, no tool grants, billed once each under the same
   assert.deepEqual(routes,['agent','chat']);
   assert.equal(product.budget.receipt('a','job').tokenUsage.tokens,120);
   assert.equal(db.prepare('SELECT count(*) n FROM ai_ledger').get().n,2);
+  const resumed={...input,saved:{plan}};
+  for(const status of [503,422,403,429]){
+    refused=status;
+    const retry=await run(resumed);
+    assert.equal(retry.report.passed,[503,422].includes(status));
+    assert.deepEqual(routes.splice(2),retry.report.passed?['chat','agent']:['chat']);
+    assert.equal(product.budget.balance('a','Starter').held,0);
+  }
   db.exec("UPDATE token_plans SET cap=1 WHERE plan='Starter'");
   assert.equal((await run(input)).report.reason,'quota');
   assert.equal(routes.length,2);

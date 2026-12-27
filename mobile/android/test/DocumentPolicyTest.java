@@ -15,6 +15,19 @@ public final class DocumentPolicyTest {
     }
 
     public static void main(String[] args) throws Exception {
+        check(DocumentPolicy.localType(new byte[0]) == null);
+        check(DocumentPolicy.localType(new byte[DocumentPolicy.LIMIT+1]) == null);
+        check(DocumentPolicy.localType(new byte[]{80,75,3,4,0,0,0,0}) == null);
+        check("image/png".equals(DocumentPolicy.localType(new byte[]{-119,80,78,71,13,10,26,10})));
+        check("text/csv".equals(DocumentPolicy.localType(new byte[]{-17,-69,-65,34,65,34,44,34})));
+        check("application/pdf".equals(DocumentPolicy.localType("%PDF-1.4".getBytes())));
+        java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream out=new java.util.zip.ZipOutputStream(bytes)) {
+            for(String part:new String[]{"[Content_Types].xml","word/document.xml"}) {
+                out.putNextEntry(new java.util.zip.ZipEntry(part));out.write(1);out.closeEntry();
+            }
+        }
+        check(DocumentPolicy.localType(bytes.toByteArray()).endsWith("wordprocessingml.document"));
         String origin = "https://lordai.net", id = "8cb986e0-918b-4545-ba61-aadee8244711";
         String artifact = origin + "/api/agent/artifact?id=" + id, media = origin + "/api/creations/file?id=" + id;
         String office = "application/vnd.openxmlformats-officedocument.";

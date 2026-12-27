@@ -79,7 +79,7 @@ final class WorkspaceFiles extends WebChromeClient implements DownloadListener {
     private Uri[] readSelection(Intent intent) {
         ClipData clip = intent.getClipData();
         int n = clip == null ? 1 : clip.getItemCount();
-        if (n < 1 || n > (multiple ? 2 : 1)) return null;
+        if (n < 1 || n > (multiple ? 5 : 1)) return null;
         Uri[] files = new Uri[n];
         for (int i = 0; i < n; i++) {
             files[i] = clip == null ? intent.getData() : clip.getItemAt(i).getUri();
@@ -115,6 +115,18 @@ final class WorkspaceFiles extends WebChromeClient implements DownloadListener {
         }
     }
 
+    void local(byte[] data) {
+        if (!ready()) return;
+        String type = DocumentPolicy.localType(data);
+        if (type == null) { notifyResult(false); return; }
+        String name = type.equals("image/png") ? "Lord-design.png" :
+            type.equals("application/pdf") ? "Lord-pages.pdf" :
+            type.equals("text/csv") ? "Lord-merged.csv" : "Lord-translated.docx";
+        export = new Export(origin + "/", null, type, name, null, data);
+        launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(type).putExtra(Intent.EXTRA_TITLE, name), SAVE);
+    }
+
     @Override public void onDownloadStart(String url, String agent, String disposition, String mime, long length) {
         if (!ready()) return;
         String type = DocumentPolicy.mime(mime);
@@ -122,7 +134,7 @@ final class WorkspaceFiles extends WebChromeClient implements DownloadListener {
         if (name == null || length > DocumentPolicy.LIMIT) { notifyResult(false); return; }
         String cookies = CookieManager.getInstance().getCookie(url);
         if (cookies == null || cookies.isEmpty()) { notifyResult(false); return; }
-        export = new Export(url, agent, type, name, cookies);
+        export = new Export(url, agent, type, name, cookies, null);
         launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(type).putExtra(Intent.EXTRA_TITLE, name), SAVE);
     }
@@ -146,7 +158,9 @@ final class WorkspaceFiles extends WebChromeClient implements DownloadListener {
 
     private final class Export {
         final String url, agent, type, name, cookies;
-        Export(String url, String agent, String type, String name, String cookies) {
+        final byte[] local;
+        Export(String url, String agent, String type, String name, String cookies, byte[] local) {
+            this.local = local;
             this.url = url;
             this.agent = agent;
             this.type = type;
@@ -154,13 +168,22 @@ final class WorkspaceFiles extends WebChromeClient implements DownloadListener {
             this.cookies = cookies;
         }
         boolean current() {
-            return export == this && cookies.equals(CookieManager.getInstance().getCookie(url));
+            return export == this && (local != null || cookies.equals(CookieManager.getInstance().getCookie(url)));
         }
         void save(Uri uri) {
             HttpsURLConnection connection = null;
             boolean done = false;
             try {
                 if (!current()) return;
+                if (local != null) {
+                    try (InputStream in = new java.io.ByteArrayInputStream(local);
+                         OutputStream out = host.getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) return;
+                        DocumentPolicy.copy(in, out, local.length, () -> export == this);
+                    }
+                    done = true;
+                    return;
+                }
                 connection = (HttpsURLConnection)new URL(url).openConnection();
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false);

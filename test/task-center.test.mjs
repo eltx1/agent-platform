@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {taskCenter,taskExecutions} from '../lib/task-center.mjs';
-import {codeBlocks,spokenIntent} from '../public/task-space.js';
+import {codeBlocks,spokenIntent,savedPythonCheck} from '../public/task-space.js';
 
 function sandbox(t){
   const db=new DatabaseSync(':memory:');
@@ -164,4 +164,18 @@ test('live files show bounded code fences including unfinished drafts as literal
   ]);
   assert.equal(codeBlocks(first.repeat(20)).length,8);
   for(const text of [null,'inline','a'.repeat(64001)+first,fence+'<svg>\nhide'])assert.deepEqual(codeBlocks(text),[]);
+});
+
+test('saved verification appears only when a finished Python task has no command records',()=>{
+  const job={state:'complete',verification:{passed:true,evidence:{python:'done',message:'hidden'}}};
+  assert.equal(savedPythonCheck(job),'passed');
+  assert.equal(savedPythonCheck({...job,state:'running'}),null);
+  assert.equal(savedPythonCheck({...job,commands:[{state:'error'}]}),null);
+  assert.equal(savedPythonCheck({state:'complete'}),null);
+  job.verification.passed=false;
+  assert.equal(savedPythonCheck(job),null);
+  job.verification.evidence.python='timeout';
+  assert.equal(savedPythonCheck(job),'incomplete');
+  job.verification.evidence.python='arbitrary text';
+  assert.equal(savedPythonCheck(job),null);
 });

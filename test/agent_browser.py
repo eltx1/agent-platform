@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.add_init_script("""window.LordSpeech={postMessage(packet){
      const {id,action,text}=JSON.parse(packet);
      if(action==='stop')return;
-     if(action==='speak')window.said=text;
+     if(action==='speak'){if(text.length>500)throw Error('Unsupported length');window.said=text;}
      if(action==='listen')window.micTurns=(window.micTurns||0)+1;
      const event=window.failDevice===action?'error':'done';
      queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id,event,text:window.dictated})}));
@@ -354,7 +354,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    questions=[]
    def ask_agent(route):
     questions.append(route.request.post_data_json)
-    route.fulfill(status=201,json={'answer':'قراءة الصفحة مؤكدة'})
+    route.fulfill(status=201,json={'answer':('مراجعة '*160+'آخر كلمة') if len(questions)==7 else 'قراءة الصفحة مؤكدة'})
    page.route('**/api/private-chat',ask_agent)
    for phrase in ['هل قرأ الصفحة؟','ما الدليل على ذلك؟']:
     page.evaluate("text=>{window.said='';window.dictated=text}",phrase)
@@ -385,6 +385,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    repeat.click()
    expect(repeat).to_be_enabled()
    assert len(questions)==6 and page.evaluate('window.micTurns')==4
+   typed.fill('وضح المراجعة')
+   typed.press('Enter')
+   page.wait_for_function("window.said?.endsWith('آخر كلمة')",timeout=3500)
+   assert page.evaluate('window.micTurns')==4
    assert workspace.evaluate("el=>el.scrollWidth<=el.clientWidth")
    print('PASS queued workspace follows first claim, typed recovery, bounded voice conversation and spoken stop')
    page.evaluate("window.dictated='اكتب ملخص'")

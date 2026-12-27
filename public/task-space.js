@@ -17,6 +17,23 @@ export function spokenIntent(text){
   return /^(?:status|what(?:'s| is) (?:the )?status|progress|how is it going|الحالة|الموقف|التقدم|فين|وصلت[يى]? (?:لفين|فين)|ايه (?:الاخبار|الأخبار|الحالة))$/u.test(s)?'status':
     /^(?:tokens|usage|الاستهلاك|التوكنات|استهلكت كام)$/u.test(s)?'usage':'direction';
 }
+// Both native speech bridges reject messages longer than 500 UTF-16
+// units. Short phrases also keep the web synthesizer responsive to Stop.
+export function taskPhrases(text){
+  const chunks=[];
+  let rest=text.trim();
+  while(rest){
+    let end=Math.min(rest.length,320);
+    if(end<rest.length){
+      const gap=rest.lastIndexOf(' ',end);
+      if(gap>=140)end=gap;
+      else if(/[\uD800-\uDBFF]/.test(rest[end-1]))end--;
+    }
+    chunks.push(rest.slice(0,end));
+    rest=rest.slice(end).trimStart();
+  }
+  return chunks;
+}
 export function codeBlocks(source){
   const blocks=[];
   if(typeof source!=='string'||source.length>64000)return blocks;
@@ -119,7 +136,10 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
               if(written&&question)question.value='';
               playback=true;
               speech.textContent=result.answer;
-              await device.perform('speak',languages,result.answer.slice(0,900));
+              for(const phrase of taskPhrases(result.answer)){
+                if(!current())return;
+                await device.perform('speak',languages,phrase);
+              }
               continue;
             }
             if(intent==='direction'){

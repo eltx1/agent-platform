@@ -94,7 +94,7 @@ export function taskShape(text,format,file){
   return text.length>=180||/\b(code|python|test|json|research|analy[sz]e|implement|compare)\b|برمج|كود|تحليل|ابحث|حلل|قارن|اختبر|[;؛\n]/i.test(text)?'analysis':'short';
 }
 export function effortRange(shape,effort,bytes,history=[]){
-  const [low,high]=({short:[900,5600],web:[200,13000],csv:[2600,15000],site:[5000,26000],
+  const [low,high]=({short:[900,5600],web:[100,13000],csv:[2600,15000],site:[5000,26000],
     file:[3200,18000],analysis:[3900,22500],multi:[7200,42000]})[shape];
   const extra=Math.ceil(bytes/3);
   const team=shape==='multi'&&['max','balanced'].includes(effort);

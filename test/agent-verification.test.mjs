@@ -243,3 +243,32 @@ test('a direct short-page read in Egyptian Arabic can return the actual rendered
   const v=await verifyResult({...base,browserProof,title:'اقرأ الصفحة https://example.org/\nوقولي النتيجة'});
   assert.equal(v.result,'Welcome to our documentation.');
 });
+import {noToolsProof} from '../lib/verification-runtime.mjs';
+test('process requirements use complete owner-scoped runtime evidence, never output claims',async t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ const job={id:'j',owner:'owner'};
+ assert.equal(noToolsProof(db,job),false);
+ db.exec(`CREATE TABLE agent_activity(job,kind);
+   CREATE TABLE model_observations(job,work,channel,proposed,failed,rejected);
+   CREATE TABLE ai_ledger(work,owner);
+   CREATE TABLE relay_timings(work,toolBytes);
+   INSERT INTO model_observations VALUES('j','j/r','agent',0,0,0);
+   INSERT INTO ai_ledger VALUES('j/r','owner');
+   INSERT INTO agent_activity VALUES('j','agent-request'),('j','agent-response')`);
+ assert.equal(noToolsProof(db,job),false);
+ db.exec("INSERT INTO relay_timings VALUES('j/r',0)");
+ assert.equal(noToolsProof(db,job),true);
+ assert.equal(noToolsProof(db,{...job,owner:'other'}),false);
+ const raw='{"difference":9}';
+ let proof;
+ const v=await verifyResult({...base,title:'Return only JSON with the difference of 13 and 4. No tools.',raw,
+   toolFree:noToolsProof(db,job),ask:async(s,d,phase)=>{
+     if(phase==='plan')return JSON.stringify({requirements:['Correct difference','No tools'],json:true});
+     proof=d.evidence;
+     return JSON.stringify({covered:true,checks:[{id:0,ok:true,quote:'9'},{id:1,ok:proof.noTools,quote:raw}]});
+   }});
+ assert.ok(v.report.passed);assert.deepEqual(proof,{json:true,noTools:true});
+ db.exec('UPDATE relay_timings SET toolBytes=10');assert.equal(noToolsProof(db,job),false);
+ db.exec("UPDATE relay_timings SET toolBytes=0; INSERT INTO agent_activity VALUES('j','page-read')");
+ assert.equal(noToolsProof(db,job),false);
+});

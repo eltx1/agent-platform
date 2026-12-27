@@ -193,13 +193,13 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      table.append(row);
    };
    line([tr('المودل','Model'),tr('القناة','Channel'),tr('المهمة','Task'),tr('الطلبات','Calls'),tr('أول رد','First token'),
-     tr('توكن/ث','Tokens/s'),tr('الأدوات','Tools'),tr('الإتمام','Completed'),tr('قبل الإصلاح','First pass'),
+     tr('توكن/ث','Tokens/s'),tr('الأدوات','Tools'),tr('صفحات مثبتة','Verified pages'),tr('الإتمام','Completed'),tr('قبل الإصلاح','First pass'),
      tr('توكن','Tokens'),tr('تكلفة النجاح','USD / success'),tr('الفشل','Failures'),tr('تحويلات واردة','Fallback hops'),
      tr('تقليص السياق','Context saved'),tr('خصم بالنقاط','Penalty')],'th');
    const fraction=(x,n)=>n?x+'/'+n+' ('+Math.round(100*x/n)+'%)':'—';
    for(const r of d.modelPerformance){
      line([r.model,r.channel,r.kind,r.calls+(r.provisional?' (≈'+r.provisional+')':''),r.firstMs==null?'—':r.firstMs+' ms',r.tps?.toFixed(1)??'—',
-       fraction(r.ok,r.ok+r.bad),fraction(r.completed,r.tasks),fraction(r.accurate,r.checked),
+       fraction(r.ok,r.ok+r.bad),r.pages||'—',fraction(r.completed,r.tasks),fraction(r.accurate,r.checked),
        r.metered?r.tokens.toLocaleString():'—',r.cost==null?'—':price.format(r.cost)+' · n='+r.priced,
        r.failures,r.fallbacks,r.saved.toLocaleString()+' B',r.penalty?'−'+r.penalty:'—']);
    }

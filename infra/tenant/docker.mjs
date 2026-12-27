@@ -39,20 +39,6 @@ export function sandbox(){
 // containers. Keep core RPC, model, browser, speech and memory plugins.
 export const launchEnv=['-e','OPENCLAW_SKIP_CHANNELS=1','-e','OPENCLAW_DISABLE_BUNDLED_SOURCE_OVERLAYS=1',
   '-e','OPENCLAW_DISABLE_BUNDLED_ENTRY_SOURCE_FALLBACK=1'];
-// Offline benchmark only. Populate V8 bytecode from the pinned, synthetic
-// gateway in a networkless container. Consumers can't update the source.
-export function fixtureBytecode(seed,build){
-  if(!/^lord-compile-[0-9a-f-]{36}$/.test(seed))throw Error('Bad fixture volume');
-  const location=build?'/opt/lord/runtime/browser':'/opt/lord/prebuilt';
-  const boot=`import * as m from 'node:module';
-    if(process.argv.includes('gateway')){
-      const r=m.enableCompileCache('${location}/modules');
-      console.log('BYTECODE-STATUS',r.status);
-      ${build?'setInterval(()=>m.flushCompileCache(),1200).unref();':''}
-    }`;
-  return ['--mount','type=volume,src='+seed+',dst='+location+(build?'':',readonly'),
-    '-e','NODE_OPTIONS=--import=data:text/javascript;base64,'+Buffer.from(boot).toString('base64')];
-}
 export function options(k,mode,config,pilotDir,link,scratch=false){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
@@ -337,7 +323,7 @@ export async function dockerPool(){
       }finally{if(live)timing.report(ready);}
     }
   };
-  const runtime=live?pool(withMemoryReservations(driver),{max:null,usedPlainIdle:600000}):pool(driver);
+  const runtime=live?pool(withMemoryReservations(driver),{max:null,usedPlainIdle:600000,returningIdle:1200000}):pool(driver);
   setInterval(()=>runtime.sweep().catch(()=>console.error('Runtime cleanup pending')),10000).unref();
   return runtime;
 }
@@ -454,15 +440,19 @@ export async function readSite(stream,size){
 export async function inspectSite(size,read){
   const {createServer}=await import('node:http');
   const {spawn}=await import('node:child_process');
+  const {writeSync}=await import('node:fs');
   let chrome,done=false,served=false,stage='input';
   const finish=value=>{
     if(done)return;
     done=true;
-    chrome?.kill('SIGKILL');
-    process.stdout.write(value,()=>process.exit(0));
+    // Terminate only the isolated browser process group. Do not wait on
+    // inherited pipes or leak a renderer into the next preview.
+    if(chrome?.pid)try{process.kill(-chrome.pid,'SIGKILL')}catch{}
+    writeSync(1,value);
+    process.exit(0);
   };
   const fail=()=>finish('launch-'+stage);
-  setTimeout(fail,24000);
+  setTimeout(fail,16500);
   let html;
   try{html=await read(process.stdin,size)}catch{return fail()}
   stage='loopback';
@@ -481,8 +471,9 @@ export async function inspectSite(size,read){
   stage='browser';
   chrome=spawn('/usr/bin/chromium',['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
     '--disable-extensions','--disable-dev-shm-usage','--disable-component-update','--no-default-browser-check',
+    '--disable-breakpad','--disable-crash-reporter','--renderer-process-limit=2',
     '--disable-sync','--disable-default-apps','--user-data-dir=/tmp/profile','--remote-debugging-pipe','about:blank'],
-    {stdio:['ignore','ignore','ignore','pipe','pipe']});
+    {detached:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
   chrome.once('error',fail).once('exit',fail);
   let pending,sessionId,id=0,raw=Buffer.alloc(0);
   const loaded=new Set();
@@ -507,7 +498,9 @@ export async function inspectSite(size,read){
     }catch{fail()}
   });
   try{
-    const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+    const {targetInfos}=await send('Target.getTargets');
+    const {targetId}=targetInfos.find(t=>t.type==='page'&&t.url==='about:blank'&&!t.attached)||
+      await send('Target.createTarget',{url:'about:blank'});
     ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
     await send('Page.enable');
     await send('Page.setLifecycleEventsEnabled',{enabled:true});
@@ -528,20 +521,26 @@ export async function inspectSite(size,read){
 }
 export async function reopenSite(html){
   if(typeof html!=='string'||!html||Buffer.byteLength(html)>65536)throw Error('Invalid preview size');
+  return openIsolatedSite(html,true);
+}
+async function openIsolatedSite(html,retry){
   const id='lord-site-'+randomBytes(16).toString('hex');
   const env={PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST};
   const args=['run',sandbox(),'--rm','--init','-i','--pull=never','--name',id,'--user=1000:1000','--network=none','--workdir=/tmp',
     '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--cpus=1',
     '--memory=640m','--memory-swap=640m','--tmpfs=/tmp:rw,nosuid,nodev,size=128m','--log-driver=none',
-    '--entrypoint=/usr/bin/timeout',image,'-s','KILL','30','/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin',
+    '--entrypoint=/usr/bin/timeout',image,'-s','KILL','21','/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin',
     'node','--input-type=commonjs','-e','('+inspectSite+')('+Buffer.byteLength(html)+','+readSite+')'];
-  const call=execute('docker',args,{env,timeout:52000,killSignal:'SIGKILL',maxBuffer:8192});
+  const call=execute('docker',args,{env,timeout:23500,killSignal:'SIGKILL',maxBuffer:8192});
   call.child.stdin.on('error',()=>{});
   call.child.stdin.end(html);
   let result;
   try{result=await call}
   catch(error){
     await execute('docker',['rm','-f',id],{env,timeout:3000,killSignal:'SIGKILL'}).catch(()=>{});
+    // A terminated, networkless read can be repeated once in a fresh
+    // container. Never retry an observed DOM failure or a bad document.
+    if(retry&&error.code===137)return openIsolatedSite(html,false);
     // Never propagate command arguments, browser output or HTML into logs.
     const reason=error.killed?'deadline':Number.isInteger(error.code)?'exit '+error.code:'transport';
     throw Error('Site container unavailable: '+reason);

@@ -396,7 +396,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
       if(refreshing||seq!==sequence||!state().user?.admin)return;
       refreshing=true;
       try{
-        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,browserWaiting,build,hostCheck,interfaceStatus}=await request('/api/admin/operations');
+        const {now,accounts,enrolled,automatic,jobs:j,policy:p,runtime:r,worker:w,schedule,browserWaiting,build,hostCheck,interfaceStatus}=await request('/api/admin/operations');
         if(seq!==sequence)return;
         const healthy=automatic&&enrolled===accounts,applied=w?.online&&w.version===p.version;
         const stateLabel=!w?.online?tr('لا توجد إشارة حديثة من عامل المهام','No recent worker heartbeat'):
@@ -470,6 +470,32 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
           el('small',number(j.deferred)+tr(' مهمة مؤجلة في الطابور. لا يُعاد تنفيذ المهام غير مؤكدة النتيجة تلقائيًا.',' deferred tasks in queue. Uncertain outcomes are never replayed automatically.'))));
         if(w?.online)summary.append(el('small',tr('المعالجات المتاحة للعامل ','Worker CPUs ')+w.processors+
           tr(' · سقف المهام المحدد ',' · Configured task ceiling ')+(p.parallel??tr('تلقائي','Automatic'))));
+        if(schedule){
+          const state={
+            paused:['توقّف الإسناد مؤقتًا','Dispatch paused'],worker:['انتظار تأكيد العامل','Awaiting worker'],
+            serial:['سقف الخادم يسمح بمهمة واحدة','Host limit is one task'],
+            unconfirmed:['توافر التزامن غير مؤكد','Parallel support unconfirmed'],draining:['صيانة الخادم','Draining for maintenance'],
+            cpu:['انتظار المعالج','Waiting for CPU'],memory:['انتظار سعة ذاكرة مؤكدة','Waiting for verified memory'],
+            starting:['بيئة أخرى قيد التجهيز','Another workspace is starting'],ready:['موارد متاحة لفحص طلب إضافي','Resources available to evaluate another task']
+          }[schedule.status];
+          const card=section(tr('حدود التزامن لكل حساب','Concurrency per account'));
+          card.append(group('admin-metrics',...Object.entries(schedule.limits).map(([plan,n])=>
+            metric(plan==='Free'?tr('المجانية','Free'):plan,n))),
+            el('p',tr('الحدود تخص المهام النصية المستقلة. المتصفح وتعديلات الملفات والمهام المترابطة تنتظر دورها. يحجز النظام الرصيد والموارد قبل قبول مهمة إضافية.',
+              'Limits apply to independent text tasks. Browsing, file changes and dependent tasks run in sequence. Extra tasks require a token and resource reservation.')),
+            el('strong',state?tr(...state):'—',schedule.status==='ready'?'ok':'attention'),
+            group('admin-line',el('small',tr('سقف العامل لكل الحسابات','Worker ceiling across accounts')),el('bdi',schedule.workerCeiling??'—')),
+            group('admin-line',el('small',tr('حسابات بأكثر من مهمة جارية','Accounts with overlapping tasks')),el('bdi',schedule.accounts)));
+          if(schedule.latest.length){
+            card.append(el('h4',tr('آخر حجوزات التزامن خلال ٢٤ ساعة','Recent parallel admissions in 24 hours')));
+            for(const a of schedule.latest)card.append(group('admin-line',
+              el('small',new Date(a.accepted).toLocaleTimeString(lang())),
+              el('bdi',number(a.width)+tr(' مهام',' tasks')+' · '+number(a.held)+tr(' توكن محجوز',' tokens held')+' · '+number(a.available)+' MiB')));
+            card.append(el('small',tr('الأرقام عند القبول تشمل وقت التجهيز وحجوزات المهام المبدئية فقط. راجع النتيجة والاستهلاك النهائي في مركز المهام.',
+              'Admissions include startup and initial task holds. Check Task Center for results and final usage.')));
+          }
+          summary.append(card);
+        }
         if(version===undefined){
           version=p.version;
           const parallel=input(p.parallel,'number');parallel.min='1';parallel.placeholder=tr('تلقائي','Automatic');
@@ -486,7 +512,7 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
           });
           const apply=button(tr('حفظ الحد','Save ceiling'),()=>save(p.paused,optional(parallel)),'primary');
           controls.append(section(tr('جدولة مهام الإيجنت','Agent scheduling'),
-            el('p',tr('الوضع التلقائي يراعي الموارد المتاحة. كل حساب ينفذ مهمة واحدة في نفس الوقت، والباقي ينتظر دوره.','Automatic mode adapts to available resources. Each account runs one task at a time and queues additional work.')),
+            el('p',tr('السقف هنا لكل الحسابات معًا. الوضع التلقائي يراعي الموارد المتاحة وحدود كل باقة.','This ceiling covers all accounts together. Automatic scheduling also checks resources and plan limits.')),
             group('admin-line',linkField(tr('سقف اختياري للمهام المتزامنة','Optional concurrent task ceiling'),parallel),apply,toggle),
             el('small',tr('اترك الحقل فارغًا للعودة للتلقائي. لا يغيّر هذا الحد عدد الحسابات أو جلسات المتصفح.','Leave blank for automatic mode. This ceiling applies only to agent tasks.'))));
         }else if(version!==p.version)summary.prepend(el('p',tr('تغيّرت السياسة في صفحة أخرى. أعد تحميل الإعدادات.','Policy changed in another tab. Reload settings.'),'attention'));

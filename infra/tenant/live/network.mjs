@@ -102,7 +102,7 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     config.browser.ssrfPolicy.allowedHostnames=[...new Set(hosts)];
     // A host grant only adds the browser to normal workspace access.
     // Do not eagerly load unrelated providers, channels or computer tools.
-    config.plugins={allow:['browser','memory-core']};
+    config.plugins={allow:['browser','memory-core'],entries:{browser:{enabled:true}}};
   }
   config.models={mode:'replace',providers:{pilot:{baseUrl:'http://lord-agent-proxy:8080/v1',
     apiKey:token,api:'openai-completions',models:[{id:'lord-pilot',name:'Lord AI',input:['text'],contextWindow:64000,maxTokens:4096}]}}};
@@ -122,8 +122,9 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   // with the formerly built-in skill-workshop. State upgrades stay enabled.
   config.meta={migrations:{modelPolicyAllowlist:true,skillWorkshopPlugin:true,skillLibraryToolSplit:true}};
   config.agents={defaults:{contextInjection:'continuation-skip',
-    contextPruning:{mode:'cache-ttl',ttl:'5m',keepLastAssistants:3,softTrimRatio:0.35,hardClearRatio:0.65,
-      tools:{allow:['browser','web_fetch','web_search']},softTrim:{maxChars:3200,headChars:1800,tailChars:1200},
+    // The pinned gateway migrates legacy thresholds on every fresh config.
+    // Keep the current TTL and tool boundaries, let the runtime set thresholds.
+    contextPruning:{mode:'cache-ttl',ttl:'5m',tools:{allow:['browser','web_fetch','web_search']},
       hardClear:{enabled:true,placeholder:'[Earlier tool output archived. Consult the source again if necessary.]'}},
     model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
   if(dialog){
@@ -315,7 +316,10 @@ export function networkManager(docker,root,image){
         const owner=cfg.talk?.agentId;
         installTalk(file('talk'),cfg);
         if(owner)cfg.talk.agentId=owner;
-        if(dialog)cfg.plugins.allow.push('browser','memory-core');
+        if(dialog){
+          cfg.plugins.allow.push('browser','memory-core');
+          cfg.plugins.entries.browser={enabled:true};
+        }
       }
       if(talk){
         cfg.browser.enabled=false;

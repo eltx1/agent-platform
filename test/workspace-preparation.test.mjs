@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {retryPreparation,composerWarmup,lowAgentBalance,workspaceRoute,changesWorkspace} from '../public/workspace-preparation.js';
+import {sharesPreparation,retryPreparation,composerWarmup,lowAgentBalance,workspaceRoute,changesWorkspace} from '../public/workspace-preparation.js';
 test('a direct workspace visit prepares, while other routes avoid speculative launches',()=>{
   for(const hash of ['','#agent'])assert.equal(workspaceRoute(hash),true);
   for(const hash of ['#signup','#login','#social','#admin','#agent-workspace','#tools','#plans'])assert.equal(workspaceRoute(hash),false);
@@ -149,4 +149,12 @@ test('new chat shares the early zero-grant launch with Talk, unknown and legacy 
     plan(thread);t.mock.timers.tick(1399);assert.equal(started,1);
     warmup.stop();t.mock.timers.tick(1);assert.equal(started,1);
   }
+});
+test('only a plain new conversation and its own agent may share a launch',()=>{
+ const x={owner:'m',mode:'agent',thread:null,until:500};
+ assert.equal(sharesPreparation(x,'m','chat',null,400),true);
+ for(const y of [{...x,owner:'b'},{...x,skip:true},{...x,until:400},{...x,mode:'voice'},{...x,thread:'old'}])
+   assert.equal(sharesPreparation(y,'m','chat',null,400),false);
+ assert.equal(sharesPreparation({...x,mode:'chat',ready:true},'m','agent',null,400),true);
+ assert.equal(sharesPreparation(x,'m','chat','existing',400),false);
 });

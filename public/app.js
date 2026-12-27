@@ -16,7 +16,7 @@ import {videoComposer} from './social-video.js';
 import {welcome} from './landing.js';
 import {languageCookie, preferredLanguage, supportedLanguage} from './language.js';
 import {center} from './center.js';
-import {retryPreparation,composerWarmup,lowAgentBalance,workspaceArrival,workspaceRoute,changesWorkspace} from './workspace-preparation.js';
+import {sharesPreparation,retryPreparation,composerWarmup,lowAgentBalance,workspaceArrival,workspaceRoute,changesWorkspace} from './workspace-preparation.js';
 const $ = id => document.getElementById(id);
 function stored(key){
  try{return localStorage.getItem(key);}catch{return null;}
@@ -560,7 +560,8 @@ function mayPrepareWorkspace(){
 const chatWarmup=composerWarmup(),arrived=workspaceArrival();
 function onWorkspaceEntry(){
  const owner=state.user?.handle,intent=mode,thread=currentThread;
- const visible=!document.hidden&&!$('desk').hidden&&workspaceRoute(location.hash);
+ const visible=!document.hidden&&!$('desk').hidden&&workspaceRoute(location.hash)&&
+   !document.querySelector('dialog[open]')&&!tool;
  if(!arrived(owner,visible))return;
  const eligible=()=>owner===state.user?.handle&&intent===mode&&thread===currentThread&&
    workspaceRoute(location.hash)&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
@@ -583,7 +584,9 @@ async function prepareWorkspace(retried=false,intent=mode){
  chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
  const thread=intent==='chat'?currentThread:null,owner=state.user.handle;
- if(preparation?.owner===owner&&preparation.mode===intent&&preparation.thread===thread&&preparation.until>Date.now()){
+ if(sharesPreparation(preparation,owner,intent,thread)){
+   preparation.mode=intent;
+   preparationView();
    preparation.wake?.();
    return;
  }
@@ -603,6 +606,12 @@ async function prepareWorkspace(retried=false,intent=mode){
  });
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());
+$('workForm').addEventListener('pointerdown',event=>{
+ if(!event.isTrusted||!event.isPrimary||event.button!==0||document.querySelector('dialog[open]')||
+    !event.target.closest('#effortBar,#attachTask,#agentFormat,#chatFile,#firstFile,#secondFile'))return;
+ if(!navigator.connection?.saveData&&!lastChat(state.user?.handle))prepareWorkspace();
+});
+document.addEventListener('close',()=>onWorkspaceEntry(),true);
 function resumeComposer(){
  onWorkspaceEntry();
  if(!document.hidden&&state.user&&!$('desk').hidden&&document.activeElement===$('prompt')&&

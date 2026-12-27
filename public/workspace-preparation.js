@@ -11,6 +11,15 @@ export function changesWorkspace(path,data){
     data?.action==='lookup'&&['web','fetch','x'].includes(data.mode);
 }
 
+// Agent and a new Chat use the same owner-only, zero-grant gateway.
+// Existing threads (including legacy scopes) and negative results cannot
+// change mode. A failed speculative attempt cannot confer readiness.
+export function sharesPreparation(x,owner,mode,thread,now=Date.now()){
+  if(!x||!owner||x.owner!==owner||x.thread!==thread||x.until<=now)return false;
+  if(x.mode===mode)return true;
+  return !x.skip&&thread===null&&['agent','chat'].includes(x.mode)&&['agent','chat'].includes(mode);
+}
+
 // An advisory for low balances, not an admission gate. Only the relay
 // knows the complete input size when a workspace is prepared.
 export function lowAgentBalance(budget,mode,tool){

@@ -11,12 +11,13 @@ const monotonic=()=>Math.trunc(performance.now());
 
 // One broker owns the runtime store. An admission is never queued across a
 // privacy boundary. A slot remains occupied through startup and shutdown.
-export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}={}){
+export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=usedPlainIdle,now=monotonic}={}){
   // Only the guarded live driver may use resource-based admission without a
   // count ceiling. The legacy pilot still runs in its single isolated slot.
   const validMax=max===null?typeof driver.canFit==='function'&&typeof driver.memoryStatus==='function':
     Number.isSafeInteger(max)&&max>=1;
-  if(!validMax||!Number.isSafeInteger(idle)||idle<1000||!Number.isSafeInteger(usedPlainIdle)||usedPlainIdle<idle)throw Error('Bad limits');
+  if(!validMax||!Number.isSafeInteger(idle)||idle<1000||!Number.isSafeInteger(usedPlainIdle)||usedPlainIdle<idle||
+    !Number.isSafeInteger(returningIdle)||returningIdle<usedPlainIdle||returningIdle>Math.max(1200000,usedPlainIdle))throw Error('Bad limits');
   const entries=new Map(),locks=new Map();
   let draining=false,drainWork;
   async function lock(key,fn){
@@ -36,8 +37,16 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
       if(elapsed<idle)return false;
       // Never retain an idle private viewer, expanded network grant or
       // speculative-only preparation on the extended interval.
-      if(!e.usedPlain||elapsed>=usedPlainIdle||driver.cpuPressure?.())return true;
-      return driver.memoryStatus?.().canStartAgent!==true;
+      const deadline=Math.min(e.touched+usedPlainIdle,(e.lastSuccess??0)+usedPlainIdle);
+      if(!e.plainTurns||driver.cpuPressure?.())return true;
+      const room=driver.memoryStatus?.();
+      if(!room?.canStartAgent)return true;
+      if(now()<deadline)return false;
+      // Reserve the longest interval for at most two frequently used, measured
+      // gateways. Focus events cannot renew it. Real admissions can evict them.
+      if(!room.shared||e.plainTurns<2||now()-e.lastSuccess>=returningIdle)return true;
+      return ![...entries.values()].filter(x=>x.live&&x.plainTurns>=2)
+        .sort((a,b)=>b.lastSuccess-a.lastSuccess).slice(0,2).includes(e);
     }
     return remaining(e)===0||Boolean(e.ticket&&now()-e.started>=ticketMs);
   }
@@ -179,7 +188,10 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
           if(draining||driver.paused(k))busy();
           entry.running=true;
           const result=await fn(entry.target);
-          if(entry.scope==='[]')entry.usedPlain=true;
+          if(entry.scope==='[]'){
+            entry.plainTurns=Math.min(2,(entry.plainTurns??0)+1);
+            entry.lastSuccess=now();
+          }
           return result;
         }catch(e){await stop(k);throw e}
         finally{

@@ -291,3 +291,19 @@ test('only a used, unscoped workspace gets extra idle time when another launch s
   advance(120000);await p.sweep();assert.equal(p.capacity().agents,0);
   await p.drain();
 });
+test('extra idle time requires two real turns, measured headroom and recent use',async()=>{
+  const {driver,p,advance}=setup({max:5,usedPlainIdle:120000,returningIdle:300000});
+  driver.memoryStatus=()=>({canStartAgent:true,shared:true});
+  for(const id of ['first','second','third']){
+    await p.run(id,()=>1,[]);await p.run(id,()=>2,[]);advance(10);
+  }
+  await p.run('one',()=>1,[]);
+  advance(120000);await p.sweep();
+  assert.equal(p.capacity().agents,2);assert.equal(p.status('first').mode,'off');
+  assert.equal(p.reusePlain('third'),true);
+  advance(180000);await p.sweep();assert.equal(p.capacity().agents,0);
+  await p.run('member',()=>1,[]);await p.run('member',()=>1,[]);
+  driver.memoryStatus=()=>({canStartAgent:true,shared:false});
+  advance(120000);await p.sweep();assert.equal(p.capacity().agents,0);
+  await p.drain();
+});

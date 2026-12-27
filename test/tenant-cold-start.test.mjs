@@ -123,3 +123,10 @@ test('a scratch credential can carry only a broker-stamped chat scope, never add
     rmSync(join(root,'runtime','links',token),{recursive:true,force:true});
   }
 });
+test('fresh configurations declare current pruning controls and only explicitly allowed browser plugins',()=>{
+  const current=configFor(token,['www.iana.org']);
+  assert.deepEqual(current.agents.defaults.contextPruning,{mode:'cache-ttl',ttl:'5m',tools:{allow:['browser','web_fetch','web_search']},
+    hardClear:{enabled:true,placeholder:'[Earlier tool output archived. Consult the source again if necessary.]'}});
+  assert.deepEqual(current.plugins.entries.browser,{enabled:true});
+  assert.equal(configFor(token,[],null,false,true).plugins.entries?.browser,undefined);
+});

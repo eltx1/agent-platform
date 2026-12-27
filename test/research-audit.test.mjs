@@ -256,3 +256,36 @@ test('quote checks normalize script variants, stay with cited rows and distingui
     assert.ok(exportText.includes(label));
   assert.equal(citationReview('«عينة بحثية غير مطابقة» [1].\n'.repeat(500),rows).quotes.length,12);
 });
+test('a temporary DataCite outage receives one metadata-only retry, without full-text or provider leakage',async()=>{
+  const calls=[];
+  const out=await research({query:'Solar cells',deep:true},async()=>[],{key:'',transport:async(url,opts)=>{
+    const u=new URL(url);
+    if(u.hostname==='api.datacite.org'){
+      calls.push(u.searchParams);
+      assert.equal(opts.redirect,'error');
+      if(calls.length===1)return new Response('private body',{status:503});
+      return Response.json({data:[{id:'10.1000/solar',attributes:{titles:[{title:'PV'}],publisher:{name:'Archive'}}}]});
+    }
+    if(u.hostname==='api.crossref.org')return Response.json({message:{items:[]}});
+    if(u.hostname.endsWith('wikipedia.org'))return Response.json({query:{search:[]}});
+    return Response.json({resultList:{result:[]}});
+  }});
+  assert.equal(calls.length,2);assert.equal(calls[1].get('page[size]'),'3');
+  assert.equal(calls[1].get('query'),calls[0].get('query'));
+  assert.ok(!calls[1].get('fields[dois]').includes('descriptions'));
+  assert.deepEqual(out.via,['datacite']);assert.equal(out.items[0].kind,'metadata');
+  assert.deepEqual(out.failed,[]);assert.doesNotMatch(JSON.stringify(out),/private body/);
+});
+test('busy gateway and index denials are distinct, never replayed and contain no raw errors',async()=>{
+  let count=0;
+  const out=await research({query:'Solar cells',deep:true},async()=>{throw Object.assign(Error('private terms'),{status:409})},
+    {key:'',transport:async url=>{
+      const h=new URL(url).hostname;
+      if(h==='api.datacite.org'){count++;return new Response('private details',{status:403})}
+      if(h==='api.crossref.org')return Response.json({message:{items:[]}});
+      if(h.endsWith('wikipedia.org'))return Response.json({query:{search:[{title:'PV',snippet:'Solar power'}]}});
+      return Response.json({resultList:{result:[]}});
+    }});
+  assert.equal(count,1);assert.deepEqual(out.issues,{native:'busy',datacite:'denied'});
+  assert.doesNotMatch(JSON.stringify(out),/private terms|private details/);
+});

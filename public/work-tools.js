@@ -168,7 +168,18 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         let batch=false;
         const initial=diverseSelection(r.items,period.value==='all');
         const origins={native:t('بحث OpenClaw','OpenClaw search'),brave:'Brave',parallel:'Parallel',wiki:'Wikipedia',crossref:'Crossref',datacite:'DataCite',pmc:'Europe PMC'};
-        if(r.failed?.length)result.append(add('small',t('تعذّر إكمال بعض الاستعلامات لدى ','Some queries could not finish at ')+r.failed.map(id=>origins[id]).filter(Boolean).join(' · ')));
+        if(r.failed?.length){
+          const reason={busy:t('بيئة العمل مشغولة أو متوقفة مؤقتًا','workspace busy or paused'),
+            timeout:t('انتهت مهلة الرد','timed out'),outage:t('الخدمة غير متاحة مؤقتًا','temporarily offline'),
+            rate:t('انتظر قبل المحاولة مجددًا','retry later'),network:t('تعذّر الاتصال','connection failed'),
+            size:t('الرد أكبر من الحد المسموح','response too large'),denied:t('رُفض الوصول','access denied'),
+            response:t('صيغة الرد غير متوقعة','unexpected response'),rejected:t('رُفض الطلب','request rejected')};
+          const issues=r.failed.filter(id=>Object.hasOwn(origins,id)).map(id=>{
+            const code=r.issues?.[id];
+            return origins[id]+(Object.hasOwn(reason,code)?' ('+reason[code]+')':'');
+          });
+          result.append(add('small',t('تعذّر إكمال بعض الاستعلامات لدى ','Some queries could not finish at ')+issues.join(' · ')));
+        }
         if(deep.checked)result.append(add('small',t('اختيار مبدئي ينوّع النطاقات. في الترتيب المتوازن يُراعى أقدم وأحدث تاريخ معروف.','Initial selection favors distinct domains. Balanced mode includes the earliest and latest known years.')));
         const boxes=r.items.map((item,index)=>{
           const card=add('div','','work-source'),link=add('a',new URL(item.url).hostname);

@@ -81,8 +81,8 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     range.classList.toggle('over',!!warn);
     range.textContent=!prompt.trim()&&!files.length?desc[effort]:
       tr('تقدير ','Est. ')+'\u2066'+fmt(r.low)+'–'+fmt(r.high)+'\u2069'+tr(' توكن',' tokens')+(r.samples>=5?tr(' · من سجلك',' · history'):'')+
-      (warn?tr(' · قد يتجاوز رصيدك',' · may exceed balance'):'');
-    range.title=desc[effort]+tr(' · تقدير تقريبي. المحاسبة على الاستخدام الفعلي.',' · Approximation. Actual usage is metered.');
+      (warn?tr(' · قد لا يكفي الرصيد لحجز توكنات الإدخال أو إكمال المهمة',' · balance may not cover the input reservation or the full task'):'');
+    range.title=desc[effort]+tr(' · الاستهلاك المتوقع. حجز الإدخال المؤقت قد يزيد عن الاستهلاك. المحاسبة على الاستخدام الفعلي.',' · Estimated usage. The temporary input reservation can be larger. Only actual usage is charged.');
     const labels={txt:tr('مستند','Document'),csv:tr('جدول','Spreadsheet'),site:tr('صفحة ويب','Web page')};
     const label=labels[requested==='auto'?auto:requested];
     $('autoFormat').textContent=tr('تلقائي','Auto')+(prompt.trim()?' · '+labels[auto]:'');

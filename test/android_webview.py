@@ -172,8 +172,14 @@ def verify(folder, screenshot):
             print("Member WebView rendered Agent, opened Chat and switched back to Agent.")
             if not server.spoken.wait(50):
                 raise RuntimeError("No Android voice response")
-            logs = adb("logcat", "-d", "LordProbe:I", "*:S")
-            assert b"Virtual input frames 1600" in logs and b"Virtual output bytes " in logs
+            def received(key):
+                data = adb("exec-out", "run-as", "new.ai.lordai.net", "cat", "files/" + key)
+                if len(data) != 4:
+                    raise RuntimeError("Missing virtual audio count for " + key)
+                return int.from_bytes(data, "big")
+            assert received("capture") == 1600
+            assert received("playback") >= 4096
+            print("Verified virtual frames and PCM bytes", received("capture"), received("playback"))
             print("PASS WebView voice, virtual mic frames, fixture transcript, Android spoken response and playback callback")
         finally:
             server.shutdown()

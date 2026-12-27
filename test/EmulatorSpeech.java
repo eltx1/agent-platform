@@ -21,6 +21,7 @@ public class EmulatorSpeech extends TextToSpeechService {
                 total += n;
             }
             if (total < 4096) throw new IllegalStateException();
+            try (java.io.DataOutputStream proof = new java.io.DataOutputStream(openFileOutput("playback",MODE_PRIVATE))) { proof.writeInt(total); }
             android.util.Log.i("LordProbe","Virtual output bytes " + total);
             cb.done();
         } catch(Exception e) {

@@ -22,6 +22,7 @@ public class EmulatorMic extends RecognitionService {
                 int count = mic.read(new short[1600],0,1600);
                 if (count != 1600) throw new IllegalStateException();
                 mic.stop();
+                try (java.io.DataOutputStream proof = new java.io.DataOutputStream(openFileOutput("capture",MODE_PRIVATE))) { proof.writeInt(count); }
                 android.util.Log.i("LordProbe","Virtual input frames " + count);
                 Bundle result = new Bundle();
                 result.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION,new ArrayList<>(List.of("status")));

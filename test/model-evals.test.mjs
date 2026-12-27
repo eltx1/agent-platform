@@ -88,3 +88,37 @@ test('learn service identifier per candidate, account for retries and avoid leak
   assert.equal(db.prepare('SELECT count(*) n FROM lord_budget').get().n,2);
   await assert.rejects(measure(j.m,'simple',11,async()=>new Response('Function not found for account secret',{status:404})),/^Error: not-provisioned$/);
 });
+
+import {audit,retire,exchange} from '../lib/model-evals.mjs';
+import {evaluationLink} from '../lib/evaluation-link.mjs';
+function removalFixture(){
+ const f=setup();
+ f.db.exec(`CREATE TABLE provider_connections(id TEXT PRIMARY KEY,provider TEXT);
+ CREATE TABLE proxy_assignments(scope,scope_id);
+ CREATE TABLE quota_snapshots(connection_id);
+ CREATE TABLE key_value(namespace,key,value);
+ INSERT INTO provider_connections VALUES('google','gemini'),('a','antigravity'),('b','agy')`);
+ f.put('chat',['agy/x','gemini/x','other/chat']);f.put('agent',['antigravity/x','other/agent']);
+ return f;
+}
+test('retire once after projecting both catalogs, isolate Google and preserve pins',async()=>{
+ const {db,read}=removalFixture();
+ retire(db);retire(db);
+ assert.deepEqual(audit(db),{chat:2,agent:1,remaining:0,connected:0,removedChat:1,removedAgent:1,removedAccounts:2});
+ assert.deepEqual(read('chat').models[0].allowedConnectionIds,['pin']);
+ assert.equal(db.prepare('SELECT id FROM provider_connections').get().id,'google');
+ const api=evaluationLink(db,'test');
+ const send=(url,o)=>{assert.equal(url,'https://lordai.net/api/ops/evaluation');return Response.json(api.accept(JSON.parse(o.body))??{})};
+ await exchange('test',audit(db),send);
+ assert.equal(api.status().removedAccounts,2);
+ await assert.rejects(exchange('wrong',null,send));
+ db.exec("INSERT INTO provider_connections VALUES('c','agy')");
+ retire(db);assert.equal(audit(db).connected,1);
+});
+test('rollback both sources and all account changes if either pool becomes empty',()=>{
+ const {db,put,read}=removalFixture();
+ put('agent',['agy/only']);
+ assert.throws(()=>retire(db));
+ assert.equal(read('chat').models.length,3);
+ assert.equal(db.prepare('SELECT count(*) n FROM provider_connections').get().n,3);
+});

@@ -14,9 +14,9 @@ test('the same three fixed, tool-free Egyptian Arabic checks run once on each ex
     return response(['١٤٩',' 185\n','كريم'][(seen.length-1)%3]);
   },s=>lines.push(s));
   assert.equal(ok,true);
-  assert.equal(seen.length,12);
-  assert.equal(lines.length,4);
-  const models=['agy/gemini-3-flash','openai/gpt-6-luna','agy/gemini-helium-tiered-high','nvidia/nvidia/nemotron-3.5-lightning-30b-a3b'];
+  assert.equal(seen.length,6);
+  assert.equal(lines.length,2);
+  const models=['chat','lord-ir-simple'];
   for(const [i,{url,opts,body}] of seen.entries()){
     assert.equal(url,env.CHAT_GATEWAY_URL);
     assert.equal(opts.method,'POST');
@@ -27,7 +27,7 @@ test('the same three fixed, tool-free Egyptian Arabic checks run once on each ex
     assert.deepEqual(body.messages.map(m=>m.role),i%3===1?['user','assistant','user']:['user']);
     assert.doesNotMatch(opts.body,/private-fixture/);
   }
-  for(const line of lines)assert.match(line,/^(flash|luna|helium|lightning) cart=pass\/\d+ms update=pass\/\d+ms order=pass\/\d+ms 3\/3$/);
+  for(const line of lines)assert.match(line,/^(balanced|simple) cart=pass\/\d+ms update=pass\/\d+ms order=pass\/\d+ms 3\/3$/);
 });
 
 test('reject unknown targets and remote or credentialless gateways before sending anything',async()=>{
@@ -42,9 +42,9 @@ test('reject unknown targets and remote or credentialless gateways before sendin
 
 test('a wrong or incomplete response cannot pass by including the expected answer',async()=>{
   const lines=[],replies=[response('149 أو 265'),response('185','length'),response('كريم','stop',{tool_calls:[{}]})];
-  assert.equal(await evaluate('flash',env,async()=>replies.shift(),s=>lines.push(s)),false);
+  assert.equal(await evaluate('simple',env,async()=>replies.shift(),s=>lines.push(s)),false);
   assert.equal(lines.length,1);
-  assert.match(lines[0],/^flash cart=fail\/\d+ms update=incomplete\/\d+ms order=incomplete\/\d+ms 0\/3$/);
+  assert.match(lines[0],/^simple cart=fail\/\d+ms update=incomplete\/\d+ms order=incomplete\/\d+ms 0\/3$/);
 });
 
 test('errors, provider output and secrets stay private, with no retries',async()=>{
@@ -55,8 +55,8 @@ test('errors, provider output and secrets stay private, with no retries',async()
     if(calls===2)return new Response('private-fixture',{status:429});
     return response('private-fixture');
   };
-  assert.equal(await evaluate('luna',env,send,s=>lines.push(s)),false);
+  assert.equal(await evaluate('balanced',env,send,s=>lines.push(s)),false);
   assert.equal(calls,3);
   assert.equal(lines.length,1);
-  assert.match(lines[0],/^luna cart=error\/\d+ms update=http429\/\d+ms order=fail\/\d+ms 0\/3$/);
+  assert.match(lines[0],/^balanced cart=error\/\d+ms update=http429\/\d+ms order=fail\/\d+ms 0\/3$/);
 });

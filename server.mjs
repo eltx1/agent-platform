@@ -256,6 +256,8 @@ const registration=githubSetup(db,{origin});
 const googleRegistration=googleSetup(db,{origin});
 const workAccounts=workSources(db,{origin,registered:registration.client,googleRegistered:googleRegistration.client});
 const repository=githubWorkspace(db,workAccounts.repository);
+import {evaluationLink} from './lib/evaluation-link.mjs';
+const evalLink=evaluationLink(db,gatewayKey);
 const stages=stageTimings(db);
 const agentAccess=agentPolicy(db,{relayStats:stages.relay,output,repository,blockedTurn:jobs.blockedTurn,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
@@ -584,6 +586,11 @@ async function serveChat(req,res,user,data){
 }
 async function api(req,res,path) {
   if(req.method==='POST'&&path==='/_local/media-generation')return creative.relay(req,res);
+  if(req.method==='POST'&&path==='/api/ops/evaluation'&&origin==='https://lordai.net'){
+    const reply=evalLink.accept(await readBody(req,4096));
+    if(!reply)throw fail(404,'not_found');
+    return json(res,200,reply);
+  }
   if(path===receiptPath){
     if(!canReadReceipt(req))throw fail(404,'not_found');
     if(uiLinked)res.setHeader('X-Lord-Interface',uiDigest);
@@ -718,7 +725,7 @@ async function api(req,res,path) {
     const report=ai.read(user,new URL(req.url,origin).searchParams.get('month'));
     const connections=Object.fromEntries(Object.entries(workAccounts.status(user.id)).map(([k,v])=>[k,!!v.configured]));
     const cap=await brokerCapacity(routing,{bootSamples:true});
-    return json(res,200,{...report,connections,stages:stages.report(report.month),router:stages.router(report.month),
+    return json(res,200,{...report,connections,stages:stages.report(report.month),router:stages.router(report.month),catalogAudit:evalLink.status(),
       boots:stages.bootReport(cap?.boots),routingAudit:routeAudit(report)});
   }
   if(req.method==='GET'&&path==='/api/mobile/android')return json(res,200,android.get());

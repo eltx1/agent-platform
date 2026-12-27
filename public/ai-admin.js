@@ -182,6 +182,12 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    wrap.append(table);
    return wrap;
  }
+ if(d.catalogAudit){
+   const a=d.catalogAudit, box=section(tr('فحص الكومبوهات','Catalog audit'));
+   box.append(el('p',new Date(a.at).toISOString()+' · Chat '+a.chat+' · Agent '+a.agent),
+     el('p','Antigravity · '+tr('المحذوف','Removed')+' · Chat '+a.removedChat+' · Agent '+a.removedAgent+' · '+tr('حسابات','Accounts')+' '+a.removedAccounts),
+     el('p',tr('المتبقي في المجموعات','Remaining across pools')+' '+a.remaining+' · '+tr('حسابات متصلة','Connected accounts')+' '+a.connected));
+ }
  if(d.router){
    const router=section(tr('أداء OmniRoute حسب القناة','OmniRoute performance by channel'));
    const labels={

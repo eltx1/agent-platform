@@ -113,33 +113,44 @@ export async function transcribeTrack(buffer,language,signal){
     recognition=new Rec();
     recognition.processLocally=true;
     if(!recognition.processLocally)throw Error('unsupported');
-    recognition.lang=language;recognition.continuous=true;
+    recognition.lang=language;recognition.continuous=true;recognition.interimResults=true;
     return await new Promise((resolve,reject)=>{
-      let finished=false,result='',complete=false;
-      const fail=()=>done(false);
-      const done=ok=>{
+      let finished=false,complete=false,tail,final='',draft='';
+      const abort=()=>done('transcription');
+      const done=code=>{
         if(finished)return;
         finished=true;
-        clearTimeout(timer);signal.removeEventListener('abort',fail);
-        if(ok&&complete&&result.trim())resolve(result.trim());else reject(Error('transcription'));
+        clearTimeout(timer);clearTimeout(tail);signal.removeEventListener('abort',abort);
+        if(!code&&complete&&final&&!draft)return resolve(final);
+        // Only an explicit review can promote this tentative text. A cancelled
+        // operation or permission failure must never yield even a draft.
+        if((!code||code==='no-speech'||code==='timeout')&&(final||draft))
+          return reject(Object.assign(Error('provisional'),{draft:[final,draft].filter(Boolean).join(' ')}));
+        reject(Error(code||(complete?'no-speech':'early-end')));
       };
-      const timer=setTimeout(fail,(buffer.duration+15)*1000);
-      signal.addEventListener('abort',fail,{once:true});
+      const timer=setTimeout(()=>done('timeout'),(buffer.duration+15)*1000);
+      signal.addEventListener('abort',abort,{once:true});
       source.onended=()=>{
         if(finished)return;
         complete=true;
-        try{recognition.stop()}catch{fail()}
+        // The live Web Audio sink keeps producing silence. Give the local
+        // decoder time to flush the last words before requesting its final.
+        tail=setTimeout(()=>{try{recognition.stop()}catch{done('engine')}},1200);
       };
       recognition.onstart=()=>{
         if(finished)return;
-        try{source.start()}catch{fail()}
+        try{source.start((context.currentTime||0)+.2)}catch{done('track')}
       };
       recognition.onresult=e=>{
-        result=Array.from(e.results).filter(r=>r.isFinal).map(r=>r[0].transcript).join(' ');
+        if(finished)return;
+        // Each event replaces the hypothesis. Never concatenate revisions.
+        const results=Array.from(e.results);
+        const text=confirmed=>results.filter(r=>!!r.isFinal===confirmed).map(r=>r[0].transcript.trim()).filter(Boolean).join(' ');
+        final=text(true);draft=text(false);
       };
-      recognition.onerror=fail;
-      recognition.onend=()=>done(true);
-      try{recognition.start(track)}catch{fail()}
+      recognition.onerror=e=>done(['no-speech','audio-capture','not-allowed','service-not-allowed','language-not-supported'].includes(e.error)?e.error:'engine');
+      recognition.onend=()=>done();
+      try{recognition.start(track)}catch{done('track')}
     });
   }finally{
     try{recognition?.abort()}catch{}
@@ -332,11 +343,19 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
     for(const v of ['ar-EG','ar-SA','en-US','en-GB','fr-FR','de-DE','es-ES'])lang.add(new Option(v,v));
     lang.value=sample?'en-US':t('ar-EG','en-US');
     const status=el('p');status.setAttribute('role','status');
+    const draft=el('div'),suggestion=el('p');
+    draft.hidden=true;suggestion.dir='auto';
+    draft.append(suggestion,button(t('استخدام المسودة بعد المراجعة','Use reviewed draft'),()=>{
+      if(!current()||recognition||transcript.value.trim()||draft.hidden)return;
+      transcript.value=suggestion.textContent;
+      transcript.dispatchEvent(new Event('input'));
+      transcript.focus();
+    }));
     const label=t('تفريغ صوت الفيديو على الجهاز','Transcribe video audio on device');
     const read=button(label,async()=>{
       if(recognition){recognition.abort();return}
       if(!current()||importing||transcript.value.trim())return;
-      install.hidden=true;
+      install.hidden=draft.hidden=true;suggestion.textContent='';
       recognition=new AbortController();updateCaptions();
       lang.disabled=true;transcript.readOnly=true;
       read.textContent=t('إيقاف التفريغ','Stop transcription');
@@ -349,9 +368,24 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
         status.textContent=t('راجع الكلمات قبل استخدامها.','Check wording before using the transcript.');
       }catch(e){
         if(e.message==='downloadable'&&trackRecognizer()?.install&&!recognition.signal.aborted)install.hidden=false;
-        if(current())status.textContent=recognition.signal.aborted?'':e.message==='long'
-          ?t('النص طويل، استخدم مقطعًا أقصر.','Try a shorter clip.')
-          :t('تعذّر التفريغ المحلي. تأكد من تثبيت لغة المتصفح أو الصق النص.','Local transcription unavailable. Check your installed speech language or paste captions.');
+        if(!current()||recognition.signal.aborted){status.textContent='';return}
+        const reason=e.draft?.length>transcript.maxLength?'long':e.message;
+        const messages={
+          long:t('النص طويل، استخدم مقطعًا أقصر.','Try a shorter clip.'),
+          provisional:t('مسودة غير مؤكدة وقد تكون ناقصة. راجعها قبل استخدامها.','Unconfirmed draft. It may be incomplete. Review before use.'),
+          'no-speech':t('لم يتعرّف الجهاز على كلام. راجع لغة الحوار أو أرفق ترجمة.','No words recognized. Check the spoken language or import captions.'),
+          'early-end':t('توقّف التعرّف قبل نهاية الفيديو. جرّب مقطعًا أقصر.','Recognition ended before the clip finished. Try a shorter clip.'),
+          timeout:t('انتهت مهلة التفريغ المحلي. جرّب مقطعًا أقصر.','Local transcription timed out. Try a shorter clip.'),
+          engine:t('تعطّل محرك التعرّف المحلي. يمكنك استيراد ترجمة.','The local speech service failed. You can import captions.')
+        };
+        if(reason==='provisional'){
+          suggestion.textContent=e.draft;draft.hidden=false;
+        }
+        status.textContent=messages[reason]||(['not-allowed','service-not-allowed'].includes(reason)
+          ?t('المتصفح يمنع التعرّف المحلي. يمكنك استيراد ترجمة.','Browser blocked on-device recognition. You can import captions.')
+          :['track','audio-capture'].includes(reason)
+          ?t('تعذّرت قراءة مسار صوت المقطع. يمكنك استيراد ترجمة.','Cannot read this audio track. You can import captions.')
+          :t('تحقق من توفر حزمة اللغة على الجهاز أو الصق النص.','Check your on-device language pack or paste captions.'));
       }finally{
         recognition=null;lang.disabled=false;transcript.readOnly=false;updateCaptions();
         read.textContent=label;read.disabled=!!transcript.value.trim();
@@ -372,9 +406,10 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
         lang.disabled=install.disabled=false;read.disabled=!!transcript.value.trim();
       }
     });
-    install.hidden=true;lang.onchange=()=>{install.hidden=true;status.textContent=''};
-    transcript.oninput=()=>read.disabled=install.disabled||!!transcript.value.trim();
-    group.append(el('small',t('يتطلب حزمة لغة محلية مدعومة. لا نستخدم الميكروفون.','Requires an installed on-device speech language. No microphone needed.')),lang,read,status,install);
+    const resetDraft=()=>{install.hidden=draft.hidden=true;status.textContent=suggestion.textContent=''};
+    install.hidden=true;lang.onchange=resetDraft;
+    transcript.oninput=()=>{resetDraft();read.disabled=install.disabled||!!transcript.value.trim()};
+    group.append(el('small',t('يتطلب حزمة لغة محلية مدعومة. لا نستخدم الميكروفون.','Requires an installed on-device speech language. No microphone needed.')),lang,read,status,draft,install);
   }else if(buffer)group.append(el('small',t('التفريغ الآلي غير متاح في هذا المتصفح. يمكنك لصق النص أعلاه.','Automatic transcription unavailable on this browser. Paste your captions above.')));
   group.append(el('small',t('تستلم مهمة المونتاج القياسات والنصوص بعد مراجعتك.','The editing task receives measurements and reviewed text only.')));
   preview.replaceChildren(group);

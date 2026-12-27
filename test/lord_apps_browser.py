@@ -122,6 +122,21 @@ def check_video_turn(page, origin):
         page.route("**/api/work", reject_work)
         page.goto(origin + "/#agent")
         page.reload()
+        # Exercise the real clip track, stub only the platform speech decoder.
+        page.evaluate("""() => {
+          window.SpeechRecognition = class {
+            get processLocally(){return this.local}
+            set processLocally(on){this.local=on}
+            static async available(){return 'available'}
+            abort(){}
+            start(track){
+              if(!this.local || track.kind!=='audio' || !this.interimResults) throw Error('unexpected input');
+              this.onstart();
+              this.onresult({results:[{isFinal:false,0:{transcript:'Provisional dialogue'}}]});
+              this.onerror({error:'no-speech'});
+            }
+          }
+        }""")
         page.locator("#launchApps").click()
         app = page.locator("dialog.lord-apps")
         app.locator('[data-app="Video"]').click()
@@ -132,6 +147,16 @@ def check_video_turn(page, origin):
         expect(video.locator(".video-levels")).to_contain_text("dBFS")
         captions = video.locator('input[type=file]')
         dialogue = video.locator('textarea').last
+        video.get_by_role("button", name="تفريغ صوت الفيديو على الجهاز").click()
+        review = video.get_by_role("button", name="استخدام المسودة بعد المراجعة")
+        expect(review).to_be_visible()
+        expect(dialogue).to_have_value("")
+        assert not turns
+        review.click()
+        expect(dialogue).to_have_value("Provisional dialogue")
+        expect(captions).to_be_disabled()
+        dialogue.fill("")
+        expect(captions).to_be_enabled()
         captions.set_input_files(dict(name="dialogue.vtt", mimeType="text/vtt",
                                       buffer=b"WEBVTT\n\n00:00.500 --> 00:01.800\nPrivate dialogue"))
         expect(dialogue).to_have_value("[0.5–1.8s] Private dialogue")
@@ -152,6 +177,7 @@ def check_video_turn(page, origin):
         assert len(turns) == 1
         sent = turns[0]
         assert sent["expectedHandle"] and "thread" not in sent and "Private" not in json.dumps(sent)
+        assert "Provisional dialogue" not in json.dumps(sent)
         images = sent['file']['images']
         assert len(images) == 2 and sent['file']['content'].count("Image ") == 2
         for url in images:

@@ -81,6 +81,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), name
     page.screenshot(path="artifacts/agent-" + name + ".png", animations="disabled")
    capture("mobile")
+   from lord_apps_browser import check_apps, check_briefs
+   check_apps(page, origin)
+   check_briefs(page)
+   assert not broker.calls
    page.locator("#prompt").fill("راجعلي كشفين")
    page.locator("#offerReconcile").click()
    expect(page.locator("#firstFile")).to_be_visible()

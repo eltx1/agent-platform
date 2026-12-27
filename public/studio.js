@@ -197,7 +197,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    }
    return clear;
  }
- async function open(section='start',focus=''){
+ async function open(section='start',focus='',seed){
    if(!user()||owner!==user().handle)return;
    const token=++serial;tab=section;
    const d=await request('/api/studio');
@@ -222,7 +222,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    const allowedAgents=agents.filter(([key])=>access[key]!==false);
    const current=()=>serial===token&&owner===user()?.handle;
    const work=workPanel({prepareTask,root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
-   if(tab==='explore')work.explore();
+   if(tab==='explore')work.explore(seed);
    if(tab==='skills'&&!access.skills)content.append(add('p',tr('حفظ المهارات غير متاح في الباقة الحالية.','Skills are unavailable on this plan.')));
    else if(['files','skills','memory','computer'].includes(tab)){
      const {lordPanel}=await import('./lord.js');
@@ -692,6 +692,7 @@ for col in names:
      content.append(row(run,review),state,out,saveOutput,acp);paint();
    }
    if(!modal.open)modal.showModal();modal.scrollTop=0;
+   if(tab==='explore'&&seed)content.querySelector('[data-research-seed]')?.scrollIntoView({block:'center'});
    if(focus&&['skills','files'].includes(tab))content.querySelector('.artifact-editor')?.scrollIntoView({block:'start'});
    clearTimeout(timer);
    if(tab==='reviews'&&d.reviews.some(r=>r.kind==='tool'&&r.state==='pending'))timer=setTimeout(()=>{if(modal.open)open('reviews').catch(report)},12000);

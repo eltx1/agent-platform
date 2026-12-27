@@ -116,6 +116,7 @@ staticFiles.set('/studio-preview.js',['studio-preview.js','text/javascript']);
 staticFiles.set('/result.js',['result.js','text/javascript']);
 staticFiles.set('/research-evidence.js',['research-evidence.js','text/javascript']);
 staticFiles.set('/media-editor.js',['media-editor.js','text/javascript']);
+for(const file of ['lord-apps.js','app-lab.js','translate-doc.js'])staticFiles.set('/'+file,[file,'text/javascript']);
 staticFiles.set('/lord.js',['lord.js','text/javascript']);
 staticFiles.set('/lord.css',['lord.css','text/css']);
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);
@@ -1361,7 +1362,7 @@ const server=http.createServer(async(req,res)=>{
   const authNetwork=googleFirebase?' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com':'';
   const policy=[
     "default-src 'self'", "connect-src 'self' "+(videos.uploadOrigin||'')+' '+gis+viewer+authNetwork,
-    "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "frame-src "+frames
+    "media-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "frame-src "+frames
   ];
   if(googleFirebase)policy.push("script-src 'self' https://www.gstatic.com/firebasejs/13.5.1/ https://apis.google.com");
   if(gis)policy.push("script-src 'self' "+gis+'client',"style-src 'self' "+gis+'style');

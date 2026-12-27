@@ -439,3 +439,41 @@ body .interface-update {
 }
 body .interface-update button {flex:none;padding:0 10px;min-height:44px;background:var(--primary);color:var(--primary-ink);border-radius:12px;border:0}
 body .interface-update button:last-child {background:var(--soft);color:var(--ink)}
+
+/* Lord Apps */
+#desk .apps-entry{width:91%;margin:16px auto 0}
+#desk #launchApps{display:flex;width:100%;min-height:48px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;align-items:center;padding:10px 16px;gap:12px;box-shadow:var(--lift)}
+#desk #launchApps:hover,.lord-apps .apps-card:hover{border-color:var(--cue);background:var(--peach)}
+#desk #launchApps svg,.lord-apps .apps-card svg{width:24px;height:24px;fill:none;stroke:var(--primary);stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
+#desk #launchApps small,.lord-apps small,.lord-apps .apps-hint,.lord-apps .apps-note{font-size:.86rem;font-weight:450;line-height:1.5;color:var(--muted)}
+#desk #launchApps span{margin-inline-start:auto;color:var(--primary);font-size:1.4rem}
+[dir=rtl] #launchApps span{transform:scaleX(-1)}
+dialog.lord-apps{width:min(900px,94vw);max-width:94vw;max-height:90dvh;overscroll-behavior:contain;background:var(--bg);color:var(--ink);padding:clamp(14px,3vw,30px);border:1px solid var(--line);border-radius:24px;box-shadow:0 28px 110px #050a2452}
+dialog.lord-apps::backdrop{background:#0c183680;backdrop-filter:blur(5px)}
+.lord-apps .apps-bar,.lord-apps .apps-filters,.lord-apps .apps-actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-block:0 16px}
+.lord-apps .apps-bar h2{font-size:clamp(1.04rem,3vw,1.6rem);margin:0;margin-inline-end:auto;color:var(--ink)}
+.lord-apps button{min-height:42px;border-radius:12px;white-space:normal;overflow-wrap:anywhere}
+.lord-apps .apps-filters{margin-block:14px}
+.lord-apps .apps-filters button[aria-pressed=true]{color:var(--primary-ink);background:var(--primary)}
+.lord-apps .apps-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.lord-apps .apps-card{display:grid;grid-template-rows:auto auto 1fr;gap:6px;align-content:start;justify-items:start;text-align:start;color:var(--ink);background:var(--card);border:1px solid var(--line);padding:18px;border-radius:18px;box-shadow:var(--lift)}
+.lord-apps .apps-card svg{box-sizing:content-box;padding:9px;border-radius:13px;background:var(--peach);margin-bottom:6px}
+.lord-apps .apps-card[data-group=data] svg{stroke:var(--teal);background:var(--mist)}
+.lord-apps .apps-card[data-group=research] svg{stroke:#89451e;background:#ffead4}
+.lord-apps .apps-form{display:grid;gap:14px}
+.lord-apps label{display:grid;min-width:0;gap:5px;color:var(--ink);font-weight:550}
+.lord-apps :is(input,select,textarea){width:100%;max-width:100%;min-width:0;padding:12px;font-size:16px;line-height:1.45;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px}
+.lord-apps .apps-actions{margin-top:20px}
+.lord-apps .apps-preview canvas{display:block;max-width:min(100%,410px);height:auto;border-radius:9px;margin-block:10px}
+.lord-apps .apps-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;direction:ltr;text-align:left}
+.lord-apps .apps-strip{display:flex;gap:12px;overflow:auto}
+.lord-apps .apps-strip figure{margin:0;flex:none;width:140px}
+.lord-apps .apps-strip canvas{width:100%}
+.lord-apps [role=status]:empty{display:none}
+@media(max-width:700px){
+ .lord-apps .apps-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .lord-apps .apps-card{padding:13px;font-size:.94rem}
+ .lord-apps .apps-filters button,.lord-apps .apps-bar button{padding:7px 10px;font-size:.83rem}
+ #desk .apps-entry{width:100%}
+}
+@media(max-width:360px){.lord-apps .apps-grid{grid-template-columns:1fr}}

@@ -31,6 +31,14 @@ export function codeBlocks(source){
   }
   return blocks;
 }
+// Older completed tasks can carry a verifier receipt without command events.
+// Project only the final outcome. Never synthesize command lines or test counts.
+export function savedPythonCheck(job){
+  if(job.state!=='complete'||job.commands?.length)return null;
+  const outcome=job.verification?.evidence?.python;
+  if(outcome==='done')return job.verification?.passed===true?'passed':null;
+  return ['error','timeout','limit','output_limit'].includes(outcome)?'incomplete':null;
+}
 export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stream,controls,artifactPreview,refreshUsage}){
   const dialog=el('dialog','','task-space'),head=el('div','','space-head'),bar=el('div','','space-nav');
   const title=el('h2'),dismiss=action('',()=>dialog.close()),body=el('section','','space-body');
@@ -115,6 +123,21 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   }
   function link(text,path){
     const a=el('a',text);a.href=path+'?id='+encodeURIComponent(id);a.rel='noopener noreferrer';a.target='_blank';return a;
+  }
+  function downloads(job){
+    const group=el('div','','space-downloads');
+    const add=(label,ext,converted=false)=>{
+      const anchor=link(label,'/api/agent/artifact');
+      if(converted)anchor.href+='&as='+ext;
+      anchor.removeAttribute('target');
+      anchor.download=job.format==='site'?'lord-ai-site.zip':'lord-ai-result.'+ext;
+      group.append(anchor);
+    };
+    const ext=job.format==='site'?'zip':job.format;
+    add(tr('تحميل النتيجة','Download result')+' · '+ext.toUpperCase(),ext);
+    if(job.office&&job.format==='csv')add('Excel (.xlsx)','xlsx',true);
+    if(job.office&&job.format==='txt')add('Word (.docx)','docx',true);
+    body.append(group);
   }
   function browserLog(job){
     const recent=body.querySelector('.space-browser-log');
@@ -233,7 +256,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
     label.textContent=state(job.state);
     if(!capabilities().voice&&foot.childElementCount){stopVoice();foot.replaceChildren()}
     const shape=JSON.stringify([selected,job.state,job.review?.id,job.control?.stopping,job.independent,selected==='browser'?[capabilities().browserBinding,capabilities().privateBrowserLive,job.phases?.attempt]:
-      [job.activity,job.commands,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
+      [job.activity,job.commands,savedPythonCheck(job),job.office,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
     if(shape===lastShape){if(selected==='browser')browserLog(job);return}
     const scroll=body.scrollTop;
     if(selected==='browser'){generation++;clearTimeout(watchTimer);stopVoice()}
@@ -265,9 +288,15 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
           '$ /usr/bin/python3 -I -B -S -u -X utf8 -c [isolated runner] < [redacted input]',
           '  '+status[c.state]+(c.ended?' · '+Math.max(0,c.ended-c.started)+' ms':'')+(c.diagnostic?' · '+c.diagnostic:'')+location,'');
       }
-      if(lines.length){output.textContent=lines.join('\n');body.append(output)}
-      else note(tr('لا توجد أوامر Python مسجّلة لهذه المهمة.','No Python commands recorded for this task.'));
-      note(tr('العدد لسطور التحقق المُرسلة، والتنفيذ ممكن يقف بدري. مكان الخطأ تقديري. نخفي الكود والمخرجات الأصلية.','Counts refer to submitted assertion lines. Execution may stop early. Line numbers are diagnostic hints. Code and raw output are omitted.'));
+      const receipt=savedPythonCheck(job);
+      if(lines.length){
+        output.textContent=lines.join('\n');body.append(output);
+        note(tr('العدد لسطور التحقق المُرسلة، والتنفيذ ممكن يقف بدري. مكان الخطأ تقديري. نخفي الكود والمخرجات الأصلية.','Counts refer to submitted assertion lines. Execution may stop early. Line numbers are diagnostic hints. Code and raw output are omitted.'));
+      }else if(receipt){
+        row(tr('تقرير التحقق المحفوظ','Saved verification'),receipt==='passed'?
+          tr('نجحت اختبارات Python','Python tests passed'):tr('لم ينجح فحص Python','Python check did not pass'));
+        note(tr('لا يتوفر سجل تفصيلي للأوامر أو مدة التنفيذ لهذه المهمة.','Detailed command logs and timing are unavailable for this task.'));
+      }else note(tr('لا توجد أوامر Python مسجّلة لهذه المهمة.','No Python commands recorded for this task.'));
     }
     if(selected==='files'){
       if(job.context?.attachment)row(job.context.attachment,tr('مرفق','Attachment'));
@@ -279,7 +308,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
       }
       for(const f of job.github?.changes||[])row(f.path,job.github.state==='published'?tr('منشور في طلب دمج','Published to a pull request'):tr('تعديل محلي','Local edit'));
       for(const e of (job.activity||[]).filter(e=>e.kind.startsWith('repository-')&&milestone(e)))row(milestone(e),new Date(e.created).toLocaleTimeString(lang()));
-      if(job.state==='complete')body.append(link(tr('تحميل النتيجة','Download result')+' · '+job.format.toUpperCase(),'/api/agent/artifact'));
+      if(job.state==='complete')downloads(job);
       if(!body.childElementCount)body.append(el('p',tr('هتظهر هنا المرفقات والملفات المتاحة للمهمة.','No attachments or generated files yet.'),'space-no-files'));
       if(job.format==='txt'&&['running','complete'].includes(job.state)){
         body.append(el('section','','space-code'));draft();

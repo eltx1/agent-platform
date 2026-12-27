@@ -195,6 +195,13 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    runs.get_by_role('button',name='مساحة العمل المباشرة').click()
    workspace.locator('[data-key=preview]').click()
    expect(workspace.locator('.run-grid tbody tr')).to_have_count(4)
+   workspace.locator('[data-key=files]').click()
+   with page.expect_download() as live_excel:
+    workspace.locator('a[download$=".xlsx"]').click()
+   assert live_excel.value.suggested_filename=='lord-ai-result.xlsx'
+   with ZipFile(live_excel.value.path()) as workbook:
+    assert b'amount_changed' in workbook.read('xl/worksheets/sheet1.xml')
+   print('PASS Excel from workspace Files for completed local comparison')
    assert workspace.evaluate("el=>el.scrollWidth<=el.clientWidth")
    page.keyboard.press("Escape")
    runs.get_by_role('button',name='حفظ كمهارة',exact=True).click()
@@ -252,6 +259,27 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     page.locator("#saveTask").click()
    assert request.value.post_data_json["file"]=={"name":"source.jpg.txt","content":"Corrected 16"}
    expect(page.locator("#prompt")).to_have_value("")
+   # Saved Python evidence predates the optional per-command records.
+   def archived_python(route):
+    response=route.fetch()
+    task=response.json()
+    assert task['state']=='complete'
+    route.fulfill(response=response,json={**task,'verification':dict(passed=True,checks=['python'],
+       evidence=dict(python='done',raw='sensitive trace'))})
+   page.route('**/api/agent/run?id=*',archived_python)
+   page.locator('#runsButton').click()
+   runs.get_by_role('button',name='اكتب ملخص المبيعات',exact=True).click(timeout=4000)
+   runs.get_by_role('button',name='مساحة العمل المباشرة').click()
+   workspace.locator('[data-key=terminal]').click()
+   expect(workspace).to_contain_text('نجحت اختبارات Python')
+   expect(workspace).not_to_contain_text('sensitive trace')
+   expect(workspace.locator('.space-terminal')).to_have_count(0)
+   workspace.locator('[data-key=files]').click()
+   expect(workspace.locator('a[download$=".docx"]')).to_be_visible()
+   page.keyboard.press('Escape')
+   page.keyboard.press('Escape')
+   page.unroute('**/api/agent/run?id=*',archived_python)
+   print('PASS stored Python receipt without fabricated command details')
    # Only the progress of an existing fixture is replayed here. Signed callbacks
    # and approval ownership are checked independently in native-events.test.mjs.
    now=int(time.time()*1000)

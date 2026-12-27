@@ -85,3 +85,26 @@ test('no model starts when another tab already owns the speech lock',async t=>{
   await assert.rejects(recognizeSpeech(new Clip(),'en-US'),/busy/);
   assert.equal(workers.length,0);
 });
+test('video worklet keeps both stereo channels while inactive and live Talk stay mono or silent',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const {runInNewContext}=await import('node:vm');
+  const source=await readFile(new URL('../public/voice-pcm.js',import.meta.url),'utf8');
+  const writes=[];
+  let Processor;
+  runInNewContext(source,{
+    AudioWorkletProcessor:class{port={postMessage:message=>writes.push(message)}},
+    registerProcessor(name,ctor){assert.equal(name,'talk-frames');Processor=ctor}
+  });
+  const frames=[[new Float32Array(4800).fill(.25),new Float32Array(4800).fill(-.25)]];
+  for(const options of [{processorOptions:{videoStereo:true}},{}]){
+    const node=new Processor(options);
+    node.process(frames);assert.equal(writes.length,0);
+    node.port.onmessage({data:true});
+    node.process(frames);
+    const packet=writes.shift();
+    if(options.processorOptions){
+      assert.equal(new Int16Array(packet[0])[0],8192);
+      assert.equal(new Int16Array(packet[1])[0],-8192);
+    }else assert.equal(new Int16Array(packet)[0],8192);
+  }
+});

@@ -263,8 +263,8 @@ export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
   const url=URL.createObjectURL(file);
   let node,source,timeout,cancel;
   try{
-    const max=Math.round((to-from)*rate),part=ctx.createBuffer(1,max,rate);
-    const samples=part.getChannelData(0);
+    const max=Math.round((to-from)*rate),part=ctx.createBuffer(2,max,rate);
+    const samples=part.getChannelData(0),right=part.getChannelData(1);
     const aborted=new Promise((_,reject)=>{
       cancel=()=>reject(Error('audio'));
       timeout=setTimeout(cancel,(to-from+15)*1000);
@@ -279,19 +279,23 @@ export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
       };
       audio.preload='auto';audio.src=url;
     });
-    await Promise.race([Promise.all([ready,ctx.audioWorklet.addModule('/voice-pcm.js'),ctx.resume()]),aborted]);
+    await Promise.race([Promise.all([ready,ctx.audioWorklet.addModule(new URL('./voice-pcm.js',import.meta.url)),ctx.resume()]),aborted]);
     signal.throwIfAborted();
     source=ctx.createMediaElementSource(audio);
-    node=new AudioWorkletNode(ctx,'talk-frames',{channelCount:1,channelCountMode:'explicit'});
+    node=new AudioWorkletNode(ctx,'talk-frames',{channelCount:2,channelCountMode:'explicit',processorOptions:{videoStereo:true}});
     source.connect(node);node.connect(ctx.destination);
     let count=0;
     const played=new Promise((resolve,reject)=>{
       const fail=()=>reject(Error('audio'));
       audio.onerror=node.onprocessorerror=fail;
       node.port.onmessage=e=>{
-        const pcm=new Int16Array(e.data);
+        if(!Array.isArray(e.data)||e.data.length!==2)return fail();
+        const pcm=new Int16Array(e.data[0]),other=new Int16Array(e.data[1]);
         const n=Math.min(pcm.length,max-count);
-        for(let i=0;i<n;i++)samples[count++]=pcm[i]/32768;
+        for(let i=0;i<n;i++){
+          samples[count]=pcm[i]/32768;
+          right[count++]=other[i]/32768;
+        }
         progress(Math.round(100*count/max));
         if(count>=max)resolve();
       };
@@ -302,7 +306,7 @@ export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
     });
     await Promise.race([played,aborted]);
     signal.throwIfAborted();
-    if(!samples.some(s=>Math.abs(s)>.0001))throw Error('audio');
+    if(!samples.some(s=>Math.abs(s)>.0001)&&!right.some(s=>Math.abs(s)>.0001))throw Error('audio');
     return part;
   }finally{
     clearTimeout(timeout);signal.removeEventListener('abort',cancel);

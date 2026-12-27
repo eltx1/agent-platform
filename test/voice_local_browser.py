@@ -42,7 +42,7 @@ def check_local_voice(browser, origin):
          if(qa.hold){
            await new Promise(resolve=>signal.addEventListener('abort',()=>{qa.aborted=true;resolve()}));
          }
-         return {text:'Draft to review'};
+         return {text:'Draft to review',gaps:qa.partial?[{start:1.5,end:3}]:[]};
        }
     """))
     page.goto(origin)
@@ -134,8 +134,12 @@ def check_local_voice(browser, origin):
     expect(convert).to_be_enabled()
     assert page.evaluate("qa.starts")==5
     # A failed download allows another attempt using the same clip.
-    page.evaluate("qa.fail=false")
+    page.evaluate("qa.fail=false;qa.partial=true")
     convert.click()
+    expect(modal.get_by_role("status")).to_contain_text("1.5–3.0s")
+    expect(modal.locator("audio")).to_be_visible()
+    expect(task.locator(".space-conversation input")).to_have_value("")
+    modal.get_by_role("button", name="Review partial draft").click()
     expect(task.locator(".space-conversation input")).to_have_value("Draft to review")
     assert page.evaluate("qa.transcribed.at(-1)")==["en-US","base"]
     task.get_by_role("button",name="On-device dictation").click()

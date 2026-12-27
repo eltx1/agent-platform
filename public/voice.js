@@ -103,7 +103,9 @@ export function localDictation({locale,tr,signal,active}){
     convert.textContent=tr('حوّل التسجيل لنص','Transcribe on device');
     audio.controls=true;audio.preload='metadata';audio.setAttribute('aria-label',tr('اسمع تسجيلك','Review recording'));
     audio.hidden=record.hidden=finish.hidden=convert.hidden=true;
-    actions.append(record,finish,convert,cancel);
+    const partial=node('button',tr('راجع النص الجزئي','Review partial draft'));
+    partial.hidden=true;
+    actions.append(record,finish,convert,partial,cancel);
     panel.append(title,note,enhanced,status,audio,actions);
     document.body.append(panel);
     let stream,recorder,stopTimer,started,url,clip,closed=false,engine;
@@ -131,6 +133,7 @@ export function localDictation({locale,tr,signal,active}){
         audio.pause();audio.removeAttribute('src');audio.load();
         URL.revokeObjectURL(url);url=null;
       }
+      partial.onclick=null;partial.hidden=true;
       clip=null;audio.hidden=finish.hidden=convert.hidden=true;
     }
     function close(value){
@@ -228,6 +231,13 @@ export function localDictation({locale,tr,signal,active}){
         },!enhanced.hidden&&quality.checked?{quality:'small'}:{});
         if(!valid())return abort();
         if(!answer?.text?.trim())throw Error('no-speech');
+        if(answer.gaps?.length){
+          const ranges=answer.gaps.map(g=>g.start.toFixed(1)+'–'+g.end.toFixed(1)+'s').join(' · ');
+          status.textContent=tr('فيه أجزاء مظهرش ليها نص. اسمع التسجيل عند ','Some audio has no transcript. Check the recording at ')+ranges;
+          partial.hidden=audio.hidden=record.hidden=false;
+          partial.onclick=()=>valid()?close(answer.text.trim()):abort();
+          return;
+        }
         close(answer.text.trim());
       }catch(e){
         if(!valid()||e.name==='AbortError')return abort();

@@ -158,3 +158,11 @@ test('only a plain new conversation and its own agent may share a launch',()=>{
  assert.equal(sharesPreparation({...x,mode:'chat',ready:true},'m','agent',null,400),true);
  assert.equal(sharesPreparation(x,'m','chat','existing',400),false);
 });
+
+test('a real draft gets an earlier bounded deferral retry, with the same eligibility checks',()=>{
+  const a=fixture();
+  retryPreparation({ready:false,retry:true},{...a.opts,composing:true});
+  assert.equal(a.pending[0].ms,3500);
+  a.hide();a.pending[0].fn();
+  assert.equal(a.runs(),0);
+});

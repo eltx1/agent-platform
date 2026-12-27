@@ -1076,6 +1076,9 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
           mismatch:['النتيجة لم تستوفِ كل المتطلبات','The result did not meet all requirements'],
           quota:['الرصيد لا يكفي لإكمال المراجعة','Insufficient tokens to finish the review'],
           sandbox:['تعذّر إكمال الفحص في البيئة المعزولة','Sandbox check unavailable'],
+          audit_cut:['توقّف رد المراجع قبل اكتماله','Review response ended early'],
+          audit_format:['لم يقدم المراجع أدلة صالحة لكل متطلب','Reviewer could not provide valid evidence for every requirement'],
+          audit_offline:['خدمة المراجعة غير متاحة مؤقتًا','Reviewer temporarily unavailable'],
           review:['تعذّر تأكيد النتيجة','Review inconclusive']
         };
         notes.push((reasons[v.reason]||reasons.review)[ar?0:1]);

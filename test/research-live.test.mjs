@@ -154,3 +154,27 @@ test('balanced selection and Arabic citation review are deterministic, bounded a
   assert.deepEqual(out.hits.map(x=>x.length),[1,1,0,0,1]);
   assert.equal(out.hits[4][0].line,5);
 });
+
+test('slow optional sources stop after diverse answers, keep earlier hits and disclose timeouts',async()=>{
+  const cancelled=[];
+  const transport=async (url,{signal})=>{
+    const host=new URL(url).hostname;
+    if(host==='en.wikipedia.org')return Response.json({query:{search:[{title:'Evidence',snippet:'Index sample'}]}});
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>{cancelled.push(host);reject(signal.reason)}));
+  };
+  const result=await research({query:'sample',deep:true},async()=>rows,{transport,key:'',indexGraceMs:40});
+  assert.ok(result.via.includes('wiki'));
+  assert.ok(result.via.includes('native'));
+  for(const index of ['datacite','pmc','crossref'])assert.equal(result.issues[index],'timeout');
+  assert.equal(cancelled.length,3);
+});
+test('a sparse web result waits for index evidence',async()=>{
+  const transport=async (url,{signal})=>{
+    if(url.includes('crossref.org'))return Response.json({message:{items:[]}});
+    await new Promise(r=>setTimeout(r,35));
+    assert.equal(signal.aborted,false);
+    return Response.json({query:{search:[{title:'Evidence',snippet:'Index sample'}]}});
+  };
+  const r=await research({query:'sample'},async()=>rows.slice(0,1),{key:'',transport,indexGraceMs:1});
+  assert.deepEqual(r.via,['native','wiki']);
+});

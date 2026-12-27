@@ -28,11 +28,13 @@ export function lowAgentBalance(budget,mode,tool){
 
 // Retry only the broker's explicit transient deferral, never a generic
 // failure or privacy/resource denial. The second attempt cannot reschedule.
-export function retryPreparation(reply,{retried,eligible,run,schedule=setTimeout,random=Math.random,now=Date.now}){
+export function retryPreparation(reply,{retried,eligible,run,composing=false,schedule=setTimeout,random=Math.random,now=Date.now}){
   if(retried||reply?.ready!==false||reply.retry!==true)return;
   // A deferral may arrive before the composer gains focus. Keep the original
   // backoff when typing starts, and never arm a timer per keystroke.
-  const due=now()+8000+Math.floor(random()*4000);
+  // An active composer gets an earlier single retry while a speculative
+  // tab retains the longer jitter. Both still require explicit broker consent.
+  const due=now()+(composing?2500:8000)+Math.floor(random()*(composing?2000:4000));
   let pending=false,used=false;
   function retry(){
     pending=false;

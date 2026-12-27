@@ -600,6 +600,7 @@ async function prepareWorkspace(retried=false,intent=mode,researchTicket){
  x.ready=result?.ready===true;x.skip=!x.ready;
  if(preparation===x)preparationView();
  x.wake=retryPreparation(result,{retried,
+   composing:document.activeElement===$('prompt')&&Boolean($('prompt').value.trim()),
    eligible:()=>preparation===x&&x.mode===mode&&owner===state.user?.handle&&
      (mode==='agent'||thread===currentThread)&&x.until>Date.now()&&mayPrepareWorkspace()&&document.activeElement===$('prompt')&&
      !document.querySelector('dialog[open]'),

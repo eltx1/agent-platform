@@ -388,7 +388,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   const plain=textTurn(request);
   const textInput=Math.ceil(Buffer.byteLength(JSON.stringify(plain))/3)+64;
   const estimatedInput=scope||teamTicket?textInput:Math.ceil(Buffer.byteLength(JSON.stringify(request))/3)+64;
-  const selected=await query({action:'select',bindBrowser:true,...(teamTicket?{teamTicket}:{}),estimatedInput,...(!scope?{textInput}:{}),...(scope?{imageRelay:1}:{})});
+  const selected=await query({action:'select',bindBrowser:true,...(teamTicket?{teamTicket}:{}),estimatedInput,...(!scope?{textInput}:{}),...(scope?{imageRelay:1,temporaryRelay:1}:{})});
   let stream;
   let receipt;
   const deliver=(message,reason)=>stream?stream.finish(message,receipt):emitTurn(body,res,message,reason,receipt);
@@ -399,7 +399,9 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   if(selected.stopped)return stop();
   if(pending&&pending.job===selected.jobId&&selected.browserEnabled!==false&&!selected.page){
     if(now()>=pending.navigateUntil)return stop();
-    const decision=await query({action:'finishOpen',call:selected.call,url:pending.url,ticket:pending.ticket});
+    // This signed activity receipt omits the private Chromium target ID.
+    const tabOpened=typeof targetId==='string'&&/^[a-f0-9]{32}$/i.test(targetId);
+    const decision=await query({action:'finishOpen',call:selected.call,url:pending.url,ticket:pending.ticket,...(tabOpened?{tabOpened}:{})});
     if(!decision.allow||now()>=pending.navigateUntil)return stop(decision);
     if(!targetId)return respond('The new tab could not be verified. No navigation was attempted.','تعذر التحقق من التبويب الجديد. لم يُفتح الرابط.');
     // Bound cold Playwright attachment and page load after authorization.
@@ -434,6 +436,17 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
       if(Array.isArray(field?.enum))field.enum=field.enum.filter(action=>permitted.has(action));
     }
     if(!request.tools.length){delete request.tools;delete request.tool_choice}
+  }
+  // OpenClaw dispatches an opaque placeholder for temporary turns. Resolve
+  // both directions here so no user content enters its session transcript.
+  if(selected.temporary){
+    if(!scope||selected.probe||selected.images||selected.browserEnabled!==false||request.stream||
+      !Array.isArray(selected.temporary)||selected.temporary.length<2)throw Error('Invalid private turn');
+    request.messages=selected.temporary;
+  }else if(selected.presentation){
+    // Keep preferences at user-data priority, outside every persisted session.
+    const end=request.messages.findLastIndex(m=>m.role==='user');
+    if(end>=0)request.messages.splice(end,0,{role:'user',content:selected.presentation});
   }
   if(selected.images!==undefined){
     // The signed web policy is the only source of pixels. Attach once at
@@ -563,7 +576,10 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   }
   if(!selected.probe){
     timing.toolCount=message.tool_calls?.length??0;
-    const decision=await decide({detail,usage,...(scope?{truncated:['length','max_tokens'].includes(choice.finish_reason)}:{}),...(!selected.repository&&message.tool_calls?.length?{browser:true}:{})});
+    const privateResult=selected.temporary?{
+      privateAnswer:typeof message.content==='string'&&Buffer.byteLength(JSON.stringify(message.content))<=64000?message.content:''
+    }:{};
+    const decision=await decide({detail,usage,...privateResult,...(scope?{truncated:['length','max_tokens'].includes(choice.finish_reason)}:{}),...(!selected.repository&&message.tool_calls?.length?{browser:true}:{})});
     if(!decision.allow){if(decision.stopped)return stop(decision);throw Error('Action not approved')}
     if(opening){
       if(!opening.ticket)throw Error('Missing approval');
@@ -574,6 +590,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
       opens.set(owner,{...opening,id:blank.id,navigateUntil:now()+45000,until:now()+300000});
     }
   }
+  if(selected.temporary)return deliver({role:'assistant',content:'Private reply delivered.'},'stop');
   return deliver(message,choice.finish_reason);
 }
 export function modelBridge(settings,transport=fetch,{policy=consult,parallelism=availableParallelism(),now=()=>performance.now()}={}){

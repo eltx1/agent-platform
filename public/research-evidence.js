@@ -36,9 +36,12 @@ export function diverseSelection(items,span=false,limit=8){
 // Review individual statements and page references. Matching a citation
 // to an evidence row does not prove that the passage supports the claim.
 export function citationReview(answer,sources){
-  const hits=sources.map(()=>[]),missing=[],invalid=[],pages=[];
+  const hits=sources.map(()=>[]),missing=[],invalid=[],pages=[],numbers=[];
   let count=0,tagged=0;
   const digits=s=>s.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15));
+  const numerals=text=>digits(text).replace(/[٫]/gu,'.').replace(/(\d)[,٬](?=\d{3}(?:\D|$))/gu,'$1')
+    .match(/\d+(?:\.\d+)?/g)??[];
+  const known=sources.map(s=>new Set(numerals([s.excerpt??s.text,s.date].filter(Boolean).join(' '))));
   const page=/(?:^|[\s(،,])(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})\s*\)?$/iu;
   const tail=/^\s*(?:[،,]\s*)?\(?\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})(?!\d)/iu;
   const citation=/\[\s*(\d{1,5}(?:\s*[-–—]\s*\d{1,5})?(?:\s*[,،]\s*\d{1,5}(?:\s*[-–—]\s*\d{1,5})?)*)(?:\s*[,،]\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5}))?\s*\]/giu;
@@ -72,11 +75,39 @@ export function citationReview(answer,sources){
         }
       }
       if(!ids.size&&!flagged&&part.length<30&&!/\p{N}[%٪]|\p{L}.{3,}\p{N}/u.test(part))continue;
+      // This lexical check only flags numbers absent from the selected
+      // text. Derived figures can be valid and must be reviewed by a person.
+      if(ids.size&&numbers.length<12){
+        const prose=sentence.replace(citation,' ').replace(/(?:^|\s)(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*\d+/giu,' ')
+          .replace(/^\s*\d+[.)]\s+/,'');
+        const unseen=[...new Set(numerals(prose))].filter(x=>![...ids].some(n=>known[n-1].has(x)));
+        if(unseen.length)numbers.push({line:i+1,ids:[...ids],values:unseen.slice(0,8)});
+      }
       count++;
       if(ids.size&&!flagged)tagged++;
       else if(!ids.size&&!flagged&&missing.length<12)missing.push({line:i+1,text:part.slice(0,180)});
       for(const n of ids)if(hits[n-1].length<8)hits[n-1].push({line:i+1,text:part.slice(0,240)});
     }
   }
-  return {count,tagged,missing,invalid,pages,hits};
+  return {count,tagged,missing,invalid,pages,hits,numbers};
+}
+
+// A local plain-text export cannot run source markup or load tracking media.
+export function reportText(answer,sources,review,ar=false){
+  const t=(a,b)=>ar?a:b;
+  const lines=[answer,'',t('المراجع والمقتطفات المستخدمة','References and cited excerpts')];
+  for(const [i,s] of sources.entries()){
+    lines.push('',('['+(i+1)+'] '+s.title),s.page?t('صفحة ','Page ')+s.page:s.url);
+    if(s.date)lines.push(s.date);
+    if(s.checked)lines.push(t('تاريخ البحث ','Retrieved ')+s.checked);
+    lines.push(s.excerpt??s.text??'');
+  }
+  lines.push('',t('مراجعة الإحالات','Citation review'),review.tagged+' / '+review.count,
+    t('مطابقة الأرقام لا تثبت صحة الاستنتاجات.','Matching numbers do not establish that a claim is true.'));
+  const note=(hit,label,value)=>lines.push(t('سطر ','Line ')+hit.line+' · '+label+' · '+value);
+  for(const h of review.missing)note(h,t('بلا إحالة','Missing citation'),h.text);
+  for(const h of review.invalid)note(h,t('مرجع غير موجود','Invalid source'),h.id);
+  for(const h of review.pages)note(h,t('راجع صفحة المصدر','Check source page'),'['+h.id+'] '+h.expected);
+  for(const h of review.numbers)note(h,t('أرقام غائبة عن المقتطف','Figures absent from excerpt'),h.values.join(', '));
+  return lines.join('\n').replace(/[\u202a-\u202e\u2066-\u2069]/gu,'');
 }

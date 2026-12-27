@@ -111,3 +111,65 @@ test('research draft retains references while share is preview-bound, expires, a
   now=link.expires;
   assert.throws(()=>ws.view(link.key),/not_found/);
 });
+
+test('draft history is private, bounded, revision-checked and keeps the sharing snapshot frozen',t=>{
+  const db=fixture(t),api=workspace(db,{canUse:()=>true});
+  const draft={kind:'draft',action:'save',category:'txt',body:'first',name:'notes'};
+  let record=api.action('a',draft);
+  const ask=(action,x={})=>api.action('a',{kind:'draft',action,id:record.id,...x});
+  const link=ask('shareDraft',{preview:'first',revision:1,hours:1,confirm:true});
+  record=ask('save',{name:'next',category:'docx',body:'second',revision:1});
+  const versions=ask('versions');
+  assert.equal(versions.revision,2);
+  assert.equal(versions.items.length,1);
+  assert.equal(versions.items[0].body,undefined);
+  assert.equal(ask('version',{target:1}).body,'first');
+  for(const action of ['versions','version','restore'])
+    assert.throws(()=>api.action('b',{kind:'draft',action,id:record.id,target:1,revision:2}),/not_found/);
+  assert.throws(()=>ask('restore',{target:1,revision:1}),/stale/);
+  const copy=ask('restore',{target:1,revision:2});
+  assert.equal(copy.revision,3);
+  assert.equal(copy.body,'first');assert.equal(copy.category,'txt');
+  assert.equal(ask('version',{target:2}).body,'second');
+  assert.equal(api.view(link.key).result,'first');
+  for(let i=3;i<32;i++)ask('save',{...draft,revision:i,body:'v'+i});
+  assert.equal(ask('versions').items.length,25);
+  assert.throws(()=>ask('version',{target:6}),/not_found/);
+  ask('delete',{revision:32});
+  assert.equal(db.prepare('SELECT count(*) n FROM draft_revisions').get().n,0);
+  assert.throws(()=>api.view(link.key),/not_found/);
+});
+
+test('private reusable templates persist the selected output format without a file, action, or prior grant',t=>{
+  const db=fixture(t),api=workspace(db,{canUse:()=>true,desk:{present:x=>x}});
+  db.exec("CREATE TABLE ai_providers(name); INSERT INTO work VALUES('a1','a','Old task','Done','agent',1);INSERT INTO agent_jobs VALUES('a1','a','complete')");
+  const data={kind:'template',action:'save',category:'task',name:'Sales',body:'Review {{month}}',source:'a1',format:'csv'};
+  assert.throws(()=>api.action('a',{...data,format:'html'}),/invalid/);
+  const {id}=api.action('a',{...data,file:'archive',review:'approved'});
+  const read=()=>api.action('a',{action:'read',kind:'template',id});
+  assert.equal(read().format,'csv');
+  assert.equal(read().file,undefined);assert.equal(read().review,undefined);
+  assert.equal(read().body,data.body);
+  assert.throws(()=>api.action('a',{...data,format:'site',id,revision:0}),/stale/);
+  assert.equal(read().format,'csv');
+  api.action('a',{...data,id,format:'txt',revision:1});
+  assert.equal(read().format,'txt');
+});
+
+test('local CSV skills retain only the matching columns from a completed owned comparison',t=>{
+  const db=fixture(t),api=workspace(db,{canUse:()=>true,desk:{present:x=>x}});
+  db.exec(`CREATE TABLE ai_providers(name);
+    INSERT INTO work VALUES('local','a','Monthly check','Done','agent',1);
+    INSERT INTO agent_jobs VALUES('local','a','complete');
+    CREATE TABLE agent_references(job TEXT,summary TEXT,filenames TEXT);
+    INSERT INTO agent_references VALUES('local','{"key":"SKU","amount":"Total","delta":"12"}','private.csv')`);
+  const task={action:'result',id:'local',template:true};
+  assert.throws(()=>api.action('b',task),/not_found/);
+  const expected={key:'SKU',amount:'Total'};
+  assert.deepEqual({...api.action('a',task).pair},expected);
+  const {id}=api.action('a',{action:'save',kind:'template',category:'task',source:'local',name:'Check',body:'May'});
+  db.exec("DELETE FROM agent_references");
+  const result=api.action('a',{action:'read',kind:'template',id});
+  assert.deepEqual({...result.pair},expected);
+  assert.doesNotMatch(JSON.stringify(result),/private\.csv|delta/);
+});

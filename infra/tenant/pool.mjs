@@ -176,7 +176,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
         finally{
           entry.running=false;entry.touched=now();
           // A paid X lease must not outlive its one confirmed dispatch.
-          if(hosts?.webTool==='x'&&entry.live)await stop(k);
+          if((hosts?.scratch===true||hosts?.webTool==='x')&&entry.live)await stop(k);
         }
       });
     },

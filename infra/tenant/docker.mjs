@@ -39,11 +39,14 @@ export function sandbox(){
 // containers. Keep core RPC, model, browser, speech and memory plugins.
 export const launchEnv=['-e','OPENCLAW_SKIP_CHANNELS=1','-e','OPENCLAW_DISABLE_BUNDLED_SOURCE_OVERLAYS=1',
   '-e','OPENCLAW_DISABLE_BUNDLED_ENTRY_SOURCE_FALLBACK=1'];
-export function options(k,mode,config,pilotDir,link){
+export function options(k,mode,config,pilotDir,link,scratch=false){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
   const memory=runtimeMemoryMiB(link?mode:'agent')+'m';
-  const mount=(v,p)=>['--mount','type=volume,src='+volume(k,v)+',dst='+p];
+  // The image already owns the directories. The disposable container
+  // layer dies with the job, without attaching any user volume.
+  if(scratch&&(!agent||!link||pilotDir))throw Error('Invalid scratch runtime');
+  const mount=(v,p)=>scratch?[]:['--mount','type=volume,src='+volume(k,v)+',dst='+p];
   const flags=['run','-d','--pull=never','--name',name(k),'--label',label+'='+k,'--init',
     '--hostname','lord-workspace','--user','node','--cap-drop=ALL','--security-opt=no-new-privileges',
     '--pids-limit=384','--memory='+memory,'--memory-swap='+memory,'--cpus=2','--shm-size=384m',
@@ -290,6 +293,7 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
+      const scratch=live&&hosts?.scratch===true;
       const started=performance.now(),timing=coldTiming(prior);
       let ready=false;
       try{
@@ -297,11 +301,12 @@ export async function dockerPool(){
         signal?.throwIfAborted();
         const [,link]=await prepareTogether(
           ()=>timing.phase('volumes_ms',async()=>{
+            if(scratch)return;
             if(live)await prepareVolumes(kind=>storage(k,kind,true));
             else for(const kind of ['state','profile','downloads'])await storage(k,kind,true);
           }),
           ()=>timing.phase('network_ms',()=>links?.prepare(k,mode,hosts)));
-        const args=options(k,mode,link?.config||config,pilotDir,link);
+        const args=options(k,mode,link?.config||config,pilotDir,link,scratch);
         args.splice(1,0,sandbox(),...probeArgs);
         signal?.throwIfAborted();
         const container=await timing.phase('container_ms',()=>docker(args,{OPENCLAW_GATEWAY_TOKEN:randomBytes(32).toString('hex')}));
@@ -421,33 +426,82 @@ export async function runCell(code,input){
 // agent credentials, model-supplied URL, or reused browser profile.
 export async function inspectSite(){
   const {createServer}=await import('node:http');
-  const {execFile}=await import('node:child_process');
+  const {spawn}=await import('node:child_process');
   const chunks=[];
   for await(const chunk of process.stdin)chunks.push(chunk);
   const html=Buffer.concat(chunks).toString();
+  let chrome,done=false,served=false;
+  const finish=value=>{
+    if(done)return;
+    done=true;
+    chrome?.kill('SIGKILL');
+    process.stdout.write(value,()=>process.exit(0));
+  };
+  const fail=()=>finish('launch');
+  setTimeout(fail,24000);
   const server=createServer((req,res)=>{
-    if(req.url!=='/')return res.writeHead(404).end();
+    if(req.method!=='GET'||req.url!=='/')return res.writeHead(404).end();
+    served=true;
     res.writeHead(200,{'content-type':'text/html; charset=utf-8',
       'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"});
     res.end(html);
   });
-  server.listen(0,'127.0.0.1',()=>{
-    execFile('/usr/bin/chromium',['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
-      '--disable-extensions','--disable-dev-shm-usage','--disable-component-update','--no-default-browser-check',
-      '--user-data-dir=/tmp/profile','--dump-dom','http://127.0.0.1:'+server.address().port+'/'],
-      {timeout:24000,killSignal:'SIGKILL',maxBuffer:524288},(error,dom)=>{
-        const ok=!error&&dom.includes('<main>')&&dom.includes('<h1>')&&dom.includes('href="#details"')&&
-          dom.includes('id="details"')&&dom.includes('<article>')&&dom.split('<article>').length===html.split('<article>').length;
-        process.stdout.write(ok?'ok':error?'launch':'dom',()=>process.exit(0));
-      });
+  server.on('error',fail);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const url='http://127.0.0.1:'+server.address().port+'/';
+  // A renderer can finish before Chromium's background processes release
+  // inherited output pipes. Inspect the live DOM over a private pipe instead.
+  chrome=spawn('/usr/bin/chromium',['--headless','--disable-gpu','--no-first-run','--disable-background-networking',
+    '--disable-extensions','--disable-dev-shm-usage','--disable-component-update','--no-default-browser-check',
+    '--disable-sync','--disable-default-apps','--user-data-dir=/tmp/profile','--remote-debugging-pipe','about:blank'],
+    {stdio:['ignore','ignore','ignore','pipe','pipe']});
+  chrome.once('error',fail).once('exit',fail);
+  let pending,sessionId,id=0,raw=Buffer.alloc(0);
+  const loaded=new Set();
+  const send=(method,params={})=>new Promise(resolve=>{
+    pending=resolve;
+    chrome.stdio[3].write(JSON.stringify({id:++id,sessionId,method,params})+'\0');
   });
+  chrome.stdio[3].on('error',fail);
+  chrome.stdio[4].on('error',fail).on('end',fail).on('data',chunk=>{
+    try{
+      raw=Buffer.concat([raw,chunk]);
+      if(raw.length>2097152)return fail();
+      for(let pos;(pos=raw.indexOf(0))>=0;){
+        const packet=JSON.parse(raw.subarray(0,pos));raw=raw.subarray(pos+1);
+        if(packet.id===id){
+          if(packet.error)return fail();
+          pending(packet.result);
+        }
+        if(packet.sessionId===sessionId&&packet.method==='Page.lifecycleEvent'&&packet.params.name==='load')
+          loaded.add(packet.params.loaderId);
+      }
+    }catch{fail()}
+  });
+  try{
+    const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+    ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
+    await send('Page.enable');
+    await send('Page.setLifecycleEventsEnabled',{enabled:true});
+    await send('Emulation.setScriptExecutionDisabled',{value:true});
+    const nav=await send('Page.navigate',{url});
+    if(nav.errorText||!nav.loaderId)return fail();
+    while(!loaded.has(nav.loaderId))await new Promise(resolve=>setTimeout(resolve,40));
+    const {frameTree:{frame}}=await send('Page.getFrameTree');
+    if(!served||frame.unreachableUrl||frame.url!==url||frame.loaderId!==nav.loaderId)return fail();
+    const {root:{nodeId}}=await send('DOM.getDocument',{depth:0});
+    const count=async selector=>(await send('DOM.querySelectorAll',{nodeId,selector})).nodeIds.length;
+    const ok=await count('main')&&await count('h1')&&await count('a[href="#details"]')&&await count('#details')&&
+      await count('article')>0&&await count('article')===html.split('<article>').length-1;
+    finish(ok?'ok':'dom');
+  }catch{fail()}
 }
 export async function reopenSite(html){
   const id='lord-site-'+randomBytes(16).toString('hex');
   const env={PATH:process.env.PATH,HOME:process.env.HOME,DOCKER_HOST:process.env.DOCKER_HOST};
   const args=['run',sandbox(),'--rm','-i','--pull=never','--name',id,'--user=node','--network=none',
     '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--cpus=1',
-    '--memory=384m','--memory-swap=384m','--tmpfs=/tmp:rw,nosuid,nodev,size=128m','--log-driver=none',
+    '--memory=640m','--memory-swap=640m','--tmpfs=/tmp:rw,nosuid,nodev,size=128m','--log-driver=none',
     '--entrypoint=/usr/bin/timeout',image,'-s','KILL','30','/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin',
     'node','-e','('+inspectSite+')()'];
   const call=execute('docker',args,{env,timeout:52000,killSignal:'SIGKILL',maxBuffer:8192});

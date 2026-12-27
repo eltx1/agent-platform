@@ -216,13 +216,14 @@ function checkInterface(next){
  bar.append(node('span',ar?'فيه إصدار جديد للواجهة':'A new interface is ready'),apply,later);
  document.body.append(bar);
 }
-async function request(path,data){
+async function request(path,data,signal){
  if(changesWorkspace(path,data)){
    chatWarmup.stop();
    preparation=null;
    preparationView();
  }
  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+ if(path==='/api/private-chat')options.headers.Accept='application/x-ndjson';
  const authRequest=['/api/register','/api/login','/api/auth/google','/api/auth/google/start'].includes(path);
  const browserRequest=path==='/api/browser';
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
@@ -230,7 +231,7 @@ async function request(path,data){
  if(path==='/api/talk'&&data?.op==='close')options.keepalive=true;
  const nativeRequest=['/api/talk','/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
  const deliveryLookup=path.startsWith('/api/chat/status?');
- const bounded=deliveryLookup||path.startsWith('/api/conversation?')||path.startsWith('/api/agent/run?')||path.startsWith('/api/agent/runs')||path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
+ const bounded=path==='/api/agent/center'||deliveryLookup||path.startsWith('/api/conversation?')||path.startsWith('/api/agent/run?')||path.startsWith('/api/agent/runs')||path.startsWith('/api/usage')||path==='/api/subscriptions'||path==='/api/answer-report'||nativeRequest||adLookup||authRequest||browserRequest||path.startsWith('/api/admin')||path==='/api/state'||path==='/api/preferences/language';
  const viewCheck=!data&&(path==='/api/state'||path==='/api/usage');
  if(viewCheck&&currentAssets&&getComputedStyle(document.documentElement).getPropertyValue('--sky').trim()){
    const sheet=document.querySelector('link[rel="stylesheet"][href^="/aurora.css?"]');
@@ -239,10 +240,17 @@ async function request(path,data){
  const controller=bounded?new AbortController():null;
  const timer=controller&&setTimeout(()=>controller.abort(),deliveryLookup?4000:nativeRequest?100000:browserRequest?60000:adLookup?6500:20000);
  if(controller)options.signal=controller.signal;
+ else if(signal)options.signal=signal;
  try{
    const response=await fetch(path,options);
    if(viewCheck&&response.ok)checkInterface(response.headers.get('x-lord-assets'));
    if(path.startsWith('/api/chat/status?'))checkChatResponse(response);
+   if(path==='/api/private-chat'&&response.ok&&response.headers.get('content-type')?.startsWith('application/x-ndjson')){
+     const line=(await response.text()).trim().split('\n').at(-1);
+     const result=JSON.parse(line);
+     if(result.type!=='private'||typeof result.answer!=='string')throw Error(result.code||'provider_failed');
+     return result;
+   }
    if(!authRequest&&path!=='/api/state'){
      const value=await response.json();
      if(!response.ok)throw Error(value.error||'network');
@@ -332,7 +340,7 @@ function openChatSource(thread,entry){
  resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
  return true;
 }
-const runs=agentRuns({prepareTask,
+const runs=agentRuns({prepareTask,capabilities:()=>state,
  canFollowUp:()=>state.agentExtended,
  followUp(job,text=''){
    if(!mayReplace())return false;
@@ -353,6 +361,14 @@ function chatButton(label,action){
  const n=node('button',label);n.type='button';
  n.onclick=async()=>{n.disabled=true;try{await action();}catch(e){report(e);}finally{n.disabled=false;}};return n;
 }
+import {conversationTools} from './conversation-tools.js';
+const conversationsUI=conversationTools({request,state:()=>state,lang:()=>language,usage:refreshUsage,translate:t,
+ async onResult(id){
+   if(mode==='chat'&&!$('prompt').value&&!$('chatFile').files.length){currentThread=id;focusEntry=null;pendingChat=null}
+   else notify(language==='ar'?'اتحفظت المقارنة في محادثة جديدة.':'Saved comparison in a new chat.');
+   await load();
+ }
+});
 let agentSourceFile=null;
 function useMessage(body,source,filename,original){
  if(!mayReplace())return;
@@ -374,6 +390,11 @@ async function threadView(){
      toggle.setAttribute('aria-expanded',String(isOpen));
    }
    rail.append(toggle);setExpanded(false);
+   const menu=node('div','','conversation-menu');
+   if(state.inference)menu.append(chatButton(ar?'محادثة مؤقتة':'Temporary chat',conversationsUI.privateChat));
+   menu.append(chatButton(ar?'تعليمات شخصية':'Personal instructions',conversationsUI.instructions));
+   if(state.inference)menu.append(chatButton(ar?'مقارنة الإجابات':'Compare answers',()=>conversationsUI.compare()));
+   rail.append(menu);
  }
  const owner=state.user?.handle,latest=owner&&lastChat(owner);
  if(latest){const check=chatButton(t('chat_check'),()=>lastChat(owner)&&checkChat(owner,lastChat(owner)));check.className='chat-check-send';rail.append(check);}
@@ -404,6 +425,7 @@ async function threadView(){
  const tools=node('div','','thread-tools');tools.append(heading,
    chatButton(ar?'تسمية':'Rename',async()=>{const title=prompt(ar?'اسم المحادثة':'Conversation name',data.title);if(title?.trim()){await request('/api/conversation/edit',{id,title});await load();}}),
    chatButton(ar?'أرشفة':'Archive',async()=>{if(confirm(ar?'أرشفة المحادثة؟':'Archive conversation?')){await request('/api/conversation/edit',{id,archive:true});currentThread=null;await load();}}));
+ if(data.branch)tools.append(chatButton((ar?'↰ الأصل · ':'↰ Parent · ')+data.branch.title,()=>openChatSource(data.branch.id,data.branch.anchor)));
  if(focusEntry)tools.append(chatButton(ar?'أحدث الرسائل':'Latest messages',()=>{focusEntry=null;return threadView();}));
  const tokens=x=>(x.estimated?'≈ ':'')+x.tokens.toLocaleString(language)+(ar?' توكن':' tokens');
  if(data.tokenUsage)tools.append(node('small',(ar?'إجمالي المحادثة · ':'Thread total · ')+tokens(data.tokenUsage),'usage-note'));
@@ -418,6 +440,7 @@ async function threadView(){
  function renderEntries(items){const frag=document.createDocumentFragment();for(const item of items){
    const msg=node('div','',item.id===focusEntry?'bubble mine focused-entry':'bubble mine');
    if(item.mode==='chat')msg.append(node('small',t('draftTag')));
+   if(item.inherited)msg.append(node('small',ar?'من المسار السابق':'From parent'));
    msg.append(chatText(item.title));frag.append(msg);
    if(item.filename)msg.append(chatButton('📎 '+item.filename,async()=>{const f=await request('/api/chat-file?id='+encodeURIComponent(item.id));if(ticket===threadVersion){const preview=node('pre',f.content,'file-text');msg.replaceChildren(node('strong',f.name),preview);}}));
     if(item.result){
@@ -439,6 +462,29 @@ async function threadView(){
       }
       if(item.mode==='reply')reply.append(reportAnswer(request,()=>language,item.id),
         chatButton(ar?'تحرير أو مشاركة':'Edit or share',()=>studioUI.open('files',item.id)));
+      const actions=node('div','','turn-tools');
+      const forkId=crypto.randomUUID(),runId=crypto.randomUUID();
+      actions.append(chatButton(ar?'تفرّع من هنا':'Branch from here',async()=>{
+        if(!mayReplace())return;
+        const result=await request('/api/conversation/fork',{thread:id,anchor:item.id,requestId:forkId});
+        if(ticket!==threadVersion||owner!==state.user?.handle)return;
+        resetForm();currentThread=result.id;focusEntry=null;pendingChat=null;await load();$('prompt').focus();
+      }));
+      if(state.inference)actions.append(chatButton(ar?'قارن الرد':'Compare reply',()=>conversationsUI.compare(item)));
+      if(state.agentExtended&&state.agentReady&&item.mode==='reply'&&new TextEncoder().encode(item.result).length<=64000){
+        // Only the owner's original prompt can authorize execution. Never
+        // upgrade a model response to an instruction or copy prior grants.
+        const run=chatButton(ar?'نفّذ طلبي بالإيجنت':'Run my request in Agent',async()=>{
+          const result=await request('/api/work',{mode:'agent',run:true,title:item.title,
+            sourceEntry:item.id,sourceThread:id,includeSource:true,includeAttachment:Boolean(item.filename),requestId:runId});
+          if(state.user?.handle!==owner)return;
+          if(result.review)await studioUI.open('reviews');else runs.open(result.id).catch(report);
+          await load();
+        });
+        run.title=ar?'تشغيل الطلب الأصلي مع الرد والمرفق وآخر ٦ جولات كسياق. تُحتسب التوكنات.':'Run the original request with attached text and up to 6 earlier turns as references. Uses tokens.';
+        actions.append(run);
+      }
+      reply.append(actions);
       frag.append(reply);
     }
    const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id,item.filename,item.title));move.className='chat-to-task';if(body.length<=2000||state.agentExtended)frag.append(move);
@@ -792,7 +838,7 @@ function startExample(example){
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 function applyState(next){
- if(next.user?.handle!==state.user?.handle){chatWarmup.stop();preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
+ if(next.user?.handle!==state.user?.handle){conversationsUI.clear();chatWarmup.stop();preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
  state=next;
  language=resolveLanguage(state.user);
  if(!stateReady)$('authGo').disabled=false;

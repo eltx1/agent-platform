@@ -223,7 +223,8 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    const current=()=>serial===token&&owner===user()?.handle;
    const work=workPanel({prepareTask,root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
    if(tab==='explore')work.explore();
-   if(['files','skills','memory','computer'].includes(tab)){
+   if(tab==='skills'&&!access.skills)content.append(add('p',tr('حفظ المهارات غير متاح في الباقة الحالية.','Skills are unavailable on this plan.')));
+   else if(['files','skills','memory','computer'].includes(tab)){
      const {lordPanel}=await import('./lord.js');
      if(!current())return;
      await lordPanel({prepareTask,tab,focus,d,root:content,field,button,add,row,request,launch,open,current,tr,status,close:()=>modal.close()});
@@ -307,9 +308,72 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      const p=d.projects.find(p=>p.id===selected);
      const name=field(content,tr('الاسم','Project name'),p?.name,'text',70);
      const memory=field(content,tr('ملاحظات دائمة ترسل للإيجنت مع مهام المشروع فقط','Saved notes shared only with this project’s tasks'),p?.memory,'area',5500);
+     const brain=add('section','','suite-panel project-brain');
+     brain.append(add('h3',tr('ذاكرة المشروع','Project Brain')),
+       add('small',tr('تُرسل الملاحظات لهذا المشروع فقط. أضف أسماء الخدمات بدون أسرار أو مفاتيح. لن يمنح ذلك أي صلاحيات.','Only tasks in this project receive these notes. List service names without secrets or access keys. No permissions are granted.')));
+     const facts=add('div','','lord-grid'),fields={};
+     for(const [key,label] of [
+       ['goals',tr('أهداف المشروع','Goals')],['progress',tr('آخر حالة للعمل','Current progress')],
+       ['decisions',tr('القرارات السابقة','Decisions')],['fixes',tr('الأخطاء المحلولة','Resolved issues')],
+       ['open',tr('المهام المفتوحة','Open work')],['preferences',tr('تفضيلات المشروع','Project preferences')],
+       ['files',tr('مراجع الملفات','File references')],['services',tr('الخدمات المتصلة','Connected service names')]
+     ]){
+       const input=fields[key]=field(facts,label,p?.brain?.[key]||'','area',650);
+       input.rows=3;input.dir='auto';input.autocomplete='off';
+     }
+     const auto=add('input'),line=add('label','','work-choice');
+     auto.type='checkbox';auto.checked=p?p.brain?.recall===true:true;
+     line.append(auto,add('span',tr('ضمّ مقتطف من آخر نتيجة مكتملة وحالات المهام المفتوحة تلقائيًا','Include an excerpt of the latest completed result and current task states')));
+     const attachments=add('details','','work-source'),pins=new Map();
+     attachments.append(add('summary',tr('ربط ملفات من الاستوديو','Link Studio files')),
+       add('small',tr('حتى ٣ ملفات. يُرسل أول ٦٥٠ حرفًا لكل ملف. أعد ربط الملف بعد أي تعديل عليه.','Choose up to three files. Tasks receive the first 650 characters of each. Relink a file after editing it.')));
+     const drafts=await request('/api/lord',{action:'list',kind:'draft'});
+     if(!current())return;
+     for(const file of drafts.items){
+       const linked=p?.brain?.drafts?.find(x=>x.id===file.id);
+       const pin=add('input'),label=add('label','','work-choice');
+       pin.type='checkbox';pin.checked=linked?.revision===file.revision;
+       pin.onchange=()=>{
+         if([...pins.values()].filter(x=>x.pin.checked).length>3){
+           pin.checked=false;status.textContent=tr('اختار حتى ٣ ملفات','Select up to three files');
+         }
+       };
+       pins.set(file.id,{pin,revision:file.revision});
+       label.append(pin,add('span',file.name+' · v'+file.revision+(linked&&!pin.checked?tr(' · نسخة جديدة غير مرتبطة',' · New version, not linked'):'')));
+       attachments.append(label);
+     }
+     if(!pins.size)attachments.append(add('p',tr('احفظ ملفًا في الاستوديو لربطه هنا.','Save a Studio file to link it here.')));
+     function capture(){
+       const notes=Object.fromEntries(Object.entries(fields).map(([key,f])=>[key,f.value]));
+       const drafts=[...pins].flatMap(([id,x])=>x.pin.checked?[{id,revision:x.revision}]:[]);
+       return {...notes,recall:auto.checked,drafts};
+     }
+     brain.append(facts,line,attachments);
+     if(p?.brain){
+       const snapshot=add('pre','','lord-preview');
+       snapshot.hidden=true;snapshot.dir='auto';
+       brain.append(button(tr('معاينة الذاكرة المحفوظة للمهمة المقبلة','Preview saved context for next task'),async()=>{
+         const data=await send('brainPreview',{id:p.id,updated:p.updated});
+         if(!current())return;
+         snapshot.textContent=JSON.stringify(JSON.parse(data.content),null,2);
+         snapshot.hidden=false;
+       }),snapshot);
+     }
+     if(p?.brain)brain.append(button(tr('مسح حقول الذاكرة','Clear memory fields'),()=>{
+       for(const f of Object.values(fields))f.value='';
+       for(const {pin} of pins.values())pin.checked=false;
+       auto.checked=false;memory.value='';
+       status.textContent=tr('احفظ المشروع لتطبيق المسح على المهام المقبلة. النسخ المرسلة للمهام السابقة ستبقى.','Save the project to clear memory for future tasks. Past snapshots remain with their tasks.');
+     }));
+     content.append(brain);
      const actions=row(button(tr('حفظ المشروع','Save project'),async()=>{
        if(!name.value.trim())return name.focus();
-       selected=(await send('project',{id:p?.id,updated:p?.updated,name:name.value,memory:memory.value})).id;
+       try{selected=(await send('project',{id:p?.id,updated:p?.updated,name:name.value,memory:memory.value,brain:capture()})).id}
+       catch(e){
+         if(e.message==='unsafe_memory')return status.textContent=tr('راجع الحقول والملفات. احذف بيانات الدخول والرموز الخاصة.','Review fields and files. Remove credentials and special control characters.');
+         if(e.message==='too_large')return status.textContent=tr('اختصر الملاحظات لتناسب مساحة سياق المشروع.','Shorten the notes to fit the project context.');
+         throw e;
+       }
        await open('projects');
      },'primary'));content.append(actions);
      if(p){
@@ -566,6 +630,7 @@ for col in names:
      content.append(row(run,review),state,out,saveOutput,acp);paint();
    }
    if(!modal.open)modal.showModal();modal.scrollTop=0;
+   if(focus&&['skills','files'].includes(tab))content.querySelector('.artifact-editor')?.scrollIntoView({block:'start'});
    clearTimeout(timer);
    if(tab==='reviews'&&d.reviews.some(r=>r.kind==='tool'&&r.state==='pending'))timer=setTimeout(()=>{if(modal.open)open('reviews').catch(report)},12000);
  }

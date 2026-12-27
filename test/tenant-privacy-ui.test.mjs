@@ -33,7 +33,7 @@ class Element extends EventTarget{
   get isConnected(){return this.tag==='dialog'||this.parent?.isConnected}
   *tree(){yield this;for(const child of this.children)yield* child.tree()}
 }
-function fixture(t,{ar=false,live=true}={}){
+function fixture(t,{ar=false,live=true,respond}={}){
   const dialog=new Element('dialog');
   const els={privateBrowser:dialog};
   for(const id of ['privateScreen','privateStatus','openBrowser','browserToolLabel','closeBrowser','privateTitle','privateInfo']){
@@ -61,6 +61,8 @@ function fixture(t,{ar=false,live=true}={}){
     owner:()=>owner,language:()=>ar?'ar':'en',
     request:async(path,body)=>{
       calls.push({path,body});
+      const reply=respond?.(body,calls.length);
+      if(reply)return reply;
       if(body.action!=='private')return {mode:'off',paused:false};
       if(current.fail)throw Error(current.fail);
       return current;
@@ -144,6 +146,49 @@ test('pilot does not advertise public browsing and a failed live launch accepts 
   await Promise.resolve();
   await actions.private.onclick();
   assert.match(els.privateStatus.textContent,/Browser unavailable/);
+  assert.equal(find('Keyboard'),undefined);
+  assert.equal(els.privateScreen.inert,true);
+});
+
+test('task takeover isolates first, stops a single attempt and returns only after explicit handback',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const {els,actions,calls,find,dialog}=fixture(t,{respond:({action},count)=>{
+    if(action==='handoff')return {mode:'busy',paused:true};
+    if(action==='stop')return {requested:true};
+    if(action==='status'&&count>1)return {mode:'off',paused:true};
+  }});
+  await flush();
+  els.closeBrowser.onclick();
+  let returned;
+  els.openBrowser.addEventListener('return-task',event=>{returned=event.detail});
+  els.openBrowser.dispatchEvent(new CustomEvent('take-task',{detail:{id:'live-job',attempt:331}}));
+  await flush();
+  assert.deepEqual(calls.map(c=>c.body.action),['status','handoff','stop']);
+  assert.deepEqual(calls.at(-1),{path:'/api/agent/control',body:{id:'live-job',attempt:331,action:'stop'}});
+  assert.equal(find('Keyboard'),undefined);
+  t.mock.timers.tick(1801);
+  for(let i=0;i<5;i++)await flush();
+  assert.deepEqual(calls.map(c=>c.body.action),['status','handoff','stop','status','private']);
+  assert.equal(els.privateScreen.inert,true);
+  Viewer.current.dispatchEvent(new Event('connect'));
+  assert.ok(find('Keyboard'));
+  assert.equal(returned,undefined);
+  assert.equal(actions.resume.textContent,'Return control and view task');
+  await actions.resume.onclick();
+  assert.equal(returned,'live-job');
+  assert.equal(dialog.open,false);
+  assert.equal(Viewer.current.disconnected,true);
+  assert.equal(calls.at(-1).body.action,'resume');
+});
+
+test('uncertain handoff cannot stop a task or expose a private keyboard',async t=>{
+  const {els,calls,find}=fixture(t,{respond:({action})=>action==='handoff'?{paused:false,mode:'busy'}:null});
+  await Promise.resolve();
+  els.closeBrowser.onclick();
+  els.openBrowser.dispatchEvent(new CustomEvent('take-task',{detail:{id:'live-job',attempt:331}}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls.map(c=>c.body.action),['status','handoff']);
   assert.equal(find('Keyboard'),undefined);
   assert.equal(els.privateScreen.inert,true);
 });

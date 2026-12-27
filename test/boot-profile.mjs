@@ -47,3 +47,49 @@ try{
     }finally{docker('rm','-f',name)}
   }
 }finally{rmSync(dir,{recursive:true,force:true})}
+
+// Admit the second runtime after the first has passed readiness, like the
+// real scheduler. Both must still be healthy under the combined load.
+const pair=mkdtempSync(join(tmpdir(),'lord-pair-'));
+const names=[];
+try{
+  chmodSync(pair,0o755);
+  for(const role of ['primary','scratch']){
+    const name='lord-pair-'+randomUUID(),start=Date.now();
+    const path=join(pair,role+'.json');
+    const cfg=configFor(key(),[],null,false,role==='scratch');
+    writeFileSync(path,JSON.stringify(cfg));
+    names.push(name);
+    docker('run','-d','--pull=never','--init','--name',name,'--network=none','--user=node',
+      '--security-opt=no-new-privileges','--cap-drop=ALL',sandbox(),'--cpus=2','--memory=2560m','--memory-swap=2560m',
+      '--tmpfs','/tmp:rw,nosuid,nodev,size=256m','--mount','type=bind,src='+path+',dst=/opt/lord/lord.json,readonly',
+      '-e','OPENCLAW_GATEWAY_TOKEN','-e','OPENCLAW_STATE_DIR=/home/node/.openclaw','-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json',
+      '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','OPENCLAW_TELEMETRY=0',
+      '-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1','-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1',
+      ...launchEnv,'--entrypoint','/usr/local/bin/agent.sh','lord-tenant:2026.12.17');
+    docker('exec',name,'node','-e',`
+      const fs=require('node:fs'),until=Date.now()+80000;
+      fs.writeFileSync('/home/node/.openclaw/lane-proof',process.argv[1],{flag:'wx'});
+      (async()=>{while(Date.now()<until){
+        try{const r=await fetch('http://127.0.0.1:18789/readyz',{signal:AbortSignal.timeout(1200)});
+          if((${readyForDispatch})(r.status,await r.json()))process.exit(0);
+        }catch{}
+        await new Promise(r=>setTimeout(r,200));
+      }process.exit(1)})();`,role);
+    console.log('PAIR-READY',role,Date.now()-start,'ms');
+  }
+  for(const [index,name] of names.entries()){
+    const role=index?'scratch':'primary';
+    const memory=docker('exec',name,'node','-e',`
+      const read=p=>require('node:fs').readFileSync(p,'utf8');
+      if(read('/home/node/.openclaw/lane-proof')!==process.argv[1])process.exit(1);
+      fetch('http://127.0.0.1:18789/readyz').then(async r=>{
+        if(!(${readyForDispatch})(r.status,await r.json()))process.exit(1);
+        console.log(Math.ceil(Number(read('/sys/fs/cgroup/memory.current'))/1048576))
+      })`,role);
+    console.log('PAIR-RESIDENT',role,memory,'MiB');
+  }
+}finally{
+  for(const name of names)try{docker('rm','-f',name)}catch{}
+  rmSync(pair,{recursive:true,force:true});
+}

@@ -1,3 +1,5 @@
+import {tokenBudget} from '../lib/token-budget.mjs';
+import {options} from '../infra/tenant/docker.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -29,7 +31,7 @@ function fixture(t,{parallelism=4,live=true}={}){
       return probe();
     }
     const job=JSON.parse(options.body),reply=Promise.withResolvers();
-    tasks.push({owner:owners.indexOf(job.workspaceId),id:job.taskId,
+    tasks.push({payload:job,owner:owners.indexOf(job.workspaceId),id:job.taskId,
       finish:()=>reply.resolve(Response.json({...job,result:'success'})),
       refuse:(...args)=>reply.resolve(denied(...args))});
     return reply.promise;
@@ -45,10 +47,10 @@ function fixture(t,{parallelism=4,live=true}={}){
     for(const worker of workers)await worker.stop();
     db.close();
   });
-  return {jobs,start,tasks,ownerId:owners[0],probes:()=>calls,setProbe:fn=>{probe=fn},
+  return {db,jobs,start,tasks,ownerId:owners[0],probes:()=>calls,setProbe:fn=>{probe=fn},
     policy:(paused,parallel=null)=>db.prepare('UPDATE operation_policy SET paused=?,parallel=?,version=version+1 WHERE id=1').run(+paused,parallel),
-    submit:index=>{
-      const id=jobs.draft(owners[index],'example',null,{run:true,requestId:randomUUID()}).id;
+    submit:(index,title)=>{
+      const id=jobs.draft(owners[index],typeof title==='string'?title:'example',null,{run:true,requestId:randomUUID()}).id;
       t.mock.timers.tick(1); // deterministic order within the first second
       return id;
     },
@@ -235,4 +237,85 @@ test('a missing, unhealthy or malformed broker never converts queued work into a
   assert.equal(f.tasks.length,1);
   f.tasks[0].finish();await turn();
   assert.equal(f.state(id),'complete');assert.equal(f.receipts(),1);
+});
+
+function subscriber(t,plan){
+  const f=fixture(t,{parallelism:6});
+  f.db.exec(`CREATE TABLE memberships(user TEXT,plan TEXT,until INTEGER);
+    CREATE TABLE billing_sources(user TEXT,plan TEXT,until INTEGER);
+    CREATE TABLE plans(code TEXT PRIMARY KEY,agent INTEGER);
+    CREATE TABLE quota_overrides(user TEXT,agent INTEGER)`);
+  f.db.prepare('INSERT INTO memberships VALUES(?,?,NULL)').run(f.ownerId,plan);
+  f.db.prepare('INSERT INTO plans VALUES(?,10)').run(plan);
+  const meter=tokenBudget(f.db,{live:true,active:true});
+  meter.override(f.ownerId,plan,1000000);
+  const probe=(more={})=>f.setProbe(()=>Response.json({...snapshot,shared:true,lanes:1,native:1,work:1,...more}));
+  probe();
+  return {...f,meter,probe};
+}
+for(const [plan,count] of Object.entries({Starter:1,Plus:2,Studio:3,Business:4})){
+  test(plan+' simultaneous writing tasks get distinct runtimes and release token holds',async t=>{
+    const f=subscriber(t,plan);
+    for(let i=0;i<5;i++)f.submit(0,'Write a short poem about winter '+i);
+    for(let i=0;i<6;i++)await f.tick(1100);
+    assert.equal(f.tasks.length,count);
+    assert.equal(new Set(f.tasks.map(x=>x.payload.workspaceId)).size,count);
+    assert.equal(f.tasks[0].payload.workspaceId,f.ownerId);
+    for(const x of f.tasks.slice(1))assert.equal(x.payload.scratchFor,f.ownerId);
+    const balance=()=>f.meter.balance(f.ownerId,plan).held;
+    assert.ok(balance()>=(count-1)*12288);
+    if(count>1){
+      const id=f.tasks[1].id+'/test';
+      const before=balance();
+      assert.throws(()=>f.meter.hold(id,f.ownerId,{plan,channel:'agent'},100,9999999),/token_cap/);
+      assert.equal(balance(),before);
+      f.meter.hold(id,f.ownerId,{plan,channel:'agent'},100,300);
+      assert.ok(balance()<=before-12288+400);
+      f.meter.cancel(id,f.ownerId);
+    }
+    for(const x of f.tasks)x.finish();
+    await turn();
+    assert.equal(balance(),0);
+    assert.equal(f.db.prepare('SELECT count(*) n FROM task_lanes').get().n,0);
+  });
+}
+test('resource pressure, old broker, insufficient credit and shared work keep a serial queue',async t=>{
+  const f=subscriber(t,'Business');
+  f.submit(0,'Explain economics');f.submit(0,'Translate the word frog');
+  await f.tick();
+  for(const condition of [{lanes:0},{canStartAgent:false},{availableMiB:2500},{cpuPressure:true},{starting:1},{shared:false}]){
+    f.probe(condition);await f.tick(1200);
+    assert.equal(f.tasks.length,1);
+  }
+  f.probe();f.meter.override(f.ownerId,'Business',20000);await f.tick(1200);
+  assert.equal(f.tasks.length,1);
+  f.meter.override(f.ownerId,'Business',1000000);
+  const edit=f.submit(0,'Edit my invoice.txt');
+  const third=f.submit(0,'Write another poem');
+  for(let i=0;i<3;i++)await f.tick(1200);
+  assert.equal(f.tasks.length,2);
+  assert.equal(f.state(edit),'queued');assert.equal(f.state(third),'queued');
+});
+test('extra runtimes cannot mount a persistent profile or open private mode',()=>{
+  const key='a'.repeat(64),link={network:'isolated'};
+  assert.equal(options(key,'agent','/config',null,link,true).some(v=>v.includes('type=volume')),false);
+  assert.equal(options(key,'agent','/config',null,link).filter(v=>v.includes('type=volume')).length,3);
+  assert.throws(()=>options(key,'private','/config',null,link,true));
+});
+
+test('automatic review and teams cannot be downgraded into plain lanes',async t=>{
+  const f=subscriber(t,'Business');
+  f.submit(0,'Write a short poem about winter');
+  const reviewed=f.submit(0,'Solve and review a puzzle');
+  for(let i=0;i<3;i++)await f.tick(1100);
+  assert.equal(f.tasks.length,1);
+  assert.equal(f.state(reviewed),'queued');
+});
+
+import {independentText} from '../lib/parallel-jobs.mjs';
+test('tool-dependent English and Arabic tasks remain exclusive',()=>{
+  for(const s of ['Write a report from Google Drive','Write a reply using Gmail','Explain the current weather in Cairo',
+    'اكتب آخر أخبار مصر','اكتب بحث عن مصر من الإنترنت','اشرح اللي في المشروع','Write a letter based on earlier email'])
+    assert.equal(independentText(s),false,s);
+  assert.equal(independentText('اكتب قصيدة عن البحر'),true);
 });

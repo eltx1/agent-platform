@@ -47,6 +47,7 @@ async function relay(t){
     {now:()=>state.now,policy:async d=>{
       if(d.action==='select')return state.revoked?{stopped:true,revoked:true}:{route:'test',call:'call',jobId:state.jobId};
       if(d.action==='result')return {ticket:'reviewed'};
+      if(d.action==='finishOpen')state.receipt=d;
       return {allow:true};
     }});
   t.after(()=>{server.close();rmSync(dir,{recursive:true,force:true})});
@@ -91,6 +92,8 @@ test('one approved linked target reaches only its owning broker task through the
   const r=await relay(t),fixture=browser([page(a),page(b)]);
   const answer=await withTaskTabs(task,async()=>{
     const nav=await r.link(a);
+    assert.equal(r.receipt.tabOpened,true);
+    assert.ok(!JSON.stringify(r.receipt).includes(a));
     assert.deepEqual(JSON.parse(nav.tool_calls[0].function.arguments),{action:'navigate',targetId:a,targetUrl:'https://example.org/',timeoutMs:45000});
     assert.deepEqual(await r.claim(other),[]);
     assert.deepEqual(await r.claim(owner,'job-2'),[]);
@@ -123,6 +126,7 @@ test('a delayed tool callback retains only the cleanup right after navigation ap
 test('wrong-result links cannot select tabs, and expired claims disappear',async t=>{
   const r=await relay(t);
   assert.equal((await r.link(a,{tool_call_id:'unrelated'})).tool_calls,undefined);
+  assert.equal(r.receipt?.tabOpened,undefined);
   assert.deepEqual(await r.claim(),[]);
   await r.link(b);
   r.now+=300001;

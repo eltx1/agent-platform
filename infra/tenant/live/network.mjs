@@ -265,6 +265,8 @@ export function networkManager(docker,root,image){
       ensure(realpathSync(path)===path&&statSync(path).isSocket());
       return mount(path,'/run/'+name+'.sock');
     };
+    const scratch=hosts?.scratch===true;
+    if(scratch){ensure(agent&&Object.keys(hosts).length===1);hosts=[]}
     const talk=hosts?.talk;
     if(talk){
       ensure(talk===true&&agent&&!hosts?.repository&&!hosts?.webSearch&&!hosts?.webTool);
@@ -279,7 +281,7 @@ export function networkManager(docker,root,image){
     if(chat){ensure(role==='agent'&&/^[a-f0-9]{64}$/.test(chat));hosts=[]}
     const token=randomBytes(32).toString('hex');
     write('policies.json',policies);
-    const dialog=agent&&!chat&&!repo&&!search&&Array.isArray(hosts)&&!hosts.length;
+    const dialog=agent&&!scratch&&!chat&&!repo&&!search&&Array.isArray(hosts)&&!hosts.length;
     if(dialog){
       write('dialog','-'.repeat(97));
       chmodSync(file('dialog'),0o644);
@@ -287,7 +289,7 @@ export function networkManager(docker,root,image){
     if(agent){
       write('model.token',token);
       const xKey=search==='x'?xCredential(k):null;
-      const cfg=configFor(token,hosts,repo,search,Boolean(chat),dialog,xKey);
+      const cfg=configFor(token,hosts,repo,search,Boolean(chat)||scratch,dialog,xKey);
       if(search==='x'){
         stageXProvider(file('search'));
         write('x-lease',{key:xKey,queryHash:xHash});

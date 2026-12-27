@@ -1297,6 +1297,7 @@ $('workForm').onsubmit=async e=>{
  if(mode==='agent'&&!cmp){
    const run=tool==='reconcile'||(state.agentReady&&e.submitter!==$('saveTask'));
    const {path,data,revision}=task.payload(submittedText,run);
+   if(run)$('submit').setAttribute('aria-busy','true');
    const response=await request(path,data);
    if(state.user?.handle!==owner)return;
    const same=stillEditing()&&!task.changed(revision);
@@ -1374,7 +1375,7 @@ $('workForm').onsubmit=async e=>{
    if(chatAttempt){noteChatDelivery(chatAttempt.owner,chatAttempt.id,err.message);if(mode==='chat')report(err);}
    else if(mode==='agent')task.error(err);else report(err);
  }
- finally{preparation=null;preparationView();refreshUsage();preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
+ finally{$('submit').removeAttribute('aria-busy');preparation=null;preparationView();refreshUsage();preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
 };
 $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value,...pages.socialPostExtras()};
  const lines=$('choices').value.trim();if(lines)payload.choices=lines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);

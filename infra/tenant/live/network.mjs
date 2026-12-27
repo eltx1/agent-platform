@@ -121,7 +121,11 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   // Otherwise startup rewrites the disposable file and expands allowlists
   // with the formerly built-in skill-workshop. State upgrades stay enabled.
   config.meta={migrations:{modelPolicyAllowlist:true,skillWorkshopPlugin:true,skillLibraryToolSplit:true}};
-  config.agents={defaults:{contextInjection:'continuation-skip',model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
+  config.agents={defaults:{contextInjection:'continuation-skip',
+    contextPruning:{mode:'cache-ttl',ttl:'5m',keepLastAssistants:3,softTrimRatio:0.35,hardClearRatio:0.65,
+      tools:{allow:['browser','web_fetch','web_search']},softTrim:{maxChars:3200,headChars:1800,tailChars:1200},
+      hardClear:{enabled:true,placeholder:'[Earlier tool output archived. Consult the source again if necessary.]'}},
+    model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
   if(dialog){
     ensure(!chat&&!search&&!repo&&!hosts.length);
     // Only the broker may address the internal dispatcher. Restrict the

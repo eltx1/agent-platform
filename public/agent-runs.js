@@ -219,6 +219,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
   function checkOwner(){
     if(draftOwner!==owner()){draftOwner=owner();drafts.clear();earlier=[];later=[];}
   }
+  const tr=(ar,en)=>lang()==='ar'?ar:en;
   const t=key=>labels[key]?.[lang()==='ar'?0:1]??key;
   const active=state=>state==='queued'||state==='running';
   const current=ticket=>dialog.open&&owner()===session&&ticket===version;
@@ -296,7 +297,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     const pending=selected?active(detail?.state):rows.some(row=>active(row.state));
     if(!dialog.open||document.hidden||!pending||(!selected&&rows.length>20))return;
     if(failedReads>=3){disconnect();return}
-    timer=setTimeout(()=>refresh(),failedReads?3000*failedReads:selected?2000:4000);
+    timer=setTimeout(()=>refresh(),failedReads?3000*failedReads:selected?(detail?.state==='queued'&&!detail?.waitingFor?.match(/^(maintenance|capacity|privacy-wait)$/)&&Date.now()-detail.created<6000?360:2000):4000);
   }
   function labelHeader(){
     heading.textContent=t(selected?'detail':'list');
@@ -464,6 +465,13 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     const updates=(job.activity??[]).filter(e=>Object.hasOwn(milestones,e.kind));
     const message=e=>milestones[e.kind][lang()==='ar'?0:1];
     const latest=content.querySelector('.run-live-step');
+    const f=job.phases;
+    const step=content.querySelector('.run-working');
+    if(step&&f&&job.state==='running'&&!job.review){
+      const admitted=updates.some(e=>e.created>=f.attempt&&['agent-request','page-analysis','page-released'].includes(e.kind));
+      step.textContent=f.returned?tr('وصلت النتيجة وبدأ فحصها','Result received · checking output'):
+        admitted?t('working'):f.sent?tr('أُرسلت المهمة لتجهيز مساحة العمل','Dispatched to the workspace'):tr('استلم العامل المهمة','Worker accepted the task');
+    }
     latest.hidden=job.state!=='running'||!updates.length;
     latest.textContent=latest.hidden?'':message(updates.at(-1));
     const timeline=content.querySelector('.run-timeline');
@@ -875,6 +883,15 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
     if(active(job.state))author.append(element('span',undefined,'run-pulse'));
     else if(job.state!=='complete')author.append(badge(job.state));
     answer.append(author,element('p',undefined,'run-live-step'));
+    if(job.phases&&job.state==='complete'){
+      const {attempt,sent,returned,reviewed}=job.phases;
+      const queued=job.events.filter(e=>e.state==='queued'&&e.created<=attempt).at(-1)?.created;
+      const start=job.activity?.find(e=>e.created>=attempt&&['agent-request','page-analysis'].includes(e.kind))?.created;
+      const metric=(label,a,b)=>a!=null&&b!=null&&b>=a?label+' '+((b-a)/1000).toFixed(2)+' s':null;
+      const metrics=[metric(tr('الطابور','Queue'),queued,attempt),metric(tr('لحد أول طلب للمودل','To model'),queued,start),
+        metric(tr('التنفيذ','Execution'),start,returned),metric(tr('الفحص','Checks'),returned,reviewed)].filter(Boolean);
+      if(metrics.length)answer.append(element('small',metrics.join(' · '),'usage-note'));
+    }
     if(job.tokenUsage)answer.append(element('small',(job.tokenUsage.estimated?'≈ ':'')+job.tokenUsage.tokens.toLocaleString(lang())+(lang()==='ar'?' توكن للمهمة':' tokens for this task'),'usage-note'));
     if(job.tokenPaused){
       answer.append(element('p',t('token_cap'),'attention'));
@@ -982,7 +999,7 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
         const data=await request('/api/agent/run?id='+encodeURIComponent(selected));
         if(!current(ticket))return;
         if(data.id!==selected)throw Error('not_found');
-        const changed=JSON.stringify(detail?.control?.parts)!==JSON.stringify(data.control?.parts)||detail?.control?.stopping!==data.control?.stopping||detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
+        const changed=detail?.phases?.sent!==data.phases?.sent||detail?.phases?.returned!==data.phases?.returned||JSON.stringify(detail?.control?.parts)!==JSON.stringify(data.control?.parts)||detail?.control?.stopping!==data.control?.stopping||detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
         const sameTurn=detail?.id===data.id&&detail?.state===data.state&&detail?.control?.attempt===data.control?.attempt;

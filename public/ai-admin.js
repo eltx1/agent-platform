@@ -228,7 +228,8 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  }
  if(d.stages){
    const view=section(tr('مراحل التنفيذ','Execution stages'),true);
-   const titles={'agent.queue':['انتظار العامل','Queue wait'],'agent.start':['تشغيل الإيجنت حتى أول طلب','Start to first admission'],'agent.attempt':['المحاولة حتى تغيير الحالة','Attempt to next state'],
+   const titles={'agent.dispatch':['تجهيز الطلب','Claim to dispatch'],'agent.execution':['من الطابور لأول طلب مودل','Queue to model admission'],
+     'agent.inference':['من أول طلب للنتيجة','Admission to result'],'agent.checks':['فحص المخرجات','Result checks'],'agent.queue':['انتظار العامل','Queue wait'],'agent.start':['تشغيل الإيجنت حتى أول طلب','Start to first admission'],'agent.attempt':['المحاولة حتى تغيير الحالة','Attempt to next state'],
      'relay.chat':['طلب الشات حتى الإيصال','Chat reservation to receipt'],'relay.agent':['طلب الإيجنت حتى الإيصال','Agent reservation to receipt'],
      'relay.vision':['طلب قراءة الصور حتى الإيصال','Vision reservation to receipt'],
      'prepare.agent':['تجهيز المهمة','Prepare agent'],'prepare.chat':['تجهيز الشات','Prepare chat'],'prepare.voice':['تجهيز الصوت','Prepare voice'],

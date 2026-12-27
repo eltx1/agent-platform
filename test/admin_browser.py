@@ -28,6 +28,7 @@ with sync_playwright() as p:
     assert user.post('/api/register', data={'handle': member, 'password': password}).ok
     assert user.get('/api/admin').status == 403
     assert user.get('/api/admin/operations').status == 403
+    assert user.post('/api/admin/capacity-test', data={}).status == 403
     for endpoint in ('/api/admin/alerts', '/api/admin/ads'):
         assert user.get(endpoint).status == 403
         assert user.post(endpoint, data={}).status == 403

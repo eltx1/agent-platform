@@ -1132,6 +1132,11 @@ async function api(req,res,path) {
     if(path==='/api/admin/ads')return json(res,200,{...ads.write(user,data),inventory:publisherInventory});
     return json(res,200,alerts.write(user,data));
   }
+  if(path==='/api/admin/capacity-test'){
+    if(!user||!product.admin(user))throw fail(403,'forbidden');
+    limit('capacity-test:'+user.id,4,60000);
+    return json(res,202,await controlRoom.testCapacity(user,data));
+  }
   if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){
     if(data.action==='watch'){

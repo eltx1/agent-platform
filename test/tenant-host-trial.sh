@@ -73,6 +73,7 @@ systemctl restart nginx
 node --input-type=module <<'JS' &
 import {createServer} from 'node:http';
 createServer((q,r)=>r.writeHead(401).end()).listen(24190,'127.0.0.1');
+const together=Promise.withResolvers(),waiting=new Set();
 createServer(async(q,r)=>{
   let data='';for await(const chunk of q)data+=chunk;
   if(q.headers.authorization!=='Bearer fixture-local-only')return r.writeHead(401).end();
@@ -98,6 +99,21 @@ createServer(async(q,r)=>{
     return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',
       usage:{prompt_tokens:7,completion_tokens:3,total_tokens:10},
       choices:[{index:0,message:{role:'assistant',content:JSON.stringify(audit)},finish_reason:'stop'}]}));
+  }
+  const trial=JSON.stringify(payload.messages?.filter(m=>m.role==='user')).match(/LORD_PAIR_([AB])/g);
+  if(trial){
+    const markers=new Set(trial);
+    if(markers.size!==1)return r.writeHead(422).end();
+    waiting.add(trial[0]);
+    if(waiting.size===2)together.resolve();
+    // No reply is possible until both distinct user tasks reach this model.
+    let timer;
+    await Promise.race([together.promise,new Promise(ok=>{timer=setTimeout(ok,55000)})]);
+    clearTimeout(timer);
+    if(waiting.size<2)return r.writeHead(408).end();
+    return r.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...common,object:'chat.completion',
+      usage:{prompt_tokens:37,completion_tokens:3,total_tokens:40},
+      choices:[{index:0,message:{role:'assistant',content:'POEM '+trial[0].slice(-1)},finish_reason:'stop'}]}));
   }
   if(payload.messages?.some(m=>m.role==='user'&&JSON.stringify(m.content).includes('LORD_HUB_TRIAL'))){
     const input=JSON.stringify(payload.messages.filter(m=>m.role==='user'));
@@ -309,6 +325,32 @@ async function account(handle){
   const state=await call('state');
   assert.ok(state.agentReady&&state.privateBrowserLive&&state.browserBinding);
   return {call,browser:action=>call('browser',{action,binding:state.browserBinding})};
+}
+// The diagnostic must traverse real rootless Docker, OpenClaw, the closed
+// peer, measured reservations and teardown before involving any account.
+{
+  const key=parseEnv(readFileSync('/etc/agent-platform/tenant-live/app.env','utf8')).LORD_TENANT_KEY;
+  const begin=()=>fetch('http://127.0.0.1:24191/capacity-test',{method:'POST',redirect:'error',
+    headers:{Authorization:'Bearer '+key},body:JSON.stringify({width:2})});
+  const initial=await capacity();
+  assert.equal(initial.diagnostic.state,'idle');
+  assert.equal((await begin()).status,202);
+  assert.equal((await begin()).status,409);
+  const until=Date.now()+200000;
+  let state;
+  do{
+    await wait(800);
+    state=await capacity();
+    assert.ok(Date.now()<until,'Host capacity trial timed out');
+  }while(['starting','testing','cleanup'].includes(state.diagnostic.state));
+  const d=state.diagnostic;
+  console.log('CAPACITY-DIAGNOSTIC',d.state,d.boots,d.completed,d.overlapMs,d.minMiB);
+  assert.equal(d.state,'passed');
+  assert.equal(d.completed,2);
+  assert.ok(d.overlapMs>0);
+  assert.equal(state.agents,initial.agents);assert.equal(state.starting,0);
+  assert.equal((await begin()).status,409);
+  console.log('PASS two isolated simultaneous gateway turns and complete cleanup');
 }
 const a=await account('first.live'),b=await account('second.live');
 assert.equal((await a.browser('private')).mode,'private');
@@ -735,6 +777,38 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const topup=(await a.call('usage')).membership.tokens;
   assert.equal(topup.used,200);assert.equal(topup.held,0);
   console.log('PASS test-only allowance raised to 300000, blocked user completed a new task, 40 tokens');
+  // A fresh paid fixture exercises the real web queue, worker, isolated
+  // broker, simultaneous model requests and the same user's token ledger.
+  await a.browser('stop');
+  await b.browser('stop');
+  const pair=await account('parallel.live');
+  const uid=db.prepare("SELECT id FROM users WHERE handle='parallel.live'").get().id;
+  db.prepare("INSERT INTO memberships(user,plan) VALUES(?,'Plus')").run(uid);
+  db.prepare("UPDATE token_plans SET cap=300000,enabled=1 WHERE plan='Plus'").run();
+  const ids=[];
+  for(const letter of ['A','B']){
+    const j=await pair.call('work',{mode:'agent',title:'Write a short poem about winter LORD_PAIR_'+letter,requestId:randomUUID(),run:true},201);
+    ids.push(j.id);
+  }
+  const endPair=Date.now()+180000;
+  let concurrent=false;
+  for(;;){
+    const jobs=await Promise.all(ids.map(id=>pair.call('agent/run?id='+id)));
+    if(jobs.every(j=>j.state==='running')&&jobs.some(j=>j.independent))concurrent=true;
+    if(jobs.every(j=>j.state==='complete')){
+      assert.deepEqual(jobs.map(j=>j.result.trim()),['POEM A','POEM B']);
+      assert.equal(concurrent,true);break;
+    }
+    assert.ok(jobs.every(j=>['running','queued','complete'].includes(j.state))&&Date.now()<endPair,
+      'Parallel fixture '+jobs.map(j=>j.state).join(','));
+    await wait(500);
+  }
+  const budget=(await pair.call('usage')).membership.tokens;
+  assert.equal(budget.used,80);assert.equal(budget.held,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM task_lanes WHERE owner=?').get(uid).n,0);
+  assert.ok(db.prepare('SELECT 1 FROM concurrency_events WHERE width=2 AND held>=12288').get());
+  await b.call('agent/run?id='+ids[1],null,404);
+  console.log('PASS Plus same-owner queue, two concurrent model requests, distinct results, 80 tokens, no holds');
   db.close();
   console.log('PASS real prepared OpenClaw chat and task share one allowance. Fixture startup ms',sent-before,'first text ms',latency.first_ms);
 }

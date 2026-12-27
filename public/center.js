@@ -495,6 +495,35 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
               'Admissions include startup and initial task holds. Check Task Center for results and final usage.')));
           }
           summary.append(card);
+          const d=r?.diagnostic;
+          if(d){
+            const diagnostic=section(tr('اختبار سعة OpenClaw','OpenClaw capacity test'));
+            const states={idle:['لم يُشغّل منذ بدء الخدمة','No run since service start'],starting:['تشغيل البيئات','Starting workspaces'],
+              testing:['اختبار طلبات متزامنة','Testing concurrent requests'],cleanup:['إغلاق البيئات','Closing workspaces'],
+              failed:['لم يكتمل التحقق','Verification failed'],limited:['توقف عند حد الموارد أو انشغال الخادم','Limited by resources or other work'],
+              passed:['اكتمل الاختبار مع تداخل فعلي','Verified concurrent turns']};
+            diagnostic.append(el('p',tr('اختبار معزول بردود محلية ثابتة، دون ملفات المستخدمين أو خصم رصيد. يقيس سعة الخادم فقط.',
+              'Uses isolated OpenClaw turns with fixed local replies, no account files or token charges. Measures server capacity only.')),
+              el('strong',tr(...states[d.state]),d.state==='failed'?'attention':d.state==='passed'?'ok':''));
+            if(d.started){
+              diagnostic.append(el('small',new Date(d.started).toLocaleString(lang())),
+                group('admin-metrics',metric(tr('بيئات جاهزة','Ready at test'),d.boots.length+' / '+d.width),
+                metric(tr('ردود سليمة','Verified replies'),d.completed),metric(tr('زمن التداخل','Overlap'),d.overlapMs+' ms'),
+                metric(tr('أقل ذاكرة متاحة بعد التجهيز','Least RAM after starts'),d.minMiB+' MiB')));
+              if(d.boots.length)diagnostic.append(el('small',tr('أزمنة الإقلاع بالثواني','Boot times in seconds')+' · '+d.boots.map(ms=>(ms/1000).toFixed(2)).join(' / ')));
+            }
+            const active=['starting','testing','cleanup'].includes(d.state);
+            const action=button(tr('اختبر السعة الآن','Run capacity test'),async()=>{
+              await request('/api/admin/capacity-test',{});
+              await sync();
+            });
+            action.disabled=!!(active||d.next>now||schedule.status!=='ready'||r.privateSessions||j.queued||j.running);
+            diagnostic.append(action);
+            if(action.disabled&&!active)diagnostic.append(el('small',d.next>now?
+              tr('متاح مرة أخرى بعد ','Available after ')+new Date(d.next).toLocaleTimeString(lang()):
+              tr('انتظر خلو طابور المهام وإغلاق المتصفحات الخاصة وتوافر موارد كافية.','Wait for an idle queue, closed private browsers and sufficient resources.')));
+            summary.append(diagnostic);
+          }
         }
         if(version===undefined){
           version=p.version;

@@ -387,7 +387,8 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert len(questions)==6 and page.evaluate('window.micTurns')==4
    typed.fill('وضح المراجعة')
    typed.press('Enter')
-   page.wait_for_function("window.said?.endsWith('آخر كلمة')",timeout=3500)
+   expect(repeat).to_be_enabled()
+   assert page.evaluate("window.said?.endsWith('آخر كلمة')")
    assert page.evaluate('window.micTurns')==4
    assert workspace.evaluate("el=>el.scrollWidth<=el.clientWidth")
    print('PASS queued workspace follows first claim, typed recovery, bounded voice conversation and spoken stop')

@@ -35,6 +35,10 @@ export function sandbox(){
   cachedPolicy='--security-opt=seccomp='+target;
   return cachedPolicy;
 }
+// Only compiled assets are shipped. Messaging channels live outside tenant
+// containers. Keep core RPC, model, browser, speech and memory plugins.
+export const launchEnv=['-e','OPENCLAW_SKIP_CHANNELS=1','-e','OPENCLAW_DISABLE_BUNDLED_SOURCE_OVERLAYS=1',
+  '-e','OPENCLAW_DISABLE_BUNDLED_ENTRY_SOURCE_FALLBACK=1'];
 export function options(k,mode,config,pilotDir,link){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
@@ -53,7 +57,7 @@ export function options(k,mode,config,pilotDir,link){
     '-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json','-e','OPENCLAW_GATEWAY_TOKEN',
     // The pinned foreground gateway owns its worker cache. A forced Node
     // cache here triggers an additional entry-process exec at every cold boot.
-    ...(link?['-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1',
+    ...(link?[...launchEnv,'-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1',
       '-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1']:[]),
     '-e','OPENCLAW_TELEMETRY=0','-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint',
     ...(link?.search?['/bin/sh',image,'-ec',

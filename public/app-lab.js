@@ -1,6 +1,6 @@
 // Local transformations never send file contents to a model. The composer
 // receives an explicit, reviewable attachment when the owner asks for one.
-import {analyzeSound,compareFrame} from './video-analysis.js';
+import {analyzeSound,compareFrame,delta} from './video-analysis.js';
 import {readCsv} from './agent-csv.js';
 import {documentFile} from './documents.js';
 export function attachment(name,content){
@@ -85,20 +85,75 @@ export function poster({headline,caption,brand,square,theme}){
   return c;
 }
 
+// A seek target can be rounded to a different frame by the decoder.
+// VideoFrame gives the presentation timestamp of the paused image (the
+// same media time as a video frame callback), plus its display duration.
+function presentation(video){
+  if(!globalThis.VideoFrame)return null;
+  let frame;
+  try{
+    frame=new VideoFrame(video);
+    const start=frame.timestamp/1e6,span=frame.duration/1e6;
+    if(Number.isFinite(start)&&start>=0&&start<=video.duration)
+      return {start,end:span>0&&Number.isFinite(span)?start+span:null};
+  }catch{}finally{frame?.close()}
+  return null;
+}
+
+function transitionWindow(left,right){
+  // Plain pixel probes in deterministic callers represent exact times.
+  if(!('presentation' in left)&&!('presentation' in right))return [left.at,right.at];
+  const a=left.presentation,b=right.presentation;
+  if(!a||!b||a.start>=b.start)return null;
+  // The change can occur after the last unchanged frame ends and no
+  // later than the first changed frame starts. Allow container rounding.
+  const lower=a.end!==null&&a.end<=b.start+.002?a.end:a.start;
+  return [Math.max(0,Math.min(lower,b.start)-.002),b.start+.002];
+}
+
+// Spend at most 15 extra local seeks on strong changes. If a midpoint
+// resembles neither side (motion, dissolve or a third shot), don't invent
+// an exact cut. Probes are small pixel arrays, never new review thumbnails.
+export async function refineCuts(samples,probe,signal){
+  const windows=[];
+  const edges=samples.map((sample,index)=>({index,score:delta(sample)}))
+    .filter(edge=>edge.index&&edge.score>=25).sort((a,b)=>b.score-a.score).slice(0,3);
+  for(const {index} of edges){
+    let left=samples[index-1],right=samples[index];
+    for(let n=0;n<5&&right.at-left.at>.04;n++){
+      signal.throwIfAborted();
+      const at=(left.at+right.at)/2;
+      const result=await probe(at);
+      signal.throwIfAborted();
+      if(!result)break;
+      const middle=result.px?{...result,at}:{px:result,at};
+      const {px}=middle;
+      const a=delta(compareFrame(px,left.px)),b=delta(compareFrame(px,right.px));
+      if(Math.max(a,b)<15||Math.min(a,b)>.65*Math.max(a,b))break;
+      if(a<b)left=middle;else right=middle;
+    }
+    if(left===samples[index-1]&&right===samples[index])continue;
+    const bounds=transitionWindow(left,right);
+    // No trustworthy timestamp pair: the UI keeps its coarse sample hint.
+    if(bounds)windows.push({sampleSecond:samples[index].time,from:Math.floor(bounds[0]*1000)/1000,to:Math.ceil(bounds[1]*1000)/1000});
+  }
+  return windows.sort((a,b)=>a.from-b.from);
+}
+
 // These are measured changes between samples. Only an explicit request
 // in the video panel can dispatch selected frames to the vision route.
 export async function timeline(file,signal){
   if(!file?.size||file.size>250*1024*1024)throw Error('video');
   const v=document.createElement('video'),url=URL.createObjectURL(file);
   v.muted=true;v.preload='auto';v.playsInline=true;
-  function until(name,run){
+  function until(name,run,timeout=9000){
     signal.throwIfAborted();
     return new Promise((resolve,reject)=>{
       const done=ok=>{
         clearTimeout(id);v.onloadeddata=v.onerror=v.onseeked=null;signal.removeEventListener('abort',fail);
         if(ok)resolve();else reject(Error('video'));
       };
-      const fail=()=>done(false),id=setTimeout(fail,9000);
+      const fail=()=>done(false),id=setTimeout(fail,timeout);
       v['on'+name]=()=>done(true);v.onerror=fail;signal.addEventListener('abort',fail,{once:true});
       run();
     });
@@ -107,7 +162,7 @@ export async function timeline(file,signal){
     await until('loadeddata',()=>v.src=url);
     if(!Number.isFinite(v.duration)||v.duration<0.3||v.duration>3600||!v.videoWidth||v.videoWidth*v.videoHeight>17000000)throw Error('video');
     const c=document.createElement('canvas');c.width=96;c.height=54;
-    const g=c.getContext('2d',{willReadFrequently:true}),frames=[];
+    const g=c.getContext('2d',{willReadFrequently:true}),frames=[],samples=[];
     let prev;
     const count=Math.min(24,Math.max(4,Math.ceil(v.duration*2)));
     for(let i=0;i<count;i++){
@@ -123,10 +178,23 @@ export async function timeline(file,signal){
       thumb.width=Math.max(1,Math.round(v.videoWidth*scale));
       thumb.height=Math.max(1,Math.round(v.videoHeight*scale));
       thumb.getContext('2d').drawImage(v,0,0,thumb.width,thumb.height);
-      frames.push({time:+at.toFixed(2),...metrics,thumb});
+      const time=+at.toFixed(2);
+      samples.push({at,px,time,presentation:presentation(v),...metrics});
+      frames.push({time,...metrics,thumb});
     }
+    // Additional seeks are optional. Keep slow decoders on the coarse path.
+    const deadline=performance.now()+1800;
+    const candidateCutWindows=await refineCuts(samples,async at=>{
+      const remaining=deadline-performance.now();
+      if(remaining<=0)return;
+      try{
+        await until('seeked',()=>v.currentTime=at,remaining);
+        g.drawImage(v,0,0,c.width,c.height);
+        return {px:g.getImageData(0,0,c.width,c.height).data,presentation:presentation(v)};
+      }catch{signal.throwIfAborted()}
+    },signal);
     const {audio,buffer}=await analyzeSound(file,v.duration,signal);
-    const details={width:v.videoWidth,height:v.videoHeight,duration:+v.duration.toFixed(2),audio,samples:frames.map(({thumb,...row})=>row)};
+    const details={width:v.videoWidth,height:v.videoHeight,duration:+v.duration.toFixed(2),audio,candidateCutWindows,samples:frames.map(({thumb,...row})=>row)};
     return {details,frames,buffer};
   }finally{v.removeAttribute('src');v.load();URL.revokeObjectURL(url)}
 }

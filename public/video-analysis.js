@@ -86,7 +86,8 @@ export async function transcribeTrack(buffer,language,signal){
   const Rec=trackRecognizer();
   if(!Rec||!buffer)throw Error('unsupported');
   signal.throwIfAborted();
-  const context=new AudioContext({sampleRate:buffer.sampleRate});
+  // Render at the device clock. The decoded buffer can still be 16 kHz.
+  const context=new AudioContext();
   let track,source,recognition;
   try{
     // The language check can stall on an inactive tab. Cancel it along
@@ -104,7 +105,11 @@ export async function transcribeTrack(buffer,language,signal){
     }finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel)}
     signal.throwIfAborted();
     if(available!=='available')throw Error(available==='downloadable'?'downloadable':'language');
+    // Chromium's local recognizer reads the first channel only. Mix before
+    // forwarding so speech on the right side is included as well.
     const sink=context.createMediaStreamDestination();
+    sink.channelCountMode='explicit';
+    sink.channelCount=1;
     source=context.createBufferSource();
     source.buffer=buffer;
     source.connect(sink);
@@ -115,7 +120,8 @@ export async function transcribeTrack(buffer,language,signal){
     if(!recognition.processLocally)throw Error('unsupported');
     recognition.lang=language;recognition.continuous=true;recognition.interimResults=true;
     return await new Promise((resolve,reject)=>{
-      let finished=false,complete=false,tail,final='',draft='';
+      let finished=false,complete=false,tail,final='',draft='',heard='',receivedAudio=false;
+      recognition.onaudiostart=()=>{receivedAudio=true};
       const abort=()=>done('transcription');
       const done=code=>{
         if(finished)return;
@@ -124,9 +130,11 @@ export async function transcribeTrack(buffer,language,signal){
         if(!code&&complete&&final&&!draft)return resolve(final);
         // Only an explicit review can promote this tentative text. A cancelled
         // operation or permission failure must never yield even a draft.
-        if((!code||code==='no-speech'||code==='timeout')&&(final||draft))
-          return reject(Object.assign(Error('provisional'),{draft:[final,draft].filter(Boolean).join(' ')}));
-        reject(Error(code||(complete?'no-speech':'early-end')));
+        // Some engines retract their last hypothesis on stop. Keep it outside
+        // the transcript, as a review-only draft, never as a final result.
+        if((!code||code==='no-speech'||code==='timeout')&&heard)
+          return reject(Object.assign(Error('provisional'),{draft:heard}));
+        reject(Error(code||(complete?(receivedAudio?'no-speech':'audio-capture'):'early-end')));
       };
       const timer=setTimeout(()=>done('timeout'),(buffer.duration+15)*1000);
       signal.addEventListener('abort',abort,{once:true});
@@ -147,6 +155,7 @@ export async function transcribeTrack(buffer,language,signal){
         const results=Array.from(e.results);
         const text=confirmed=>results.filter(r=>!!r.isFinal===confirmed).map(r=>r[0].transcript.trim()).filter(Boolean).join(' ');
         final=text(true);draft=text(false);
+        if(final||draft)heard=[final,draft].filter(Boolean).join(' ');
       };
       recognition.onerror=e=>done(['no-speech','audio-capture','not-allowed','service-not-allowed','language-not-supported'].includes(e.error)?e.error:'engine');
       recognition.onend=()=>done();
@@ -207,7 +216,11 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
   const selected=keyframes(frames);
   const summary=el('strong',(sample?t('مقطع تجريبي · ','Sample video · '):'')+details.width+' × '+details.height+' · '+details.duration+'s');
   const cuts=frames.filter(x=>delta(x)>=15).sort((a,b)=>delta(b)-delta(a)).slice(0,5).sort((a,b)=>a.time-b.time);
-  const hint=cuts.length?t('تغيّر بصري محتمل قرب ','Possible visual transitions near ')+cuts.map(x=>x.time+'s').join(' · '):t('تغيّر بصري محدود بين العينات','Little visual change across the samples');
+  const intervals=cuts.map(frame=>{
+    const range=details.candidateCutWindows?.find(w=>w.sampleSecond===frame.time);
+    return '\u2066'+(range?range.from+'–'+range.to:frame.time)+'s\u2069';
+  });
+  const hint=cuts.length?t('نطاقات أو أوقات تقريبية لتغيّر المشهد ','Possible transitions, estimated ranges or sample times ')+intervals.join(' · '):t('تغيّر بصري محدود بين العينات','Little visual change across the samples');
   const player=el('video');
   player.controls=true;player.playsInline=true;player.preload='metadata';
   player.setAttribute('aria-label',t('معاينة الفيديو المحلي','Preview local clip'));

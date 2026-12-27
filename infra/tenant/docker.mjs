@@ -51,7 +51,7 @@ export function options(k,mode,config,pilotDir,link){
     '--mount','type=bind,src='+config+',dst=/opt/lord/lord.json,readonly',
     '-e','OPENCLAW_STATE_DIR=/home/node/.openclaw',
     '-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json','-e','OPENCLAW_GATEWAY_TOKEN',
-    ...(link?['-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1',
+    ...(link?['-e','NODE_COMPILE_CACHE=/home/node/.openclaw/.cache/gateway','-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1',
       '-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1']:[]),
     '-e','OPENCLAW_TELEMETRY=0','-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint',
     ...(link?.search?['/bin/sh',image,'-ec',
@@ -133,6 +133,14 @@ export function startupCheck(k,container,docker,verify){
 }
 // The tenant lock stays held until every volume operation has settled.
 // Never start a network or container if any mount fails verification.
+// Join both arms even on failure. The tenant lock must outlive all
+// resource creation so a failing launch can safely clean up its peer.
+export async function prepareTogether(...operations){
+  const results=await Promise.allSettled(operations.map(fn=>Promise.resolve().then(fn)));
+  const failed=results.find(x=>x.status==='rejected');
+  if(failed)throw failed.reason;
+  return results.map(r=>r.value);
+}
 export async function prepareVolumes(prepare){
   const results=await Promise.allSettled(['state','profile','downloads'].map(async kind=>prepare(kind)));
   const failure=results.find(result=>result.status==='rejected');
@@ -232,8 +240,9 @@ export async function dockerPool(){
   if(links)await links.cleanup();
   await preflight();
   async function verifyRuntime(k,mode){
-    if(links)await links.verify(k);
-    checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
+    await prepareTogether(()=>links?.verify(k),async()=>{
+      checkLimits(await docker(['exec',name(k),'cat',...['memory.max','memory.swap.max','pids.max','cpu.max'].map(p=>'/sys/fs/cgroup/'+p)]),live?mode:'agent');
+    });
   }
   const driver={
     observe:live?agentFrame:null,
@@ -279,12 +288,13 @@ export async function dockerPool(){
       let ready=false;
       try{
         await timing.phase('preflight_ms',preflight);
-        await timing.phase('volumes_ms',async()=>{
-          if(live)await prepareVolumes(kind=>storage(k,kind,true));
-          else for(const kind of ['state','profile','downloads'])await storage(k,kind,true);
-        });
         signal?.throwIfAborted();
-        const link=await timing.phase('network_ms',()=>links?.prepare(k,mode,hosts));
+        const [,link]=await prepareTogether(
+          ()=>timing.phase('volumes_ms',async()=>{
+            if(live)await prepareVolumes(kind=>storage(k,kind,true));
+            else for(const kind of ['state','profile','downloads'])await storage(k,kind,true);
+          }),
+          ()=>timing.phase('network_ms',()=>links?.prepare(k,mode,hosts)));
         const args=options(k,mode,link?.config||config,pilotDir,link);
         args.splice(1,0,sandbox(),...probeArgs);
         signal?.throwIfAborted();

@@ -51,7 +51,9 @@ export function options(k,mode,config,pilotDir,link){
     '--mount','type=bind,src='+config+',dst=/opt/lord/lord.json,readonly',
     '-e','OPENCLAW_STATE_DIR=/home/node/.openclaw',
     '-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json','-e','OPENCLAW_GATEWAY_TOKEN',
-    ...(link?['-e','NODE_COMPILE_CACHE=/home/node/.openclaw/.cache/gateway','-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1',
+    // The pinned foreground gateway owns its worker cache. A forced Node
+    // cache here triggers an additional entry-process exec at every cold boot.
+    ...(link?['-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1',
       '-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1']:[]),
     '-e','OPENCLAW_TELEMETRY=0','-e','OPENCLAW_DISABLE_BONJOUR=1','-e','DISPLAY=:91','--entrypoint',
     ...(link?.search?['/bin/sh',image,'-ec',

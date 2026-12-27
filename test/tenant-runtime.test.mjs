@@ -55,6 +55,9 @@ test('isolated storage and gateway configuration never mounted in the manual vie
   const a=keyOf('userA'),b=keyOf('userB');
   for(const bad of ['../bad','',null,{},'a/b'])assert.throws(()=>keyOf(bad));
   const args=options(a,'agent','/tenant.json').join(' ');
+  const linked=options(a,'agent','/tenant.json',null,{network:'isolated'}).join(' ');
+  assert.doesNotMatch(linked,/NODE_(?:DISABLE_)?COMPILE_CACHE/);
+  assert.match(linked,/OPENCLAW_SKIP_CANVAS_HOST=1/);
   const view=options(a,'private').join(' ');
   for(const m of ['profile','downloads']){
     assert.ok(args.includes(a+'-'+m));assert.ok(view.includes(a+'-'+m));

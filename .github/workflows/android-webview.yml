@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'mobile/android/**'
+      - 'test/Emulator*.java'
       - 'test/android_webview.py'
       - 'test/android_webview.sh'
       - '.github/workflows/android-webview.yml'
@@ -33,6 +34,7 @@ jobs:
           set -eu
           # Grant only this hosted runner access to its VM accelerator.
           if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends espeak
           image='system-images;android-35;google_apis;x86_64'
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$sdk/sdkmanager" 'platform-tools' 'emulator' 'platforms;android-36' "$image"

@@ -10,6 +10,8 @@
 - **تحويل · Transform** يفتح نسخة قابلة للتعديل قبل التنزيل. حدّد مصادر البحث التي تريدها أولًا. تُرفق روابطها بالمقتطفات المختارة. اترك الروابط في النص عند الحاجة إلى المراجع.
 - ملفات PDF المصورة مناسبة للطباعة. اختر Word للحصول على نص قابل للتحرير. للإنفوجرافيك اختر ست نقاط قصيرة بحد أقصى وضع كل نقطة في سطر منفصل. لا يظهر تسجيل WAV إلا عند توفر محرك محلي للغة النص على خادم لورد.
 
+بعد انتهاء مهمة توليد التطبيق، يظهر اسم التطبيق ونوعه وحقوله. اختر «فتح التطبيق» لبدء العمل، أو «تعريف التطبيق الأصلي» لقراءة رد النموذج كاملًا. إذا سمّى النموذج حقول اللوحة المالية بالإيرادات والمصاريف، يعرض لورد «البيان» و«المبلغ» عند الاستيراد. تحدد قائمة «النوع» اتجاه المعاملة. تظل أسماء الحقول التي تحفظها بنفسك كما هي.
+
 ## App model
 
 The local builder maps an Arabic or English brief to one of four templates. An explicit template selection overrides matching. In a custom register brief, use `columns Name, Owner, Status` or `حقول الاسم، المسؤول، الحالة` to choose fields. App creation through Developer uses the brief alone. An optional code attachment stays out of that flow.

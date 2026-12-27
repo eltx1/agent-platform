@@ -68,7 +68,18 @@ export function studioDraft(value,format){
     }
     const candidate=value.trim().match(/^\x60{3}(?:lord-app|json)[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/i)?.[1]??value.trim();
     if(candidate.startsWith('{')){
-      try{return {category:'app',body:JSON.stringify(readApp(candidate))}}catch{}
+      try{
+        const spec=readApp(candidate);
+        // Models sometimes name the two inputs after the totals. Type already
+        // selects income/expense. Keep saved labels and custom wording intact.
+        if(spec.app==='ledger'&&format!=='app'){
+          const labels=spec.columns.map(v=>v.normalize('NFKD').replace(/[\p{M}ـ]/gu,'').trim());
+          const total=/^(?:(?:ال)?(?:ارباح|ربح|خصوم|مصروفات|مصاريف|ايراد(?:ات)?|دخل|نفقات|مصروف|تكاليف|مبيعات)|income|revenues?|profits?|expenses?|costs?|sales)$/iu;
+          if(labels.every(v=>total.test(v))||labels[0]===labels[1])
+            spec.columns=spec.language==='ar'?['البيان','المبلغ']:['Description','Amount'];
+        }
+        return {category:'app',body:JSON.stringify(spec)};
+      }catch{}
     }
     if(/^(?:\{|\x60{3}json)/i.test(value.trim())){site(value);return {category:'site',body:value}}
     const deck=value.trim().match(/^\x60{3}(?:slides|pptx)[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/i);
@@ -159,7 +170,7 @@ export function inlinePreview(value,ar){
 // project notes are never attached to a new Studio brief.
 export function studioBrief(category,value,t){
   const instructions={
-    app:'Return only JSON for Lord Studio. Schema {"app":"register","title":"Title","language":"ar","theme":"mint","columns":["Name","Status"],"rows":[]}. Use ar/en, mint/night/sunset, title <=100, 1-6 labels <=36 chars. Empty rows. For tasks use app=tasks and one label. For finance use app=ledger, two labels and unit (e.g. EGP). For calculator use two labels, unit and operation=sum/product/difference/ratio. No scripts or extra keys.',
+    app:'Return only JSON for Lord Studio. Schema {"app":"register","title":"Title","language":"ar","theme":"mint","columns":["Name","Status"],"rows":[]}. Use ar/en, mint/night/sunset, title <=100, 1-6 labels <=36 chars. Empty rows. For tasks use app=tasks and one label. For finance use app=ledger, unit (e.g. EGP), columns ["البيان","المبلغ"] or ["Description","Amount"]. Type is automatic. For calculator use two labels, unit and operation=sum/product/difference/ratio. No scripts or extra keys.',
     docx:t('اكتب مستندًا جاهزًا للتحرير بعناوين Markdown وفقرات موجزة.','Write an editable document with Markdown headings and concise paragraphs.'),
     xlsx:t('أنشئ جدولًا بعناوين أعمدة واضحة وصفوف بيانات.','Create a table with explicit column headings and data rows.'),
     pptx:t('أنشئ عرضًا من ١ إلى ٤٠ شريحة. ابدأ الرد بسطر ```slides وأنهِه بسطر ```. افصل الشرائح بسطر --- . أول سطر عنوان حتى ٩٥ حرفًا. حد كل شريحة ١٤ سطرًا و٩٠٠ حرف.','Return 1 to 40 slides. Start the response with a line containing ```slides and end with a line containing ```. Separate slides using --- on its own line. Start each slide with a title of at most 95 characters. Maximum 14 lines and 900 characters per slide.'),

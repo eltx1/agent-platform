@@ -470,6 +470,11 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     }
     wrap.append(table);return wrap;
   }
+  function resultApp(job){
+    if(job.format!=='txt'||!job.result||!/^\s*(?:\{|\x60{3}(?:json|lord-app))/i.test(job.result))return null;
+    const draft=studioDraft(job.result);
+    return draft.category==='app'?JSON.parse(draft.body):null;
+  }
   function artifactPreview(job){
     const block=element('section',undefined,'run-artifact');
     const site=job.format==='site',csv=job.format==='csv';
@@ -480,7 +485,18 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       if(before!=null)facts.unshift([t('inputRows'),before]);
       block.append(element('p',facts.map(([text,value])=>text+' '+number(value)).join(' · '),'muted'));
     }
-    if(site){
+    const app=resultApp(job);
+    if(app){
+      const card=element('div',undefined,'run-site run-app');
+      const kind={ledger:tr('لوحة مالية','Profit dashboard'),calculator:tr('حاسبة','Calculator'),
+        tasks:tr('قائمة مهام','Task list'),register:tr('سجل مخصص','Custom register')}[app.app];
+      const name=element('h4',app.title),info=element('p',[...app.columns,app.unit].filter(Boolean).join(' · '));
+      name.dir=info.dir='auto';
+      const source=element('details');
+      source.append(element('summary',tr('تعريف التطبيق الأصلي','Original app definition')),element('pre',job.result,'run-document'));
+      card.append(element('strong','Lord Studio · '+kind),name,info,source);
+      block.append(card);
+    }else if(site){
       // Render the validated description as plain text. Open the page only via the private preview endpoint.
       const raw=job.result.trim();
       const spec=JSON.parse(raw.match(/^```(?:json)?([\s\S]*)```$/i)?.[1]??raw);
@@ -541,8 +557,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       const ar=lang()==='ar',sources=job.control?.sources;
       const value=sources?.length&&job.format==='txt'?reportText(job.result,sources,citationReview(job.result,sources),ar):job.result;
       assets.append(transformButton({value,format:job.format,ar,request,current:()=>dialog.open&&session===owner()}));
-      if(editResult&&job.format==='txt'&&studioDraft(job.result).category==='app'){
-        assets.append(button(tr('فتح التطبيق','Open app'),()=>{dialog.close();return editResult(job.id)}));
+      if(editResult&&resultApp(job)){
+        assets.prepend(button(tr('فتح التطبيق','Open app'),()=>{dialog.close();return editResult(job.id)},'primary'));
       }
     }
     if(editResult&&!job.summary)assets.append(button(lang()==='ar'?'تحرير أو مشاركة':'Edit or share',()=>{dialog.close();return editResult(job.id)}));
@@ -599,7 +615,9 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     if(prior)return user;
     const lines=job.title.split(/\r\n?|\n/);
     if(job.title.length>220||lines.length>4){
-      const excerpt=Array.from(lines.slice(0,4).join('\n')).slice(0,205).join('')+'…';
+      const appendix=lines.at(-1)?.startsWith('Return only JSON for Lord Studio. Schema ')&&lines.at(-2)==='';
+      const brief=appendix?lines.slice(0,-2):lines;
+      const excerpt=Array.from(brief.slice(0,4).join('\n')).slice(0,205).join('')+'…';
       let expanded=Boolean(content.querySelector('.run-expand[aria-expanded=true]'));
       const toggle=button('',()=>{expanded=!expanded;paint();},'run-expand');
       prompt.id='runPrompt';toggle.setAttribute('aria-controls',prompt.id);

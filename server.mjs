@@ -16,6 +16,9 @@ import {workTools} from './lib/work-tools.mjs';
 import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
 import {googleSetup} from './lib/google-setup.mjs';
+import {customAgents} from './lib/custom-agents.mjs';
+import {appHTML} from './public/interactive-app.js';
+import {appPreview} from './lib/app-preview.mjs';
 import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
 import {androidSettings} from './lib/android-settings.mjs';
@@ -101,7 +104,7 @@ const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const canReadReceipt=receiptAccess(origin,releaseReceiptPublicKey);
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
@@ -285,6 +288,7 @@ const desk=studio(db,{jobs,canUse:engineLink.canUse});
 const tasksView=taskCenter(db),taskCommands=taskExecutions(db);
 const links=connections(db,{origin});
 const personal=workspace(db,{canUse:engineLink.canUse,product,ai,desk,jobs});
+const assistants=customAgents(db,{jobs,desk,engine:engineLink});
 const memberSkills=skillLibrary(db,{jobs,desk,engine:engineLink,product});
 const flows=workflows(db,{jobs,desk,engine:engineLink});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository,measure:stages.measure});
@@ -754,7 +758,7 @@ async function api(req,res,path) {
     if(!product.admin(user))throw fail(403,'forbidden');
     return json(res,200,await engineLink.status(user,true));
   }
-  if(req.method==='GET'&&/^\/api\/sources\/callback\/(drive|gmail|github)$/.test(path)){
+  if(req.method==='GET'&&/^\/api\/sources\/callback\/(drive|gmail|github|discord|onedrive)$/.test(path)){
     const receipt=await workAccounts.callback(path.split('/').at(-1),new URL(req.url,origin).searchParams);
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"});
@@ -765,12 +769,16 @@ async function api(req,res,path) {
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    return json(res,200,{...tools,engine,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),applications:workAccounts.appStatus(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
     await links.finish(user.id,token(req),new URL(req.url,origin).searchParams);
     res.writeHead(303,{Location:'/#tools','Cache-Control':'no-store'});return res.end();
+  }
+  if(req.method==='GET'&&path==='/api/studio-app'){
+    if(!user)throw fail(401,'login');
+    return appPreview(res);
   }
   if(req.method==='GET'&&path==='/api/code-cell'){
     if(!user)throw fail(401,'login');
@@ -907,12 +915,12 @@ async function api(req,res,path) {
       let bytes;
       try{
         bytes=kind==='docx'?asDocx(content):kind==='xlsx'?asXlsx(readCsv(content)):kind==='pptx'?asPptx(content):
-          kind==='site'?siteSourceZip(renderSitePage(content)):Buffer.from(content);
+          kind==='site'?siteSourceZip(renderSitePage(content)):kind==='app'?Buffer.from(appHTML(content)):Buffer.from(content);
       }catch{throw fail(400,'invalid')}
       const office='application/vnd.openxmlformats-officedocument.';
-      const mime={txt:'text/plain',site:'application/zip',xlsx:office+'spreadsheetml.sheet',docx:office+'wordprocessingml.document',pptx:office+'presentationml.presentation'};
+      const mime={txt:'text/plain',site:'application/zip',app:'application/octet-stream',xlsx:office+'spreadsheetml.sheet',docx:office+'wordprocessingml.document',pptx:office+'presentationml.presentation'};
       res.writeHead(200,{'Content-Type':mime[kind],'Content-Length':bytes.length,'Cache-Control':'private, no-store',
-        'Content-Disposition':'attachment; filename="Lord-AI.'+(kind==='site'?'zip':kind)+'"'});
+        'Content-Disposition':'attachment; filename="Lord-AI.'+(kind==='site'?'zip':kind==='app'?'html':kind)+'"'});
       return res.end(bytes);
     }
   if(req.method==='GET' && ['/api/agent/runs','/api/agent/run','/api/agent/artifact','/api/agent/site-preview','/api/conversations/search','/api/chat-file'].includes(path)){
@@ -1083,13 +1091,19 @@ async function api(req,res,path) {
   if(!user)throw fail(401,'login');
   // Keep active long-lived mobile views and editors signed in without
   // renewing via idle polling, public links or requests that set viewer cookies.
-  if(['/api/chat','/api/private-chat','/api/work','/api/work-tools','/api/studio','/api/lord','/api/account/sessions','/api/skill-library','/api/talk','/api/posts'].includes(path)){
+  if(['/api/chat','/api/private-chat','/api/work','/api/work-tools','/api/studio','/api/lord','/api/custom-agents','/api/account/sessions','/api/skill-library','/api/talk','/api/posts'].includes(path)){
     if(principal(req)?.id!==user.id)throw fail(401,'login');
     const age=logins.touch(hash(token(req)),user.id,product.admin(user));
     if(age)cookie(res,token(req),age);
   }
+  if(path==='/api/custom-agents'){
+    limit('assistants:'+user.id,36,60000);
+    if(data.action==='run'&&data.tool)limit('search:'+user.id,5,60000);
+    return json(res,200,await assistants.action(user,data,()=>principal(req)?.id===user.id));
+  }
   if(path==='/api/lord'){
     limit('lord:'+user.id,90,60000);
+    if(data.action==='transform'&&data.format==='wav')limit('record:'+user.id,5,60000);
     return json(res,200,await personal.action(user.id,data,()=>principal(req)?.id===user.id));
   }
   if(path==='/api/account/sessions'){
@@ -1370,7 +1384,7 @@ const server=http.createServer(async(req,res)=>{
   const gis=googleClientId&&!googleFirebase?'https://accounts.google.com/gsi/':'';
   if(googleFirebase)res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
   res.setHeader('Referrer-Policy',googleClientId?'strict-origin-when-cross-origin':'no-referrer');
-  const frames=[origin+'/api/code-cell',publisher&&publisher+'/publisher-slot.html',adOrigin,gis,googleFirebase&&'https://'+googleFirebase.authDomain].filter(Boolean).join(' ')||"'none'";
+  const frames=[origin+'/api/code-cell',origin+'/api/studio-app',publisher&&publisher+'/publisher-slot.html',adOrigin,gis,googleFirebase&&'https://'+googleFirebase.authDomain].filter(Boolean).join(' ')||"'none'";
   // Some mobile browsers do not map an HTTPS 'self' directive to WSS.
   const viewer=browser.enabled?' wss://'+new URL(origin).host+'/api/browser/view':'';
   const authNetwork=googleFirebase?' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com':'';

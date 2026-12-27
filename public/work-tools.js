@@ -1,3 +1,5 @@
+import {transformButton} from './transform.js';
+import {connectionDirectory} from './app-connections.js';
 import {evidence,diverseSelection} from './research-evidence.js';
 import {estimateBox} from './lord.js';
 export function workPanel({prepareTask,root,d,field,button,add,row,request,launch,open,current,tr:t,roles,status}){
@@ -33,6 +35,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
     target.append(submit);
     return submit;
   }
+  const sourcesText=items=>items.map(x=>['## '+x.title,x.date,x.text,x.url].filter(Boolean).join('\n')).join('\n\n');
   function lookupTools(){
     const box=add('details','','work-source'),body=panel();
     box.append(add('summary',t('بحث الويب · قراءة صفحة · البحث في X','Web search · Read a page · Search X')),body);
@@ -104,6 +107,8 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
             for(const url of r.urls)result.append(link(url,url));
           }
         }
+        const value=key==='web'?sourcesText(r.items):[r.title,r.text,r.url,...(r.urls??[])].filter(Boolean).join('\n');
+        if(value)result.append(transformButton({value,ar:t(true,false),request,current:()=>revision===serial&&current()}));
       }
       if(x)controls.append(button(t('تحقق من إعداد X','Check X setup'),()=>run(true)));
       controls.append(button(page?t('اقرأ الصفحة','Fetch page'):x?t('ابحث في X','Search on X'):t('ابحث على الويب','Search the web'),()=>run(),'primary'));
@@ -311,6 +316,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           clearPrice();
           const picks=selected(),n=hosts(picks);
           const bytes=evidence(picks.map(i=>r.items[i])).bytes;
+          transform.disabled=batch||fetching||submitting||!picks.length;
           compare.disabled=batch||fetching||submitting||n<2||picks.length>12||bytes>24000;
           for(const b of fetchers)b.disabled=batch||fetching||submitting;
           for(const b of boxes)b.disabled=batch||fetching||submitting;
@@ -320,6 +326,8 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           if(picks.length>12)count.textContent+=t(' · أقصى عدد ١٢',' · Maximum 12');
           if(n<2)count.textContent+=' · '+t('اختر مصدرين من نطاقين مختلفين على الأقل.','Choose at least two distinct domains.');
         };
+        const transform=transformButton({value:()=>sourcesText(selected().map(i=>r.items[i])),ar:t(true,false),request,current:()=>rev===serial&&current()});
+        result.append(transform,add('small',t('التحويل يشمل مقتطفات المصادر المحددة وروابطها.','Transforms selected excerpts with their source URLs.')));
         for(const b of boxes)b.onchange=update;
         update();
         // Allow time for immediate page fetches. Never submit the query,
@@ -518,16 +526,21 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         row(confirm,button(t('إلغاء','Cancel'),()=>{version++;review.replaceChildren()})));
     }));
   }
-  function connections(){
-    for(const [provider,name] of [['drive','Google Drive'],['gmail','Gmail'],['github','GitHub']]){
+  function connections(compose){
+    const directory=connectionDirectory({root,d,field,button,add,row,request,open,current,t,compose,api,runButton});
+    for(const [provider,name,kind] of [['gmail','Gmail'],['drive','Google Drive'],['github','GitHub'],['drive','Google Sheets','sheets'],['drive','Google Docs','docs']]){
       const account=d.accounts?.[provider];
-      if(!account||!rights[provider]&&!account.linked)continue;
+      if(!account)continue;
       const card=add('details','','work-source'),box=panel(),results=panel(),preview=panel();
       card.append(add('summary',name+' · '+(account.linked?t('متصل','Connected'):account.configured?t('ربط الحساب','Connect'):provider==='github'?t('المستودعات العامة','Public repositories'):t('يحتاج إعداد','Setup required'))),box);
-      root.append(card);
-      const call=data=>api({...data,provider});
-      if(account.linked)box.append(button(t('فصل الحساب محليًا','Disconnect locally'),async()=>{await call({action:'disconnect'});await open('links')}));
-      if(!rights[provider])continue;
+      directory.register(kind||provider,card);
+      if(kind)box.append(add('small',kind==='sheets'?t('من حساب Drive نفسه. المعاينة بصيغة CSV للورقة الأولى فقط.','Shared Drive connection. Preview the first sheet as CSV.'):t('من حساب Drive نفسه. المعاينة نصية بدون التنسيق.','Shared Drive connection. Plain text preview without formatting.')));
+      const call=data=>api({...data,provider,...(kind?{kind}:{})});
+      if(account.linked)box.append(button(t('فصل الحساب محليًا','Disconnect locally'),async()=>{
+        if(provider==='drive'&&!confirm(t('فصل Drive وSheets وDocs معًا؟','Disconnect Drive, Sheets and Docs together?')))return;
+        await call({action:'disconnect'});await open('links');
+      }));
+      if(!rights[provider]){box.append(add('small',t('الربط غير متاح في الباقة الحالية.','This connection is disabled for your plan.')));continue}
       if(account.linked&&account.configured){
         const indicator=add('small');indicator.setAttribute('role','status');
         const verify=button(t('اختبر الاتصال','Check connection'),async()=>{
@@ -552,7 +565,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         install.href=account.install;install.target='_blank';install.rel='noopener noreferrer';
         box.append(install);
       }
-      const upgrade=provider!=='github'&&account.linked&&!account.create,mail=provider==='gmail';
+      const upgrade=!kind&&provider!=='github'&&account.linked&&!account.create,mail=provider==='gmail';
       if(account.configured&&(!account.linked||upgrade)){
         const connect=panel();
         const guidance=mail?t('اختياري. اختار نفس الحساب. تفويض Google يشمل إدارة المسودات والإرسال. لورد يحفظ مسودة فقط بعد موافقتك.','Optional. Choose the same account. Google allows managing drafts and sending email. Lord AI only saves a draft after confirmation.'):
@@ -567,7 +580,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
             connect.append(button(t('تأكيد الربط','Confirm link'),async()=>{await call({action:'confirm',receipt:code.value});await open('links')}));
           }),connect);
       }else if(!account.configured)box.append(add('small',t('ربط الحساب يحتاج إعداد التفويض على الخادم.','Account linking needs server configuration.')));
-      if(account.linked&&account.configured&&account.create&&provider!=='github')googleCreate(box,call,mail);
+      if(!kind&&account.linked&&account.configured&&account.create&&provider!=='github')googleCreate(box,call,mail);
       if(!account.linked&&provider!=='github')continue;
       const gh=provider==='github';
       const query=field(box,gh?t('المستودع','Repository'):provider==='drive'?t('اسم الملف','File name'):t('بحث البريد','Search mail'),'','text',180);
@@ -619,6 +632,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
       if(gh)box.append(button(t('تصفح الكود','Browse code'),()=>load('browse')));
       box.append(results,preview);
     }
+    directory.finish();
   }
   return {explore,connections,skill};
 }

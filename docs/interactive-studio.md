@@ -1,0 +1,79 @@
+# Interactive apps and Transform
+
+## البدء من الواجهة
+
+في **Lord Studio** افتح **إنشاء تطبيق تفاعلي** واكتب «اعملي لوحة لحساب الأرباح والمصاريف بالجنيه». اضغط **إنشاء ومعاينة** ثم أضف الإيرادات والمصروفات من داخل المعاينة. يبدأ السجل فارغًا. يتحدّث صافي الربح مع كل إضافة أو حذف. يمكنك تعديل العنوان والألوان واللغة وأسماء الحقول ووحدة العرض.
+
+- **حفظ** يحتفظ بالتصميم والصفوف في حسابك. افتح الملف من قائمة الاستوديو لاستكمال العمل. يتيح سجل النسخ معاينة نسخة سابقة واسترجاعها كنسخة جديدة.
+- **تنزيل كود التطبيق** يُنشئ ملف HTML واحدًا يشمل التصميم والصفوف المعروضة. يعمل الملف دون اتصال. تعديلاته تبقى حتى إعادة تحميل الصفحة. تجنب مشاركة الملف إذا كان يحتوي على بيانات خاصة.
+- **إنشاء ملف من وصف** ثم **تطبيق تفاعلي** يتيح تجهيز التصميم بالإيجنت عند توفره على حسابك. تسري تكلفة المهمة ومراجعات الخطة المعتادة. يمكنك أيضًا فتح المنشئ من **Lord Developer** أو من زر **ابني التطبيق** أسفل رد المحادثة عند التعرف على طلب مناسب.
+- **تحويل · Transform** يفتح نسخة قابلة للتعديل قبل التنزيل. حدّد مصادر البحث التي تريدها أولًا. تُرفق روابطها بالمقتطفات المختارة. اترك الروابط في النص عند الحاجة إلى المراجع.
+- ملفات PDF المصورة مناسبة للطباعة. اختر Word للحصول على نص قابل للتحرير. للإنفوجرافيك اختر ست نقاط قصيرة بحد أقصى وضع كل نقطة في سطر منفصل. لا يظهر تسجيل WAV إلا عند توفر محرك محلي للغة النص على خادم لورد.
+
+## App model
+
+The local builder maps an Arabic or English brief to one of four templates. An explicit template selection overrides matching. In a custom register brief, use `columns Name, Owner, Status` or `حقول الاسم، المسؤول، الحالة` to choose fields. App creation through Developer uses the brief alone. An optional code attachment stays out of that flow.
+
+| Template | Controls and saved data |
+| --- | --- |
+| Profit dashboard | Add or delete income and expense rows and filter the list. Cards always total the full ledger. Amounts have two decimal places. Changing the currency label performs no exchange conversion. |
+| Task tracker | Add, complete, filter and remove tasks. Counts and progress reflect all rows. |
+| Custom register | One to six named text fields per row, with add, filter and delete. |
+| Calculator | Two input labels, display unit and sum, difference, product or ratio as a percentage. Inputs are temporary. A zero denominator produces no numeric answer. |
+
+The optional agent route uses the existing text task, review, quota and worker flow. The requested result is one complete JSON object. A single fenced `json` or `lord-app` object is supported. Mixed prose, HTML, JavaScript and malformed definitions remain ordinary text. Executing arbitrary model code and installing packages are outside this builder.
+
+```json
+{
+  "app": "ledger",
+  "language": "ar",
+  "theme": "mint",
+  "title": "الأرباح والمصاريف",
+  "columns": ["البيان", "المبلغ"],
+  "unit": "EGP",
+  "rows": [["مبيعات", "in", 3025], ["ورق", "out", 1005]]
+}
+```
+
+The example represents 30.25 in revenue, 10.05 in expenses and 20.20 net in a single unit. Ledger rows hold a description, `in` or `out`, and an integer amount in hundredths from 1 through 999999999999. The 200-row limit keeps sums within exact JavaScript integer range. Task rows use a label and a boolean. Register rows match the header count. Calculators require an empty rows array, a unit and one of `sum`, `difference`, `product` or `ratio`. Themes are `mint`, `sunset` and `night`. UI languages are `ar` and `en`.
+
+The [shared validator and runtime](../public/interactive-app.js) accept at most 64,000 UTF-16 code units, 100 per title, 36 per column, 90 per text cell and 12 per unit. Unknown keys, invalid types, out-of-range amounts, broken Unicode and directional overrides are rejected. The private [draft store](../lib/lord-workspace.mjs) validates app data before writing, checks ownership and revision on updates, and retains up to 25 prior versions. Restoring creates a new revision. Sharing requires the normal explicit confirmation of the exact saved snapshot. The shared page displays inert source text.
+
+## Preview isolation
+
+The authenticated `GET /api/studio-app` returns a [fixed shell](../lib/app-preview.mjs) with a new nonce and no private draft content. Both the iframe and response sandbox allow scripts only. The opaque document has no same-origin access, network connections, form submissions or resource fetches. A dedicated MessageChannel receives validated data after the frame signals readiness. Only current row data can return to the connected private editor. Preview changes are temporary until Save. A historical or chat preview cannot update a draft.
+
+An offline HTML export embeds the validated definition as inert JSON, escaping HTML delimiters. The same checked renderer uses text nodes and a nonce-restricted content policy. Save & download uses the authenticated revision-bound endpoint with attachment disposition. A downloaded file contains its own copy of the data. Revoking a sharing link cannot retract a previously downloaded copy.
+
+## Transform
+
+Chat and agent answers, selected research excerpts, page reads, web search, Studio drafts and local Excel, Marketing and Business output have a conversion dialog. A completed research response retains its reference list and citation audit. The user can edit the conversion input without modifying the answer or creating a draft. Each export is explicit.
+
+| Format | Processing and limits |
+| --- | --- |
+| PDF | The browser wraps text and rasterizes it into up to 20 A4 pages. Text is not selectable. |
+| Word | The Lord server creates a native DOCX with headings and paragraphs. |
+| Excel | Full Markdown tables and supported CSV stay tabular. Mixed text becomes numbered rows. Formula-like text stays an inline string. |
+| PowerPoint | Markdown headings, paragraphs and section dividers are paginated into at most 40 editable slides. |
+| Web page | An offline HTML document escapes source markup, disables scripts and external resources, and renders full tables. |
+| Infographic | The browser renders a 1080 × 1350 PNG for up to six short lines that fit the card. |
+| Audio | The server checks installed voices and generates a WAV file for up to 1,800 characters in a supported language. |
+
+The [client](../public/transform.js) posts `transformSupport` without content to `/api/lord` for recording availability. Office and WAV conversions use the authenticated `transform` action with the selected format and reviewed text. The [server](../lib/transform.mjs) returns a base64 payload and rechecks the session. No model, provider, remote file or sharing endpoint participates. The source and generated Office input each have a 64,000-character limit, alongside the request byte limit and existing [Office encoder limits](../lib/agent-office.mjs). Oversized conversions fail visibly. Users can shorten the copy or split it into parts.
+
+For audio, install `/usr/bin/espeak-ng` and its Arabic and English voice data on the web host. Verify the installed languages with `espeak-ng --voices` and restart the service to refresh detection. If English is absent, a local `/usr/bin/ffmpeg` build with the `flite` filter can provide English audio. Check with `ffmpeg -hide_banner -filters`. eSpeak reads standard input. Flite requires a seekable file, written with owner-only permissions in a private temporary folder and removed after processing. Text never becomes a shell command or a filter expression. Each process is limited to 12 seconds and 12 MiB of captured output. Each account has five attempts per minute and one concurrent recording. Each web process runs at most two recordings.
+
+The Android 1.1.6 local file bridge accepts PDF, PNG and DOCX from this dialog. Use a browser for other downloads and offline app code. No mobile release is required for browser access.
+
+## Verification
+
+Run from the repository root with Node 24 or later. The browser check requires Python Playwright and Chromium.
+
+```sh
+node --test test/interactive-studio.test.mjs test/studio-sharing.test.mjs test/lord-workspace.test.mjs
+CHROME_BIN=/usr/bin/chromium python3 test/interactive_studio_browser.py
+```
+
+The [unit checks](../test/interactive-studio.test.mjs) cover schema bounds, nonces, escaped HTML, owner separation, stale revisions, export limits and available speech engines. The [browser check](../test/interactive_studio_browser.py) uses disposable accounts, a local server and worker, and fixture responses for search and models. It verifies the Arabic ledger, blocked parent and storage access, revision restoration, reopened data, both code downloads, Office package contents, local file signatures, selected citations, chat handoff and agent-generated app editing.
+
+Platform references include the [MDN iframe sandbox](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe), [MDN MessageChannel](https://developer.mozilla.org/en-US/docs/Web/API/MessageChannel), [eSpeak NG command reference](https://manpages.debian.org/bookworm/espeak-ng/espeak-ng.1.en.html) and [FFmpeg flite documentation](https://ffmpeg.org/ffmpeg-filters.html#flite).

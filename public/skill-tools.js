@@ -264,5 +264,219 @@ export function skillSource({panel,add,field,button,tr:t,current,documentFile,ch
     }else notice.textContent='';
     update();
   };
-  return ()=>consent.checked?excerpt.value:'';
+  return (resetConsent=false)=>{
+    if(resetConsent){consent.checked=false;update()}
+    return consent.checked?excerpt.value:'';
+  };
+}
+
+// Examples are authored locally. Never interpolate a registry description,
+// file, or publisher string into the editable brief.
+const examples={
+  campaign:['خطة توزيع الميزانية وتجربتان','Budget split and two tests',
+    'معي ٦٠٠٠ جنيه لتسويق دورة تصوير للمبتدئين خلال أسبوعين. وزّع الميزانية بين البحث والفيديو واقترح طريقة لقياس التسجيلات.',
+    'Split EGP 6,000 between search and video for a two-week beginner photography course campaign. Suggest two tests and a way to measure enrolments.'],
+  'ad-yield':['معدلات المطابقة والظهور والعائد','Match rate, fill and ad revenue',
+    'قارن موضعين إعلانيين. الأول ١٠٠٠ طلب و٨٠٠ مطابقة و٦٠٠ ظهور و١٢ جنيهًا. الثاني ٢٠٠٠ طلب و١٥٠٠ مطابقة و١٢٠٠ ظهور و١٨ جنيهًا. احسب eCPM لكل منهما.',
+    'Compare two placements. A had 1,000 requests, 800 matches, 600 impressions and $12 revenue. B had 2,000, 1,500, 1,200 and $18. Calculate each eCPM.'],
+  publisher:['تسوية الإيرادات والخصومات والحصص','Reconcile revenue, deductions and shares',
+    'في يونيو حقق ناشر ١٠ آلاف جنيه وخصومات ٥٠٠ جنيه. حصته ٦٠٪ من الصافي وسجّل الدفتر ٥٦٠٠ جنيه. احسب الفرق وحصة المنصة.',
+    'June revenue was $10,000, with $500 in deductions. A publisher gets 60% of net revenue. The ledger shows $5,600. Reconcile the difference and platform share.'],
+  reels:['نص بالمشاهد والتوقيت وافتتاحيتان','Timed scenes and two opening lines',
+    'اكتب ريلز مصري مدته ٢٥ ثانية عن تصوير المنتجات بضوء الشباك، بافتتاحيتين مختلفتين ومشهد ختامي يدعو لتجربة الفكرة.',
+    'Write a 25-second reel about photographing products in window light. Give two hooks, captions and a final shot inviting viewers to try it.'],
+  positioning:['مقارنة العرض والسعر والميزة','Compare offers, prices and positioning',
+    'خدمتنا تنظم المهام لفريق من ٥ مقابل ٢٠ دولارًا شهريًا مع تدريب، والمنافس يقدم نفس العدد مقابل ١٥ بلا تدريب. اقترح ثلاث تجارب لعرض الميزة.',
+    'Our team planner costs $20 a month for five seats with training. A competitor offers five seats at $15 without training. Propose three positioning tests.'],
+  launch:['مهام الإطلاق ومعايير القرار','Launch checklist and decision criteria',
+    'سيطلق فريق من مطور ومسوق تطبيق حجوزات لعيادتين خلال ١٠ أيام. ضع جدول الإطلاق وأسباب تأجيله وقياسات الأسبوع الأول.',
+    'A developer and a marketer have ten days to launch a booking app at two clinics. Plan the rollout, go/no-go checks and week-one measures.'],
+  ux:['مشاكل الرحلة واقتراحات لتحسين الواجهة','Friction points and revised interface copy',
+    'على الهاتف يطلب المتجر تسجيل الدخول بعد إضافة منتج، ثم تعود السلة فارغة عند الرجوع. رتب مشاكل الرحلة واقترح رسالة بديلة واختبارًا لكل مشكلة.',
+    'On mobile a shop requires sign-in after adding a product. Going back empties the cart. Rank friction points and suggest new copy and checks.'],
+  brief:['ملخص بالخيارات والمخاطر والتوصية','Options, risks and recommendation',
+    'نحتاج قرارًا بشأن التوصيل. أسطول داخلي يكلف ٤٠ ألف جنيه شهريًا، والمورد يطلب ٥٠ جنيهًا للطلب. نتوقع ٧٠٠ طلب. لخّص الخيارات وما ينقص القرار.',
+    'In-house delivery costs $4,000 per month. A vendor charges $5 per order. We expect 700 orders. Prepare a decision brief and identify missing information.'],
+  meeting:['جدول القرارات والمسؤوليات والمواعيد','Decisions, owners and deadlines',
+    'استخرج المتابعات من المحضر. اتفقنا على تجربة في فرعين. سترسل سلمى العرض يوم الأحد، وطلبنا تقريرًا أسبوعيًا دون تحديد المسؤول. الميزانية قيد النقاش.',
+    'Extract actions from these notes. Pilot agreed for two stores. Salma will send the proposal on Sunday. Weekly reports requested, no owner set. Budget still open.'],
+  claims:['تفكيك الادعاءات وتقييم الأدلة','Claims and supporting evidence',
+    'راجع عبارة «كل العملاء يفضلون الإصدار الجديد». في استطلاع اختياري أجاب ٢٠ من أصل ٢٠٠ عميل، وفضّله ١٦ منهم. ما الاستنتاج المدعوم؟',
+    'Review the claim “all customers prefer the new version”. An optional poll got 20 replies from 200 customers. Sixteen preferred it. What does the evidence support?'],
+  translate:['ترجمة عربية مع الحفاظ على المتغيرات','Localized Arabic with placeholders preserved',
+    'عرّب هذه الرسالة بالمصرية مع الحفاظ على المتغير والنسبة. Hi {name}, save 15% on your next order. اشرح اختيارك للمصطلحات.',
+    'Localize “Hi {name}, save 15% on your next order” into Egyptian Arabic. Keep the placeholder and discount intact and explain your terminology.'],
+  metrics:['مقارنة مؤشرات الأداء بين فترتين','Period comparisons and conversion rates',
+    'الأسبوع الأول سجل ١٠٠٠ زيارة و١٠٠ طلب، والثاني ١٥٠٠ زيارة و١٢٠ طلبًا. قارن نسبة التحويل وفرق النقاط المئوية والتغير النسبي.',
+    'Week one had 1,000 visits and 100 orders. Week two had 1,500 visits and 120 orders. Compare conversion rates, percentage-point and relative changes.'],
+  quality:['رصد التكرار والقيم الناقصة','Find duplicates and missing values',
+    'راجِع جدول رقم الطلب والمبلغ والعملة وحدد المشكلات دون تعديل القيم. الصفوف (١، ٥٠، جنيه)، (١، ٥٠، جنيه)، (٢، فارغ، دولار)، (٣، ٢٥، جنيه).',
+    'Check these order ID, amount and currency rows for problems. Preserve original values. Rows (1, 50, EGP), (1, 50, EGP), (2, blank, USD), (3, 25, EGP).'],
+  'break-even':['المبيعات اللازمة لتغطية المصاريف','Sales volume needed to cover expenses',
+    'إيجار المحل ١٢٠٠٠ جنيه شهريًا، تكلفة القطعة ٤٠ وسعر بيعها ١٠٠ جنيه. احسب نقطة التعادل والأرباح عند بيع ١٥٠ و٢٠٠ و٣٠٠ قطعة.',
+    'Rent is $1,200 per month. Each item costs $4 and sells for $10. Calculate break-even volume and profit at 150, 200 and 300 units sold.'],
+  'code-review':['ملاحظات مرتبة وإصلاح واختبارات','Prioritized findings, fix and tests',
+    'راجع دالة JavaScript هذه. المطلوب إعادة صفر للقائمة الفارغة وحساب المتوسط لباقي القوائم الرقمية. const avg = xs => xs.reduce((s,x)=>s+x)/xs.length',
+    'Review this JavaScript function. It should return zero for empty lists and the mean for other numeric lists. const avg = xs => xs.reduce((s,x)=>s+x)/xs.length'],
+  'test-plan':['حالات قبول وشروط نجاح قابلة للفحص','Acceptance cases with pass criteria',
+    'صمم اختبارات قبول لنموذج حجز آخر مقعد. غطّ طلبين متزامنين، انقطاع الشبكة، إعادة المحاولة، ومحاولة مستخدم بلا صلاحية.',
+    'Design acceptance tests for reserving the last seat. Cover simultaneous requests, offline retries, duplicates and users without permission.'],
+  'api-spec':['موارد وصلاحيات ونماذج طلبات','Resources, permissions and sample requests',
+    'صمم API لمكتبة تسمح للأعضاء بالاستعارة والموظفين بتسجيل الإرجاع. اشرح منع تكرار الاستعارة مع مثال لطلب ناجح وخطأ.',
+    'Design a library API where members borrow books and staff record returns. Show how to avoid duplicate loans, with success and error examples.'],
+  incident:['تسلسل العطل وخطة استعادة الخدمة','Timeline and recovery checks',
+    'نشرنا تحديثًا ٩ صباحًا، ارتفعت الأخطاء من ١٪ إلى ٨٪ في ٩ و٥ دقائق، وعادت إلى ١٪ بعد التراجع في ٩ و٢٠ دقيقة. حلل العطل وافصل الدليل عن الافتراض.',
+    'A release shipped at 09:00. Errors rose from 1% to 8% at 09:05, then fell to 1% after rollback at 09:20. Build an incident timeline and separate facts from assumptions.']
+};
+const pinnedExamples={
+  'decision-matrix':['مقارنة موزونة للخيارات','Weighted comparison',
+    'قارن الموردين بأوزان للسعر ٦٠٪ والجودة ٤٠٪. درجات الأول ٨ و٦ والثاني ٥ و٩ من عشرة.',
+    'Compare vendors with price weighted 60% and quality 40%. Scores out of ten are 8 and 6 for A, 5 and 9 for B.'],
+  'prd-template':['أهداف المنتج ومعايير القبول','Product goals and acceptance criteria',
+    'اكتب متطلبات ميزة تتيح لمدير الفريق توزيع المهام بين ٥ زملاء مع مواعيد تسليم وتنبيهات.',
+    'Specify a feature for assigning work across five teammates with deadlines and reminders.'],
+  'root-cause-analysis':['أسباب محتملة وخطة تحقق','Possible causes and checks',
+    'تتأخر طلبات المساء في فرع واحد رغم ثبات عدد الطلبات. اقترح أسبابًا محتملة وأسئلة لاختبارها.',
+    'Evening orders are delayed at one branch despite steady order volume. Give possible causes and ways to test each.'],
+  'markdown-table-generator':['جدول Markdown جاهز للنسخ','A reusable Markdown table',
+    'نسّق رقم الطلب والحالة والإجمالي في جدول Markdown. طلب ١ تم شحنه بمبلغ ١٠٠ وطلب ٢ قيد الإعداد بمبلغ ١٥٠.',
+    'Build a Markdown table of ID, status and total. Order 1 shipped for $100. Order 2 is pending for $150.'],
+  'release-notes':['ملخص تغييرات موجّه للمستخدم','User-facing changelog',
+    'اكتب ملاحظات الإصدار ١.٢. أضفنا الوضع الداكن وأصلحنا تكرار الرسائل عند انقطاع الاتصال.',
+    'Draft user-facing notes for version 1.2. We added dark mode and fixed duplicate messages on reconnect.'],
+  'professional-email-writer':['مسودة رسالة للمراجعة','Business email draft',
+    'اكتب مسودة ودية تطلب من المورد تأكيد تسليم ٣٠ قطعة يوم الخميس. لا ترسل شيئًا.',
+    'Draft a friendly email asking a supplier to confirm Thursday delivery of 30 items. Do not send it.']
+};
+const generic=['دليل نصي معتمد للمراجعة','Reviewed text guide',
+  'اشرح كيف أستخدم هذا الدليل على مثال افتراضي. حدّد المدخلات المطلوبة والمخرجات المتوقعة دون بيانات شخصية أو أدوات.',
+  'Show how to apply this guide to a fictional example. Describe the inputs and expected output without personal data or tools.'];
+export function skillExample(item){
+  const source=item.publisher==='Lord AI'&&item.en?examples:item.pinned?pinnedExamples:null;
+  return source&&Object.hasOwn(source,item.slug)?source[item.slug]:generic;
+}
+export function skillSearch(value){
+  return value.normalize('NFKD').toLowerCase().replace(/[\p{M}ـ]/gu,'').replace(/ى/g,'ي')
+    .replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)).replace(/[-_\s]+/g,' ').trim();
+}
+
+function skillRating({x,add,button,field,row,t,call,changed}){
+  const box=add('details','','skill-rating'),summary=add('summary'),note=add('small'),controls=row();
+  note.setAttribute('role','status');
+  const vote=field(controls,t('تقييمك من ٥','Your rating out of 5'),'',
+    [['',t('اختَر','Choose')],...[1,2,3,4,5].map(n=>[String(n),n+'  '+'★'.repeat(n)])]);
+  async function update(stars){
+    if(vote.disabled)return;
+    if(stars===0){vote.focus();return}
+    vote.disabled=save.disabled=remove.disabled=true;
+    note.textContent=t('جارٍ الحفظ…','Saving…');
+    try{
+      const {rating}=await call({action:'rate',id:x.id,sha:x.sha,stars});
+      x.rating=rating;
+      refresh();
+      note.textContent=stars?t('تم حفظ تقييمك.','Rating saved.'):t('تم حذف تقييمك.','Rating removed.');
+      changed();
+    }catch(error){
+      note.textContent=error.message==='stale'?t('تغيّر الإصدار. حدّث المكتبة.','Release changed. Refresh the library.'):
+        t('تعذر حفظ التقييم. راجع صلاحيتك وحاول مجددًا.','Could not save your rating. Check your access and try again.');
+    }finally{vote.disabled=save.disabled=remove.disabled=false}
+  }
+  const save=button(t('احفظ التقييم','Save rating'),()=>update(Number(vote.value)));
+  const remove=button(t('احذف تقييمي','Remove rating'),()=>update(null));
+  controls.append(save,remove);
+  box.append(summary,add('small',x.personal?t('تقييم نسختك خاص بك.','Only you can see this rating.'):
+    t('يظهر للأعضاء المتوسط وعدد التقييمات فقط.','Other members see only the average and count.')),controls,note);
+  function refresh(){
+    const {count=0,average,mine}=x.rating||{};
+    const score=count?'★ '+t(average.toLocaleString('ar-EG',{minimumFractionDigits:1,maximumFractionDigits:1})+' من ٥',average.toFixed(1)+' / 5')+
+      (x.personal?'':' · '+t('عدد التقييمات '+count.toLocaleString('ar-EG'),'Ratings '+count)):t('بدون تقييم','No ratings yet');
+    summary.textContent=score+' · '+(mine?t('تقييمك '+mine.toLocaleString('ar-EG'),'Your rating '+mine):t('قيّم المهارة','Rate'));
+    vote.value=mine?String(mine):'';
+    remove.hidden=!mine;
+  }
+  refresh();
+  return box;
+}
+
+export function skillMarketplace({panel,items,add,field,button,row,t,current,run,call,access,guideLabels,text,extract,budget}){
+  const filters=add('div','','skill-filters'),count=add('small'),grid=add('div','','lord-grid skill-grid');
+  count.setAttribute('role','status');
+  const query=field(filters,t('تصفية المهارات','Filter skills'),'','search',100);
+  query.placeholder=t('ابحث بالاسم أو الناشر أو المثال','Search names, publishers or examples');
+  const categories={all:t('كل المهارات','All skills'),research:t('البحث','Research'),data:t('البيانات','Data'),
+    coding:t('البرمجة','Programming'),marketing:t('التسويق','Marketing'),
+    shared:t('مهارات ClawHub المشتركة','Shared ClawHub guides'),personal:t('نسخي الخاصة','My private copies')};
+  const area=field(filters,t('نوع المهارة','Skill category'),'all',Object.entries(categories));
+  const order=field(filters,t('ترتيب المهارات','Sort skills'),'default',[
+    ['default',t('الافتراضي','Default')],['top',t('الأعلى تقييمًا','Top rated')],
+    ['count',t('الأكثر تقييمًا','Most ratings')],['name',t('أبجديًا','Alphabetical')]]);
+  panel.append(filters,count,grid);
+  const picked=row();
+  picked.classList.add('skill-picked');
+  text.parentElement.after(picked);
+  function choose(x,name,example){
+    if(!current())return;
+    if(text.value.trim()&&text.value!==example&&!confirm(t('استبدال طلبك الحالي بهذا المثال؟','Replace your current brief with this example?')))return;
+    // An opt-in for a previous brief must never carry over to an example.
+    extract(true);
+    text.value=example;text.dispatchEvent(new Event('input'));
+    const estimate=budget.querySelector('select');
+    if(estimate){estimate.value=x.id;estimate.dispatchEvent(new Event('change'))}
+    picked.replaceChildren(add('strong',name),add('small',t('راجع النص قبل التشغيل. سيُخصم من رصيد الإيجنت.','Review before running. Uses your agent balance.')),
+      button(t('تشغيل المهارة المختارة','Run selected skill'),()=>start(x),'primary'),
+      button(t('العودة للبطاقة','Back to card'),()=>{
+        query.value='';area.value='all';render();cards.get(x.id).querySelector('summary').focus();
+      }));
+    text.focus();
+    text.scrollIntoView({block:'center'});
+  }
+  function start(x){
+    if(!current())return;
+    const title=text.value.trim();
+    if(!title)return text.focus();
+    return run(x,title,extract());
+  }
+  const cards=new Map(),search=new Map();
+  const category=x=>x.personal?'personal':x.en?x.role:'shared';
+  for(const x of items){
+    const labels=guideLabels(x),name=t(...labels),[ar,en,exampleAr,exampleEn]=skillExample(x),example=t(exampleAr,exampleEn);
+    const card=add('article','','work-source lord-card'),info=add('pre','','lord-preview');
+    info.hidden=true;info.dir='auto';
+    card.setAttribute('aria-label',name);
+    const source=(x.en?'Lord AI':'ClawHub · @'+x.publisher+'/'+x.slug)+' · '+x.version;
+    const meta=add('small','','skill-meta');meta.append(add('bdi',source));
+    const details=add('details','','skill-example');
+    details.append(add('summary',t('مثال وصلاحيات','Example & permissions')),add('p',example));
+    if(access.executeSkills)details.append(button(t('استخدم المثال','Use example'),()=>choose(x,name,example)));
+    details.append(add('small',t('نص فقط. يقرأ الطلب والمقتطف الذي توافق عليه، دون صلاحيات للتطبيقات أو تشغيل برامج.',
+      'Text only. Reads your brief and any extract you opt into. No app access or software execution.')),
+      add('small','SHA-256 · '+x.sha));
+    const controls=row(button(t('التعليمات','Instructions'),async()=>{
+      if(!info.hidden){info.hidden=true;return}
+      const r=await call({action:'guide',id:x.id});
+      if(current()&&r.sha===x.sha){info.textContent=r.body;info.hidden=false}
+    }));
+    if(access.executeSkills)controls.append(button(t('تشغيل','Run'),()=>start(x),'primary'));
+    card.append(add('small',categories[category(x)],'skill-topic'),add('strong',name),add('span',t(ar,en)),meta,
+      skillRating({x,add,button,field,row,t,call,changed:()=>{if(['top','count'].includes(order.value))render()}}),
+      details,controls,info);
+    cards.set(x.id,card);
+    search.set(x.id,skillSearch([...labels,x.slug,x.publisher,x.role,categories[category(x)],ar,en,exampleAr,exampleEn].join(' ')));
+  }
+  function render(){
+    const terms=skillSearch(query.value).split(' ');
+    const visible=items.filter(x=>(area.value==='all'||area.value===category(x))&&terms.every(term=>search.get(x.id).includes(term)));
+    const total=new Set(visible.map(x=>x.sha)).size;
+    count.textContent=(access.executeSkills?t('أدلة مختلفة للتشغيل عبر OpenClaw','Distinct guides to run with OpenClaw'):t('أدلة مختلفة للقراءة','Distinct guides to read'))+' · '+total+
+      (visible.length===total?'':t(' · تشمل القائمة نسخًا لها صلاحيات منفصلة',' · Copies have separate permissions'));
+    if(order.value==='name')visible.sort((a,b)=>t(...guideLabels(a)).localeCompare(t(...guideLabels(b)),t('ar','en')));
+    if(order.value==='top'||order.value==='count')visible.sort((a,b)=>{
+      const stars=(b.rating?.average??0)-(a.rating?.average??0),votes=(b.rating?.count??0)-(a.rating?.count??0);
+      return order.value==='top'?stars||votes:votes||stars;
+    });
+    grid.replaceChildren(...visible.map(x=>cards.get(x.id)));
+    if(!total)grid.append(add('p',t('جرّب تغيير النوع أو عبارة البحث.','Try another category or search term.')),
+      button(t('إلغاء التصفية','Clear filters'),()=>{query.value='';area.value='all';render();query.focus()}));
+  }
+  area.onchange=order.onchange=query.oninput=render;render();
 }

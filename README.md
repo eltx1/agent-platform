@@ -7,6 +7,8 @@ Lord AI is a bilingual workspace for Chat, Agent, Lord Apps, document editing, S
 | Goal | Entry point |
 | --- | --- |
 | Get a workspace running | [Local development](#local-development) and [architecture, application boundaries and tests](docs/workspace-architecture.md) |
+| Personalize the workspace | [My assistants](docs/custom-agents.md) · [Skills Marketplace](docs/marketplace.md) · [App connections](docs/app-connections.md) |
+| Build and export | [Interactive apps and Transform](docs/interactive-studio.md) · [Editing and sharing](docs/studio-sharing.md) |
 | Use the product in Arabic | [دليل لورد](docs/lord-workspace.ar.md) · [دليل التطبيقات الاثني عشر](docs/lord-apps.ar.md) |
 | Transcribe a clip or dictate a draft | [On-device speech](docs/on-device-speech.md) · [دليل الإملاء](docs/lord-voice-media.ar.md) |
 | Test the platform | [Release acceptance, fixtures and live checks](docs/acceptance.md) |

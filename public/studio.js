@@ -208,7 +208,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
    tabs.classList.add('tools-navigation');
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['explore',tr('البحث والفريق','Research & team')],['files','Lord Studio'],...(d.engine?.access?.skills?[['skills','Lord Skills']]:[]),['computer','Lord Computer'],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['links',tr('الربط','Connections')],['code',tr('تشغيل كود','Run code')]]){
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['assistants',tr('مساعديني','My assistants')],['links',tr('الربط','Connections')],['explore',tr('البحث والفريق','Research & team')],['files','Lord Studio'],...(d.engine?.access?.skills?[['skills','Lord Skills']]:[]),['computer','Lord Computer'],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
    if(d.engine?.access?.memory){
@@ -223,6 +223,12 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    const allowedAgents=agents.filter(([key])=>access[key]!==false);
    const current=()=>serial===token&&owner===user()?.handle;
    const work=workPanel({prepareTask,root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
+   if(tab==='assistants'){
+     const {assistantPanel}=await import('./custom-agents.js');
+     if(!current())return;
+     await assistantPanel({root:content,field,button,add,row,request,launch,open,current,tr,status,d});
+     if(!current())return;
+   }
    if(tab==='explore')work.explore(seed);
    if(tab==='skills'&&!access.skills)content.append(add('p',tr('حفظ المهارات غير متاح في الباقة الحالية.','Skills are unavailable on this plan.')));
    else if(['files','skills','memory','computer'].includes(tab)){
@@ -473,7 +479,9 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      }
    }
    if(tab==='links'){
-     work.connections();
+     work.connections((id,text)=>{
+       if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}
+     });
      if(d.reader){
        content.append(add('strong',tr('قراءة صفحة بالمتصفح','Read a webpage')),
          add('small',tr('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات. القراءة بتستهلك من رصيد الباقة. وافق على الرابط خلال ٤٥ ثانية من ظهور الطلب.','Use a public HTTPS link without credentials or query parameters. Reading uses your plan allowance. Confirm the address within 45 seconds of the prompt.')),

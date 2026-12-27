@@ -8,6 +8,10 @@ For release acceptance, start with [the platform test matrix](acceptance.md) and
 
 | Area | Guide | Implementation |
 | --- | --- | --- |
+| My assistants | [الملفات والصلاحيات والمتابعة](custom-agents.md) | [Profiles](../lib/custom-agents.mjs) · [Runtime policy](../lib/assistant-policy.mjs) |
+| Skills Marketplace | [التصنيفات والأمثلة والتقييمات](marketplace.md) | [Library](../lib/skill-library.mjs) · [Discovery](../public/skill-tools.js) |
+| App connections | [الخدمات والصلاحيات وإعداد الخادم](app-connections.md) | [Grants](../lib/work-sources.mjs) · [Provider reads](../lib/app-connections.mjs) |
+| Interactive apps and Transform | [Preview, versions and output formats](interactive-studio.md) | [App schema and renderer](../public/interactive-app.js) · [Server conversions](../lib/transform.mjs) · [Browser exports](../public/transform.js) |
 | Lord Apps | [دليل الأدوات والملفات](lord-apps.ar.md) · [Acceptance cases](acceptance.md#lord-apps) | [Catalog](../public/lord-apps.js) · [Local transforms](../public/app-lab.js) · [Word translation](../public/translate-doc.js) |
 | Task Center and concurrency | [Independent work, plans and budgets](concurrent-tasks.md) · [المهام والتحكم](lord-workspace.ar.md#متابعة-التنفيذ-واستلام-المتصفح) | [Task Center](../lib/task-center.mjs) · [Admission](../lib/parallel-jobs.mjs) · [Controls](../lib/task-controls.mjs) |
 | Verification and recovery | [Output review](agent-verification.md) · [Recovering safely](recovery.md) | [Worker](../lib/agent-jobs.mjs) · [Checkpoints](../lib/agent-checkpoints.mjs) · [Verification](../lib/agent-verification.mjs) |

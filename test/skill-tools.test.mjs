@@ -94,3 +94,23 @@ test('repeat comparisons keep exact decimal strings, omit unrelated columns and 
   assert.throws(()=>comparisonFiles([first,next.replace('gross','net')],input));
   assert.throws(()=>comparisonFiles([first,'site,gross\n'+'x'.repeat(24000)+',0'],input),/document_long/);
 });
+
+test('reviewed examples cover every Lord skill in both languages and default to safe text for unpinned publishers',async()=>{
+  const {skillExample,skillSearch}=await import('../public/skill-tools.js');
+  const {guides}=await import('../lib/lord-guides.mjs');
+  const examples=guides.map(skillExample);
+  const fallback=skillExample({publisher:'fake',slug:'campaign'});
+  for(const index of [2,3]){
+    const prompts=examples.map(x=>x[index]);
+    assert.equal(new Set(prompts).size,guides.length);
+    assert.ok(prompts.every(s=>s.length>45&&s.length<=1500&&s!==fallback[index]));
+  }
+  for(const slug of ['decision-matrix','prd-template','root-cause-analysis','markdown-table-generator','release-notes','professional-email-writer']){
+    assert.deepEqual(skillExample({slug}),fallback);
+    assert.notDeepEqual(skillExample({slug,pinned:true}),fallback);
+  }
+  assert.deepEqual(skillExample({slug:'campaign',en:'Campaign',publisher:'another'}),fallback);
+  assert.deepEqual(skillExample({slug:'constructor',pinned:true}),fallback);
+  assert.equal(skillSearch('  إِعْـلانات  ٣٤۲ '),'اعلانات 342');
+  assert.equal(skillSearch('Break_Even-Analysis'),'break even analysis');
+});

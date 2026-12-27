@@ -1,0 +1,39 @@
+.assistant-panel,.assistant-grid,.assistant-form,.assistant-files {
+  display:grid;
+  min-width:0;
+  gap:14px;
+}
+.assistant-panel [hidden],.assistant-files:empty { display:none }
+.assistant-panel h3 { margin:0; margin-inline-end:auto; font-size:1.15rem; line-height:1.35 }
+.assistant-panel .suite-row { align-items:center; padding-top:0 }
+.assistant-panel .assistant-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:10px }
+.assistant-panel button.assistant-card {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:flex-start;
+  text-align:start;
+  gap:6px;
+  min-width:0;
+  padding:16px;
+  border:1px solid var(--line);
+  border-radius:15px;
+  color:var(--ink);
+  background:var(--card);
+  line-height:1.5;
+}
+.assistant-card strong,.assistant-card span { max-width:100% }
+.assistant-card span { font-weight:400; font-size:.87rem }
+.assistant-panel button.assistant-card:is(:hover,:focus-visible) { border-color:var(--teal); background:var(--bg) }
+.assistant-rules,.assistant-file { min-width:0; padding:12px 14px; border-radius:12px; border:1px solid var(--line) }
+.assistant-rules { margin:0; display:flex; gap:12px; flex-wrap:wrap }
+.assistant-rules legend { padding-inline:4px; font-weight:600 }
+.assistant-file { flex:1 1 180px }
+.assistant-file summary { cursor:pointer; font-weight:600; line-height:1.5 }
+.assistant-file[open] > * + * { margin-block-start:10px }
+.assistant-panel small { line-height:1.55 }
+.assistant-panel[aria-busy=true] { cursor:progress; opacity:.82 }
+@media(max-width:480px){
+  .assistant-panel .assistant-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .assistant-panel button.assistant-card { padding:12px; font-size:.93rem }
+}

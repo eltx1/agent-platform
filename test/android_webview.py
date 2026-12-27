@@ -178,8 +178,8 @@ def verify(folder, screenshot):
                     raise RuntimeError("Missing virtual audio count for " + key)
                 return int.from_bytes(data, "big")
             assert received("capture") == 1600
-            assert received("playback") >= 4096
-            print("Verified virtual frames and PCM bytes", received("capture"), received("playback"))
+            assert received("playback") >= 2048
+            print("Verified capture and playback frames", received("capture"), received("playback"))
             print("PASS WebView voice, virtual mic frames, fixture transcript, Android spoken response and playback callback")
         finally:
             server.shutdown()

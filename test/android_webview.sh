@@ -36,9 +36,6 @@ cat > "$debug/AndroidManifest.xml" <<'XML'
     <service android:name="net.lordai.mobile.EmulatorMic" android:exported="true" android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE">
       <intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter>
     </service>
-    <service android:name="net.lordai.mobile.EmulatorSpeech" android:exported="true">
-      <intent-filter><action android:name="android.intent.action.TTS_SERVICE"/></intent-filter>
-    </service>
   </application>
 </manifest>
 XML
@@ -54,7 +51,7 @@ XML
 # Only inject provider selection into the copy. Keep production callbacks,
 # first-party checks, microphone permission checks and bridge unchanged.
 mkdir -p "$debug/java/net/lordai/mobile"
-cp test/Emulator{Speech,Mic}.java "$debug/java/net/lordai/mobile/"
+cp test/EmulatorMic.java "$debug/java/net/lordai/mobile/"
 espeak -w "$tmp/running.wav" 'running'
 python3 - "$tmp/running.wav" "$debug/res/raw/running.pcm" <<'PYTHON'
 import sys, wave
@@ -63,8 +60,8 @@ with wave.open(sys.argv[1]) as sample:
     open(sys.argv[2], 'wb').write(sample.readframes(sample.getnframes()))
 PYTHON
 voice=$(find "$tmp/mobile/android/app/src/main" -name VoiceSession.java)
-sed -i 's/createSpeechRecognizer(activity);/createSpeechRecognizer(activity,new android.content.ComponentName(activity,EmulatorMic.class));/; /speaker = new TextToSpeech/,/^            }));/s/^            }));/            }),activity.getPackageName());/' "$voice"
-grep -q 'activity.getPackageName()' "$voice"
+sed -i 's/createSpeechRecognizer(activity);/createSpeechRecognizer(activity,new android.content.ComponentName(activity,EmulatorMic.class));/' "$voice"
+grep -q 'EmulatorMic.class' "$voice"
 export ANDROID_AVD_HOME="$tmp/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 device="$ANDROID_AVD_HOME/lord_guest.avd"

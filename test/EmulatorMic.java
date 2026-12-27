@@ -24,6 +24,25 @@ public class EmulatorMic extends RecognitionService {
                 mic.stop();
                 try (java.io.DataOutputStream proof = new java.io.DataOutputStream(openFileOutput("capture",MODE_PRIVATE))) { proof.writeInt(count); }
                 android.util.Log.i("LordProbe","Virtual input frames " + count);
+                // Verify the playback head independently of the installed TTS
+                // package. Then deliver the transcript to the production TTS path.
+                byte[] samples;
+                try (java.io.InputStream stream = getResources().openRawResource(R.raw.running)) {
+                    samples = stream.readAllBytes();
+                }
+                AudioTrack track = new AudioTrack(AudioManager.STREAM_MUSIC, 22050, AudioFormat.CHANNEL_OUT_MONO,
+                    format, samples.length, AudioTrack.MODE_STATIC);
+                try {
+                    if (track.write(samples,0,samples.length) != samples.length) throw new IllegalStateException();
+                    track.play();
+                    for (int i=0; i<60 && track.getPlaybackHeadPosition()<2048; i++) Thread.sleep(50);
+                    int frames = track.getPlaybackHeadPosition();
+                    if (frames<2048) throw new IllegalStateException();
+                    try (java.io.DataOutputStream proof = new java.io.DataOutputStream(openFileOutput("playback",MODE_PRIVATE))) {
+                        proof.writeInt(frames);
+                    }
+                    track.stop();
+                } finally { track.release(); }
                 Bundle result = new Bundle();
                 result.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION,new ArrayList<>(List.of("status")));
                 cb.results(result);

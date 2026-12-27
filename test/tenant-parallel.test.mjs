@@ -319,3 +319,19 @@ test('tool-dependent English and Arabic tasks remain exclusive',()=>{
     assert.equal(independentText(s),false,s);
   assert.equal(independentText('اكتب قصيدة عن البحر'),true);
 });
+
+test('parallel admission actually protects the cold primary from an intervening chat',async t=>{
+  const f=subscriber(t,'Plus'), plan='Plus';
+  const first=f.submit(0,'Write an essay'),second=f.submit(0,'Explain gravity');
+  await f.tick();await f.tick(1200);
+  const holds=()=>f.db.prepare('SELECT job,amount FROM lane_holds WHERE owner=?').all(f.ownerId);
+  assert.deepEqual(new Set(holds().map(r=>r.job)),new Set([first,second]));
+  const cap=holds().reduce((n,r)=>n+r.amount,0);
+  f.meter.override(f.ownerId,plan,cap);
+  assert.throws(()=>f.meter.hold('chat',f.ownerId,{plan,channel:'chat'},128,100),/token_cap/);
+  f.meter.hold(first+'/a',f.ownerId,{plan,channel:'agent'},100,300);
+  assert.deepEqual(holds().map(r=>r.job),[second]);
+  f.meter.cancel(first+'/a',f.ownerId);
+  f.tasks[0].finish();f.tasks[1].finish();await turn();
+  assert.equal(f.meter.balance(f.ownerId,plan).held,0);
+});

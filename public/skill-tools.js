@@ -34,6 +34,36 @@ function ratio(n,d,multiplier=1n){
   return d===0n?null:decimal((n*multiplier*10000n+d/2n)/d,4);
 }
 const normalize=x=>x.toLowerCase().trim().replace(/[ _-]+/g,' ');
+// For a saved monthly comparison, reduce each report to the approved
+// columns on the device. Preserve the decimal strings for exact server
+// arithmetic and keep unrelated cells and original filenames off the wire.
+export function comparisonFiles(inputs,{key,amount}){
+  if(inputs.length!==2||!key||!amount||key===amount)invalid();
+  const currencies=new Set(),encoder=new TextEncoder();
+  const quote=value=>/[",\r\n]/u.test(value)?'"'+value.replaceAll('"','""')+'"':value;
+  const files=inputs.map((input,index)=>{
+    if(typeof input!=='string'||input.length>524288||input.includes('\0'))invalid();
+    const rows=readCsv(input),headers=rows[0].map(v=>v.trim());
+    if(rows.length>10001||headers.length>100||new Set(headers.map(v=>v.toLowerCase())).size!==headers.length)invalid();
+    const a=headers.indexOf(key),b=headers.indexOf(amount);
+    if(a<0||b<0)invalid();
+    const labels=headers.map((v,i)=>['currency','currency code','العملة'].includes(normalize(v))?i:-1).filter(i=>i>=0);
+    if(labels.length>1)invalid();
+    if(labels.length){
+      for(let i=1;i<rows.length;i++){
+        const unit=normalize(rows[i][labels[0]]);
+        if(!unit)invalid();
+        currencies.add(unit);
+      }
+    }
+    const content=rows.map(row=>quote(row[a])+','+quote(row[b])).join('\n');
+    if(encoder.encode(content).length>24000)throw Error('document_long');
+    return {name:index?'new.csv':'baseline.csv',content};
+  });
+  if(currencies.size>1)throw Error('mixed_currencies');
+  return files;
+}
+
 export function skillData(csv,slug){
   if(!Object.hasOwn(dataset,slug)||typeof csv!=='string'||csv.length>524288||csv.includes('\0'))invalid();
   const table=readCsv(csv),keys=table.shift().map(normalize);
@@ -181,11 +211,13 @@ export function templateInputs({editor,body,hint,add,field,tr:t,guide}){
     update();
   }
   body.oninput=fields;fields();
-  return ()=>{
+  const resolve=()=>{
     const title=update();
     if(!title)(Array.from(inputs.values()).find(i=>!i.value.trim())||body).focus();
     return title;
   };
+  resolve.argumentsForRun=()=>[...values().values()];
+  return resolve;
 }
 
 // File extraction uses the same local readers as Studio. The filename is

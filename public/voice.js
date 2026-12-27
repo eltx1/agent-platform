@@ -34,7 +34,7 @@ export function speechDevice(){
           }else send(packet).then(d=>finish(d.event,d.text),()=>finish('error'));
           return;
         }
-        if(!Recognition||!tts||!window.SpeechSynthesisUtterance)return finish('unavailable');
+        if(action==='speak'?(!tts||!window.SpeechSynthesisUtterance):!Recognition)return finish('unavailable');
         if(action==='speak'){
           const line=new SpeechSynthesisUtterance(text);
           line.lang=lang;

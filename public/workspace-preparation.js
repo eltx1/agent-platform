@@ -43,7 +43,7 @@ export function retryPreparation(reply,{retried,eligible,run,schedule=setTimeout
 }
 
 // Selecting Chat is enough intent to start the user's private runtime.
-// Give an immediate mic tap priority. This never sends the draft or a prompt.
+// A new Chat shares a zero-grant runtime with Talk and Agent. No draft is sent.
 export function composerWarmup(schedule=setTimeout,cancel=clearTimeout){
   let timer;
   function stop(){
@@ -52,14 +52,15 @@ export function composerWarmup(schedule=setTimeout,cancel=clearTimeout){
   }
   return {
     stop,
-    plan(eligible,run,intent='chat'){
+    plan(eligible,run,intent='chat',thread){
       stop();
       if(!eligible())return;
-      // Reserve extra time for a mic tap in Chat. Otherwise debounce rapid navigation.
+      // A known new chat (null) can prepare immediately after navigation.
+      // Existing or unknown threads may need a dedicated legacy Talk scope.
       timer=schedule(()=>{
         timer=undefined;
         if(eligible())run();
-      },intent==='agent'?260:1400);
+      },intent==='agent'||intent==='chat'&&thread===null?260:1400);
     }
   };
 }

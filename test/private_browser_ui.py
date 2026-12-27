@@ -30,7 +30,7 @@ with sync_playwright() as pw:
         route.fulfill(response=response,json=result)
     def control(route):
         body=route.request.post_data_json
-        assert body=={'action':body['action'],'binding':'fixture',**({'task':'job-a'} if body.get('task') else {})}
+        assert body=={'action':body['action'],'binding':'fixture',**({'task':'job-a'} if body.get('task') else {}),**({'attempt':123} if 'attempt' in body else {})}
         action=body['action']
         calls.append(action)
         if session['stale']:
@@ -39,11 +39,13 @@ with sync_playwright() as pw:
         if action=='watch':
             if calls.count('watch')==1:
                 assert 'task' not in body
-                route.fulfill(json={'task':'job-a','preparing':True})
+                route.fulfill(json={'task':'job-a','preparing':True,'attempt':123})
                 return
             assert body['task']=='job-a'
-            route.fulfill(json={'task':'job-a','frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-                                'review':{'id':'test-decision','detail':'Click the confirmation button','expires':4102444800000}})
+            if calls.count('watch')==2:
+                assert body['attempt']==123
+            route.fulfill(json={'task':'job-a','attempt':123,'frame':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+                                'review':None if decisions else {'id':'test-decision','detail':'Click the confirmation button','expires':4102444800000}})
             return
         if action not in ('status','extend'):
             session['open']=action=='private'
@@ -116,13 +118,25 @@ with sync_playwright() as pw:
     page.route('**/api/studio',decide)
     page.reload()
     page.locator('#openBrowser').click()
+    page.locator('[data-action=private]').click()
+    expect(screen).to_have_text('Local viewer')
+    page.get_by_role('button',name='Enlarge',exact=True).click()
+    pan=page.get_by_role('button',name='Pan screen',exact=True)
+    expect(pan).to_have_attribute('aria-pressed','true')
+    pan.click()
+    expect(pan).to_have_attribute('aria-pressed','false')
+    page.get_by_role('button',name='Fit screen',exact=True).click()
+    expect(pan).to_be_hidden()
+    page.once('dialog',lambda d:d.accept())
+    page.locator('[data-action=resume]').click()
+    expect(status).to_contain_text('available')
     page.get_by_role('button',name='Watch agent').click()
     expect(status).to_contain_text('automatically')
     review=page.locator('.watch-review')
     expect(review).to_contain_text('Click the confirmation button')
     handoff=page.get_by_role('button',name='Take over after task')
     expect(handoff).to_be_disabled()
-    expect(screen.locator('img')).to_be_visible()
+    expect(screen.locator('img')).to_have_count(0)
     review.get_by_role('button',name='Decline').click()
     expect(status).to_have_text('Decision saved.')
     expect(handoff).to_be_enabled()

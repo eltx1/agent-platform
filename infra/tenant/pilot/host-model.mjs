@@ -217,6 +217,24 @@ function blankTarget(messages,id){
     if(tab.url==='about:blank'&&tab.targetId===targets[0][1]&&!tab.error)return tab.targetId;
   }catch{}
 }
+// Only the linked native result can confirm a navigation. The target ID,
+// address and page data stay on this relay. Redirects, error results and
+// incomplete tool messages never count as a successful load.
+export function confirmedNavigation(messages,expected){
+  const tool=messages.at(-1),call=messages.at(-2),request=call?.tool_calls?.[0];
+  if(!expected||tool?.role!=='tool'||tool.tool_call_id!==expected.id||tool.isError||
+     call?.role!=='assistant'||call.tool_calls?.length!==1||request?.id!==expected.id||
+     request.function?.name!=='browser'||!/^[a-f0-9]{32}$/i.test(expected.targetId))return false;
+  try{
+    const args=JSON.parse(request.function.arguments);
+    if(args.action!=='navigate'||args.targetId!==expected.targetId||args.targetUrl!==expected.url)return false;
+    const text=Array.isArray(tool.content)?tool.content.map(x=>x.text||'').join(''):tool.content;
+    if(typeof text!=='string'||text.length>12000||['url','ok','targetId'].some(key=>
+       text.split('"'+key+'"').length!==2))return false;
+    const page=JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
+    return page.ok===true&&!page.error&&page.targetId===expected.targetId&&page.url===expected.url;
+  }catch{return false}
+}
 // Only the private broker can collect these one-shot receipts. Browser labels
 // and friendly IDs can migrate to a different page in OpenClaw. Retain only
 // full, immutable Chromium target IDs linked to our own approved blank opens.
@@ -374,7 +392,8 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   const request=JSON.parse(body.payload);
   const currentMessage=request.messages.at(-1);
   for(const [k,entry] of opens)if(entry.until<=now())opens.delete(k);
-  const pending=opens.get(owner);
+  const entry=opens.get(owner),pending=entry?.navigation?null:entry;
+  const loaded=!scope&&entry?.navigation&&confirmedNavigation(request.messages,entry);
   opens.delete(owner);
   // A revocation or failed navigation should still release the blank tab.
   // Only the original reviewed job can claim it, even if selection changed.
@@ -388,7 +407,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
   const plain=textTurn(request);
   const textInput=Math.ceil(Buffer.byteLength(JSON.stringify(plain))/3)+64;
   const estimatedInput=scope||teamTicket?textInput:Math.ceil(Buffer.byteLength(JSON.stringify(request))/3)+64;
-  const selected=await query({action:'select',bindBrowser:true,...(teamTicket?{teamTicket}:{}),estimatedInput,...(!scope?{textInput}:{}),...(scope?{imageRelay:1,temporaryRelay:1}:{})});
+  const selected=await query({action:'select',bindBrowser:true,...(loaded?{loadedTab:entry.ticket}:{}),...(teamTicket?{teamTicket}:{}),estimatedInput,...(!scope?{textInput}:{}),...(scope?{imageRelay:1,temporaryRelay:1}:{})});
   let stream;
   let receipt;
   const deliver=(message,reason)=>stream?stream.finish(message,receipt):emitTurn(body,res,message,reason,receipt);
@@ -407,6 +426,7 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
     // Bound cold Playwright attachment and page load after authorization.
     // Do not extend the approval window or replay the navigation.
     const next=browserCall({action:'navigate',targetId,targetUrl:pending.url,timeoutMs:45000});
+    if(tabOpened)opens.set(owner,{navigation:true,id:next.id,targetId,url:pending.url,ticket:pending.ticket,until:now()+60000});
     return emitTurn(body,res,{role:'assistant',content:null,tool_calls:[next]});
   }
   if(!selected.probe){

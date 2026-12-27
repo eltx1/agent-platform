@@ -36,7 +36,7 @@ import {liveOutput,chatScope} from './lib/openclaw-live.mjs';
 import {operations,brokerCapacity,readPolicy} from './lib/operations.mjs';
 import {tenantRouting} from './lib/tenant-routing.mjs';
 import {taskCenter,taskExecutions} from './lib/task-center.mjs';
-import {browserAccess} from './lib/browser-access.mjs';
+import {browserAccess,browserTurn} from './lib/browser-access.mjs';
 import { chatNumber, rejectedChat, readChatAnswer, chatOutputBudget } from './lib/chat-inference.mjs';
 import { localizedHome } from './lib/landing-page.mjs';
 import { supportedLanguage, preferredLanguage, languageCookie } from './public/language.js';
@@ -48,6 +48,8 @@ import { socialVideo } from './lib/social-video.mjs';
 import { chatFiles } from './lib/chat-files.mjs';
 import { postExtras } from './lib/post-extras.mjs';
 import { messaging } from './lib/messages.mjs';
+import {taskQuestion} from './lib/task-questions.mjs';
+import {jobLimit} from './lib/parallel-jobs.mjs';
 import {temporaryMessages,instructionsSchema,instructions,saveInstructions,presentation} from './lib/chat-extras.mjs';
 import { conversations } from './lib/conversations.mjs';
 import { memberWallet } from './lib/member-wallet.mjs';
@@ -400,6 +402,13 @@ async function chat(req,res,user,data,transient=false) {
   if (!requestPattern.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
   const temporary=transient?temporaryMessages(identity,prompt,data):null;
+  let question,sideId;
+  if(data.taskQuestion!==undefined){
+    if(!temporary||data.expectedHandle!==user.handle||data.turns.length>3)throw fail(400,'invalid');
+    question=taskQuestion(db,agentAccess,user.id,data.taskQuestion);
+    temporary[0]={role:'system',content:identity.content+'\n'+question.instruction};
+    sideId=randomUUID(); // one disposable peer per question, chosen only here
+  }
   const file=files.parse(data.file,true);
   const kind=taskKind(prompt,{attachment:Boolean(file)});
   const talk=data.talkId===undefined?null:talkKey(req,user,data.talkId);
@@ -429,10 +438,10 @@ async function chat(req,res,user,data,transient=false) {
     }
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10);
     const access=product.entitlement(user.id,now);
-    if(data.voice===true&&!creative.voice(access.code))throw fail(403,'service_disabled');
+    if((question||data.voice===true)&&!creative.voice(access.code))throw fail(403,'service_disabled');
     policy=ai.select(access.code,file?.images?'vision':'chat',user.id,kind);
     if(!checkAllowance(access,'chat')&&access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
-    outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity);
+    outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity,question?512:Infinity);
     if(previous){
       db.prepare("UPDATE inference_uses SET state='reserved',period=? WHERE user=? AND request=?").run(day,user.id,id);
     }else if(temporary){
@@ -463,7 +472,7 @@ async function chat(req,res,user,data,transient=false) {
     // Isolated accounts never bypass OpenClaw during a rolling upgrade.
     // Reject before dispatch so the same request can safely be retried.
     const capacity=routing.live?await brokerCapacity(routing):null;
-    if(routing.live&&(capacity?.realtime!==1||temporary&&capacity.temporaryRelay!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
+    if(routing.live&&(capacity?.realtime!==1||question&&capacity.taskQuestions!==1||temporary&&capacity.temporaryRelay!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
       setState('rejected');
       throw fail(502,'provider_rejected');
     }
@@ -498,7 +507,7 @@ async function chat(req,res,user,data,transient=false) {
       const destination=routing.route(user.id);
       try{
         if(!destination?.isolated)throw Error('Private workspace unavailable');
-        nativeTurn=output.reserve({owner:user.id,thread:current,policy,limit:outputBudget,images:file?.images,temporary,presentation:style,
+        nativeTurn=output.reserve({owner:sideId??user.id,thread:current,policy,limit:outputBudget,images:file?.images,temporary,presentation:style,
           admit:estimate=>{
             const allowed=product.budget.hold(workId,user.id,policy,outputBudget,
               (Number.isSafeInteger(estimate)?estimate:4096)+1200*(file?.images?.length||0));
@@ -519,20 +528,20 @@ async function chat(req,res,user,data,transient=false) {
           valid:()=>{
           if(principal(req)?.id!==user.id)return false;
           const e=product.entitlement(user.id,Date.now(),false);
-          return (data.voice!==true||creative.voice(e.code))&&(!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id,kind).route===policy.route;
+          return (!question||question.valid()&&!res.destroyed)&&(!question&&data.voice!==true||creative.voice(e.code))&&(!e.tokens?.enabled||e.chat>0)&&e.code===policy.plan&&ai.select(e.code,file?.images?'vision':'chat',user.id,kind).route===policy.route;
         }});
       }catch{
         setState('rejected');
         throw fail(502,'provider_rejected');
       }
-      dialog=capacity.dialog===1&&prior?.dialog!==0;
+      dialog=!question&&capacity.dialog===1&&prior?.dialog!==0;
       if(prior?.dialog&&!dialog){
         setState('rejected');
         throw fail(502,'provider_rejected');
       }
       nativeResponse=await fetch(new URL('/chat',destination.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(270000),
         headers:{Authorization:'Bearer '+destination.key,'Content-Type':'application/json','Idempotency-Key':id},
-        body:JSON.stringify({workspaceId:user.id,scope:nativeTurn.scope,request:id,dialog,...(talk?{talk}:{}),
+        body:JSON.stringify({workspaceId:sideId??user.id,...(question?{questionFor:user.id}:{}),scope:nativeTurn.scope,request:id,dialog,...(talk?{talk}:{}),
           messages:temporary?[identity,{role:'user',content:'Private turn'}]:[identity,...context,{role:'user',content:userMessage}]})});
     }
     const content=!native&&file?.images?[{type:'text',text:userMessage},...file.images.map(url=>({type:'image_url',image_url:{url}}))]:userMessage;
@@ -928,6 +937,8 @@ async function api(req,res,path) {
       }
       if(job.state==='complete'&&job.control?.source==='github'&&jobAllowed(db,user.id,job.id,engineLink.canUse))
         job.github=repository.review(user.id,job.id);
+      if(job.state==='running'&&job.control?.source==='github'&&jobAllowed(db,user.id,job.id,engineLink.canUse))
+        job.stagedFiles=repository.progress(user.id,job.id);
       job.activity=agentAccess.activity(user.id,job.id);
       const executions=taskCommands.list(user.id,job.id);
       if(executions.length)job.commands=executions;
@@ -1080,6 +1091,12 @@ async function api(req,res,path) {
     limit('task-center:'+user.id,100,60000);
     const page=tasksView(user.id,data);
     page.items?.forEach(desk.present);
+    if(data.view==='active'){
+      const e=product.entitlement(user.id,Date.now(),false);
+      page.slots={...db.prepare(`SELECT count(*) FILTER(WHERE state='running') running,
+        count(*) FILTER(WHERE state='queued') queued FROM agent_jobs WHERE owner=? AND state IN ('queued','running')`).get(user.id),
+        limit:!e.agent?0:routing.live&&routing.all&&e.tokens?.enabled?jobLimit(e.code):1};
+    }
     return json(res,200,page);
   }
   if(path==='/api/code/python'){
@@ -1118,14 +1135,13 @@ async function api(req,res,path) {
   if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){
     if(data.action==='watch'){
-      const active=routing.live&&db.prepare("SELECT id FROM agent_jobs WHERE owner=? AND state='running' AND NOT EXISTS(SELECT 1 FROM task_lanes WHERE job=agent_jobs.id)").get(user.id);
-      if(!active)throw fail(409,'no_active_task');
+      if(!routing.live)throw fail(409,'no_active_task');
       limit('watch:'+user.id,48,60000);
-      const {task,...control}=data;
-      if(task!==undefined&&task!==active.id)throw fail(409,'no_active_task');
+      const turn=browserTurn(db,user.id,data);
+      const {task,attempt,...control}=data;
       let shot;
       try{
-        shot=await browser.control(req,res,user,control);
+        shot=await browser.control(req,res,user,control,()=>agentAccess.preview(user.id,turn.task,turn.attempt));
       }catch(error){
         // A worker can own a job while its desktop is still booting.
         // Return no pixels while waiting. Keep the same authenticated job.
@@ -1134,15 +1150,17 @@ async function api(req,res,path) {
         if(state.paused||state.mode==='private')throw fail(409,'preview_paused');
         shot={preparing:true};
       }
-      if(!db.prepare("SELECT 1 FROM agent_jobs WHERE id=? AND owner=? AND state='running'").get(active.id,user.id))throw fail(409,'no_active_task');
-      shot.task=active.id;
-      const review=agentAccess.pending(user.id,active.id);
+      browserTurn(db,user.id,turn);
+      Object.assign(shot,turn);
+      const review=agentAccess.pending(user.id,turn.task);
       if(review)shot.review={...review,detail:ai.filter(user).push(review.detail,true)};
       return json(res,200,shot);
     }else limit('browser:'+user.id,36,60000);
     if(data.action==='handoff'&&routing.live){
-      const active=db.prepare("SELECT id FROM agent_jobs WHERE owner=? AND state='running' AND NOT EXISTS(SELECT 1 FROM task_lanes WHERE job=agent_jobs.id)").get(user.id);
-      if(active&&agentAccess.pending(user.id,active.id))throw fail(409,'decision_required');
+      const turn=browserTurn(db,user.id,data,true);
+      if(turn&&agentAccess.pending(user.id,turn.task))throw fail(409,'decision_required');
+      const {task,attempt,...control}=data;
+      return json(res,200,await browser.control(req,res,user,control));
     }
     return json(res,200,await browser.control(req,res,user,data));
   }
@@ -1166,7 +1184,16 @@ async function api(req,res,path) {
       return json(res,200,memberSkills.admin(user,data));
     }
     if(['search','inspect','request'].includes(data.action))limit('registry:'+user.id,15,60000);
-    return json(res,200,await memberSkills.action(user,data,()=>principal(req)?.id===user.id));
+    const {template,...request}=data;
+    const valid=()=>{
+      if(principal(req)?.id!==user.id)return false;
+      if(template!==undefined){
+        if(request.action!=='run')throw fail(400,'invalid');
+        personal.checkTemplate(user.id,template,{channel:'guide',title:request.title,guide:request.id,hasFile:!!request.extract});
+      }
+      return true;
+    };
+    return json(res,200,await memberSkills.action(user,request,valid));
   }
   if(path==='/api/admin/engine'){
     if(!(await engineLink.status(user,true)).enabled)throw fail(503,'upgrade_pending');
@@ -1252,6 +1279,7 @@ async function api(req,res,path) {
   if(path==='/api/message')return json(res,200,dm.send(user,data));
   if(path==='/api/private-chat'){
     forbidOverrides(data);
+    if(data.taskQuestion!==undefined)limit('task-question:'+user.id,6,60000);
     limit('private-chat:'+user.id,24,60000);
     return serveChat(req,res,user,data,true);
   }
@@ -1278,6 +1306,7 @@ async function api(req,res,path) {
     return json(res,200,{ok:true});
   }
   if(path==='/api/agent/reconcile'){
+    personal.checkTemplate(user.id,data.template,{channel:'pair',title:data.title,key:data.key,amount:data.amount});
     return json(res,201,jobs.reconcile(user.id,{title:field(data.title,2000),requestId:data.requestId,
       left:files.parse(data.left),right:files.parse(data.right),key:data.key,amount:data.amount}));
   }
@@ -1291,6 +1320,10 @@ async function api(req,res,path) {
     const mode=data.mode;
     if(!['agent','chat','compare'].includes(mode))throw fail(400,'invalid');
     let title=field(data.title,2000);
+    if(data.template!==undefined){
+      if(mode!=='agent'||data.run!==true||data.previous||data.sourceEntry||data.includeSource||data.includeAttachment)throw fail(400,'invalid');
+      personal.checkTemplate(user.id,data.template,{channel:'agent',title,format:data.format,hasFile:!!data.file});
+    }
     if(mode==='agent'&&data.run===true&&!data.file&&!data.previous&&!data.sourceEntry&&
        (!data.format||['auto','txt'].includes(data.format))&&!sensitive(title))title=directRead(title);
     if(mode==='chat'){const file=files.parse(data.file);return json(res,201,threads.saveDraft(user.id,data.thread,title,id=>files.save(id,file)));}

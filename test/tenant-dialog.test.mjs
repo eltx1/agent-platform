@@ -51,9 +51,9 @@ test('cold native inspection prepares the same zero-grant runtime as a subsequen
       throw e;
     }
   }
-  let boots=0;
+  const peers=[];
   const docker=async ([command,action,...args])=>{
-    if(command==='run'){++boots;assert.ok(args.includes('LORD_PEER_DIALOG=1'));return ''}
+    if(command==='run'){peers.push(args);return ''}
     if(command==='exec'||command==='network'&&action==='create')return '';
     assert.equal(command+':'+action,'network:inspect');
     const key=args[0].slice('lord-net-'.length);
@@ -67,8 +67,18 @@ test('cold native inspection prepares the same zero-grant runtime as a subsequen
   assert.deepEqual(JSON.parse(readFileSync(initial.config)).agents.entries.dialog.tools,{deny:['*']});
   await runtime.run('owner',target=>{
     assert.equal(target,initial);
-    return target.dialog(scope,()=>assert.equal(boots,1));
+    return target.dialog(scope,()=>assert.equal(peers.length,1));
   },[]);
+  assert.ok(peers[0].includes('LORD_PEER_DIALOG=1'));
+  for(const [k,extra] of [[ownerKey,{}],[token,{chat:scope}]]){
+    const text=await network.prepare(k,'agent',{scratch:true,...extra});
+    const args=peers.at(-1);
+    assert.equal(args.includes('LORD_PEER_DIALOG=1'),false);
+    assert.equal(args.includes('LORD_PEER_CHAT='+scope),!!extra.chat);
+    assert.ok(args.includes('LORD_PEER_OWNER='+k));
+    assert.deepEqual(JSON.parse(readFileSync(text.config)).tools.deny,['*']);
+    assert.equal(text.talk,false);assert.equal(text.dialog,undefined);
+  }
 });
 test('per-owner exclusive lease rotates even in one thread and clears on errors',async t=>{
   const {run,read}=fixture(t);
@@ -306,4 +316,43 @@ test('preparation never renews privileged scopes or a paused workspace',async()=
     await p.sweep();
     assert.equal(p.status('alice').mode,'off');
   }
+});
+
+test('a competing cold launch keeps one preparation slot but cannot strand a returning plain composer',async()=>{
+  const starting=Promise.withResolvers(),release=Promise.withResolvers();
+  let now=0,boots=0,pressure=false,paused=false;
+  const p=pool({paused:()=>paused,cpuPressure:()=>pressure,stop:async()=>{},
+    async start(){
+      if(++boots===4){starting.resolve();await release.promise}
+      return boots;
+    }},{idle:1000,now:()=>now,max:5});
+  const registry=preparations(p);
+  await p.run('returning',async()=>{},[]);
+  await p.run('browser',async()=>{},['www.iana.org']);
+  await p.run('untouched',async()=>{},[]);
+  now=900;
+  const pending=registry.start('first',[]);
+  await starting.promise;
+  const deferred={ready:false,retry:true};
+  assert.deepEqual(await registry.start('absent',[]),deferred);
+  assert.deepEqual(await registry.start('browser',[]),deferred);
+  assert.deepEqual(await registry.start('returning',{chat:scope}),deferred);
+  pressure=true;
+  assert.deepEqual(await registry.start('untouched',[]),deferred);
+  pressure=false;paused=true;
+  assert.deepEqual(await registry.start('untouched',[]),deferred);
+  paused=false;
+  assert.deepEqual(await registry.start('returning',[]),{ready:true});
+  now=1050;
+  assert.deepEqual(await registry.start('untouched',[]),deferred);
+  await p.sweep();
+  assert.equal(p.status('untouched').mode,'off');
+  assert.equal(p.status('browser').mode,'off');
+  await p.run('returning',async n=>{
+    assert.equal(n,1);
+    assert.deepEqual(await registry.start('returning',[]),deferred);
+  },[]);
+  assert.equal(boots,4);
+  release.resolve();assert.deepEqual(await pending,{ready:true});
+  now=2100;await p.sweep();assert.equal(p.status('returning').mode,'off');
 });

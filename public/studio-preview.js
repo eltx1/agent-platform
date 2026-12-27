@@ -221,3 +221,15 @@ export function siteFields({body,category,add,button,field,row,t}){
   }
   return sync;
 }
+
+
+// Bound comparison work to the input sizes. Show the changed range, including
+// intervening unchanged lines, instead of a quadratic diff on a large CSV.
+export function revisionSpan(earlier,current){
+  const a=earlier.split(/\r?\n/),b=current.split(/\r?\n/);
+  let start=0,endA=a.length,endB=b.length;
+  while(start<endA&&start<endB&&a[start]===b[start])start++;
+  if(start===endA&&start===endB)return null;
+  while(endA>start&&endB>start&&a[endA-1]===b[endB-1]){endA--;endB--}
+  return {line:start+1,earlier:a.slice(start,endA),current:b.slice(start,endB)};
+}

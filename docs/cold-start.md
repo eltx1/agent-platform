@@ -67,7 +67,7 @@ The admin dashboard reported 5 successful cold starts, a median of 46.678 s over
 
 The long team trial spent about 30 s in the first attempt, 31 s awaiting manual resumption and 14 s in the resumed attempt. The first three relay completions took 2.765, 2.856 and 3.195 s respectively and did not hit the reply cap. Three further receipts followed resumption. The next team trial completed in about 11 s with four receipts and no pause. Receipt verification now emits a reason at the boundary described in the [team guide](parallel-team.ar.md). Historical rows do not record enough detail to assign a specific rejected field retroactively.
 
-When the workspace is visible, task mode can prepare after 260 ms. Chat retains a 1.4 s window to prioritize a microphone tap. Selecting team roles and focusing the brief share the same preparation. No text is sent until submission. Measure from submission as well as from entry to avoid attributing work hidden by preparation to faster inference.
+When the workspace is visible, task mode and new text chats can prepare after 260 ms. A new conversation shares its unprivileged launch with Talk. Opening a saved thread keeps the 1.4 s window for a microphone tap because a legacy Talk session can require a different grant. Selecting team roles and focusing the brief share the same preparation. No text is sent until submission. Measure from submission as well as from entry to avoid attributing work hidden by preparation to faster inference.
 
 ## Page extraction comparison
 
@@ -81,3 +81,12 @@ The same isolated probe with `configFor(token,[],undefined,'fetch')` in place of
 | Median | 19,557 | 16,647 |
 
 The median fell by 14.9%. The probe stops at readiness, so these figures exclude page retrieval, shutdown of an existing sandbox and user-facing request time.
+
+
+## Current isolated checks
+
+The one speculative cold-launch slot protects ongoing work. During an unrelated launch, a returning owner can still refresh an idle gateway that has no extra grants. Paused, locked, expired and privileged environments cannot be refreshed this way. No new container is started for this check.
+
+The disposable GitHub tenant test runs `test/boot-profile.mjs` with synthetic identities, no tenant volumes and no external network. Compare `COLD-READY` for the baseline, the current channel and compiled-code settings, and an experimental V8 young generation setting of 32 MiB per semi-space. `COLD-MIB` reports a separate Node probe's heap limit and the container's current and peak memory. The 2560 MiB container ceiling stays fixed. A single sequential comparison may favor later launches because of the host's filesystem cache. Keep the V8 override out of production until repeated launches show consistent improvements within the memory budget.
+
+For the second task, compare `PAIR-READY` and `PAIR-BOOT-MEMORY` for the previous and current scoped text configuration beside the same full primary gateway. These measurements precede the synthetic model turn. The new disposable text configuration has a single platform role, no tools, no plugins, no automatic workspace instructions and no skill catalog. The test checks for an actual OpenClaw reply through the loopback fixture and then verifies that both resident gateways retain their own files. Older account chat threads keep the native memory plugin. Current ordinary chats retain the full primary gateway.

@@ -87,3 +87,39 @@ test('old link teardown overlaps read-only label checks, then deletes peer befor
   await stopped;
   assert.deepEqual(events,['container ls','network ls','rm -f','network rm']);
 });
+
+test('fresh text work skips add-ons, owner bootstrap files, tools and other agents',()=>{
+  const cfg=configFor(token,[],null,false,'scratch');
+  assert.deepEqual(cfg.plugins,{enabled:false});
+  assert.equal(cfg.browser.enabled,false);
+  assert.deepEqual(cfg.tools.deny,['*']);assert.equal(cfg.tools.allow,undefined);
+  assert.deepEqual(Object.keys(cfg.agents.entries),['platform']);
+  const {platform}=cfg.agents.entries;
+  assert.equal(platform.contextInjection,'never');
+  assert.deepEqual(platform.tools,{deny:['*']});assert.deepEqual(platform.skills,[]);
+  assert.equal(cfg.gateway.auth.mode,'token');assert.equal(cfg.talk,undefined);
+  assert.equal(cfg.models.providers.pilot.baseUrl,'http://lord-agent-proxy:8080/v1');
+  const legacy=configFor(token,[],null,false,true);
+  assert.deepEqual(legacy.plugins.allow,['memory-core']);
+  assert.equal(legacy.agents.entries.platform.contextInjection,undefined);
+  assert.deepEqual(legacy.tools.allow,['session_status']);
+  for(const args of [[['example.org']],[[],null,true],[[],{job:'a'.repeat(36),attempt:1}]]){
+    const [hosts,repo,search]=args;
+    assert.throws(()=>configFor(token,hosts,repo,search,'scratch'));
+  }
+  assert.throws(()=>configFor(token,[],null,false,'scratch',true));
+});
+
+test('a scratch credential can carry only a broker-stamped chat scope, never additional grants',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'lord-links-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'bridge'),{mode:0o700});
+  const network=networkManager(async()=>assert.fail('unexpected Docker operation'),join(root,'runtime'),'fixture');
+  for(const [role,extra] of [['private',{}],...[
+    {chat:null},{chat:''},{chat:'x'.repeat(64)},{chat:token+'a'},{chat:[token]},
+    {chat:token,repository:{}},{webSearch:true},{talk:true}
+  ].map(x=>['agent',x])]){
+    await assert.rejects(network.prepare(token,role,{scratch:true,...extra}),/Workspace network configuration/);
+    rmSync(join(root,'runtime','links',token),{recursive:true,force:true});
+  }
+});

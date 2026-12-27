@@ -566,13 +566,13 @@ function onWorkspaceEntry(){
    workspaceRoute(location.hash)&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
    !navigator.connection?.saveData&&!preparation&&!lastChat(owner)&&
    (intent==='chat'?state.inference:state.agentReady)&&state.user.membership?.tokens?.remaining!==0;
- chatWarmup.plan(eligible,()=>prepareWorkspace(),intent);
+ chatWarmup.plan(eligible,()=>prepareWorkspace(),intent,thread);
 }
 function prepareConversation(){
  if(!state.talk||!state.voice)return prepareWorkspace();
  const owner=state.user?.handle,thread=currentThread;
  chatWarmup.plan(()=>mode==='chat'&&owner===state.user?.handle&&thread===currentThread&&
-   !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),()=>prepareWorkspace());
+   !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),()=>prepareWorkspace(),'chat',thread);
 }
 function prepareTask(event){
  const target=event.currentTarget;

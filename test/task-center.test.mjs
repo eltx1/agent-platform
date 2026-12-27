@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {taskCenter,taskExecutions} from '../lib/task-center.mjs';
-import {spokenIntent} from '../public/task-space.js';
+import {codeBlocks,spokenIntent} from '../public/task-space.js';
 
 function sandbox(t){
   const db=new DatabaseSync(':memory:');
@@ -93,4 +93,75 @@ test('Python diagnostics persist only allowlisted categories and submitted count
   assert.ok(events.every(e=>e.language==='Python 3'));
   assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM task_command_summary').all()),/SECRET|PrivateName|ValueError|SyntaxError|TypeError/);
   assert.deepEqual(log.list('b','two'),[]);
+});
+
+import {taskQuestion} from '../lib/task-questions.mjs';
+test('spoken questions use current owner and attempt, omit arbitrary content and lose access on stop',t=>{
+  const db=sandbox(t);
+  db.exec("CREATE TABLE task_controls(job,attempt,pending); INSERT INTO task_controls VALUES('two',222,NULL)");
+  const ref={id:'two',attempt:222};
+  const read=(owner,fields=ref)=>taskQuestion(db,{
+    pending:()=>({detail:'SECRET'}),
+    activity:()=>[{created:221,kind:'repository-list'},{created:222,kind:'agent-request'},
+      {created:225,kind:'page-read',text:'SECRET'},{created:226,kind:'SECRET'}]
+  },owner,fields,250);
+  for(const bad of [{...ref,attempt:223},{...ref,id:'other'},{...ref,title:'SECRET'},null])
+    assert.throws(()=>read('a',bad));
+  assert.throws(()=>read('b'));
+  const x=read('a');
+  assert.ok(x.valid());
+  assert.match(x.instruction,/"approvalPending":true/);
+  assert.match(x.instruction,/"recent":\["agent-request","page-read"\]/);
+  assert.doesNotMatch(x.instruction,/SECRET|Export a table|repository-list/);
+  db.exec("UPDATE task_controls SET pending='steer'");
+  assert.equal(x.valid(),false);
+  assert.throws(()=>read('a'));
+  db.exec("UPDATE task_controls SET pending=NULL,attempt=223");
+  assert.equal(x.valid(),false);
+});
+
+test('bulk reads only mark the listed completed notices for this owner and never suppress a pending approval',t=>{
+  const db=sandbox(t),list=taskCenter(db,()=>250);
+  const ids=view=>list('a',{view}).items.map(x=>x.id);
+  assert.deepEqual(ids('unread'),['two','one']);
+  assert.deepEqual(ids('approvals'),['two']);
+  const receipts=[{id:'one',notice:'complete.111'},{id:'two',notice:'review.r1'},{id:'other',notice:'complete.123'}];
+  const mark=()=>list('a',{view:'seen-completed',receipts}).read;
+  assert.equal(mark(),1);
+  assert.equal(mark(),0);
+  assert.deepEqual(ids('unread'),['two']);
+  assert.equal(list('b',{view:'badge'}).unread,1);
+  db.exec("UPDATE agent_jobs SET updated=244 WHERE id='one'");
+  assert.equal(mark(),0);
+  assert.deepEqual(ids('unread'),['one','two']);
+  receipts[0].notice='complete.244';
+  assert.equal(mark(),1);
+  assert.throws(()=>list('a',{view:'seen-completed',receipts:Array(21).fill(receipts[0])}),/invalid/);
+});
+
+test('terminal keeps bounded source and test locations without code, paths or output',t=>{
+  const db=sandbox(t),log=taskExecutions(db);
+  const run=output=>log.start({id:'two',owner:'a',updated:222},{sourceLines:4,testLines:6})('error',{output,assertions:6});
+  run('  File "<cell>", line 7, in <module>\n  File "<cell>", line 3, in secret_name\nTypeError: secret');
+  run('  File "<cell>", line 9, in <module>\nAssertionError: secret');
+  run('  File "<cell>", line 12\nValueError: secret');
+  run('  File "<cell>", line 5\nSyntaxError: secret');
+  run('  File "secret.py", line 3\nSyntaxError: secret');
+  run('  File "<cell>", line 4\nUnknownError: secret');
+  const events=log.list('a','two');
+  assert.deepEqual(events.map(e=>e.sourceErrorLine),[3,null,null,null,null,null]);
+  assert.deepEqual(events.map(e=>e.testErrorLine),[null,4,null,null,null,null]);
+  assert.ok(events.every(e=>e.sourceLines===4&&e.testLines===6));
+  assert.doesNotMatch(JSON.stringify([events,db.prepare('SELECT * FROM task_command_layout').all()]),/secret|UnknownError/);
+});
+
+test('live files show bounded code fences including unfinished drafts as literal text',()=>{
+  const fence=String.fromCharCode(96).repeat(3);
+  const first=fence+'html\r\n<img src=x onerror="alert()">\r\n'+fence+'\n';
+  const partial=fence+'python\nprint("hi")';
+  assert.deepEqual(codeBlocks(first+partial),[
+    {lang:'html',text:'<img src=x onerror="alert()">'},{lang:'python',text:'print("hi")'}
+  ]);
+  assert.equal(codeBlocks(first.repeat(20)).length,8);
+  for(const text of [null,'inline','a'.repeat(64001)+first,fence+'<svg>\nhide'])assert.deepEqual(codeBlocks(text),[]);
 });

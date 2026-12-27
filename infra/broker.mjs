@@ -19,7 +19,7 @@ const work=live?await import('./tenant/native-work.mjs'):null;
 const running=work?.runRegistry();
 const talks=live?(await import('./tenant/gateway.mjs')).talkRegistry(runtime,{sharedDialog:true}):null;
 const cells=live?await import('./tenant/docker.mjs'):null;
-const cellOwners=new Set();
+const cellOwners=new Set(),questionOwners=new Set();
 const warming=live?(await import('./tenant/pool.mjs')).preparations(runtime):null;
 const native=live?await import('./tenant/native.mjs'):null;
 const codingACP=live?(await import('./tenant/native-skills.mjs')).codingACP:null;
@@ -46,7 +46,7 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),...(job?.bootSamples===true?{boots:cells.recentBoots()}:{}),lanes:1,temporaryRelay:1,researchBatch:1,acp:1,native:1,work:1,python:1,parallelTeam:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),...(job?.bootSamples===true?{boots:cells.recentBoots()}:{}),lanes:1,taskQuestions:1,temporaryRelay:1,researchBatch:1,acp:1,native:1,work:1,python:1,parallelTeam:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
     if(!allowed(job?.workspaceId))return send(403,{});
     if(live&&(req.url==='/python'||req.url==='/verify-site')){
       const site=req.url==='/verify-site';
@@ -116,6 +116,22 @@ const server=createServer(async (req, res) => {
         if(quick)return dialog(scope,start);
         return start();
       };
+      if(job.questionFor!==undefined){
+        const owner=job.questionFor,cap=runtime.capacity();
+        if(!allowed(owner)||owner===workspaceId||quick||job.talk||messages.length!==2||
+          messages[1].content!=='Private turn')return send(400,{});
+        if(questionOwners.has(owner)||questionOwners.size>=2||runtime.status(owner).paused||
+           cap.draining||cap.cpuPressure||!cap.shared||!cap.canStartAgent||cap.starting>0)return send(409,{});
+        questionOwners.add(owner);
+        try{
+          await runtime.run(workspaceId,target=>{
+            if(res.destroyed||runtime.status(owner).paused)throw Error('Question closed');
+            return invoke(target);
+          },{scratch:true,chat:scope});
+        }finally{questionOwners.delete(owner)}
+        frame({choices:[{delta:{},finish_reason:'stop'}]});
+        return res.end('data: [DONE]\n\n');
+      }
       const grants=quick?[]:{chat:scope};
       await warming.before(workspaceId,false,job.talk?undefined:grants);
       if(job.talk)await talks.turn(job,invoke,output);

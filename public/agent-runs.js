@@ -1,4 +1,4 @@
-import {citationReview,reportText} from './research-evidence.js';
+import {citationReview,reportText,sourceLabel} from './research-evidence.js';
 import {taskSpace} from './task-space.js';
 import {reportAnswer} from './report-answer.js';
 const labels={
@@ -58,6 +58,7 @@ const milestones={
   'page-analysis':['بدأ تحليل الصفحة','Page analysis started'],
   'agent-request':['بدأ الإيجنت معالجة الطلب','Agent started processing a request'],
   'agent-response':['وصل رد للإيجنت','Agent received a response'],
+  'browser-tab-loaded':['تأكد انتقال التبويب للرابط المطلوب','Tab reached the requested address'],
   'browser-tab-open':['فتح الإيجنت تبويبًا فارغًا','Agent opened a blank tab'],
   'browser-read':['طلب الإيجنت قراءة من المتصفح','Agent requested a browser read'],
   'browser-review':['طلب موافقة على خطوة بالمتصفح','Browser step submitted for approval'],
@@ -228,12 +229,14 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
   const current=ticket=>dialog.open&&owner()===session&&ticket===version;
   const number=n=>new Intl.NumberFormat(lang()).format(n);
 
-  const space=taskSpace({lang,tr,state:t,request,capabilities,
+  const space=taskSpace({lang,tr,state:t,request,capabilities,artifactPreview,refreshUsage,
     milestone:e=>Object.hasOwn(milestones,e.kind)?milestones[e.kind][lang()==='ar'?0:1]:null,
     get:()=>dialog.open&&session===owner()?detail:null,stream:()=>feed?.id===selected?feed.text:'',
     controls:()=>content.querySelector('.work-controls textarea,.run-reply textarea')||footer.querySelector('.run-reply textarea')});
   const search=element('input');search.type='search';search.maxLength=128;
-  filters.append(search,tools);
+  const queue=element('small',undefined,'muted');
+  queue.hidden=true;
+  filters.append(search,tools,queue);
   let group='all',term='',debounce,badgeTimer,badgeOwner,badgeEpoch=0,unread=0;
   const rootButton=document.getElementById('runsButton');
   function renderBadge(){
@@ -265,10 +268,12 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
     search.value=term;
     tools.replaceChildren();
     for(const [key,ar,en] of [['all','الكل','All'],['active','جارية','Active'],['paused','متوقفة','Paused'],
-        ['complete','مكتملة','Completed'],['draft','مسودات','Drafts'],['alerts','الإشعارات','Notifications']]){
+        ['complete','مكتملة','Completed'],['draft','مسودات','Drafts'],['alerts','الإشعارات','Notifications'],
+        ['approvals','موافقات مطلوبة','Needs approval'],['unread','غير مقروءة','Unread']]){
       const node=button(tr(ar,en),async()=>{
         clearTimeout(debounce);term=search.value.trim();group=key;
         for(const b of tools.children)b.setAttribute('aria-pressed',String(b.dataset.group===key));
+        queue.hidden=true;rows=[];next=null;drawList();
         content.scrollTop=0;await refresh();
       });
       node.dataset.group=key;
@@ -349,7 +354,7 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
   }
   function schedule(){
     stop();
-    const pending=selected?active(detail?.state):group==='alerts'||rows.some(row=>active(row.state)||row.review);
+    const pending=selected?active(detail?.state):['alerts','unread','approvals','active'].includes(group)||rows.some(row=>active(row.state)||row.review);
     if(!dialog.open||document.hidden||!pending||(!selected&&rows.length>20))return;
     if(failedReads>=3){disconnect();return}
     timer=setTimeout(()=>refresh(),failedReads?3000*failedReads:selected?(detail?.state==='queued'&&!detail?.waitingFor?.match(/^(maintenance|capacity|privacy-wait)$/)&&Date.now()-detail.created<6000?360:2000):4000);
@@ -384,7 +389,7 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
         if(row.review==='task'){dialog.close();return review()}
         return open(row.id);
       },'run-title');
-      const title=element('strong',row.title),state=badge(row.state),stamp=time(group==='alerts'?row.stamp:row.created);
+      const title=element('strong',row.title),state=badge(row.state),stamp=time(['alerts','unread','approvals'].includes(group)?row.stamp:row.created);
       if(row.review)state.textContent=tr('موافقة مطلوبة','Approval needed');
       if(row.unread){link.classList.add('run-unread');stamp.textContent=tr('جديد · ','New · ')+stamp.textContent}
       title.dir='auto';title.id='run-title-'+index;
@@ -396,6 +401,16 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
       link.append(title,state,stamp);li.append(link);list.append(li);
     }
     content.replaceChildren(rows.length?list:element('p',term||group!=='all'?tr('مفيش نتائج هنا حاليًا.','No matching tasks right now.'):t('empty'),'empty'));
+    const done=rows.filter(r=>r.unread&&!r.review&&r.state==='complete').slice(0,20);
+    if(done.length&&['alerts','unread'].includes(group)){
+      const receipts=done.map(({id,notice})=>({id,notice}));
+      content.prepend(button(tr('تحديد إشعارات المهام المكتملة كمقروءة','Mark completed notices as read')+' · '+number(done.length),async()=>{
+        const user=session;
+        await request('/api/agent/center',{view:'seen-completed',receipts});
+        if(user!==owner()||!dialog.open||selected)return;
+        await Promise.all([checkBadge(),refresh()]);
+      },'run-more'));
+    }
     if(next)content.append(button(t('more'),()=>refresh(true),'run-more'));
     focused?.focus({preventScroll:true});
   }
@@ -451,6 +466,35 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
     }
     wrap.append(table);return wrap;
   }
+  function artifactPreview(job){
+    const block=element('section',undefined,'run-artifact');
+    const site=job.format==='site',csv=job.format==='csv';
+    if(job.summary)block.append(element('h4',t('comparison')),summaryView(job.summary));
+    if(job.csv){
+      const {before,after,columns}=job.csv;
+      const facts=[[t('outputRows'),after],[t('columns'),columns]];
+      if(before!=null)facts.unshift([t('inputRows'),before]);
+      block.append(element('p',facts.map(([text,value])=>text+' '+number(value)).join(' · '),'muted'));
+    }
+    if(site){
+      // Render the validated description as plain text. Open the page only via the private preview endpoint.
+      const raw=job.result.trim();
+      const spec=JSON.parse(raw.match(/^```(?:json)?([\s\S]*)```$/i)?.[1]??raw);
+      const card=element('div',undefined,'run-site');
+      card.dir=spec.language==='ar'?'rtl':'ltr';card.lang=spec.language;
+      card.append(element('strong',spec.brand),element('h4',spec.title),element('p',spec.summary));
+      block.append(card);
+    }else if(csv&&job.preview?.length){
+      block.append(tableView(job));
+      if(job.preview.length-1<job.csv?.after||job.preview[0].length<job.csv?.columns){
+        block.append(element('p',t('partial'),'muted'));
+      }
+    }else{
+      const article=csv?element('pre',job.result,'run-document'):documentView(job.result);
+      article.dir='auto';block.append(article);
+    }
+    return block;
+  }
   function resultView(job,prior=false){
     const block=element('section',undefined,'run-output');
     const assets=element('div',undefined,'run-assets');
@@ -491,34 +535,11 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
         dialog.close();return editResult(job.id,'code');
       }));
     }
-    if(job.summary)block.append(element('h4',t('comparison')),summaryView(job.summary));
-    if(job.csv){
-      const {before,after,columns}=job.csv;
-      const facts=[[t('outputRows'),after],[t('columns'),columns]];
-      if(before!=null)facts.unshift([t('inputRows'),before]);
-      block.append(element('p',facts.map(([text,value])=>text+' '+number(value)).join(' · '),'muted'));
-    }
-    if(site){
-      // Render the validated description as plain text. Open the page only via the private preview endpoint.
-      const raw=job.result.trim();
-      const spec=JSON.parse(raw.match(/^```(?:json)?([\s\S]*)```$/i)?.[1]??raw);
-      const card=element('div',undefined,'run-site');
-      card.dir=spec.language==='ar'?'rtl':'ltr';card.lang=spec.language;
-      card.append(element('strong',spec.brand),element('h4',spec.title),element('p',spec.summary));
-      block.append(card);
-    }else if(csv&&job.preview?.length){
-      block.append(tableView(job));
-      if(job.preview.length-1<job.csv?.after||job.preview[0].length<job.csv?.columns){
-        block.append(element('p',t('partial'),'muted'));
-      }
-    }else{
-      const article=csv?element('pre',job.result,'run-document'):documentView(job.result);
-      article.dir='auto';block.append(article);
-      if(!csv&&typeof window.print==='function'){
-        const print=button('',()=>window.print());
-        print.title=t('print');print.setAttribute('aria-label',print.title);print.append(icon('print'),'PDF');
-        assets.append(print);
-      }
+    block.append(...Array.from(artifactPreview(job).children));
+    if(!site&&!csv&&typeof window.print==='function'){
+      const print=button('',()=>window.print());
+      print.title=t('print');print.setAttribute('aria-label',print.title);print.append(icon('print'),'PDF');
+      assets.append(print);
     }
     if(!prior)block.append(assets);
     if(job.id)block.append(reportAnswer(request,lang,job.id));
@@ -793,6 +814,7 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
           a.href=item.url;a.rel='noopener noreferrer';a.target='_blank';
           li.append(a,element('small',' · '+[item.date,item.checked&&tr('تاريخ البحث ','Retrieved ')+item.checked].filter(Boolean).join(' · ')));
         }
+        li.append(element('small',sourceLabel(item,lang()==='ar')));
         if(review?.hits[n]?.length){
           const uses=element('details');
           uses.append(element('summary',tr('مواضع الإحالة في التقرير','Cited in the report')));
@@ -818,6 +840,14 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
           link.download='lord-research.txt';link.click();
           setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         }));
+        answer.append(element('small',tr('المصادر المُستشهد بها ','Sources cited ')+review.used+' / '+c.sources.length));
+        if(review.quotes.length){
+          const checks=element('details');
+          checks.append(element('summary',tr('اقتباسات لم نجدها في المقتطفات','Quotes absent from cited excerpts')+' · '+review.quotes.length),
+            element('small',tr('راجع النص الأصلي. قد يكون الاقتباس مترجمًا أو خارج المقتطف.','Check the original. A translation or text outside the excerpt may explain the difference.')));
+          for(const h of review.quotes)checks.append(element('p',tr('سطر ','Line ')+h.line+' · ['+h.ids.join(', ')+'] · '+h.text));
+          answer.append(checks);
+        }
         if(review.numbers.length){
           const checks=element('details');
           checks.append(element('summary',tr('راجع الأرقام غير الموجودة في المقتطفات','Review figures absent from cited excerpts')+' · '+review.numbers.length),
@@ -1117,6 +1147,13 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
         const cursor=append?next:null;
         const data=await request('/api/agent/center',{view:group,term,before:cursor});
         if(!current(ticket))return;
+        queue.hidden=group!=='active'||!data.slots;
+        if(!queue.hidden){
+          const {running,queued,limit}=data.slots;
+          queue.textContent=[tr('قيد التنفيذ ','Running ')+number(running),tr('في الانتظار ','Queued ')+number(queued),
+            tr('حد الباقة ','Plan limit ')+number(limit)].join(' · ')+(limit>1?tr(' · التوازي للمهام النصية المستقلة حسب الرصيد وسعة الخادم.',
+              ' · Independent text tasks may overlap when balance and server capacity allow.'):'');
+        }
         const changed=append||Boolean(status.textContent)||next!==data.next||rows.length!==data.items.length||
           rows.some((row,i)=>row.id!==data.items[i]?.id||row.state!==data.items[i]?.state||row.notice!==data.items[i]?.notice||row.unread!==data.items[i]?.unread);
         const firstNew=rows.length;

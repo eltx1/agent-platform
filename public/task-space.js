@@ -1,3 +1,4 @@
+import {recentTurns} from './conversation-tools.js';
 import {speechDevice} from './voice.js';
 
 function el(tag,text='',cls=''){
@@ -16,7 +17,21 @@ export function spokenIntent(text){
   return /^(?:status|what(?:'s| is) (?:the )?status|progress|how is it going|الحالة|الموقف|التقدم|فين|وصلت[يى]? (?:لفين|فين)|ايه (?:الاخبار|الأخبار|الحالة))$/u.test(s)?'status':
     /^(?:tokens|usage|الاستهلاك|التوكنات|استهلكت كام)$/u.test(s)?'usage':'direction';
 }
-export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stream,controls}){
+export function codeBlocks(source){
+  const blocks=[];
+  if(typeof source!=='string'||source.length>64000)return blocks;
+  const lines=source.split(/\r?\n/);
+  for(let i=0;i<lines.length&&blocks.length<8;i++){
+    const fence=/^```([a-z0-9_+.-]{0,24})[ \t]*$/i.exec(lines[i]);
+    if(!fence)continue;
+    const start=++i;
+    while(i<lines.length&&!/^```[ \t]*$/.test(lines[i]))i++;
+    const text=lines.slice(start,i).join('\n');
+    if(text.trim())blocks.push({lang:fence[1],text});
+  }
+  return blocks;
+}
+export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stream,controls,artifactPreview,refreshUsage}){
   const dialog=el('dialog','','task-space'),head=el('div','','space-head'),bar=el('div','','space-nav');
   const title=el('h2'),dismiss=action('',()=>dialog.close()),body=el('section','','space-body');
   const label=el('small'),foot=el('div','','space-foot'),speech=el('p','','muted');
@@ -25,12 +40,14 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   head.append(title,label,dismiss);dialog.append(head,bar,body,foot,speech);document.body.append(dialog);
   let selected,id,attempt,watchTimer,generation=0,lastShape='',speaking=false;
   const device=speechDevice();
+  let questionRequest,voiceEpoch=0,turns=[];
   const valid=()=>dialog.open&&get()?.id===id&&!document.hidden&&!document.getElementById('privateBrowser')?.open;
   function stopVoice(){
+    voiceEpoch++;questionRequest?.abort();questionRequest=null;
     device.stop();speaking=false;speech.textContent='';
   }
   function stop(){
-    generation++;clearTimeout(watchTimer);stopVoice();body.replaceChildren();lastShape='';
+    generation++;clearTimeout(watchTimer);stopVoice();turns=[];body.replaceChildren();lastShape='';
   }
   function close(){
     stop();if(dialog.open)dialog.close();
@@ -39,20 +56,43 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
     const step=(job.activity||[]).map(milestone).filter(Boolean).at(-1);
     return [state(job.state),job.review?tr('موافقتك مطلوبة','Approval needed'):step].filter(Boolean).join(' · ');
   }
-  function speak(ask){
+  function speak(ask,explain=false){
     if(!valid()||!capabilities().voice||speaking){stopVoice();return}
     const languages=lang()==='ar'?'ar-EG':'en-US';
-    const stamp=generation;
-    const current=()=>stamp===generation&&valid()&&speaking&&capabilities().voice;
+    const stamp=generation,session=++voiceEpoch,expectedHandle=capabilities().user?.handle;
+    const current=()=>stamp===generation&&voiceEpoch===session&&valid()&&speaking&&capabilities().voice&&
+      expectedHandle===capabilities().user?.handle&&attempt===get().control?.attempt;
     speaking=true;
     (async()=>{
       try{
         let intent='status';
         if(ask){
-          speech.textContent=tr('بسمعك… اسأل عن التقدم أو الاستهلاك، أو املي توجيه جديد.','Listening… Ask for status or usage, or dictate a direction.');
+          speech.textContent=explain?tr('بسمع سؤالك عن خطوات المهمة…','Listening for a question about progress…'):tr('بسمعك… اسأل عن التقدم أو الاستهلاك، أو املي توجيه جديد.','Listening… Ask for status or usage, or dictate a direction.');
           const heard=await device.perform('listen',languages,'',value=>{if(current())speech.textContent=value});
           if(!current())return;
           intent=spokenIntent(heard);
+          if(intent==='direction'&&explain){
+            if(!expectedHandle||!Number.isSafeInteger(attempt)||heard.length>2000)throw Error('invalid');
+            speech.textContent=tr('براجع حالة المهمة…','Checking task progress…');
+            const controller=questionRequest=new AbortController();
+            let result;
+            try{
+              result=await request('/api/private-chat',{taskQuestion:{id,attempt},title:heard,expectedHandle,
+                turns,requestId:crypto.randomUUID()},controller.signal);
+            }catch(err){
+              if(current())speech.textContent=err.message==='token_cap'?tr('الرصيد لا يكفي للسؤال.','Not enough tokens for this question.'):
+                tr('تعذّر تأكيد الرد. تقدر تسمع الحالة فورًا.','Could not confirm the reply. Hear status is still available.');
+              return;
+            }finally{
+              if(questionRequest===controller)questionRequest=null;
+              refreshUsage?.();
+            }
+            if(!current()||!result.answer)return;
+            turns=recentTurns([...turns,[heard,result.answer]]).slice(-3);
+            speech.textContent=result.answer;
+            try{await device.perform('speak',languages,result.answer.slice(0,900))}catch{} // keep the text if playback fails
+            return;
+          }
           if(intent==='direction'){
             const input=controls();
             if(!input||input.disabled||input.readOnly||!input.isConnected||input.value.length+heard.length+1>input.maxLength){
@@ -70,7 +110,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
         await device.perform('speak',languages,words);
       }catch(error){
         if(current()&&error.message!=='stopped')speech.textContent=tr('الصوت غير متاح. تقدر تكتب التوجيه في المهمة.','Voice is unavailable. Use the direction box instead.');
-      }finally{if(stamp===generation)speaking=false}
+      }finally{if(stamp===generation&&session===voiceEpoch)speaking=false}
     })();
   }
   function link(text,path){
@@ -79,62 +119,111 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   function browserLog(job){
     const recent=body.querySelector('.space-browser-log');
     if(!recent)return;
-    const opened=(job.activity||[]).filter(e=>e.kind==='browser-tab-open');
+    const events=(job.activity||[]).filter(e=>/^(browser|page)-/.test(e.kind)&&milestone(e));
+    const opened=events.filter(e=>e.kind==='browser-tab-open');
+    const loaded=events.filter(e=>e.kind==='browser-tab-loaded');
     const reads=(job.activity||[]).filter(e=>e.kind==='page-read');
-    const stamp=[opened.length,opened.at(-1)?.created,reads.length,reads.at(-1)?.created].join('/');
+    const stamp=[events.length,events.at(-1)?.created,events.at(-1)?.kind,opened.length,loaded.length,reads.length].join('/');
     if(recent.dataset.stamp===stamp)return;
     recent.dataset.stamp=stamp;
-    const title=el('summary',tr('فتح تبويبات مؤكّد · ','Verified tab opens · ')+opened.length.toLocaleString(lang())+
-      tr('   |   قراءات صفحات · ','   |   Page reads · ')+reads.length.toLocaleString(lang()));
+    const latest=body.querySelector('.space-browser-progress');
+    latest.textContent=events.length?milestone(events.at(-1)):tr('في انتظار أول خطوة تصفح','Waiting for browser activity');
+    const count=n=>n.toLocaleString(lang());
+    const title=el('summary',tr('التبويبات المفتوحة خلال المهمة ','Opens ')+count(opened.length)+
+      tr(' · انتقالات مؤكدة ',' · Confirmed navigations ')+count(loaded.length)+
+      tr(' · قراءات صفحات ',' · Page reads ')+count(reads.length));
     recent.replaceChildren(title,el('small',tr(
       'آخر ٦٤ عملية فتح مؤكدة. التبويب الفارغ لا يثبت تحميل الموقع. عناوين التبويبات والروابط مخفية.',
       'Up to 64 recent opens. Opening a blank tab does not prove a page loaded. Titles and URLs are hidden.')));
-    for(const e of [...opened,...reads].sort((a,b)=>b.created-a.created)){
+    for(const e of events.reverse()){
       const line=el('div','','space-row');
       line.append(el('strong',milestone(e)),el('small',new Date(e.created).toLocaleTimeString(lang())));
       recent.append(line);
     }
   }
   function viewer(job){
-    body.append(el('details','','space-browser-log'));browserLog(job);
+    const progress=el('strong','','space-browser-progress');
+    progress.setAttribute('role','status');
+    body.append(progress,el('details','','space-browser-log'));browserLog(job);
     const binding=capabilities().browserBinding;
     if(job.independent===true||!capabilities().privateBrowserLive||!binding||job.state!=='running'){
       body.append(el('p',tr('المشاهدة متاحة وقت تشغيل المتصفح فقط.','Preview requires a running task with browser access.')));return;
     }
     const info=el('p',tr('جاري الاتصال بالمتصفح…','Connecting to the browser…'));
+    const viewport=el('div','','space-viewport'),tools=el('div','','space-tools');
+    viewport.dir='ltr';
     const frame=el('img','','space-screen');
+    frame.draggable=false;
+    viewport.append(frame);
+    const zoom=action('',()=>{
+      if(frame.hidden)return;
+      viewport.classList.toggle('space-zoomed');
+      syncZoom();
+    });
+    function syncZoom(){
+      const enlarged=viewport.classList.contains('space-zoomed');
+      zoom.textContent=enlarged?tr('ملاءمة الشاشة','Fit screen'):tr('تكبير العرض','Enlarge');
+      zoom.setAttribute('aria-pressed',String(enlarged));
+    }
+    syncZoom();zoom.disabled=true;
     frame.alt=tr('المتصفح وتبويباته للقراءة فقط','Read-only browser and tabs');
     frame.hidden=true;
     const stamp=generation;
-    const current=()=>stamp===generation&&valid()&&binding===capabilities().browserBinding&&get().state==='running'&&get().independent!==true;
+    let turn=job.control?.attempt??job.phases?.attempt,expiry;
+    const current=()=>stamp===generation&&valid()&&binding===capabilities().browserBinding&&capabilities().privateBrowserLive&&
+      get().state==='running'&&get().independent!==true&&get().control?.attempt===attempt;
+    function clear(){
+      clearTimeout(expiry);
+      frame.hidden=true;frame.removeAttribute('src');zoom.disabled=true;
+    }
     async function tick(){
       if(!current())return;
       try{
-        const shot=await request('/api/browser',{action:'watch',task:id,binding});
+        const shot=await request('/api/browser',{action:'watch',task:id,binding,...(Number.isSafeInteger(turn)?{attempt:turn}:{})});
         if(!current())return;
-        if(shot.task!==id||(!shot.preparing&&!shot.frame))throw Error();
-        if(shot.preparing){
-          frame.hidden=true;frame.removeAttribute('src');info.textContent=tr('في انتظار سطح المكتب','Waiting for desktop');
+        if(shot.task!==id||(!shot.preparing&&!shot.frame)||!Number.isSafeInteger(shot.attempt)||
+          turn!=null&&shot.attempt!==turn)throw Error();
+        turn=shot.attempt;
+        take.disabled=!!shot.review||!!get().review||!!get().control?.stopping;
+        if(shot.preparing||shot.review||get().review){
+          clear();
+          info.textContent=shot.review||get().review?tr('المعاينة متوقفة لحد مراجعة الخطوة.','Preview paused for review.'):
+            shot.withheld?tr('الصورة متاحة أثناء قراءة صفحة عامة فقط. سجل الخطوات بيتحدّث تلقائيًا.','Frames appear during public reads only. Browser activity updates automatically.'):
+              tr('في انتظار سطح المكتب','Waiting for desktop');
         }else{
-          frame.src='data:image/png;base64,'+shot.frame;frame.hidden=false;
+          frame.src='data:image/png;base64,'+shot.frame;frame.hidden=false;zoom.disabled=false;
+          clearTimeout(expiry);
+          expiry=setTimeout(()=>{
+            if(!current())return;
+            clear();
+            info.textContent=tr('بانتظار صورة حديثة…','Waiting for a fresh frame…');
+          },4200);
           info.textContent=tr('عرض فقط · التحديث الأخير ','Read only · Last frame ')+new Date().toLocaleTimeString(lang());
         }
-        watchTimer=setTimeout(tick,2000);
+        watchTimer=setTimeout(tick,1650);
       }catch{
         if(!current())return;
-        frame.removeAttribute('src');frame.hidden=true;
+        clear();
         info.textContent=tr('المشاهدة متوقفة. راجع حالة المهمة.','Preview stopped. Check task status.');
+        retry.hidden=false;
       }
     }
+    const retry=action(tr('إعادة الاتصال','Reconnect'),()=>{
+      if(current()&&!retry.hidden){retry.hidden=true;tick()}
+    });
+    retry.hidden=true;
     const take=action(tr('استلم التحكم','Take control'),()=>{
       if(!current())return;
       const item=get();
       close();
-      document.getElementById('openBrowser')?.dispatchEvent(new CustomEvent('take-task',{detail:{id:item.id,attempt:item.control?.attempt}}));
+      document.getElementById('openBrowser')?.dispatchEvent(new CustomEvent('take-task',{detail:{id:item.id,attempt:item.control?.attempt,turn}}));
     });
     take.disabled=!!job.review||!!job.control?.stopping;
-    body.append(frame,info,take,el('small',job.review?tr('راجع الخطوة المعلقة أولًا.','Review the pending step first.'):
-      tr('هنطلب إيقاف الدور ونفتح نفس الملف الشخصي في شاشة خاصة بعد تأكيد العزل. قد تحتاج تفتح الرابط من جديد.','Stops the current turn and opens your profile on a private desktop once isolated. You may need to reopen the page.')));
+    tools.append(take,zoom,retry);
+    if(job.review)tools.append(action(tr('راجع الخطوة','Review action'),()=>{close();document.querySelector('.run-approval')?.scrollIntoView({block:'center'})}));
+    body.append(viewport,info,tools,el('small',job.review?tr('راجع الخطوة المعلقة أولًا.','Review the pending step first.'):
+      job.control?.attempt?tr('هنطلب إيقاف الدور ونفتح نفس الملف الشخصي في شاشة خاصة بعد تأكيد العزل. قد تحتاج تفتح الرابط من جديد.','Stops the current turn and opens your profile on a private desktop once isolated. You may need to reopen the page.'):
+      tr('هنستنى انتهاء القراءة وبعدين نفتح متصفحك الخاص. قراءات الصفحات العامة بتستخدم جلسة مستقلة.','Your private browser opens once the current read ends. Public reads use an isolated session.')));
     tick();
   }
   function render(){
@@ -143,8 +232,8 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
     if(job.control?.attempt!==attempt){close();return}
     label.textContent=state(job.state);
     if(!capabilities().voice&&foot.childElementCount){stopVoice();foot.replaceChildren()}
-    const shape=JSON.stringify([selected,job.state,job.review?.id,job.control?.stopping,selected==='browser'?null:
-      [job.activity,job.commands,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
+    const shape=JSON.stringify([selected,job.state,job.review?.id,job.control?.stopping,job.independent,selected==='browser'?[capabilities().browserBinding,capabilities().privateBrowserLive,job.phases?.attempt]:
+      [job.activity,job.commands,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
     if(shape===lastShape){if(selected==='browser')browserLog(job);return}
     const scroll=body.scrollTop;
     if(selected==='browser'){generation++;clearTimeout(watchTimer);stopVoice()}
@@ -169,25 +258,42 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
         const time=new Date(c.started).toLocaleTimeString(lang());
         const checks=c.assertions==null?'':tr(' · سطور تحقق مُرسلة ',' · assertion lines submitted ')+c.assertions;
         const status={done:'done',error:'error',limit:'resource limit',timeout:'timeout',output_limit:'output limit',running:'running',unconfirmed:'unconfirmed'};
-        lines.push(time+'  '+c.language+checks,
+        const location=c.sourceErrorLine?tr(' · سطر الكود ',' · source line ')+c.sourceErrorLine:
+          c.testErrorLine?tr(' · سطر الاختبار ',' · test line ')+c.testErrorLine:'';
+        const size=c.sourceLines?tr(' · سطور الكود ',' · source lines ')+c.sourceLines:'';
+        lines.push(time+'  '+c.language+size+checks,
           '$ /usr/bin/python3 -I -B -S -u -X utf8 -c [isolated runner] < [redacted input]',
-          '  '+status[c.state]+(c.ended?' · '+Math.max(0,c.ended-c.started)+' ms':'')+(c.diagnostic?' · '+c.diagnostic:''),'');
+          '  '+status[c.state]+(c.ended?' · '+Math.max(0,c.ended-c.started)+' ms':'')+(c.diagnostic?' · '+c.diagnostic:'')+location,'');
       }
       if(lines.length){output.textContent=lines.join('\n');body.append(output)}
       else note(tr('لا توجد أوامر Python مسجّلة لهذه المهمة.','No Python commands recorded for this task.'));
-      note(tr('العدد لسطور التحقق المُرسلة، والتنفيذ ممكن يقف بدري. نعرض نوع الخطأ فقط ونخفي الكود والمخرجات الأصلية.','Counts refer to submitted assertion lines. Execution may stop early. Only known error categories are shown. Code and raw output are omitted.'));
+      note(tr('العدد لسطور التحقق المُرسلة، والتنفيذ ممكن يقف بدري. مكان الخطأ تقديري. نخفي الكود والمخرجات الأصلية.','Counts refer to submitted assertion lines. Execution may stop early. Line numbers are diagnostic hints. Code and raw output are omitted.'));
     }
     if(selected==='files'){
       if(job.context?.attachment)row(job.context.attachment,tr('مرفق','Attachment'));
-      for(const f of job.github?.changes||[])row(f.path,tr('تعديل بانتظار المراجعة','Staged change'));
+      for(const f of job.stagedFiles||[]){
+        const count=n=>n.toLocaleString(lang());
+        row(f.path,(f.created?tr('ملف جديد','New file'):tr('تعديل محلي','Local edit'))+
+          tr(' · عدد السطور من '+count(f.originalLines)+' إلى '+count(f.stagedLines),
+            ' · Lines '+count(f.originalLines)+' → '+count(f.stagedLines)));
+      }
+      for(const f of job.github?.changes||[])row(f.path,job.github.state==='published'?tr('منشور في طلب دمج','Published to a pull request'):tr('تعديل محلي','Local edit'));
       for(const e of (job.activity||[]).filter(e=>e.kind.startsWith('repository-')&&milestone(e)))row(milestone(e),new Date(e.created).toLocaleTimeString(lang()));
       if(job.state==='complete')body.append(link(tr('تحميل النتيجة','Download result')+' · '+job.format.toUpperCase(),'/api/agent/artifact'));
-      if(!body.childElementCount)note(tr('هتظهر هنا المرفقات والملفات المتاحة للمهمة.','No attachments or generated files yet.'));
+      if(!body.childElementCount)body.append(el('p',tr('هتظهر هنا المرفقات والملفات المتاحة للمهمة.','No attachments or generated files yet.'),'space-no-files'));
+      if(job.format==='txt'&&['running','complete'].includes(job.state)){
+        body.append(el('section','','space-code'));draft();
+      }
     }
     if(selected==='preview'){
       if(job.state==='complete'&&job.format==='site')body.append(link(tr('فتح الموقع المعزول','Open sandboxed site'),'/api/agent/site-preview'));
-      const preview=el('pre','','space-draft');preview.dir='auto';
-      body.append(preview);draft();
+      if(job.state==='complete'&&job.result&&artifactPreview){
+        const section=artifactPreview(job);
+        body.append(section);
+      }else{
+        const preview=el('pre','','space-draft');preview.dir='auto';
+        body.append(preview);draft();
+      }
     }
     if(selected==='team'){
       const roles={coding:tr('البرمجة','Programming'),research:tr('البحث','Research'),data:tr('البيانات','Data'),marketing:tr('التسويق','Marketing')};
@@ -204,10 +310,29 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
     body.scrollTop=scroll;
   }
   function draft(){
-    if(!valid()||selected!=='preview')return;
-    const panel=body.querySelector('pre');
-    if(!panel)return;
+    if(!valid())return;
     const job=get();
+    if(selected==='files'){
+      const code=body.querySelector('.space-code');
+      if(!code)return;
+      // Read only the same public answer stream shown in the task. No
+      // execution, raw tool buffers, external resources or inferred paths.
+      const source=job.state==='complete'?job.result:stream();
+      const blocks=codeBlocks(source),empty=body.querySelector('.space-no-files');
+      if(empty)empty.hidden=!!blocks.length;
+      code.replaceChildren();
+      if(blocks.length){
+        code.append(el('h3',job.state==='complete'?tr('كود الإجابة','Code in answer'):tr('مسودة الكود أثناء الكتابة','Code in progress')));
+        for(const {lang,text} of blocks){
+          const pre=el('pre',text);pre.dir='ltr';
+          code.append(el('small',lang),pre);
+        }
+      }
+      return;
+    }
+    if(selected!=='preview')return;
+    const panel=body.querySelector('.space-draft');
+    if(!panel)return;
     if(job.state==='complete')panel.textContent=job.result||tr('النتيجة في الملف.','Result available in Files.');
     else panel.textContent=stream()?tr('مسودة غير نهائية\n','Unverified draft\n')+stream():
       tr('المعاينة هتظهر عند وصول محتوى قابل للعرض.','Waiting for previewable output.');
@@ -228,8 +353,15 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
       const b=action(tr(ar,en),()=>choose(key));b.dataset.key=key;bar.append(b);
     }
     if(capabilities().voice){
+      const questions=Number.isSafeInteger(attempt)&&get().state!=='draft';
       foot.append(el('small',tr('خدمة الصوت ممكن تعالج كلامك عبر الإنترنت. التوجيهات بتتحفظ كمسودة.','Speech may be processed online. Directions stay as drafts.')),action(tr('تحدّث','Talk'),()=>speak(true)),action(tr('اسمع الحالة','Hear status'),()=>speak(false)),
         action(tr('أوقف الصوت','Stop audio'),stopVoice));
+      if(questions){
+        const ask=action(tr('اسأل الإيجنت','Ask agent'),()=>speak(true,true));
+        ask.className='task-question';
+        foot.append(ask,el('small',tr('اسأل الإيجنت عن الخطوات بصوتك. السؤال يستهلك توكنات ويشمل آخر ٣ جولات وحالة المهمة فقط. مفيش تنفيذ أو موافقات.',
+          'Ask agent uses tokens for a spoken explanation of recent steps. Only status and up to 3 recent turns are shared. No actions or approvals.')));
+      }
     }
     dialog.showModal();choose(tab);
   }

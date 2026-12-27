@@ -45,6 +45,7 @@ async function relay(t){
     async()=>Response.json({choices:[{message:{role:'assistant',tool_calls:[{type:'function',function:{
       name:'browser',arguments:JSON.stringify({action:'open',targetUrl:'https://example.org/'})}}]}}]}),
     {now:()=>state.now,policy:async d=>{
+      if(d.action==='select')state.loaded=d.loadedTab;
       if(d.action==='select')return state.revoked?{stopped:true,revoked:true}:{route:'test',call:'call',jobId:state.jobId};
       if(d.action==='result')return {ticket:'reviewed'};
       if(d.action==='finishOpen')state.receipt=d;
@@ -84,6 +85,11 @@ async function relay(t){
     messages.push(first,{role:'tool',tool_call_id:canonical,content:'EXTERNAL CONTENT\n'+JSON.stringify({targetId,url:'about:blank'})+'\nEND EXTERNAL',...change});
     return send();
   };
+  state.finish=async(nav,targetId)=>{
+    messages.push(nav,{role:'tool',tool_call_id:nav.tool_calls[0].id,content:JSON.stringify({targetId,url:'https://example.org/',ok:true})});
+    await send();
+    return state.loaded;
+  };
   state.claim=(key=owner,id=task.taskId)=>claimTabs(key,id,socketPath);
   return state;
 }
@@ -107,6 +113,13 @@ test('one approved linked target reaches only its owning broker task through the
   assert.deepEqual(fixture.ids(),[a]);
   assert.deepEqual(fixture.tabs,[page(b)]);
   assert.deepEqual(await r.claim(),[]);
+});
+
+test('the relay links only the next confirmed navigation to a single receipt',async t=>{
+  const r=await relay(t),nav=await r.link(a);
+  assert.equal(await r.finish(nav,a),'reviewed');
+  assert.equal(await r.finish(nav,a),undefined);
+  assert.equal(await r.finish(await r.link(a),b),undefined);
 });
 
 test('revocation before navigation still releases the already opened blank tab',async t=>{
@@ -245,4 +258,20 @@ test('the owner lock fences tab cleanup ahead of private handoff and stops a fai
   })),/timeout/);
   assert.deepEqual(events.slice(-3),['agent','close','stop']);
   await runtime.drain();
+});
+
+import {confirmedNavigation} from '../infra/tenant/pilot/host-model.mjs';
+test('only an exact linked positive navigation receipt counts and redirects stay hidden',()=>{
+  const expected={id:'call1',targetId:a,url:'https://example.org/'};
+  const {id,url}=expected;
+  const args={action:'navigate',targetId:a,targetUrl:url,timeoutMs:45000};
+  const call={role:'assistant',tool_calls:[{id,function:{name:'browser',arguments:JSON.stringify(args)}}]};
+  const body={targetId:a,ok:true,url};
+  const result=(data=body)=>({role:'tool',tool_call_id:id,content:'EXTERNAL\n'+JSON.stringify(data)+'\nEND'});
+  assert.equal(confirmedNavigation([call,result()],expected),true);
+  for(const output of [{...body,url:'https://example.org/private'},{...body,error:'bad'},{...body,targetId:b},
+    {...body,ok:false},{...body,ok:undefined},{url:'about:blank'}])
+    assert.equal(confirmedNavigation([call,result(output)],expected),false);
+  for(const change of [{isError:true},{tool_call_id:'another'},{role:'user'},{content:'not json'}])
+    assert.equal(confirmedNavigation([call,{...result(),...change}],expected),false);
 });

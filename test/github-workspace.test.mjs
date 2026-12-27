@@ -88,3 +88,17 @@ test('repository capability belongs only to the coding specialist on entitled ac
   assert.throws(()=>validatePlan(p,'research',()=>true));
   assert.throws(()=>validatePlan({...p,team:['data']},'coding',()=>true));
 });
+
+test('the live file list is private metadata and follows each staging and restore',async t=>{
+  const {g,id,owner,use,writes}=await setup(t);
+  await use('stage','a.js','const secret = "never send me";\nnewLine();\n');
+  await use('stage','src/new.js','hello\r\nworld');
+  assert.deepEqual(g.progress(owner,id),[
+    {path:'a.js',created:false,originalLines:1,stagedLines:2},
+    {path:'src/new.js',created:true,originalLines:0,stagedLines:2}
+  ]);
+  assert.deepEqual(g.progress('another',id),[]);
+  await use('restore','a.js');
+  assert.deepEqual(g.progress(owner,id).map(x=>x.path),['src/new.js']);
+  assert.deepEqual(writes,[]);
+});

@@ -411,9 +411,13 @@ test('a reusable task retains its exact reviewed guide, isolates owners and cann
   assert.throws(()=>ws.action(b,input),/not_found/);
   const saved=ws.action(a,input),read={action:'read',kind:'template',id:saved.id};
   assert.deepEqual(ws.action(a,read).guide,r.guide);
+  const binding={...saved,values:['Sales']},proof={channel:'guide',guide:shared.id,title:'Summarize Sales'};
+  assert.doesNotThrow(()=>ws.checkTemplate(a,binding,proof));
+  assert.throws(()=>ws.checkTemplate(a,binding,{...proof,guide:randomUUID()}),/stale/);
   assert.throws(()=>ws.action(b,read),/not_found/);
   admin({action:'unpublish',id:shared.id,sha});
   assert.deepEqual(ws.action(a,read).guide,{unavailable:true});
+  assert.throws(()=>ws.checkTemplate(a,binding,proof),/stale/);
   await assert.rejects(call({action:'run',request:randomUUID(),id:shared.id,title:'Another task'}),/stale/);
   assert.throws(()=>ws.action(a,input),/stale/);
   ws.action(a,{...read,action:'delete',revision:1});

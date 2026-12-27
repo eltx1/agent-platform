@@ -185,7 +185,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  if(d.modelPerformance){
    const price=new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:9});
    const panel=section(tr('أداء الموديلات · آخر ١٤ يوم','Model performance · last 14 days'),true);
-   panel.append(el('small',tr('من الاستخدام الفعلي. التقييم مرتبط بالنوع والقناة. الشرطتان تعنيان غياب القياس.','Live receipts by task and channel. A dash means missing evidence.')));
+   panel.append(el('small',tr('من الاستخدام الفعلي. التقييم مرتبط بالنوع والقناة. الشرطة تعني غياب القياس. ≈ مطابقة عدادات مبدئية، لا تؤثر في التوجيه.','Live receipts by task and channel. A dash means missing evidence. ≈ marks provisional counter matches, excluded from routing adjustments.')));
    const wrap=el('div',null,'cost-scroll'),table=el('table');
    const line=(values,tag='td')=>{
      const row=el('tr');
@@ -198,10 +198,17 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      tr('تقليص السياق','Context saved'),tr('خصم بالنقاط','Penalty')],'th');
    const fraction=(x,n)=>n?x+'/'+n+' ('+Math.round(100*x/n)+'%)':'—';
    for(const r of d.modelPerformance){
-     line([r.model,r.channel,r.kind,r.calls,r.firstMs==null?'—':r.firstMs+' ms',r.tps?.toFixed(1)??'—',
+     line([r.model,r.channel,r.kind,r.calls+(r.provisional?' (≈'+r.provisional+')':''),r.firstMs==null?'—':r.firstMs+' ms',r.tps?.toFixed(1)??'—',
        fraction(r.ok,r.ok+r.bad),fraction(r.completed,r.tasks),fraction(r.accurate,r.checked),
        r.metered?r.tokens.toLocaleString():'—',r.cost==null?'—':price.format(r.cost)+' · n='+r.priced,
        r.failures,r.fallbacks,r.saved.toLocaleString()+' B',r.penalty?'−'+r.penalty:'—']);
+   }
+   if(d.modelCoverage){
+     const x=d.modelCoverage,f=d.catalogAudit?.facts;
+     panel.append(el('p',tr('استدعاءات معروفة المودل ','Attributed calls ')+x.attributed+'/'+x.total+
+       tr(' · من سجلات الراوتر ',' · Reconciled ')+x.reconciled+
+       (f?tr(' · سجلات الراوتر المؤهلة آخر ٣٠ دقيقة ',' · Router records in 30 min ')+f.identified+'/'+f.logged+
+          tr(' · ربط بالجلسة ',' · Session records ')+f.history+tr(' · عدادات ',' · Usage ')+f.usage:'')));
    }
    if(d.modelPerformance.length){wrap.append(table);panel.append(wrap)}
    else panel.append(el('p',tr('بانتظار أول إيصال موثوق.','Awaiting the first attributed receipt.')));
@@ -216,7 +223,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    for(const m of d.catalogAudit.benchmarks){
      line([m.model,[m.chat?'Chat':'',m.agent?'Agent':''].filter(Boolean).join(' + '),...kinds.map(k=>{
        const [score,n,retry]=m.grades[k]??[];
-       return (n?score+'% ×'+n:'—')+(retry?' ↻':'');
+       return (n?score+'% ×'+n:'—')+(retry?' ↻ '+(m.retries?.[k]??''):'');
      })]);
    }
    wrap.append(table);

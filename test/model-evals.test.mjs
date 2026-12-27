@@ -136,3 +136,18 @@ test('live benchmark snapshot excludes account pins, stale evidence and error te
   await exchange('test',{chat:3,agent:2,remaining:0,connected:0,removedChat:1,removedAgent:1,removedAccounts:1,benchmarks:rows},send);
   assert.deepEqual(api.status().benchmarks,rows);
 });
+import {routerReceipts} from '../lib/model-evals.mjs';
+test('the evaluator reconciles only active catalog metrics, with no raw logs, request ids or handles',()=>{
+ const {db,put}=catalog();
+ put('chat',['p/q']);put('agent',['p/b']);
+ const at=Date.now(),ts=new Date(at).toISOString();
+ db.exec(`CREATE TABLE call_logs(model,provider,combo_name,timestamp,tokens_in,tokens_out,duration,ttft_ms,generation_ms,correlation_id,combo_execution_key,status,account);
+ CREATE TABLE request_cost_ledger(request_id,amount_usd,timestamp,success);
+ INSERT INTO call_logs VALUES('b','p','lord-ir-light','${ts}',23,5,1000,50,950,'private','key',200,'sensitive');
+ INSERT INTO request_cost_ledger VALUES('private',0.00089,'${ts}',1)`);
+ const facts=routerReceipts(db,at);
+ assert.deepEqual(facts.records,[['lord-ir-light','p/b',at,23,5,50,950,890000,0,1000]]);
+ assert.doesNotMatch(JSON.stringify(facts),/private|key|sensitive/);
+ assert.equal(routerReceipts(db,at+3600000).records.length,0);
+ db.close();
+});

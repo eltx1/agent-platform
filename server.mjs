@@ -258,9 +258,9 @@ const workAccounts=workSources(db,{origin,registered:registration.client,googleR
 const repository=githubWorkspace(db,workAccounts.repository);
 import {recentCosts} from './lib/effort.mjs';
 import {evaluationLink} from './lib/evaluation-link.mjs';
-import {performanceSchema,performanceReport,observeModel,signals} from './lib/model-performance.mjs';
+import {performanceSchema,performanceReport,observeModel,signals,coverage,reconcileReceipts,affinity} from './lib/model-performance.mjs';
 performanceSchema(db);
-const evalLink=evaluationLink(db,gatewayKey,()=>signals(performanceReport(db)));
+const evalLink=evaluationLink(db,gatewayKey,()=>signals(performanceReport(db)),(facts,roster)=>reconcileReceipts(db,facts,roster));
 const stages=stageTimings(db);
 const agentAccess=agentPolicy(db,{relayStats:(work,timing,meta)=>{
   if(!meta?.rejected)stages.relay(work,timing);
@@ -495,7 +495,8 @@ async function chat(req,res,user,data) {
           record:(usage,timing,truncated)=>{
             if(product.budget.settle(workId,user.id,usage,()=>ai.meter(workId,user.id,policy,usage))){
               stages.relay(workId,timing);
-              observeModel(db,workId,timing,{channel:policy.channel,kind,truncated});
+              observeModel(db,workId,timing,{channel:policy.channel,kind,truncated,
+                tag:affinity(gatewayKey,hash('lord-runtime-v1:'+user.id),nativeTurn.scope,null,policy.route)});
             }
           },
           valid:()=>{
@@ -737,7 +738,7 @@ async function api(req,res,path) {
     const report=ai.read(user,new URL(req.url,origin).searchParams.get('month'));
     const connections=Object.fromEntries(Object.entries(workAccounts.status(user.id)).map(([k,v])=>[k,!!v.configured]));
     const cap=await brokerCapacity(routing,{bootSamples:true});
-    return json(res,200,{...report,connections,stages:stages.report(report.month),router:stages.router(report.month),catalogAudit:evalLink.status(),modelPerformance:performanceReport(db),
+    return json(res,200,{...report,connections,stages:stages.report(report.month),router:stages.router(report.month),catalogAudit:evalLink.status(),modelPerformance:performanceReport(db),modelCoverage:coverage(db),
       boots:stages.bootReport(cap?.boots),routingAudit:routeAudit(report)});
   }
   if(req.method==='GET'&&path==='/api/mobile/android')return json(res,200,android.get());

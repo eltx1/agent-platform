@@ -69,3 +69,32 @@ test('feedback mirrors active aliases, including Chat code and the light Agent p
    {...base,kind:'summary'},{...base,kind:'summary',channel:'agent'},{...base,kind:'coding',channel:'vision',penalty:25}]);
  assert.deepEqual(rows.map(([,k,p])=>[k,p]),[['coding',10],['summary',8],['light',8]]);
 });
+
+import {reconcileReceipts,affinity,coverage} from '../lib/model-performance.mjs';
+import {routerHeaders} from '../infra/tenant/pilot/host-model.mjs';
+import {createHash} from 'node:crypto';
+test('SSE without model headers is pending until independently corroborated. Refuse ambiguous, stale or foreign joins.',t=>{
+ const db=setup(t);
+ const at=Date.now(),route='lord-ir-coding',model='provider/target', roster=[{model},{model:'unrelated'}];
+ db.exec('ALTER TABLE ai_ledger ADD COLUMN route;ALTER TABLE ai_ledger ADD COLUMN created;ALTER TABLE relay_timings ADD COLUMN completeMs');
+ const tag=affinity('key','tenant',null,'id',route);
+ assert.equal(tag,createHash('sha256').update(routerHeaders('key','tenant',null,{jobId:'id',route})['X-Session-Id']).digest('hex'));
+ function add(id){
+  db.prepare('INSERT INTO ai_ledger VALUES(?,4000,25,NULL,?,?,?)').run(id,id,route,at);
+  db.prepare('INSERT INTO relay_timings VALUES(?,NULL,900)').run(id);
+  observeModel(db,id,{streamed:true,firstMs:401,completeMs:900},{kind:'coding',channel:'chat',tag});
+ }
+ add('first');assert.equal(coverage(db).attributed,0);
+ const r=[route,model,at,4000,25,400,500,760000,2,850];
+ const apply=(records=[],pins=[])=>reconcileReceipts(db,{records,pins},roster,at);
+ for(const x of [[r,r],[[route,model,at,3000,25]],[[route,model,at-4000,4000,25]],[['agent',model,at,4000,25]]]){
+   apply(x);assert.equal(performanceReport(db).length,0);
+ }
+ apply([r],[[tag,route,'unrelated',at]]);assert.equal(performanceReport(db).length,0);
+ add('second');apply([r]);assert.equal(performanceReport(db).length,0);
+ db.exec("UPDATE ai_ledger SET created=0 WHERE work='second'");
+ apply([r]);apply([r]);
+ const [m]=performanceReport(db);
+ assert.equal(m.calls,1);assert.equal(m.firstMs,401);assert.equal(m.cost,.00076);assert.equal(m.fallbacks,2);
+ assert.equal(coverage(db).attributed,1);assert.equal(coverage(db).reconciled,1);
+});

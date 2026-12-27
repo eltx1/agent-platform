@@ -9,14 +9,17 @@ const button=(label,handler)=>{
   return b;
 };
 const labels={telegram:'Telegram',slack:'Slack'};
-export function pairing({root,tr:t,request,active,compose,access,engine}){
-  const here=()=>active()&&root.isConnected;
+export function pairing({root,tr:t,request,active,compose,access,engine,channelOnly}){
+  const here=()=>active()&&(channelOnly?channelCard?.isConnected:root.isConnected);
+  let channelCard;
   const area=el('div','','engine-panel'),status=el('p','','muted');
   status.setAttribute('role','status');
   root.append(el('small',t('اختار قناة لاستيراد مسودة خاصة أو افحص طلبات الاقتران في مساحتك. لا تكتب مفاتيح الخدمة أو كلمات المرور هنا.','Choose a service to import a private draft or review pairing requests in your workspace. Never enter credentials here.')));
   for(const channel of ['telegram','slack']){
+    if(channelOnly&&channel!==channelOnly)continue;
     const part=el('details','','work-source'),body=el('div','','engine-panel'),hint=el('p','','muted');
     hint.setAttribute('role','status');
+    if(channelOnly)channelCard=part;
     const name=labels[channel];
     const refresh=button(t('فحص الربط','Check connection'),()=>run('status'));
     part.append(el('summary',name+' · '+t('رسائل خاصة','Direct messages')),refresh,hint,body);
@@ -86,7 +89,7 @@ export function pairing({root,tr:t,request,active,compose,access,engine}){
       }finally{busy=false}
     }
   }
-  if(engine?.enabled===false)return;
+  if(channelOnly||engine?.enabled===false)return;
   if(access?.pairing===false)root.append(el('small',t('تقدر تفصل جهاز أو ترفض طلب حتى بعد تغيير الباقة.','After a plan change, you can still disconnect a device or decline a request.')));
   const choices={
     start:t('بدء القناة','Start channel'),stop:t('إيقاف القناة','Stop channel'),

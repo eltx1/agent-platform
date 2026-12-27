@@ -55,12 +55,14 @@ The routes below require the current session except the public reader and the An
 | GET /api/admin/operations · POST /api/admin/capacity-test | Queue, rollout and interface observations, guarded synthetic host checks |
 | GET /api/admin/user-requests · GET /api/admin/android · GET /api/admin/ads | Member requests, device settings and advertising inventory |
 | POST /api/account/sessions | List device families or revoke other sessions with confirmation |
-| POST /api/lord | List, search, read, save, delete, recent, result, estimate, share, shareDraft, links and revoke |
+| POST /api/custom-agents | [Versioned profiles](custom-agents.md), explicit tool choice, selected extracts, task history and scoped follow-ups |
+| GET /api/studio-app | Authenticated, origin-isolated [interactive preview](interactive-studio.md) with a per-response script nonce |
+| POST /api/lord | Convert reviewed text with transform, check transformSupport, list, search, read, save, delete, recent, result, estimate, share, shareDraft, links and revoke |
 | GET /api/lord/file | Download an owned draft using its id and revision |
 | GET /api/shared-result | Read-only HTML viewer on the application proxy. The link key stays in the fragment until the viewer reads it. The legacy blog must never receive a redirect for this path. |
 | POST /api/public-result | Validate the capability before any account lookup. Ignore same-origin cookies. Return result and expiration, plus a format for saved Studio revisions |
-| POST /api/work-tools | Search, fetch selected evidence, recall, connect and run |
-| POST /api/skill-library | Discover, inspect, request, install, preview or run a guide, or start ACP |
+| POST /api/work-tools | Search, fetch selected evidence, recall, [authorize a named app, read a snapshot](app-connections.md) and run with a reviewed ticket |
+| POST /api/skill-library | Discover, inspect, request, install, [rate a version](marketplace.md), preview or run a guide, or start ACP |
 | POST /api/admin/skill-library | Review, approve, revoke, publish, list shared guides or unpublish |
 | POST /api/workflows | Create, inspect, approve or cancel staged work |
 | POST /api/code/python | Run code in the configured isolated Python runner |

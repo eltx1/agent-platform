@@ -1,7 +1,8 @@
+import {readApp,previewApp} from './interactive-app.js';
 import {readCsv} from './agent-csv.js';
 
-// Static content only. Chat, the private editor and shared snapshots use the
-// same renderer. Model output cannot create markup, event handlers or URLs.
+// Model output stays data. Only a private, validated app can request the
+// isolated runtime. Public snapshots always use the inert renderer.
 const node=(tag,value,cls)=>{
   const el=document.createElement(tag);
   if(cls)el.className=cls;
@@ -58,12 +59,16 @@ export function studioDraft(value,format){
     if(value.trim().startsWith('"')&&value.includes('","')){
       const rows=sheet(value);
       const quoted=rows.map(row=>row.map(c=>'"'+c.replaceAll('"','""')+'"').join(',')).join('\r\n');
-      if(quoted===value.trim())return {category:'xlsx',body:value};
+      if(quoted.replaceAll('\r\n','\n')===value.trim().replaceAll('\r\n','\n'))return {category:'xlsx',body:value};
     }
     const rows=markdownTable(value);
     if(rows){
       const body=rows.map(row=>row.map(c=>'"'+c.replaceAll('"','""')+'"').join(',')).join('\n');
       if(body.length<=64000)return {category:'xlsx',body};
+    }
+    const candidate=value.trim().match(/^\x60{3}(?:lord-app|json)[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/i)?.[1]??value.trim();
+    if(candidate.startsWith('{')){
+      try{return {category:'app',body:JSON.stringify(readApp(candidate))}}catch{}
     }
     if(/^(?:\{|\x60{3}json)/i.test(value.trim())){site(value);return {category:'site',body:value}}
     const deck=value.trim().match(/^\x60{3}(?:slides|pptx)[ \t]*\r?\n([\s\S]+?)\r?\n\x60{3}$/i);
@@ -112,6 +117,8 @@ function report(value,t,full){
 }
 export function previewNode(value,category,t,full=false){
   if(!value.trim())return document.createTextNode('');
+  // Public snapshots stay inert, including when opened by a signed-in owner.
+  if(category==='app')return full?document.createTextNode(value):previewApp(value);
   if(category==='xlsx')return table(sheet(value),t,full);
   if(category==='pptx'){
     const fragment=document.createDocumentFragment(),pages=slides(value);
@@ -132,11 +139,11 @@ export function previewNode(value,category,t,full=false){
   return category==='txt'?document.createTextNode(value):report(value,t,full);
 }
 export function inlinePreview(value,ar){
-  if(!value||value.length>64000||!/(?:^|\n)(?:"|\||#{1,4} |\x60{3}(?:csv|slides|pptx|json)|\{)/i.test(value))return;
+  if(!value||value.length>64000||!/(?:^|\n)(?:"|\||#{1,4} |\x60{3}(?:csv|slides|pptx|json|lord-app)|\{)/i.test(value))return;
   const t=(a,b)=>ar?a:b,{category,body}=studioDraft(value);
   if(category==='docx'&&!/^#{1,4} +\S/m.test(body))return;
   const details=node('details',undefined,'studio-inline');
-  details.append(node('summary',t('معاينة داخل المحادثة','Preview in chat')+' · '+({docx:'Word',xlsx:'Excel',pptx:'PowerPoint',site:'Website'})[category]));
+  details.append(node('summary',t('معاينة داخل المحادثة','Preview in chat')+' · '+({docx:'Word',xlsx:'Excel',pptx:'PowerPoint',site:'Website',app:ar?'تطبيق':'App'})[category]));
   details.ontoggle=()=>{
     if(!details.open||details.childElementCount>1)return;
     const box=node('div',undefined,'lord-preview');
@@ -152,6 +159,7 @@ export function inlinePreview(value,ar){
 // project notes are never attached to a new Studio brief.
 export function studioBrief(category,value,t){
   const instructions={
+    app:'Return only JSON for Lord Studio. Schema {"app":"register","title":"Title","language":"ar","theme":"mint","columns":["Name","Status"],"rows":[]}. Use ar/en, mint/night/sunset, title <=100, 1-6 labels <=36 chars. Empty rows. For tasks use app=tasks and one label. For finance use app=ledger, two labels and unit (e.g. EGP). For calculator use two labels, unit and operation=sum/product/difference/ratio. No scripts or extra keys.',
     docx:t('اكتب مستندًا جاهزًا للتحرير بعناوين Markdown وفقرات موجزة.','Write an editable document with Markdown headings and concise paragraphs.'),
     xlsx:t('أنشئ جدولًا بعناوين أعمدة واضحة وصفوف بيانات.','Create a table with explicit column headings and data rows.'),
     pptx:t('أنشئ عرضًا من ١ إلى ٤٠ شريحة. ابدأ الرد بسطر ```slides وأنهِه بسطر ```. افصل الشرائح بسطر --- . أول سطر عنوان حتى ٩٥ حرفًا. حد كل شريحة ١٤ سطرًا و٩٠٠ حرف.','Return 1 to 40 slides. Start the response with a line containing ```slides and end with a line containing ```. Separate slides using --- on its own line. Start each slide with a title of at most 95 characters. Maximum 14 lines and 900 characters per slide.'),
@@ -171,9 +179,11 @@ export function siteFields({body,category,add,button,field,row,t}){
   function sync(){
     panel.replaceChildren();
     panel.hidden=true;body.parentNode.hidden=false;visual.hidden=category.value!=='site';
-    if(category.value!=='site')return;
+    if(!['site','app'].includes(category.value))return;
+    const app=category.value==='app';
+    visual.textContent=app?t('تعديل التصميم','Edit design'):t('تحرير حقول الصفحة','Edit page fields');visual.hidden=false;
     let model;
-    try{model=site(body.value)}catch{return}
+    try{model=app?readApp(body.value):site(body.value)}catch{return}
     panel.hidden=false;body.parentNode.hidden=true;visual.hidden=true;
     const toggle=button(t('تحرير JSON','Edit JSON'),()=>{
       if(body.parentNode.hidden){
@@ -182,7 +192,9 @@ export function siteFields({body,category,add,button,field,row,t}){
       }
     });
     function changed(){
-      body.value=JSON.stringify(model,null,2);
+      // Row edits arrive separately over the preview's own channel.
+      if(app)model.rows=JSON.parse(body.value).rows;
+      body.value=JSON.stringify(model,null,app?0:2);
       body.dispatchEvent(new Event('input',{bubbles:true}));
     }
     function bind(parent,label,item,key,type,max){
@@ -193,6 +205,16 @@ export function siteFields({body,category,add,button,field,row,t}){
     }
     const settings=row(),sections=add('div','','suite-panel');
     panel.append(settings);
+    if(app){
+      bind(settings,t('ألوان التطبيق','App colors'),model,'theme',[['mint',t('نعناعي','Mint')],['sunset',t('غروب','Sunset')],['night',t('ليلي','Night')]]);
+      bind(settings,t('لغة التطبيق','App language'),model,'language',[['ar','العربية'],['en','English']]);
+      bind(panel,t('عنوان التطبيق','App heading'),model,'title','text',100);
+      model.columns.forEach((_,i)=>bind(panel,t('اسم الحقل ','Field label ')+(i+1),model.columns,i,'text',36));
+      if(model.unit)bind(panel,t('وحدة العرض','Display unit'),model,'unit','text',12);
+      if(model.operation)bind(panel,t('العملية','Operation'),model,'operation',[
+        ['sum',t('جمع','Addition')],['difference',t('طرح','Subtraction')],['product',t('ضرب','Multiplication')],['ratio',t('نسبة مئوية','Percentage')]]);
+      panel.append(toggle);return;
+    }
     bind(settings,t('ألوان الموقع','Page colors'),model,'theme',[['ink',t('كحلي','Ink')],['citrus',t('أخضر','Citrus')],['clay',t('طيني','Clay')]]);
     bind(settings,t('لغة الموقع','Page language'),model,'language',[['ar','العربية'],['en','English']]);
     bind(panel,t('العلامة التجارية','Brand'),model,'brand','text',70);

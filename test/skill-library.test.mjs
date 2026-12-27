@@ -448,3 +448,65 @@ test('OpenClaw receives only an explicit bounded extract separate from the revie
   await call({...run,request:randomUUID()});await tick();
   assert.equal(tasks[1].context.reply,undefined);
 });
+
+test('catalog ratings persist per member and release, with one vote, no seeded stars and no names',async t=>{
+  const {call,db,a,b,denied}=fixture(t);
+  const first=async user=>(await call({action:'catalog'},user)).items[0];
+  const {id,sha,rating}=await first(a);
+  const empty={mine:null,count:0,average:null};
+  assert.deepEqual(rating,empty);
+  const rate=(stars,user=a)=>call({action:'rate',id,sha,stars},user);
+  assert.deepEqual(await rate(5),{rating:{mine:5,count:1,average:5}});
+  assert.deepEqual(await rate(5),{rating:{mine:5,count:1,average:5}});
+  assert.deepEqual((await first(b)).rating,{mine:null,count:1,average:5});
+  assert.deepEqual(await rate(2,b),{rating:{mine:2,count:2,average:3.5}});
+  assert.deepEqual((await first(a)).rating,{mine:5,count:2,average:3.5});
+  assert.deepEqual(await rate(4),{rating:{mine:4,count:2,average:3}});
+  assert.deepEqual(await rate(null,b),{rating:{mine:null,count:1,average:4}});
+  assert.deepEqual(await rate(null,b),{rating:{mine:null,count:1,average:4}});
+  const data={action:'rate',id,sha,stars:4};
+  for(const stars of [0,-1,6,1.5,true,'1',[],{},undefined])await assert.rejects(rate(stars),/invalid/);
+  await assert.rejects(call({...data,owner:b}),/invalid/);
+  await assert.rejects(call({...data,sha:'0'.repeat(64)}),/stale/);
+  await assert.rejects(call({...data,id:randomUUID()}),/stale/);
+  await assert.rejects(call(data,a,()=>false),/forbidden/);
+  denied.add('skills');
+  await assert.rejects(call(data),/forbidden/);
+  denied.delete('skills');
+  // Reading and rating a guide do not confer tool or execution permissions.
+  denied.add('executeSkills');
+  assert.deepEqual(await rate(2),{rating:{mine:2,count:1,average:2}});
+  db.prepare('DELETE FROM users WHERE id=?').run(a);
+  assert.deepEqual((await first(b)).rating,empty);
+});
+
+test('private votes never leak into public scores or survive removal, and stale grants cannot vote',async t=>{
+  const {call,admin,a,b,db}=fixture(t);
+  const {id}=await call({action:'request',...descriptor,sha});
+  const vote={action:'rate',id,sha,stars:3};
+  await assert.rejects(call(vote),/stale/);
+  admin({action:'approve',id,sha});
+  await assert.rejects(call(vote),/stale/);
+  await call({action:'install',id,sha});
+  admin({action:'publish',id,sha});
+  const shared=admin({action:'published'}).items[0];
+  assert.deepEqual(await call(vote),{rating:{mine:3,average:3,count:1}});
+  await assert.rejects(call(vote,b),/stale/);
+  assert.deepEqual((await call({action:'catalog'},b)).items.at(-1).rating,{mine:null,average:null,count:0});
+  await call({...vote,id:shared.id,stars:5},b);
+  const {items}=await call({action:'catalog'},a);
+  assert.deepEqual(items[0].rating,{mine:3,average:3,count:1});
+  assert.deepEqual(items.at(-1).rating,{mine:null,average:5,count:1});
+  admin({action:'unpublish',id:shared.id,sha});
+  await assert.rejects(call({...vote,id:shared.id},b),/stale/);
+  admin({action:'revoke',id,sha});
+  await assert.rejects(call(vote),/stale/);
+  assert.equal(db.prepare('SELECT count(*) n FROM skill_ratings WHERE guide=?').get(id).n,0);
+  await call({action:'remove',id});
+  const copy=await call({action:'request',...descriptor,sha});
+  admin({action:'approve',id:copy.id,sha});
+  await call({action:'install',id:copy.id,sha});
+  await call({...vote,id:copy.id});
+  await call({action:'remove',id:copy.id});
+  assert.equal(db.prepare('SELECT count(*) n FROM skill_ratings WHERE guide=?').get(copy.id).n,0);
+});

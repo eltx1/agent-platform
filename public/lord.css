@@ -99,3 +99,44 @@ body.lord-public{background:#faf9f6;color:#201f1c}
 .revision-compare>summary{cursor:pointer;font-weight:600}
 .revision-compare>strong,.revision-compare>small{display:block;margin-block:.5rem}
 .revision-compare>.lord-preview{border-inline-start:3px solid var(--line);padding-inline-start:10px;white-space:pre-wrap}
+
+/* Lord Skills */
+.skill-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;min-width:0}
+.skill-filters label:first-child{flex:2 1 210px}
+.skill-picked:empty{display:none}
+.skill-picked small{flex-basis:100%}
+.skill-grid{grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));align-items:start}
+.skill-grid .lord-card{display:flex;justify-content:flex-start;text-align:start;gap:8px;line-height:1.5}
+.skill-grid .lord-card>span{font-size:.9rem}
+.skill-grid .skill-topic{align-self:start;border-radius:12px;background:var(--bg);color:var(--teal);font-weight:650;padding:3px 9px}
+.skill-grid .skill-meta{color:var(--muted);font-size:.79rem;text-align:match-parent}
+.skill-grid details{width:100%;min-width:0;font-size:.88rem}
+.skill-grid summary{font-weight:600;padding-block:7px;cursor:pointer}
+.skill-grid .skill-rating summary{color:var(--teal)}
+.skill-grid details small{display:block;margin:6px 0}
+.skill-grid .skill-example{border-block-start:1px solid var(--line)}
+.skill-grid .skill-example p{margin:.3rem 0 .75rem;line-height:1.65}
+.skill-grid .skill-example small:last-child{color:var(--muted);font-size:.74rem;direction:ltr}
+.skill-grid .suite-row{gap:8px;border:0;align-items:center}
+.skill-grid .skill-rating .suite-row label{flex-basis:100%}
+.skill-grid .lord-card>.suite-row button{flex:1;text-align:center}
+.skill-grid .skill-rating button[hidden]{display:none}
+
+/* Private, isolated Studio apps and explicit result exports */
+.studio-app{display:block;width:100%;height:min(70vh,38rem);min-height:20rem;border:0;border-radius:12px;background:white}
+.lord-preview:has(>.studio-app),.artifact-preview>.lord-preview:has(>.studio-app){max-height:none;overflow:visible}
+.artifact-canvas:has(.studio-app){grid-template-columns:minmax(0,1fr)}
+@media(min-width:960px){.artifact-canvas:has(.studio-app){grid-template-columns:minmax(220px,3fr) minmax(0,6fr)}}
+.app-builder[open]{padding:12px;background:var(--soft);border-radius:14px}
+.app-builder label{display:block;margin-block:.7rem}
+.app-download[hidden],.transform-dialog [hidden]{display:none!important}
+.transform-dialog{box-sizing:border-box;width:min(34rem,94vw);max-height:88dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:22px;background:var(--card,#fff);color:var(--ink,#122539);padding:clamp(14px,3vw,24px);margin:auto;text-align:start}
+.transform-dialog::backdrop{background:#05152675}
+.transform-dialog header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.transform-dialog h2{font-size:1.25rem;margin:0}
+.transform-dialog label,.transform-dialog small{display:block;line-height:1.5;margin-block:.6rem}
+.transform-dialog input,.transform-dialog textarea{box-sizing:border-box;margin-top:.35rem;padding:.65rem;width:100%;display:block;border:1px solid var(--line);background:var(--soft,#f8f9fb);color:inherit;border-radius:10px;resize:vertical;font:inherit}
+.transform-dialog p{font-size:.95rem;min-height:1.5rem;overflow-wrap:anywhere}
+.transform-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr));gap:8px}
+.transform-dialog button{font:inherit;min-height:42px;border:1px solid var(--line);border-radius:10px;padding:.6em;cursor:pointer;background:var(--card,#fff);color:inherit}
+.transform-dialog button:hover,.transform-dialog button:focus-visible{color:var(--teal);border-color:currentColor}

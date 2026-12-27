@@ -31,6 +31,10 @@ test -x "$CHROME_BIN" || exit 1
 python test/agent_browser.py
 python test/chat_browser.py
 python test/lobster_browser.py
+python test/custom_agents_browser.py
+python test/skill_marketplace_browser.py
+python test/app_connections_browser.py
+python test/interactive_studio_browser.py
 ```
 
 The first group shares a disposable local database and server. The remaining journeys launch their own fixture servers on loopback. The Node suite checks internal documentation links and section references. The Agent journey imports [Lord Apps checks](../test/lord_apps_browser.py). The Chat journey includes [creative checks](../test/creative_browser.py). See [installation modes](workspace-architecture.md#installation-modes) for a manual session. On first launch verify `GET /health`, Arabic and English navigation, account creation, logout and restoration after reload. Use two disposable accounts to check isolation.
@@ -50,6 +54,16 @@ The first group shares a disposable local database and server. The remaining jou
 | Social, messages and media | Publish a fixture post, check moderation and a private message. Exercise an upload error and a successful processed video. | Recipient and owner permissions hold. Only explicitly published media appears publicly. Check storage cleanup separately. |
 | Usage and operations | Compare member receipts, plan overrides, daily limits, queue and [concurrency](concurrent-tasks.md) with operator metrics | Tokens and provider cost remain distinct. No leaked launch hold. Restore any authorized test entitlement. |
 | Deployment and devices | Check [web and worker](release-receipt.md), [startup timing](cold-start.md), [Android and iOS](../mobile/README.md), policy and local exports | Match promoted versions. Verify artifacts, install and store availability independently. |
+
+## Personal workspace acceptance
+
+| Area | Isolated test | Separate release check |
+| --- | --- | --- |
+| [Assistants](custom-agents.md) | Create two profiles. Select only the intended extracts, run one allowed lookup and follow up. Verify a stale approved job cannot continue after editing or deleting. | Verify the same web and worker build, then run one harmless task with a synthetic file and tools off. |
+| [Marketplace](marketplace.md) | Sort, filter, stage an example, update and remove a rating. Check grants and digests independently. | Compare count and examples in both languages. Do not seed production ratings during QA. |
+| [Connections](app-connections.md) | Exercise all named service reads with fixtures. Check scope mismatch, disconnect races, access revocation, ticket ownership and empty responses. | Record configuration and grants separately. Test one public resource. Use dedicated accounts for any authorized non-public data. |
+| [Interactive Studio](interactive-studio.md) | Test the Arabic ledger, edits, version restoration and standalone HTML. Attempt parent and local storage access from the frame. | Confirm the preview opens with the live frame policy. Check a reversible calculation without customer data. |
+| Transform | Validate seven formats with supported input, including archived Office content, browser image output and a decodable WAV when available. | Confirm available voices on the host, try a download and ensure the original answer is unchanged. |
 
 ## Lord Apps
 

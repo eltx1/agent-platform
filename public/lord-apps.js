@@ -1,3 +1,4 @@
+import {transformButton} from './transform.js';
 import {readerAddress} from './agent-intent.js';
 import {videoStudy} from './video-analysis.js';
 import {attachment,assemblePDF,combineSources,mergeTables,metrics,poster,saveFile,timeline} from './app-lab.js';
@@ -42,7 +43,7 @@ function symbol(index){
 function button(label,click,css){
   const b=el('button',label,css);b.type='button';b.onclick=click;return b;
 }
-export function lordApps({language,owner,prepare,stage,studio,generate,privateBrowser,vision}){
+export function lordApps({language,owner,request,prepare,stage,studio,generate,privateBrowser,vision}){
   const dialog=el('dialog',undefined,'lord-apps');
   const t=(ar,en)=>language()==='ar'?ar:en;
   dialog.setAttribute('aria-labelledby','apps-title');
@@ -95,6 +96,7 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
     const form=el('div',undefined,'apps-form'),actions=el('div',undefined,'apps-actions'),preview=el('div',undefined,'apps-preview');
     const note=el('p',undefined,'apps-note'),message=el('p');
     message.setAttribute('role','status');
+    const transform=(value,format)=>transformButton({value,format,ar:t(true,false),current:live,request});
     const help=text=>form.append(el('p',text,'apps-hint'));
     const field=(label,kind='text',n=120)=>{
       const box=el('label',label),select=Array.isArray(kind);
@@ -177,6 +179,11 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
         title:target.value==='site'?val(goal)+'\n'+t('أنشئ صفحة هبوط متجاوبة بأقسام واضحة ودعوة لاتخاذ إجراء.','Create a responsive landing page with clear sections and a call to action.'):
           val(goal)+'\n'+sendLang+' '+(target.value==='debug'?'Isolate the cause, produce a minimal corrected implementation, regression tests and edge cases. Distinguish tests run from proposed tests.':'Review the supplied code for correctness and reliability. Rank findings with line references, reproduction and proposed corrections.'),
         format:target.value==='site'?'site':'txt',file:await attach(source)}));
+      local('حوّل الوصف لتطبيق تفاعلي','Build interactive app from brief',current=>{
+        const appBrief=val(goal);
+        return handoff(current,()=>studio('files',{appBrief}));
+      });
+      help(t('منشئ التطبيق يستخدم وصفك فقط ويترك ملف الكود على جهازك.','The app builder takes the brief only. The code attachment stays on your device.'));
       shortcut('تشغيل كود معزول','Isolated code runner','code');
     }
     if(name==='Excel'){
@@ -187,7 +194,7 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
         if(files.some(f=>!f.name.toLowerCase().endsWith('.csv')))throw Error('columns');
         return mergeTables(await Promise.all(files.map(async f=>(await documentFile(f)).content)));
       };
-      const show=r=>{preview.replaceChildren(el('p',r.count+t(' صفوف · ',' rows · ')+r.columns+t(' أعمدة',' columns')),el('pre',r.text.slice(0,600)))};
+      const show=r=>{preview.replaceChildren(el('p',r.count+t(' صفوف · ',' rows · ')+r.columns+t(' أعمدة',' columns')),el('pre',r.text.slice(0,600)),transform(r.text,'csv'))};
       agent(async()=>({title:val(goal)+'\nUse the attached data only. Produce a rectangular, auditable table with headers and explicit units. Check totals and mark missing values. '+sendLang,
         format:'csv',file:file.files.length>1?attachment('combined.csv',(await merge()).text):pick(file)[0]}));
       local('دمج ومعاينة CSV','Merge & preview CSV',async current=>{
@@ -262,7 +269,7 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
       });
       local('حساب فوري على الجهاز','Calculate locally',()=>{
         const r=calc();if(!r)throw Error('figures');
-        preview.replaceChildren(el('pre',summary(r)));
+        preview.replaceChildren(el('pre',summary(r)),transform(summary(r)));
       });
       if(marketing)shortcut('بحث المنافسين بالمراجع','Competitor research','explore');
     }

@@ -1,0 +1,254 @@
+"""Exercise real Studio drafts, opaque previews, standalone HTML and exports in Chromium."""
+import os
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from zipfile import ZipFile
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class ModelFixture(BaseHTTPRequestHandler):
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if "taskId" in data:
+            assert "Return only JSON for Lord Studio" in data["prompt"] and data.get("format", "txt") == "txt"
+            assert data.get("context") is None
+            result = json.dumps({"app": "tasks", "theme": "night", "language": "en", "title": "Release list",
+                                 "columns": ["Deliverable"], "rows": [["Check the report", False]]})
+            body = json.dumps({"taskId": data["taskId"], "workspaceId": data["workspaceId"], "result": result}).encode()
+            mime = "application/json"
+        else:
+            assert data["stream"]
+            item = {"choices": [{"delta": {"content": "# Draft\nRecorded sales"}, "finish_reason": "stop"}]}
+            body = ("data: " + json.dumps(item) + "\n\ndata: [DONE]\n\n").encode()
+            mime = "text/event-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def exercise(browser, origin, temp):
+    page = browser.new_page(viewport={"width": 375, "height": 812}, locale="en-US", accept_downloads=True)
+    page.set_default_timeout(7000)
+    errors, requests = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("request", lambda req: requests.append(req.url))
+    page.goto(origin + "/#signup")
+    page.locator("#handle").fill("studio_member")
+    page.locator("#password").fill("synthetic-password")
+    page.locator("#authGo").click()
+    expect(page.locator("#desk")).to_be_visible()
+    if page.locator("html").get_attribute("lang") == "ar":
+        page.locator("#lang").click()
+    page.locator("#openStudio").click()
+    tools = page.locator("dialog.suite-dialog")
+
+    def pick(name):
+        tools.get_by_role("button", name=name, exact=True).click()
+
+    pick("Lord Studio")
+    tools.locator(".app-builder summary").click()
+    tools.get_by_label("App brief", exact=True).fill("اعملي لوحة لحساب الأرباح والمصاريف بالجنيه")
+    pick("Build & preview")
+    editor = tools.locator(".artifact-editor")
+    frame = page.frame_locator(".artifact-preview .studio-app")
+    expect(frame.locator("h1")).to_have_text("الأرباح والمصاريف")
+    assert tools.evaluate("el=>el.scrollWidth<=el.clientWidth")
+    assert frame.locator("html").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    assert frame.locator("html").evaluate("""el=>{
+        try{parent.document.body;return false}catch{}
+        try{localStorage.length;return false}catch{}
+        return window.origin==='null';
+    }""")
+    dangerous = '</script><img src="https://invalid.example/call">'
+    for kind, label, amount in [("in", dangerous, "٣٠٫٢٥"), ("out", "ورق", "10.05")]:
+        frame.get_by_label("البيان", exact=True).fill(label)
+        frame.get_by_label("المبلغ", exact=True).fill(amount)
+        frame.get_by_label("النوع", exact=True).select_option(kind)
+        frame.get_by_role("button", name="إضافة", exact=True).click()
+    expect(frame.locator("article")).to_have_count(2)
+    expect(frame.locator(".total")).to_contain_text("٢٠٫٢٠")
+    expect(frame.locator("img")).to_have_count(0)
+    pick("Save")
+    expect(editor.get_by_text("Version history · v1")).to_be_visible()
+    editor.get_by_label("App colors").select_option("night")
+    expect(frame.locator("body")).to_have_class("night")
+    expect(frame.locator("article")).to_have_count(2)
+    editor.get_by_label("App heading").fill("الشركة")
+    expect(frame.locator("h1")).to_have_text("الشركة")
+    pick("Save")
+    pick("Version history · v2")
+    tools.get_by_label("Earlier revision", exact=True).select_option("1")
+    pick("Restore as new revision")
+    expect(editor.get_by_text("Version history · v3")).to_be_visible()
+    expect(frame.locator("body")).to_have_class("mint")
+    pick("New file")
+    pick("الأرباح والمصاريف")
+    expect(frame.locator(".total")).to_contain_text("٢٠٫٢٠")
+    with page.expect_download() as download:
+        pick("Download app code")
+    path = Path(temp, "studio.html")
+    download.value.save_as(path)
+    offline = browser.new_page()
+    offline.goto(path.as_uri())
+    expect(offline.locator(".total")).to_contain_text("٢٠٫٢٠")
+    expect(offline.locator("img")).to_have_count(0)
+    offline.locator("article button").last.click()
+    expect(offline.locator(".total")).to_contain_text("٣٠٫٢٥")
+    offline.close()
+    with page.expect_download() as saved:
+        pick("Save & download")
+    assert saved.value.suggested_filename == "Lord-AI.html"
+    assert b"function runApp(" in Path(saved.value.path()).read_bytes()
+    assert "/api/lord/file?" in saved.value.url and "revision=3" in saved.value.url, saved.value.url
+    pick("Transform")
+    dialog = page.locator(".transform-dialog")
+    expect(dialog).to_be_visible()
+    assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth")
+    assert "-10.05" in dialog.locator("textarea").input_value()
+    for ext, member in [("xlsx", "xl/worksheets/sheet1.xml"), ("docx", "word/document.xml"), ("pptx", "ppt/slides/slide1.xml")]:
+        with page.expect_download() as download:
+            dialog.locator('[data-format="'+ext+'"]').click()
+        with ZipFile(download.value.path()) as package:
+            content = package.read(member)
+            assert b"10.05" in content and b"<img" not in content
+            if ext == "xlsx":
+                assert b"<v>-10.05</v>" in content and b"<v>30.25</v>" in content
+    dialog.locator("textarea").fill("العائد ٣٠ جنيه\nمصروفات ١٠ جنيه\nصافي الربح ٢٠ جنيه")
+    for ext, signature in [("html", b"<!doctype html>"), ("pdf", b"%PDF-1.4"), ("png", b"\x89PNG")]:
+        with page.expect_download() as download:
+            dialog.locator('[data-format="'+ext+'"]').click()
+        assert Path(download.value.path()).read_bytes().startswith(signature)
+    dialog.locator("textarea").fill("The report is ready.")
+    if dialog.locator('[data-format="wav"]').is_visible():
+        with page.expect_download() as recording:
+            dialog.locator('[data-format="wav"]').click()
+        assert Path(recording.value.path()).read_bytes().startswith(b"RIFF")
+    dialog.get_by_role("button", name="Close").click()
+    expect(editor.get_by_text("Version history · v3")).to_be_visible()
+    # Research payload is the *current selection*, including reference URLs.
+    def research_capabilities(route):
+        if route.request.method != "GET":
+            return route.continue_()
+        response = route.fetch()
+        data = response.json()
+        data["engine"]["work"] = True
+        data["engine"]["access"].update({"webSearch": True, "research": True})
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/studio", research_capabilities)
+    page.route("**/api/work-tools", lambda route: route.fulfill(json={"ticket": "fixture", "revision": 0,
+        "via": ["native", "crossref"], "checked": "2026-12-18", "items": [
+            {"title": "Study 1", "text": "First excerpt", "date": "2025", "url": "https://first.example/"},
+            {"title": "Study 2", "text": "Second excerpt", "date": "2026", "url": "https://second.example/"}]}))
+    pick("Research & team")
+    tools.get_by_label("Research question", exact=True).fill("Energy")
+    pick("Find sources")
+    tools.get_by_label("Study 1", exact=True).uncheck()
+    pick("Transform")
+    copy = dialog.locator("textarea").input_value()
+    assert "First excerpt" not in copy and "Second excerpt" in copy and "https://second.example/" in copy
+    with page.expect_download() as report:
+        dialog.locator('[data-format="docx"]').click()
+    with ZipFile(report.value.path()) as package:
+        document = package.read("word/document.xml")
+        assert b"second.example" in document and b"first.example" not in document
+    dialog.get_by_role("button", name="Close").click()
+    pick("Lord Studio")
+    tools.get_by_text("Create from a brief", exact=True).click()
+    tools.get_by_label("Output file", exact=True).select_option("app")
+    tools.get_by_label("File brief", exact=True).fill("Build a task tracker")
+    pick("Generate draft with Agent")
+    runs = page.locator("dialog.agent-runs")
+    runs.get_by_role("button", name="Transform", exact=True).click(timeout=15000)
+    assert "Check the report" in dialog.locator("textarea").input_value()
+    with page.expect_download() as agent:
+        dialog.locator('[data-format="xlsx"]').click()
+    with ZipFile(agent.value.path()) as package:
+        assert b"Check the report" in package.read("xl/worksheets/sheet1.xml")
+    dialog.get_by_role("button", name="Close").click()
+    runs.get_by_role("button", name="Open app", exact=True).click()
+    expect(frame.locator("h1")).to_have_text("Release list")
+    frame.locator('input[type="checkbox"]').check()
+    expect(frame.locator("s")).to_have_text("Check the report")
+    pick("Close")
+    page.locator("#chatMode").click()
+    page.locator("#prompt").fill("Build a profit dashboard")
+    page.locator("#submit").click()
+    reply = page.locator("#messages")
+    reply.get_by_role("button", name="Transform", exact=True).click(timeout=12000)
+    assert "Recorded sales" in dialog.locator("textarea").input_value()
+    dialog.get_by_role("button", name="Close").click()
+    reply.get_by_role("button", name="Build app", exact=True).click()
+    expect(frame.locator("h1")).to_have_text("Profits & expenses")
+    pick("Close")
+    page.locator("#agentMode").click()
+    page.locator("#launchApps").click()
+    apps = page.locator("dialog.lord-apps")
+    apps.locator('[data-app="Business"]').click()
+    for i, amount in enumerate(["500", "300", "50"]):
+        apps.locator('input[type="number"]').nth(i).fill(amount)
+    apps.get_by_role("button", name="Calculate locally", exact=True).click()
+    apps.get_by_role("button", name="Transform", exact=True).click()
+    assert "30.00%" in dialog.locator("textarea").input_value()
+    dialog.get_by_role("button", name="Close").click()
+    apps.locator(".apps-bar button").first.click()
+    apps.locator('[data-app="Developer"]').click()
+    apps.locator("textarea").fill("Build a percentage calculator")
+    apps.get_by_role("button", name="Build interactive app from brief").click()
+    expect(frame.locator("h1")).to_have_text("Calculator")
+    frame.get_by_label("First number").fill("6")
+    frame.get_by_label("Second number").fill("0")
+    expect(frame.locator(".stats")).to_contain_text("—")
+    frame.get_by_label("Second number").fill("8")
+    expect(frame.locator(".total")).to_contain_text("75.00 %")
+    assert not any("invalid.example" in url for url in requests)
+    assert not errors, errors
+    print("OK — Studio mobile app, isolation, data, revision restore, offline HTML, conversions, research, chat and agent workflows")
+
+
+with tempfile.TemporaryDirectory(prefix="studio-check-") as temp:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    origin = f"http://127.0.0.1:{port}"
+    broker = ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture)
+    threading.Thread(target=broker.serve_forever, daemon=True).start()
+    env = {**os.environ, "PORT": str(port), "APP_ORIGIN": origin, "DB_PATH": str(Path(temp) / "test.sqlite"),
+           "AGENT_WORKER_MODE": "external", "AGENT_EXTENDED_PROTOCOL": "1",
+           "AGENT_BROKER_URL": f"http://127.0.0.1:{broker.server_port}/run", "AGENT_BROKER_KEY": "test",
+           "CHAT_GATEWAY_URL": f"http://127.0.0.1:{broker.server_port}/chat",
+           "CHAT_GATEWAY_KEY": "local-fixture", "CHAT_MODEL": "test", "CHAT_GATEWAY_STREAM": "1", "CHAT_DAILY_TURNS": "4"}
+    worker = None
+    web = subprocess.Popen(["node", "server.mjs"], env=env)
+    try:
+        for _ in range(80):
+            try:
+                urllib.request.urlopen(origin + "/health", timeout=1).close()
+                break
+            except urllib.error.URLError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError("Local web fixture did not start")
+        worker = subprocess.Popen(["node", "lib/agent-worker.mjs"], env=env)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.getenv("CHROME_BIN", "/usr/bin/chromium"), args=["--no-sandbox"])
+            exercise(browser, origin, temp)
+            browser.close()
+    finally:
+        broker.shutdown()
+        if worker:
+            worker.terminate()
+            worker.wait(timeout=10)
+        web.terminate()
+        web.wait(timeout=10)

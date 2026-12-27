@@ -1,3 +1,5 @@
+import {transformButton} from './transform.js';
+import {studioDraft} from './studio-preview.js';
 import {citationReview,reportText,sourceLabel} from './research-evidence.js';
 import {taskSpace} from './task-space.js';
 import {reportAnswer} from './report-answer.js';
@@ -535,6 +537,14 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       }).catch(()=>{});
     }
     if(job.office&&!site)assets.append(download(csv?'xlsx':'docx',true));
+    if(job.result){
+      const ar=lang()==='ar',sources=job.control?.sources;
+      const value=sources?.length&&job.format==='txt'?reportText(job.result,sources,citationReview(job.result,sources),ar):job.result;
+      assets.append(transformButton({value,format:job.format,ar,request,current:()=>dialog.open&&session===owner()}));
+      if(editResult&&job.format==='txt'&&studioDraft(job.result).category==='app'){
+        assets.append(button(tr('فتح التطبيق','Open app'),()=>{dialog.close();return editResult(job.id)}));
+      }
+    }
     if(editResult&&!job.summary)assets.append(button(lang()==='ar'?'تحرير أو مشاركة':'Edit or share',()=>{dialog.close();return editResult(job.id)}));
     if(editResult)assets.append(button(tr('حفظ كمهارة','Save as Skill'),()=>{dialog.close();return editResult(job.id,'skills')}));
     if(editResult&&!job.summary&&job.format==='txt'&&pythonSnippet(job.result)){
@@ -612,7 +622,11 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     }
     if(job.context?.previous)context.append(button(t('previous'),()=>open(job.context.previous,[...later,job.id])));
     if(job.context?.message&&!job.context.previous)context.append(element('p',t('referenceMessage')));
-    if(job.context?.attachment){
+    if(job.control?.assistantTool){
+      const tool=job.control.assistantTool;
+      const label=tool==='web_search'?tr('بحث الويب','Web search'):tool==='web_fetch'?tr('قراءة صفحة','Page read'):tr('بدون أدوات','No tools');
+      context.append(element('p',(job.control.assistantName||tr('نسخة سابقة من مساعد','Earlier assistant version'))+' · '+label));
+    }else if(job.context?.attachment){
       const ref=element('p',t(job.summary?'files':'attachment')+' · ');
       ref.append(element('bdi',job.context.attachment));context.append(ref);
     }
@@ -648,7 +662,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     }
     return chain.length?history:null;
   }
-  const canReply=job=>job?.state==='complete'&&!job.summary&&Boolean(followUp&&enabled()&&canFollowUp());
+  const canReply=job=>job?.state==='complete'&&!job.summary&&job.control?.assistantName!==null&&Boolean(followUp&&enabled()&&canFollowUp());
   function drawReply(job){
     footer.replaceChildren();
     if(!canReply(job))return;
@@ -659,7 +673,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     const note=element('p',undefined,'run-reply-note');
     note.id='runReplyNote';note.setAttribute('role','status');
     const input=element('textarea');
-    input.value=draft.text;input.rows=1;input.maxLength=2000;
+    const custom=!!job.control?.assistantTool;
+    input.value=draft.text;input.rows=1;input.maxLength=custom?950:2000;
     input.placeholder=t('reply');input.setAttribute('aria-label',t('reply'));
     input.setAttribute('aria-describedby',note.id);
     const selectedJob=()=>dialog.open&&user===session&&owner()===user&&selected===job.id;
@@ -671,12 +686,15 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     expand.title=t('followUp');expand.setAttribute('aria-label',expand.title);expand.append(icon('followUp'));
     const send=element('button',undefined,'run-send');
     send.type='submit';send.title=t('send');send.setAttribute('aria-label',send.title);send.append(icon('send'));
-    box.append(expand,input,send);form.append(box,note);footer.append(form);
+    if(!custom)box.append(expand);
+    box.append(input,send);form.append(box,note);footer.append(form);
     function paint(){
       input.dir=input.value?'auto':lang()==='ar'?'rtl':'ltr';
       input.readOnly=expand.disabled=draft.busy;
       send.disabled=draft.busy||!input.value.trim();
-      const message=t(draft.busy?'sending':draft.error||'quota');
+      const message=custom&&!draft.busy&&!draft.error?
+        tr('المتابعة بنفس المساعد وملفاته، بدون أدوات. بتستهلك من حصتك.','Follow up with the same assistant and files, without tools. Uses your allowance.'):
+        t(draft.busy?'sending':draft.error||'quota');
       if(note.textContent!==message)note.textContent=message;
       note.setAttribute('data-error',String(Boolean(draft.error)));
     }
@@ -707,7 +725,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     form.onsubmit=async event=>{
       event.preventDefault();
       const title=input.value.trim();
-      if(!selectedJob()||!canReply(detail)||draft.busy||!title||title.length>2000)return;
+      if(!selectedJob()||!canReply(detail)||draft.busy||!title||title.length>input.maxLength)return;
       // Retain the receipt across connection loss and retries. A changed
       // prompt represents a different request to the existing task queue.
       if(draft.request?.title!==title)draft.request={title,requestId:crypto.randomUUID()};
@@ -715,7 +733,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       drafts.set(job.id,draft);paint();
       let result;
       try{
-        result=await request('/api/work',{mode:'agent',run:true,format:'auto',previous:job.id,...draft.request});
+        result=custom?await request('/api/custom-agents',{action:'follow',previous:job.id,title,request:draft.request.requestId}):
+          await request('/api/work',{mode:'agent',run:true,format:'auto',previous:job.id,...draft.request});
         if(!result?.id)throw Error('unexpected_reply');
       }catch(e){
         draft.busy=false;
@@ -880,7 +899,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
           answer.append(element('p',tr('راجع الإحالات. بعض أرقام المراجع أو الصفحات ناقصة أو غير مطابقة.','Check the report for missing or mismatched references and page numbers.')));
       }
     }
-    if(!c.attempt||!['running','paused','uncertain'].includes(job.state))return;
+    if(!c.attempt||!['running','paused','uncertain'].includes(job.state)||c.assistantName===null&&job.state!=='running')return;
     if(job.state==='running'&&c.stopping){
       answer.append(element('p',tr('طلب الإيقاف وصل. في انتظار تأكيد توقف المهمة…','Stop requested. Waiting for confirmation…')));
       return;
@@ -1059,7 +1078,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       view.prepend(icon('website'));answer.append(view);
     }
     if(job.independent===true)answer.append(element('small',tr('مستقلة · نص فقط','Independent · text only'),'run-independent'));
-    if(job.independent!==true&&job.state==='running'&&browser&&!browser.hidden){
+    if(!job.control?.assistantTool&&job.independent!==true&&job.state==='running'&&browser&&!browser.hidden){
       answer.append(button(lang()==='ar'?'شاهد المتصفح':'View browser',()=>{
         if(!dialog.open||selected!==job.id||owner()!==session)return;
         browser.dispatchEvent(new CustomEvent('preview-task',{detail:job.id}));
@@ -1077,6 +1096,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         notes.push(summary+' · '+v.checks.length+'/'+v.checks.length);
         if(v.repaired)notes.push(ar?'تم التصحيح وإعادة الفحص':'Corrected and rechecked');
         if(v.evidence.python==='done')notes.push(ar?'نجحت اختبارات Python':'Python tests passed');
+        if(v.evidence.codeReview==='static')notes.push(tr('تمت مراجعة الكود بدون تشغيله','Code reviewed without execution'));
         if(v.evidence.browser)notes.push(ar?'تم فتح الصفحة في المتصفح':'Page opened in browser');
         if(v.evidence.file)notes.push(ar?'تم فحص الملف':'File checked');
       }else{

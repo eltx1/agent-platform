@@ -3,6 +3,8 @@ import {creativePanel} from './creative.js';
 import {voiceChat} from './voice.js';
 import {reportAnswer} from './report-answer.js';
 import {livePanel} from './live.js';
+import {appIntent} from './interactive-app.js';
+import {transformButton} from './transform.js';
 import {taskStudio} from './studio.js';
 import {inlinePreview} from './studio-preview.js';
 import {documentFile} from './documents.js';
@@ -226,7 +228,7 @@ async function request(path,data,signal){
  if(path==='/api/private-chat')options.headers.Accept='application/x-ndjson';
  const authRequest=['/api/register','/api/login','/api/auth/google','/api/auth/google/start'].includes(path);
  const browserRequest=path==='/api/browser';
- if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
+ if(authRequest||browserRequest||['/api/work-tools','/api/lord','/api/custom-agents'].includes(path))Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
  const adLookup=path.startsWith('/api/placement?');
  if(path==='/api/talk'&&data?.op==='close')options.keepalive=true;
  const nativeRequest=['/api/talk','/api/admin/engine/diagnostics','/api/agent-identity','/api/agent-insights','/api/admin/engine/inspect','/api/admin/engine/catalog','/api/project-session','/api/agent-memory','/api/agent-skills','/api/agent-preferences','/api/engine'].includes(path);
@@ -492,6 +494,10 @@ async function threadView(){
       }
       if(item.mode==='reply')reply.append(reportAnswer(request,()=>language,item.id),
         chatButton(ar?'تحرير أو مشاركة':'Edit or share',()=>studioUI.open('files',item.id)));
+      if(item.mode==='reply'){
+        reply.append(transformButton({value:item.result,title:item.title,ar,request,current:()=>ticket===threadVersion&&owner===state.user?.handle}));
+        if(appIntent(item.title))reply.append(chatButton(ar?'ابني التطبيق':'Build app',()=>studioUI.open('files',{appBrief:item.title})));
+      }
       const actions=node('div','','turn-tools');
       const forkId=crypto.randomUUID(),runId=crypto.randomUUID();
       actions.append(chatButton(ar?'تفرّع من هنا':'Branch from here',async()=>{
@@ -822,10 +828,10 @@ $('launchApps').onclick=async()=>{
    const {lordApps}=await import('./lord-apps.js');
    if(state.user?.handle!==current||$('desk').hidden||document.querySelector('dialog[open]'))return;
    appsUI??=lordApps({
-     language:()=>language,owner:()=>state.user?.handle,
+     request,language:()=>language,owner:()=>state.user?.handle,
      prepare:e=>{if(!navigator.connection?.saveData&&state.user?.membership?.tokens?.remaining!==0)prepareTask(e)},
      privateBrowser:()=>{if($('openBrowser').hidden)return notify(language==='ar'?'المتصفح غير متاح':'Browser unavailable');$('openBrowser').click()},
-     studio:(tab,seed)=>studioUI.open(tab,'',seed).catch(report),
+     studio:(tab,seed)=>studioUI.open(tab,tab==='files'&&seed?.appBrief?seed:'',seed).catch(report),
      generate:prompt=>{creativeUI.open('image');$('mediaPrompt').value=prompt},
      async vision(title,file,active){
        const expectedHandle=state.user?.handle,requestId=crypto.randomUUID();

@@ -1,0 +1,11 @@
+dialog.suite-dialog .connection-directory{display:grid;min-width:0;gap:8px}
+.connection-directory :is(h3,h4){margin:0;line-height:1.45}
+.connection-directory h4{color:var(--ws-key);font-size:.95rem;grid-column:1/-1}
+.connection-directory .connection-group{min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-block-start:12px;align-items:start}
+.connection-directory .work-source[open]{grid-column:1/-1}
+.connection-directory .work-source>summary{font-size:.92rem;overflow-wrap:anywhere}
+.connection-directory :is(div,label,pre){min-width:0;overflow-wrap:anywhere}
+.connection-directory [role=status]:empty,.connection-directory [hidden]{display:none!important}
+.connection-directory small{line-height:1.65}
+.connection-directory .work-preview{overflow:auto;max-height:260px;white-space:pre-wrap;unicode-bidi:plaintext}
+@media(max-width:620px){.connection-directory .connection-group{grid-template-columns:minmax(0,1fr)}}

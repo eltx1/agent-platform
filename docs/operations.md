@@ -78,6 +78,10 @@ The optional OmniRoute estimate totals only positive reported prices for the sam
 6. Test a private [Studio snapshot](studio-sharing.md) in a signed-out browser. Revoke it and confirm the same URL is no longer readable. Revoke a second device at the account screen and confirm it cannot refresh data.
 7. End a paid trial before changing production defaults. Keep operator credits distinct from provider funds and member plans. Never put account tokens, draft contents, signing keys or raw inference headers in a public report.
 
+## Personal workspace checks
+
+Before rolling out a permission change, compare the web and worker revisions. The account tables for assistants, their runs and skill ratings are additive. Retain them on rollback. A worker that predates the assistant policy must not receive pending assistant tasks. Drain or pause work and verify matching builds before resuming. Preserve the connection key and check readiness and live consent separately for each [app connection](app-connections.md). Verify which voice engines are actually available with the [Transform checks](interactive-studio.md). Follow the [release matrix](acceptance.md#personal-workspace-acceptance) before describing a provider as tested.
+
 ## Runtime settings
 
 The zero-grant tenant loads the device speech adapter with the existing dialog role. Its internal delegation role can start only the listed specialists. Host-specific browsing, repository reads and search retain dedicated scopes. The ordinary chat role receives no tool catalog. Explicit skill selection reads reviewed material on demand. Routine turns skip repeated bootstrap context and omit automatic skill listings. Check [the setup](../infra/tenant/live/network.mjs) against the pinned release before changing any constraints.

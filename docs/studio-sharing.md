@@ -1,5 +1,7 @@
 # Studio and client links
 
+See [Interactive apps and Transform](interactive-studio.md) for the isolated preview, editable data, downloadable HTML and output formats. Sharing a saved revision can include its rows. Review the entire snapshot first.
+
 ## From a brief to an editable result
 
 Choose **Lord Studio → Create from a brief** when an agent route is available. A new request uses the existing agent queue, task reviews, account limits and OpenClaw workspace. It sends the brief and short formatting instructions. The editor contents and source chat are excluded. The optional estimate includes those instructions.

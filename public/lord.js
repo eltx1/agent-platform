@@ -1,4 +1,6 @@
-import {csvTools,templateInputs,skillSource,comparisonFiles} from './skill-tools.js';
+import {csvTools,templateInputs,skillSource,comparisonFiles,skillMarketplace} from './skill-tools.js';
+import {fromBrief,readApp,previewApp,appHTML} from './interactive-app.js';
+import {transformButton,saveBlob} from './transform.js';
 import {studioDraft,previewNode,studioBrief,siteFields,revisionSpan} from './studio-preview.js';
 import {studioMedia} from './media-editor.js';
 import {documentFile} from './documents.js';
@@ -125,7 +127,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
   const kind=tab==='memory'?'memory':tab==='skills'?'template':'draft';
   const templates=kind==='template',memory=kind==='memory',studio=kind==='draft';
   const categories=memory?[['style',t('الأسلوب','Style')],['preference',t('تفضيل','Preference')],['project',t('مشروع','Project')],['decision',t('قرار','Decision')]]:
-    templates?[['task',t('مهمة يدوية','Manual task')]]:[['docx','Word'],['xlsx','Excel · CSV'],['pptx','PowerPoint'],['site',t('موقع ويب','Website')],['txt',t('نص','Text')]];
+    templates?[['task',t('مهمة يدوية','Manual task')]]:[['docx','Word'],['xlsx','Excel · CSV'],['pptx','PowerPoint'],['site',t('موقع ويب','Website')],['app',t('تطبيق تفاعلي','Interactive app')],['txt',t('نص','Text')]];
   heading(memory?'Memory':templates?'Skills':'Studio');
   if(templates){
     const call=async data=>{
@@ -149,42 +151,10 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     if(prepareTask&&d.engine.access.executeSkills)text.addEventListener('focus',prepareTask);
     const extract=d.engine.acpSource&&d.engine.access.executeSkills?skillSource({panel,add,field,button,tr:t,current,documentFile,
       changed:()=>{budget.querySelector('p').textContent=''}}):()=>'';
-    const query=field(panel,t('تصفية المهارات','Filter skills'),'','search',100);
-    const area=field(panel,t('نوع المهارة','Skill category'),'all',[
-      ['all',t('كل المهارات','All skills')],['research',t('البحث','Research')],['data',t('البيانات','Data')],
-      ['coding',t('البرمجة','Programming')],['marketing',t('التسويق','Marketing')],
-      ['shared',t('مهارات ClawHub المشتركة','Shared ClawHub guides')],['personal',t('نسخي الخاصة','My private copies')]]);
-    const count=add('small');count.setAttribute('role','status');panel.append(count);
     const budget=add('div');panel.append(budget);
     estimateBox({root:budget,add,button,field,tr:t,request,current,guides:items,read:()=>({text:text.value+extract(),channel:'agent'})});
     text.addEventListener('input',()=>{budget.querySelector('p').textContent=''});
-    const grid=add('div','','lord-grid');panel.append(grid);
-    function render(){
-      grid.replaceChildren();
-      const visible=items.filter(x=>(area.value==='all'||area.value===(x.personal?'personal':x.en?x.role:'shared'))&&
-        [...guideLabels(x),x.slug,x.publisher,x.role].join(' ').toLowerCase().includes(query.value.toLowerCase().trim()));
-      const total=new Set(visible.map(x=>x.sha)).size;
-      count.textContent=(d.engine.access.executeSkills?t('أدلة مختلفة للتشغيل عبر OpenClaw','Distinct guides to run with OpenClaw'):t('أدلة مختلفة للقراءة','Distinct guides to read'))+' · '+total+
-        (visible.length===total?'':t(' · تشمل القائمة نسخًا لها صلاحيات منفصلة',' · Copies have separate permissions'));
-      if(!total)grid.append(add('p',t('جرّب تغيير النوع أو عبارة البحث.','Try another category or search term.')));
-      for(const x of visible){
-        const card=add('div','','work-source lord-card'),info=add('pre','','lord-preview');
-        info.hidden=true;
-        const name=t(...guideLabels(x));
-        const controls=row(button(t('التعليمات','Instructions'),async()=>{
-          if(!info.hidden){info.hidden=true;return}
-          const r=await call({action:'guide',id:x.id});
-          if(current()&&r.sha===x.sha){info.textContent=r.body;info.hidden=false}
-        }));
-        if(d.engine.access.executeSkills)controls.append(button(t('تشغيل','Run'),async()=>{
-          const title=text.value.trim();if(!title)return text.focus();
-          await run(x,title,extract());
-        },'primary'));
-        card.append(add('strong',name),add('small',(x.en?'Lord AI':'ClawHub · @'+x.publisher+'/'+x.slug)+' · '+x.version),controls,info);
-        grid.append(card);
-      }
-    }
-    area.onchange=query.oninput=render;render();
+    skillMarketplace({panel,items,add,field,button,row,t,current,run,call,access:d.engine.access,guideLabels,text,extract,budget});
     panel.append(button(t('المهارات الأصلية وطلبات ClawHub','Native skills & ClawHub requests'),()=>open('workspace')),
       add('h3',t('قوالبي اليدوية','My manual templates')));
   }
@@ -194,7 +164,23 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
   const list=add('div','','suite-panel'),editor=add('div','','suite-panel'),sharing=add('div','','suite-panel'),links=add('div','','suite-panel');
   let source='',serial=0,dirty=false;
   const replace=()=>!dirty||confirm(t('تجاهل التعديلات غير المحفوظة؟','Discard unsaved edits?'));
+  function build(text,preset){
+    if(!replace())return;
+    const spec=fromBrief(text,t,preset);
+    edit({name:spec.title,body:JSON.stringify(spec),category:'app'});
+    dirty=true;editor.scrollIntoView({block:'nearest'});
+  }
   if(studio){
+    const builder=add('details','','studio-import app-builder');
+    builder.append(add('summary',t('إنشاء تطبيق تفاعلي','Build an interactive app')),
+      add('small',t('ابدأ بقالب محلي من وصفك. للتخصيص بالإيجنت، اختر «تطبيق تفاعلي» في «إنشاء ملف من وصف».','Start from a local template. For agent generation, choose Interactive app under Create from a brief.')));
+    const brief=field(builder,t('وصف التطبيق','App brief'),'','area',1500);
+    brief.placeholder=t('اعملي لوحة لحساب الأرباح والمصاريف بالجنيه','Build a profit and expense dashboard in USD');
+    const preset=field(builder,t('قالب التطبيق','App template'),'auto',[
+      ['auto',t('من الوصف','Match brief')],['ledger',t('لوحة الأرباح والمصاريف','Profit dashboard')],
+      ['tasks',t('قائمة مهام','Task list')],['calculator',t('حاسبة','Calculator')],['register',t('سجل ببيانات مخصصة','Custom register')]]);
+    builder.append(button(t('إنشاء ومعاينة','Build & preview'),()=>build(brief.value,preset.value),'primary'));
+    panel.append(builder);
     if(d.agentReady){
       const compose=add('details','','studio-import');
       compose.append(add('summary',t('إنشاء ملف من وصف','Create from a brief')),
@@ -349,18 +335,26 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const describe=()=>{
       hint.textContent=category.value==='pptx'?t('أول سطر عنوان الشريحة. افصل الشرائح بسطر ---، بحد ١٤ سطرًا و٩٠٠ حرف للشريحة.','Start each slide with a heading. Separate slides with --- on its own line. Up to 14 lines and 900 characters per slide.'):
         category.value==='xlsx'?t('جدول CSV بعناوين وأعمدة مفصولة بفواصل.','Enter CSV with column headers and comma-separated cells.'):
+        category.value==='app'?t('معاينة معزولة. احفظ لتثبيت البيانات والتصميم. ملف HTML يشمل الصفوف الحالية ويعمل محليًا، وتعديلاته مؤقتة.','Isolated preview. Save to keep data and design. The offline HTML includes current rows. Its edits last until reload.'):
         category.value==='site'?t('صفحة واحدة مع زر داخلي ومن قسم إلى ستة أقسام.','One page with internal navigation and one to six sections.'):''};
     function show(){
       preview.replaceChildren();if(!studio)return;
       try{
-        preview.append(previewNode(body.value,category.value,t));
+        if(category.value==='app'){
+          const frame=previewApp(body.value,value=>{
+            if(!current()||rev!==serial||category.value!=='app'||frame.parentNode!==preview)return;
+            body.value=value;dirty=true;seq++;draftShare.replaceChildren();
+            status.textContent=t('تغيّرت البيانات. احفظ النسخة للاحتفاظ بها.','Data changed. Save this version to keep it.');
+          });
+          preview.append(frame);
+        }else preview.append(previewNode(body.value,category.value,t));
         return true;
       }catch{
         preview.textContent=t('راجع تنسيق الملف لإظهار المعاينة والتنزيل. تقدر تحفظ المسودة دلوقتي.','Check the format to preview and download. You can still save the draft.');
         return false;
       }
     }
-    category.onchange=()=>{if(!body.value&&category.value==='site')body.value=site;syncSite();describe();show()};
+    category.onchange=()=>{if(!body.value&&category.value==='site')body.value=site;if(!body.value&&category.value==='app')body.value=JSON.stringify(fromBrief('',t,'ledger'));syncSite();describe();show()};
     syncSite();describe();show();
     let seq=0,saving=false;
     const draftShare=add('div');
@@ -434,7 +428,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     }
     editor.oninput=event=>{
       if(![name,category,body,enabled,outputFormat,required].includes(event.target))return;
-      dirty=true;seq++;draftShare.replaceChildren();show();
+      dirty=true;seq++;draftShare.replaceChildren();if([category,body].includes(event.target))show();
     };
     async function save(){
       const count=seq;
@@ -455,11 +449,23 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       reviewRevision();historyButton();await saved();return rev===serial&&!dirty;
     }
     controls.append(button(t('حفظ','Save'),save,'primary'));
-    if(studio)controls.append(button(t('حفظ وتنزيل','Save & download'),async()=>{
+    if(studio)controls.append(transformButton({value:()=>body.value,title:()=>name.value,format:()=>category.value,request,ar:t(true,false),current:()=>current()&&rev===serial}),
+      button(t('تنزيل كود التطبيق','Download app code'),()=>downloadApp(),'app-download'),
+      button(t('حفظ وتنزيل','Save & download'),async()=>{
       if(!show()||!await save())return;
+      if(category.value==='app'&&/AgentPlatformAndroid\//.test(navigator.userAgent))return downloadApp();
       const a=add('a');a.href='/api/lord/file?'+new URLSearchParams({id:x.id,revision:x.revision});
-      a.download='Lord-AI.'+(category.value==='site'?'zip':category.value);a.click();
+      a.download='Lord-AI.'+(category.value==='site'?'zip':category.value==='app'?'html':category.value);a.click();
     }));
+    async function downloadApp(){
+      if(!current()||rev!==serial||category.value!=='app')return;
+      return saveBlob(new Blob([appHTML(body.value)],{type:'text/html;charset=utf-8'}),'Lord-Studio.html',()=>current()&&rev===serial);
+    }
+    if(studio){
+      const code=controls.querySelector('.app-download');
+      const toggle=()=>{code.hidden=category.value!=='app'};
+      category.addEventListener('change',toggle);toggle();
+    }
     if(templates&&x.pair){
       const resolve=templateInputs({editor,body,hint,add,field,tr:t});
       editor.append(add('small',t('هنبعت للورد عمودي المقارنة بس، من غير ما نرسلهم للمودل. التعليمات عنوان التقرير. الأعمدة','Only these two columns go to Lord for comparison. No model receives the data. Instructions label the report.')+' · '+x.pair.key+' / '+x.pair.amount));
@@ -586,7 +592,8 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       if(item.title.length>1500)status.textContent=t('راجع تعليمات القالب. الحد الأقصى ١٥٠٠ حرف.','Review the shortened instructions. Templates support up to 1,500 characters.');
       editor.scrollIntoView({block:'nearest'});return;
     }
-    edit({name:title,...studioDraft(item.draft??item.result,item.format)});
+    const draft=studioDraft(item.draft??item.result,item.format);
+    edit({name:draft.category==='app'?readApp(draft.body).title:title,...draft});
     sharing.replaceChildren(shareBlock(id,item.result));
     editor.scrollIntoView({block:'nearest'});
   }
@@ -610,6 +617,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     block.append(create);return block;
   }
   selection.onchange=()=>load(selection.value).catch(()=>{status.textContent=t('تعذر فتح النتيجة','Could not open this result')});
-  if(focus){selection.value=focus;await load(focus)}
+  if(studio&&typeof focus?.appBrief==='string')build(focus.appBrief,'auto');
+  else if(focus){selection.value=focus;await load(focus)}
   if(studio)await refreshLinks();
 }

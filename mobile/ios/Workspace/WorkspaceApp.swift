@@ -50,7 +50,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKScrip
         super.viewDidLoad()
         let native = Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier") as? String != nil
         let config = WKWebViewConfiguration()
-        config.applicationNameForUserAgent = native ? "AgentPlatformIOS/2" : "AgentPlatformIOS/1"
+        config.applicationNameForUserAgent = (native ? "AgentPlatformIOS/2" : "AgentPlatformIOS/1") + " LordVoice/2"
         config.allowsInlineMediaPlayback = true
         if native { config.userContentController.add(self, name: "LordNativeAds") }
         config.userContentController.addScriptMessageHandler(voice, contentWorld: .page, name: "LordSpeech")

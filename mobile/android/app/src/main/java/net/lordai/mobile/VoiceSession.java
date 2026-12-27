@@ -37,21 +37,23 @@ final class VoiceSession {
             String action = data.getString("action");
             String tag = data.getString("id");
             if (!tag.matches("[a-zA-Z0-9-]{1,60}")) return;
-            if (action.equals("stop")) { stop(); return; }
+            if (action.equals("stop")) { if (tag.equals(id)) stop(); return; }
             if (!action.equals("listen") && !action.equals("speak")) return;
             stop();
             int token = serial;
             id = tag;
             reply = caller;
-            String language = data.optString("lang").equals("ar-EG") ? "ar-EG" : "en-US";
+            String language = data.optString("lang");
+            if (!language.matches("ar-(EG|SA|AE|JO)|en-(US|GB)")) { finish(token,"unavailable",""); return; }
+            boolean partial = data.optString("partial").equals("yes");
             if (action.equals("speak")) {
                 String text = data.optString("text");
                 if (text.length() > 500 || text.isEmpty()) { finish(token,"error",""); return; }
                 speak(token, language, text);
             } else if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                afterPermission = () -> listen(token, language);
+                afterPermission = () -> listen(token, language, partial);
                 activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE);
-            } else listen(token, language);
+            } else listen(token, language, partial);
         } catch (Exception e) { finish(serial,"error",""); }
     }
 
@@ -76,22 +78,31 @@ final class VoiceSession {
         } catch (Exception ignored) { /* Navigation discarded the requesting frame. */ }
     }
 
-    private void listen(int token, String language) {
+    private void listen(int token, String language, boolean partial) {
         if (token != serial) return;
         try {
             if (!SpeechRecognizer.isRecognitionAvailable(activity)) { finish(token,"unavailable",""); return; }
             mic = SpeechRecognizer.createSpeechRecognizer(activity);
             mic.setRecognitionListener(new RecognitionListener() {
                 public void onResults(Bundle results) {
-                    ArrayList<String> words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (words == null || words.isEmpty()) finish(token,"silence","");
-                    else finish(token,"done",words.get(0));
+                    String value = transcript(results);
+                    if (value.isEmpty()) finish(token,"silence","");
+                    else finish(token,"done",value);
                 }
                 public void onError(int error) {
                     finish(token,error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ?
-                        "silence" : error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "denied" : "error","");
+                        "silence" : error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "denied" :
+                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ?
+                        "unavailable" : "error","");
                 }
-                public void onPartialResults(Bundle b) {}
+                public void onPartialResults(Bundle b) {
+                    if (!partial || token != serial || reply == null) return;
+                    String value = transcript(b);
+                    if (value.isEmpty() || value.length() > 2000) return;
+                    try {
+                        reply.postMessage(new JSONObject().put("id", id).put("event", "interim").put("text", value).toString());
+                    } catch (Exception ignored) { /* The next result remains authoritative. */ }
+                }
                 public void onReadyForSpeech(Bundle b) {}
                 public void onBeginningOfSpeech() {}
                 public void onRmsChanged(float value) {}
@@ -102,9 +113,16 @@ final class VoiceSession {
             Intent input = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, partial)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             mic.startListening(input);
         } catch (Exception e) { finish(token,"error",""); }
+    }
+
+    private static String transcript(Bundle results) {
+        if (results == null) return "";
+        ArrayList<String> values = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        return values == null || values.isEmpty() || values.get(0) == null ? "" : values.get(0).trim();
     }
 
     private void speak(int token, String language, String text) {

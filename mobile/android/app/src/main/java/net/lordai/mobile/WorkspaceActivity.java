@@ -61,7 +61,7 @@ public final class WorkspaceActivity extends Activity {
         boolean nativeAds = getResources().getBoolean(R.bool.gam_native)
             && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
         web.getSettings().setUserAgentString(web.getSettings().getUserAgentString()
-            + (nativeAds ? " AgentPlatformAndroid/2" : " AgentPlatformAndroid/1"));
+            + (nativeAds ? " AgentPlatformAndroid/2" : " AgentPlatformAndroid/1") + " LordVoice/2");
         if (nativeAds) {
             ads = new NativeAds(this, root, this::social);
             // No JavascriptInterface, wildcard origins, cookies or application

@@ -29,6 +29,33 @@ test('strong changes get bounded intervals without changing the original sample 
   assert.deepEqual(samples.map(x=>x.at),[1.35,1.8,2.7,3.16]);
 });
 
+test('actual frame times survive a 6 fps decoder rounding seek targets in either direction',async()=>{
+  const pixel=index=>index<9?[255,0,0,255]:index<18?[0,130,0,255]:[0,0,255,255];
+  for(const round of [Math.round,Math.floor,Math.ceil]){
+    for(const mode of ['full','no-duration','no-timestamp']){
+      const probe=at=>{
+        const index=round(at*6);
+        return {px:pixel(index),presentation:mode==='no-timestamp'?null:{
+          start:index/6,end:mode==='full'?(index+1)/6:null
+        }};
+      };
+      const samples=[.9,1.35,1.8,2.7,3.16].map((at,i,times)=>{
+        const frame=probe(at);
+        return {at,time:at,...frame,...compareFrame(frame.px,i?probe(times[i-1]).px:undefined)};
+      });
+      const ranges=await refineCuts(samples,probe,new AbortController().signal);
+      if(mode==='no-timestamp'){assert.deepEqual(ranges,[]);continue}
+      assert.deepEqual(ranges.map(w=>w.sampleSecond),[round===Math.ceil?1.35:1.8,3.16]);
+      for(const [i,at] of [1.5,3].entries()){
+        const {from,to}=ranges[i];
+        assert.ok(from<=at&&to>=at);
+        if(mode==='full')assert.ok(to-from<=.05);
+        else assert.ok(from<=at-1/6&&to-from<.18);
+      }
+    }
+  }
+});
+
 test('extra local probes are bounded and avoid reporting a midpoint for ambiguous or unavailable frames',async()=>{
   const pixel=at=>Array(3).fill(Math.floor(at/10)%2*240).concat(255);
   const samples=Array.from({length:24},(_,i)=>({at:i*10,time:i*10,px:pixel(i*10),change:240,rgbChange:240}));
@@ -108,7 +135,10 @@ test('speech strictly uses a local clip track, respects unsupported platforms an
     abort(){events.push('abort')}
   }
   class Source {
-    connect(){}
+    connect(sink){
+      assert.equal(sink.channelCount,1);
+      assert.equal(sink.channelCountMode,'explicit');
+    }
     start(){events.push('play');if(!active.keep)queueMicrotask(()=>this.onended())}
     stop(){}
   }
@@ -162,8 +192,16 @@ test('speech strictly uses a local clip track, respects unsupported platforms an
   await assert.rejects(provisional.result,{message:'provisional',draft:'one two three'});
 
   const silent=await begin();
+  active.onaudiostart();
   ended();t.mock.timers.tick(1200);
   await assert.rejects(silent.result,/no-speech/);
+  const noTrackData=await begin();
+  ended();t.mock.timers.tick(1200);
+  await assert.rejects(noTrackData.result,/audio-capture/);
+  const retracted=await begin();
+  say(['uncertain words',false]);say();
+  ended();t.mock.timers.tick(1200);
+  await assert.rejects(retracted.result,{message:'provisional',draft:'uncertain words'});
   const early=await begin();
   active.onend();
   await assert.rejects(early.result,/early-end/);
@@ -174,7 +212,7 @@ test('speech strictly uses a local clip track, respects unsupported platforms an
   say(['cancelled',false]);ended();cancelled.abort();
   await assert.rejects(draining.result,e=>e.message==='transcription'&&!e.draft);
   t.mock.timers.tick(17000);
-  assert.equal(stopCalls,3);
+  assert.equal(stopCalls,5);
   const pending=new AbortController();
   Speech.available=()=>new Promise(()=>{});
   events.length=0;

@@ -85,6 +85,32 @@ export function poster({headline,caption,brand,square,theme}){
   return c;
 }
 
+// A seek target can be rounded to a different frame by the decoder.
+// VideoFrame gives the presentation timestamp of the paused image (the
+// same media time as a video frame callback), plus its display duration.
+function presentation(video){
+  if(!globalThis.VideoFrame)return null;
+  let frame;
+  try{
+    frame=new VideoFrame(video);
+    const start=frame.timestamp/1e6,span=frame.duration/1e6;
+    if(Number.isFinite(start)&&start>=0&&start<=video.duration)
+      return {start,end:span>0&&Number.isFinite(span)?start+span:null};
+  }catch{}finally{frame?.close()}
+  return null;
+}
+
+function transitionWindow(left,right){
+  // Plain pixel probes in deterministic callers represent exact times.
+  if(!('presentation' in left)&&!('presentation' in right))return [left.at,right.at];
+  const a=left.presentation,b=right.presentation;
+  if(!a||!b||a.start>=b.start)return null;
+  // The change can occur after the last unchanged frame ends and no
+  // later than the first changed frame starts. Allow container rounding.
+  const lower=a.end!==null&&a.end<=b.start+.002?a.end:a.start;
+  return [Math.max(0,Math.min(lower,b.start)-.002),b.start+.002];
+}
+
 // Spend at most 15 extra local seeks on strong changes. If a midpoint
 // resembles neither side (motion, dissolve or a third shot), don't invent
 // an exact cut. Probes are small pixel arrays, never new review thumbnails.
@@ -97,15 +123,19 @@ export async function refineCuts(samples,probe,signal){
     for(let n=0;n<5&&right.at-left.at>.04;n++){
       signal.throwIfAborted();
       const at=(left.at+right.at)/2;
-      const px=await probe(at);
+      const result=await probe(at);
       signal.throwIfAborted();
-      if(!px)break;
+      if(!result)break;
+      const middle=result.px?{...result,at}:{px:result,at};
+      const {px}=middle;
       const a=delta(compareFrame(px,left.px)),b=delta(compareFrame(px,right.px));
       if(Math.max(a,b)<15||Math.min(a,b)>.65*Math.max(a,b))break;
-      if(a<b)left={at,px};else right={at,px};
+      if(a<b)left=middle;else right=middle;
     }
-    if(left!==samples[index-1]||right!==samples[index])
-      windows.push({sampleSecond:samples[index].time,from:Math.floor(left.at*1000)/1000,to:Math.ceil(right.at*1000)/1000});
+    if(left===samples[index-1]&&right===samples[index])continue;
+    const bounds=transitionWindow(left,right);
+    // No trustworthy timestamp pair: the UI keeps its coarse sample hint.
+    if(bounds)windows.push({sampleSecond:samples[index].time,from:Math.floor(bounds[0]*1000)/1000,to:Math.ceil(bounds[1]*1000)/1000});
   }
   return windows.sort((a,b)=>a.from-b.from);
 }
@@ -149,7 +179,7 @@ export async function timeline(file,signal){
       thumb.height=Math.max(1,Math.round(v.videoHeight*scale));
       thumb.getContext('2d').drawImage(v,0,0,thumb.width,thumb.height);
       const time=+at.toFixed(2);
-      samples.push({at,px,time,...metrics});
+      samples.push({at,px,time,presentation:presentation(v),...metrics});
       frames.push({time,...metrics,thumb});
     }
     // Additional seeks are optional. Keep slow decoders on the coarse path.
@@ -160,7 +190,7 @@ export async function timeline(file,signal){
       try{
         await until('seeked',()=>v.currentTime=at,remaining);
         g.drawImage(v,0,0,c.width,c.height);
-        return g.getImageData(0,0,c.width,c.height).data;
+        return {px:g.getImageData(0,0,c.width,c.height).data,presentation:presentation(v)};
       }catch{signal.throwIfAborted()}
     },signal);
     const {audio,buffer}=await analyzeSound(file,v.duration,signal);

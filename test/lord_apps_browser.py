@@ -161,6 +161,13 @@ def check_video_turn(page, origin):
                                       buffer=b"WEBVTT\n\n00:00.500 --> 00:01.800\nPrivate dialogue"))
         expect(dialogue).to_have_value("[0.5–1.8s] Private dialogue")
         expect(captions).to_be_disabled()
+        # Check native support independently. Some decoders return a PTS
+        # but omit duration, in which case a full frame of uncertainty is real.
+        has_duration = video.locator("video").evaluate('''async v => {
+          if (v.readyState < 2) await new Promise(resolve=>v.addEventListener("loadeddata", resolve, {once:true}));
+          const frame = new VideoFrame(v);
+          try { return frame.duration > 0 } finally { frame.close() }
+        }''')
         choices = video.locator('input[type=checkbox]')
         choices.first.uncheck()
         video.locator('input:checked').first.uncheck()
@@ -201,10 +208,15 @@ def check_video_turn(page, origin):
         # The independent WebM fixture switches at 1.50 and 3.00 seconds.
         # Keep the ten thumbnail positions while narrowing candidate windows.
         ranges = evidence["candidateCutWindows"]
-        assert [w["sampleSecond"] for w in ranges] == [1.8, 3.16]
+        print("Lord Video estimated transitions", ranges, "frame duration available", has_duration, flush=True)
+        assert [w["sampleSecond"] for w in ranges] == [1.8, 3.16], ranges
         for w, at in zip(ranges, (1.5, 3.0)):
-            assert 0 < w["to"] - w["from"] <= .05
-            assert w["from"] - .02 <= at <= w["to"] + .02
+            if has_duration:
+                assert 0 < w["to"] - w["from"] <= .05, (at, ranges)
+            else:
+                assert abs(w["from"] - (at - 1 / 6)) < .01, (at, ranges)
+                assert abs(w["to"] - at) < .01, (at, ranges)
+            assert w["from"] - .02 <= at <= w["to"] + .02, (at, ranges)
         assert evidence["audio"]["state"] == "measured" and len(evidence["samples"]) == 10
         assert len(turns) == 1
     finally:

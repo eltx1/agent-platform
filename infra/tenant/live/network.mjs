@@ -4,6 +4,7 @@ import {readFileSync,writeFileSync,chmodSync,mkdirSync,statSync,realpathSync,rmS
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {registerLordSearch,registerLordWeb,registerLordX} from '../native-insights.mjs';
+import {capacityScope} from '../pool.mjs';
 import {installTalk} from '../gateway.mjs';
 import {isIPv4} from 'node:net';
 import {randomBytes} from 'node:crypto';
@@ -102,7 +103,7 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
     config.browser.ssrfPolicy.allowedHostnames=[...new Set(hosts)];
     // A host grant only adds the browser to normal workspace access.
     // Do not eagerly load unrelated providers, channels or computer tools.
-    config.plugins={allow:['browser','memory-core']};
+    config.plugins={allow:['browser','memory-core'],entries:{browser:{enabled:true}}};
   }
   config.models={mode:'replace',providers:{pilot:{baseUrl:'http://lord-agent-proxy:8080/v1',
     apiKey:token,api:'openai-completions',models:[{id:'lord-pilot',name:'Lord AI',input:['text'],contextWindow:64000,maxTokens:4096}]}}};
@@ -122,8 +123,9 @@ export function configFor(token,hosts=[],repo,search=false,chat=false,dialog=fal
   // with the formerly built-in skill-workshop. State upgrades stay enabled.
   config.meta={migrations:{modelPolicyAllowlist:true,skillWorkshopPlugin:true,skillLibraryToolSplit:true}};
   config.agents={defaults:{contextInjection:'continuation-skip',
-    contextPruning:{mode:'cache-ttl',ttl:'5m',keepLastAssistants:3,softTrimRatio:0.35,hardClearRatio:0.65,
-      tools:{allow:['browser','web_fetch','web_search']},softTrim:{maxChars:3200,headChars:1800,tailChars:1200},
+    // The pinned gateway migrates legacy thresholds on every fresh config.
+    // Keep the current TTL and tool boundaries, let the runtime set thresholds.
+    contextPruning:{mode:'cache-ttl',ttl:'5m',tools:{allow:['browser','web_fetch','web_search']},
       hardClear:{enabled:true,placeholder:'[Earlier tool output archived. Consult the source again if necessary.]'}},
     model:{primary:'pilot/lord-pilot'},bootstrapMaxChars:4000,bootstrapTotalMaxChars:12000},entries};
   if(dialog){
@@ -275,6 +277,7 @@ export function networkManager(docker,root,image){
       ensure(realpathSync(path)===path&&statSync(path).isSocket());
       return mount(path,'/run/'+name+'.sock');
     };
+    const diagnostic=hosts===capacityScope;
     const scratch=hosts?.scratch===true;
     if(scratch){
       const scoped=Object.hasOwn(hosts,'chat');
@@ -315,7 +318,10 @@ export function networkManager(docker,root,image){
         const owner=cfg.talk?.agentId;
         installTalk(file('talk'),cfg);
         if(owner)cfg.talk.agentId=owner;
-        if(dialog)cfg.plugins.allow.push('browser','memory-core');
+        if(dialog){
+          cfg.plugins.allow.push('browser','memory-core');
+          cfg.plugins.entries.browser={enabled:true};
+        }
       }
       if(talk){
         cfg.browser.enabled=false;
@@ -330,13 +336,22 @@ export function networkManager(docker,root,image){
       '--user','node','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--log-driver=none',
       '--network',bridge(k),'--dns','127.0.0.1','--sysctl','net.ipv4.ip_unprivileged_port_start=0',
       '--pids-limit=64','--cpus=0.4','--memory=128m','--memory-swap=128m',
-      ...mount(join(src,'peer.mjs'),'/run/live.mjs'),...socket('egress'),
-      ...(agent?[...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),...socket('model')]:[]),
-      ...(agent?['--env','LORD_PEER_OWNER='+k]:[]),
-      ...(lookup?.peer||[]),
-      ...(chat?['--env','LORD_PEER_CHAT='+chat]:[]),
-      ...(dialog?[...bind('dialog','/run/dialog'),'--env','LORD_PEER_DIALOG=1']:[]),
-      '--entrypoint','node',image,'/run/live.mjs',role]);
+      ...(diagnostic?[
+        // This closed peer has no relay or egress socket. It serves the
+        // same fixed synthetic response exercised by the sealed CI test.
+        ...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),
+        '--entrypoint','node',image,'--input-type=module','-e',
+        "import {modelPeer} from '/run/peer.mjs';import {readFileSync} from 'node:fs';"+
+        "await modelPeer({ip:'0.0.0.0',port:8080,token:readFileSync('/run/model.token','utf8')});"
+      ]:[
+        ...mount(join(src,'peer.mjs'),'/run/live.mjs'),...socket('egress'),
+        ...(agent?[...mount(join(src,'../pilot/peer.mjs'),'/run/peer.mjs'),...bind('model.token','/run/model.token'),...socket('model')]:[]),
+        ...(agent?['--env','LORD_PEER_OWNER='+k]:[]),
+        ...(lookup?.peer||[]),
+        ...(chat?['--env','LORD_PEER_CHAT='+chat]:[]),
+        ...(dialog?[...bind('dialog','/run/dialog'),'--env','LORD_PEER_DIALOG=1']:[]),
+        '--entrypoint','node',image,'/run/live.mjs',role
+      ])]);
     const n=await inspect(k);
     verifyBridge(n,k);
     const ip=Object.values(n.Containers)[0].IPv4Address.split('/')[0];
@@ -344,7 +359,7 @@ export function networkManager(docker,root,image){
     write('resolv.conf','nameserver '+ip+'\noptions attempts:2 timeout:3\n');
     for(let i=0;i<15;i++){
       try{
-        await docker(['exec',peer(k),'bash','-c','exec 3<>/dev/tcp/127.0.0.1/3128']);
+        await docker(['exec',peer(k),'bash','-c',diagnostic?'exec 3<>/dev/tcp/127.0.0.1/8080':'exec 3<>/dev/tcp/127.0.0.1/3128']);
         return {network:bridge(k),talk:Boolean(talk||dialog),...([true,'web','x'].includes(search)?{search:true}:{}),config:file('config.json'),...(dialog?{dialog:dialogLease(file('dialog'))}:{}),flags:[
           '--add-host','lord-browser-proxy:'+ip,...(agent?['--add-host','lord-agent-proxy:'+ip]:['--no-healthcheck']),
           ...(lookup?.tenant||[]),...([true,'web','x'].includes(search)?bind('search','/opt/lord/search'):[]),

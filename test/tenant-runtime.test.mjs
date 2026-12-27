@@ -291,3 +291,80 @@ test('only a used, unscoped workspace gets extra idle time when another launch s
   advance(120000);await p.sweep();assert.equal(p.capacity().agents,0);
   await p.drain();
 });
+test('extra idle time requires two real turns, measured headroom and recent use',async()=>{
+  const {driver,p,advance}=setup({max:5,usedPlainIdle:120000,returningIdle:300000});
+  driver.memoryStatus=()=>({canStartAgent:true,shared:true});
+  for(const id of ['first','second','third']){
+    await p.run(id,()=>1,[]);await p.run(id,()=>2,[]);advance(10);
+  }
+  await p.run('one',()=>1,[]);
+  advance(120000);await p.sweep();
+  assert.equal(p.capacity().agents,2);assert.equal(p.status('first').mode,'off');
+  assert.equal(p.reusePlain('third'),true);
+  advance(180000);await p.sweep();assert.equal(p.capacity().agents,0);
+  await p.run('member',()=>1,[]);await p.run('member',()=>1,[]);
+  driver.memoryStatus=()=>({canStartAgent:true,shared:false});
+  advance(120000);await p.sweep();assert.equal(p.capacity().agents,0);
+  await p.drain();
+});
+import {capacityScope,capacityTest} from '../infra/tenant/pool.mjs';
+const settled=()=>new Promise(resolve=>setImmediate(resolve));
+test('capacity diagnostic uses only disposable peers and measures actual turn overlap, bounded by room',async()=>{
+  const {p,driver,log}=setup({max:4});
+  const release=Promise.withResolvers(),seen=new Set();
+  let room=true,turns=0,now=10000;
+  driver.memoryStatus=()=>({canStartAgent:room,shared:true,availableMiB:4800});
+  driver.start=(k,mode,hosts)=>{
+    assert.equal(hosts,capacityScope);assert.equal(mode,'agent');
+    seen.add(k);if(seen.size===3)room=false;
+    now+=500;
+    return {async complete(req){
+      assert.equal(req.model,'openclaw/platform');turns++;
+      now+=15;await release.promise;
+      return 'Lord AI isolated model check passed.';
+    }};
+  };
+  const check=capacityTest(p,()=>now);
+  assert.equal(check.start(5),false);assert.equal(check.start(4),true);
+  assert.equal(check.start(2),false);await settled();
+  assert.equal(check.snapshot().state,'testing');assert.equal(turns,3);
+  now+=170;release.resolve();await settled();
+  const result=check.snapshot();
+  assert.equal(result.state,'limited');assert.equal(result.completed,3);
+  assert.equal(result.overlapMs,185);
+  assert.deepEqual(result.boots,[500,500,500]);
+  assert.equal(log.filter(x=>x[0]==='stop').length,3);
+  assert.equal(p.capacity().agents,0);
+  room=true;assert.equal(check.start(4),false);
+  assert.doesNotMatch(JSON.stringify(result),/platform|user|owner|[a-f0-9]{64}/);
+  await p.drain();
+});
+test('capacity test fails closed during real work, on pressure, wrong local reply and launch failures',async()=>{
+  const {driver,p}=setup({max:3});
+  driver.memoryStatus=()=>({canStartAgent:true,shared:true,availableMiB:6500});
+  const check=capacityTest(p);
+  const done=Promise.withResolvers(),r=p.run('real',()=>done.promise);
+  await settled();assert.equal(check.start(2),false);
+  done.resolve();await r;
+  driver.cpuPressure=()=>true;assert.equal(check.start(2),false);driver.cpuPressure=()=>false;
+  driver.start=()=>({complete:async()=> 'unverified'});
+  assert.equal(check.start(2),true);await settled();
+  assert.equal(check.snapshot().state,'failed');
+  assert.equal(p.capacity().agents,1);assert.equal(p.status('real').mode,'agent');
+  let n=0;driver.start=()=>{if(n++)throw Error('test');return {}};
+  const second=capacityTest(p);
+  assert.equal(second.start(2),true);await settled();
+  assert.equal(second.snapshot().state,'failed');
+  assert.equal(p.capacity().agents,1);
+  await p.drain();
+});
+test('full test succeeds only after overlapping checks and both successful stops',async()=>{
+  const {driver,p}=setup({max:2});let clock=0;
+  driver.memoryStatus=()=>({canStartAgent:true,shared:true,availableMiB:6500});
+  driver.start=()=>({complete:async()=>{await settled();clock+=7;return 'Lord AI isolated model check passed.'}});
+  const check=capacityTest(p,()=>clock);
+  assert.equal(check.start(2),true);
+  for(let i=0;i<5;i++)await settled();
+  assert.equal(check.snapshot().state,'passed');assert.equal(check.snapshot().overlapMs,7);
+  assert.equal(p.capacity().agents,0);
+});

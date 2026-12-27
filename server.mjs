@@ -451,7 +451,7 @@ async function chat(req,res,user,data,transient=false) {
       db.prepare("INSERT INTO inference_uses(user,request,period,prompt,state) VALUES (?,?,?,?,'reserved')").run(user.id,id,day,prompt);
       files.reserve(user.id,id,file);
       const x=drafts.get(user.id);
-      const match=x&&x.mode==='chat'&&x.thread===thread&&x.session===hash(token(req))&&x.id===data.prepareId&&x.until>Date.now();
+      const match=x&&(x.mode==='chat'||x.mode==='agent'&&thread===null)&&x.thread===thread&&x.session===hash(token(req))&&x.id===data.prepareId&&x.until>Date.now();
       prepared=!!(match&&x.ready);
       drafts.delete(user.id);
       current=thread||threads.create(user.id,prompt,match?x.current:undefined);
@@ -1131,6 +1131,11 @@ async function api(req,res,path) {
     limit('operator:'+user.id,45,60000);
     if(path==='/api/admin/ads')return json(res,200,{...ads.write(user,data),inventory:publisherInventory});
     return json(res,200,alerts.write(user,data));
+  }
+  if(path==='/api/admin/capacity-test'){
+    if(!user||!product.admin(user))throw fail(403,'forbidden');
+    limit('capacity-test:'+user.id,4,60000);
+    return json(res,202,await controlRoom.testCapacity(user,data));
   }
   if(path==='/api/admin/operations')return json(res,200,controlRoom.save(user,data));
   if(path==='/api/browser'){

@@ -77,3 +77,11 @@ The optional OmniRoute estimate totals only positive reported prices for the sam
 The zero-grant tenant loads the device speech adapter with the existing dialog role. Its internal delegation role can start only the listed specialists. Host-specific browsing, repository reads and search retain dedicated scopes. The ordinary chat role receives no tool catalog. Explicit skill selection reads reviewed material on demand. Routine turns skip repeated bootstrap context and omit automatic skill listings. Check [the setup](../infra/tenant/live/network.mjs) against the pinned release before changing any constraints.
 
 The model relay requests no additional router memory, caching or logging and generates an opaque affinity tag for a given owner, channel, session and route. The router decides which headers it supports. Never treat a header request as a retention guarantee. Aggregate reports use confirmed observations only. Review native and independent session delivery separately during rollout.
+
+### Testing concurrent gateways
+
+Use Admin → Operations → Run capacity test while the queue is empty. The web process checks the operator, policy, worker, idle queue and live broker. The broker starts at most four disposable text gateways, bounded by the worker ceiling and verified memory. It never evicts another workspace to fit a test. Each environment has a fresh identity and a closed peer with a fixed answer. Neither the relay nor egress sockets are attached to that peer. Only the runtime can select this path.
+
+After sequential startup, all ready gateways receive a turn together. Overlap runs from the last request start to the first completion. Counts, durations and available host memory are kept until the next test or broker restart. The test excludes its own startup samples from normal latency reports. Cleanup precedes final status and a five-minute cooldown. A limited result can still show measured overlap for fewer than four gateways. This test does not establish upstream throughput, billing accuracy or permission to exceed the user's plan.
+
+The disposable host test separately submits two independent Plus tasks through the web and worker. Its local provider waits for both distinct requests before replying. Verify distinct output, the token receipt for each turn, zero remaining holds and denial of cross-account access.

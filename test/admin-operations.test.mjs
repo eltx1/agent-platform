@@ -195,3 +195,54 @@ test('capacity rejects bad counters, malformed flags and unavailable brokers wit
     assert.doesNotMatch(JSON.stringify(status),/private-/);
   }
 });
+
+test('operator sees effective constraints and anonymous recent admissions separately from plan limits',async t=>{
+  const {api,db,fetch}=fixture(t,{live:true});
+  const {recordAdmission}=await import('../lib/operations.mjs');
+  db.exec("CREATE TABLE lane_holds(owner TEXT,amount INTEGER,expires INTEGER); INSERT INTO agent_jobs VALUES('private-member-id','running',1,1),('private-member-id','running',1,1)");
+  db.prepare('INSERT INTO lane_holds VALUES(?,?,?)').run('private-member-id',12288,Date.now()+30000);
+  recordAdmission(db,{owner:'private-member-id'},metrics);
+  const info=async()=>(await api.status(operator)).schedule;
+  let row=await info();
+  assert.deepEqual(row.limits,{Free:1,Plus:2,Studio:3,Business:4});
+  assert.equal(row.status,'worker');
+  assert.equal(row.accounts,1);assert.equal(row.peak,2);
+  assert.equal(row.latest[0].held,12288);
+  assert.doesNotMatch(JSON.stringify(row),/private-/);
+  workerHeartbeat(db,original,4);
+  db.exec('UPDATE operation_heartbeat SET processors=4');
+  assert.equal((await info()).status,'unconfirmed');
+  let data={...metrics,starting:0,lanes:1,native:1,work:1};
+  fetch.mock.mockImplementation(async()=>Response.json(data));
+  assert.equal((await info()).status,'memory');
+  data.canStartAgent=true;
+  assert.equal((await info()).status,'ready');
+  data.cpuPressure=true;assert.equal((await info()).status,'cpu');
+  t.mock.timers.tick(86400001);assert.deepEqual((await info()).latest,[]);
+});
+test('host test is explicit and admin-only, never accepts a credential, width, owner or workload',async t=>{
+  const {api,db,fetch,audit}=fixture(t,{live:true});
+  db.exec('CREATE TABLE inference_uses(state TEXT)');
+  db.prepare('INSERT INTO operation_heartbeat VALUES(1,0,?,3,3)').run(Date.now());
+  const ready={...metrics,agents:0,starting:0,shared:true,privateSessions:0,lanes:1,native:1,work:1,canStartAgent:true,
+    diagnostic:{state:'idle',boots:[],next:0,owner:'private-operator-id',ticket:'private-ticket'}};
+  fetch.mock.mockImplementation(async (url,o)=>{
+    if(url.endsWith('/capacity-test')){
+      assert.deepEqual(JSON.parse(o.body),{width:3});return Response.json({accepted:true},{status:202});
+    }
+    return Response.json(ready);
+  });
+  await assert.rejects(api.testCapacity({id:'fake'},{}),{status:403});
+  for(const input of [{width:1},{owner:'me'},{prompt:'hi'},null])await assert.rejects(api.testCapacity(operator,input),{status:400});
+  assert.equal(fetch.mock.callCount(),0);
+  const s=await api.status(operator);
+  assert.deepEqual(s.runtime.diagnostic,{state:'idle',boots:[],next:0});
+  db.exec("INSERT INTO inference_uses VALUES('reserved')");
+  await assert.rejects(api.testCapacity(operator,{}),{status:409});
+  db.exec('DELETE FROM inference_uses');
+  assert.deepEqual(await api.testCapacity(operator,{}),{ok:true});
+  assert.equal(audit().at(-1).action,'capacity-test');assert.equal(audit().at(-1).target,'3');
+  ready.diagnostic.next=Date.now()+5000;
+  await assert.rejects(api.testCapacity(operator,{}),{status:409});
+  assert.equal(fetch.mock.calls.filter(call=>call.arguments[0].endsWith('/capacity-test')).length,1);
+});

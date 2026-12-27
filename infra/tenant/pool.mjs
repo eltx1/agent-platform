@@ -6,17 +6,21 @@ export const keyOf=id=>{
 function busy(){throw Object.assign(Error('Workspace unavailable'),{status:409})}
 function full(){throw Object.assign(Error('All workspaces busy'),{status:409,capacity:true})}
 
+// Only this exact in-process object selects a local model fixture. A JSON
+// request cannot opt a customer into the test path.
+export const capacityScope=Object.freeze({scratch:true});
 const ticketMs=45000,privateIdleMs=300000,privateLimitMs=900000;
 const monotonic=()=>Math.trunc(performance.now());
 
 // One broker owns the runtime store. An admission is never queued across a
 // privacy boundary. A slot remains occupied through startup and shutdown.
-export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}={}){
+export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=usedPlainIdle,now=monotonic}={}){
   // Only the guarded live driver may use resource-based admission without a
   // count ceiling. The legacy pilot still runs in its single isolated slot.
   const validMax=max===null?typeof driver.canFit==='function'&&typeof driver.memoryStatus==='function':
     Number.isSafeInteger(max)&&max>=1;
-  if(!validMax||!Number.isSafeInteger(idle)||idle<1000||!Number.isSafeInteger(usedPlainIdle)||usedPlainIdle<idle)throw Error('Bad limits');
+  if(!validMax||!Number.isSafeInteger(idle)||idle<1000||!Number.isSafeInteger(usedPlainIdle)||usedPlainIdle<idle||
+    !Number.isSafeInteger(returningIdle)||returningIdle<usedPlainIdle||returningIdle>Math.max(1200000,usedPlainIdle))throw Error('Bad limits');
   const entries=new Map(),locks=new Map();
   let draining=false,drainWork;
   async function lock(key,fn){
@@ -36,8 +40,16 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
       if(elapsed<idle)return false;
       // Never retain an idle private viewer, expanded network grant or
       // speculative-only preparation on the extended interval.
-      if(!e.usedPlain||elapsed>=usedPlainIdle||driver.cpuPressure?.())return true;
-      return driver.memoryStatus?.().canStartAgent!==true;
+      const deadline=Math.min(e.touched+usedPlainIdle,(e.lastSuccess??0)+usedPlainIdle);
+      if(!e.plainTurns||driver.cpuPressure?.())return true;
+      const room=driver.memoryStatus?.();
+      if(!room?.canStartAgent)return true;
+      if(now()<deadline)return false;
+      // Reserve the longest interval for at most two frequently used, measured
+      // gateways. Focus events cannot renew it. Real admissions can evict them.
+      if(!room.shared||e.plainTurns<2||now()-e.lastSuccess>=returningIdle)return true;
+      return ![...entries.values()].filter(x=>x.live&&x.plainTurns>=2)
+        .sort((a,b)=>b.lastSuccess-a.lastSuccess).slice(0,2).includes(e);
     }
     return remaining(e)===0||Boolean(e.ticket&&now()-e.started>=ticketMs);
   }
@@ -99,7 +111,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
       await lock(other,()=>stop(other));
     }
     if(draining)busy();
-    const entry={mode,scope:JSON.stringify(hosts??[]),touched:now(),live:false,starting:true};
+    const entry={mode,diagnostic:hosts===capacityScope,scope:JSON.stringify(hosts??[]),touched:now(),live:false,starting:true};
     entries.set(key,entry);
     try{
       const timing={admission_ms:Math.round(now()-stopped)};
@@ -136,6 +148,10 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
     return true;
   }
   return {
+    testIdle(){
+      return !draining&&[...locks.keys()].every(k=>entries.get(k)?.diagnostic===true)&&
+        ![...entries.values()].some(e=>e.mode==='private');
+    },
     reusePlain(id){
       const k=keyOf(id);
       return canPrepare(k)&&reuse(k,[]);
@@ -174,12 +190,15 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
       const k=keyOf(id);
       return lock(k,async()=>{
         if(driver.paused(k)||entries.get(k)?.mode==='private')busy();
-        const entry=await launch(k,'agent',hosts);
+        const entry=await launch(k,'agent',hosts,hosts===capacityScope);
         try{
           if(draining||driver.paused(k))busy();
           entry.running=true;
           const result=await fn(entry.target);
-          if(entry.scope==='[]')entry.usedPlain=true;
+          if(entry.scope==='[]'){
+            entry.plainTurns=Math.min(2,(entry.plainTurns??0)+1);
+            entry.lastSuccess=now();
+          }
           return result;
         }catch(e){await stop(k);throw e}
         finally{
@@ -317,4 +336,67 @@ export function preparations(runtime){
       await entry.done;
     }
   };
+}
+
+// Run the same scratch path as a secondary text task with a closed local
+// peer. No model relay, account, customer volume or caller-supplied input.
+// Keep admissions sequential, then release all admitted turns together.
+// The overlap interval excludes gateway startup and cleanup.
+export function capacityTest(runtime,clock=Date.now){
+  let result={state:'idle'},active=false,next=0;
+  function snapshot(){return {...result,boots:[...(result.boots||[])],next}}
+  function permitted(c){
+    return runtime.testIdle()&&c.shared&&c.canStartAgent&&!c.starting&&!c.cpuPressure&&
+      !c.draining&&!c.privateSessions&&c.availableMiB>=2688;
+  }
+  async function run(width){
+    const gate=Promise.withResolvers(),tasks=[],intervals=[];
+    let failed=false,dispatched=false;
+    try{
+      for(let i=0;i<width;i++){
+        const cap=runtime.capacity();
+        if(!permitted(cap))break;
+        const ready=Promise.withResolvers(),start=clock();
+        const task=runtime.run(randomUUID(),async target=>{
+          result.boots.push(Math.max(0,clock()-start));
+          ready.resolve(true);
+          if(!await gate.promise)return;
+          const begin=clock();
+          const answer=await target.complete({model:'openclaw/platform',user:randomUUID(),stream:false,
+            messages:[{role:'user',content:'Confirm the isolated synthetic test'}]});
+          const end=clock();
+          if(!answer?.includes('Lord AI isolated model check passed.'))throw Error('Unexpected local response');
+          intervals.push({begin,end});
+          result.completed++;
+          if(result.completed===result.boots.length)result.state='cleanup';
+        },capacityScope).catch(()=>{failed=true;ready.resolve(false)});
+        tasks.push(task);
+        if(!await ready.promise)break;
+        result.minMiB=Math.min(result.minMiB,runtime.capacity().availableMiB);
+      }
+      const cap=runtime.capacity();
+      dispatched=!failed&&result.boots.length>1&&runtime.testIdle()&&cap.shared&&!cap.cpuPressure&&!cap.draining&&
+        !cap.starting&&!cap.privateSessions&&cap.availableMiB>=1536;
+      result.state=dispatched?'testing':'cleanup';
+    }catch{failed=true}
+    finally{
+      gate.resolve(dispatched);
+      await Promise.allSettled(tasks);
+      if(intervals.length>1)result.overlapMs=Math.max(0,Math.min(...intervals.map(x=>x.end))-Math.max(...intervals.map(x=>x.begin)));
+      result.state=failed||dispatched&&(!result.overlapMs||intervals.length!==tasks.length)?'failed':
+        !dispatched||intervals.length<width?'limited':'passed';
+      result.finished=clock();
+      next=result.finished+300000;
+      active=false;
+    }
+  }
+  return {snapshot,start(width){
+    if(!Number.isInteger(width)||width<2||width>4||active||clock()<next)return false;
+    const cap=runtime.capacity();
+    if(!permitted(cap))return false;
+    active=true;
+    result={state:'starting',width,started:clock(),boots:[],completed:0,overlapMs:0,minMiB:cap.availableMiB};
+    void run(width);
+    return true;
+  }};
 }

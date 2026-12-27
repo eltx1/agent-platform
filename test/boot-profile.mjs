@@ -24,21 +24,27 @@ try{
   installTalk(dir+'/talk',cfg);
   cfg.plugins.allow.push('browser','memory-core');
   cfg.talk.agentId='platform';
-  writeFileSync(dir+'/lord.json',JSON.stringify(cfg));
+  cfg.plugins.entries.browser={enabled:true};
+  // Reconstruct the previous disposable config to compare the two launches
+  // on this host, with equal CPU, memory and environment.
+  const previous=structuredClone(cfg);
+  delete previous.plugins.entries.browser;
+  Object.assign(previous.agents.defaults.contextPruning,{keepLastAssistants:3,softTrimRatio:0.35,hardClearRatio:0.65,
+    softTrim:{maxChars:3200,headChars:1800,tailChars:1200},
+    hardClear:{enabled:true,placeholder:'[Earlier tool output archived. Consult the source again if necessary.]'}});
+  writeFileSync(dir+'/baseline.json',JSON.stringify(previous));
+  writeFileSync(dir+'/candidate.json',JSON.stringify(cfg));
   chmodSync(dir,0o755);
-  // Keep the third variant on the disposable runner. Compare memory and
-  // actual readiness with identical application flags before any rollout.
-  for(const variant of ['baseline','candidate','candidate-gc32']){
+  for(const variant of ['baseline','candidate','candidate-repeat']){
     const name='lord-boot-'+randomUUID(),start=Date.now();
     try{
       docker('run','-d','--pull=never','--init','--name',name,'--network=none','--user=node',
         '--security-opt=no-new-privileges','--cap-drop=ALL',sandbox(),'--cpus=2','--memory=2560m','--memory-swap=2560m',
         '--tmpfs','/tmp:rw,nosuid,nodev,size=256m','--mount','type=bind,src='+dir+',dst=/opt/lord/test,readonly',
-        '--mount','type=bind,src='+dir+'/lord.json,dst=/opt/lord/lord.json,readonly','-e','OPENCLAW_GATEWAY_TOKEN','-e','OPENCLAW_STATE_DIR=/home/node/.openclaw','-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json',
+        '--mount','type=bind,src='+dir+'/'+(variant==='baseline'?'baseline':'candidate')+'.json,dst=/opt/lord/lord.json,readonly','-e','OPENCLAW_GATEWAY_TOKEN','-e','OPENCLAW_STATE_DIR=/home/node/.openclaw','-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json',
         '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','OPENCLAW_TELEMETRY=0','-e','OPENCLAW_GATEWAY_STARTUP_TRACE=1',
         '-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1','-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1',
-        ...(variant==='baseline'?[]:launchEnv),
-        ...(variant==='candidate-gc32'?['-e','NODE_OPTIONS=--max-semi-space-size=32']:[]),
+        ...launchEnv,
         '--entrypoint','/bin/sh','lord-tenant:2026.12.17','-ec',
         'umask 077; cp -R /opt/lord/test/talk /opt/lord/runtime/talk; exec /usr/local/bin/agent.sh');
       docker('exec',name,'node','-e',`
@@ -58,6 +64,7 @@ try{
       `);
       console.log('COLD-MIB',variant,'V8-limit current peak',heap);
       const trace=docker('logs',name);
+      if(variant!=='baseline')assert.equal(trace.includes('Migrated config:'),false,'Gateway still migrates the generated configuration');
       for(const [,phase,duration] of trace.matchAll(/startup trace:\s+([a-zA-Z0-9._-]+) ([0-9.]+)ms/g)){
         if(Number(duration)>100)console.log('COLD-PHASE',variant,phase,duration);
       }
@@ -87,6 +94,7 @@ try{
       installTalk(join(pair,'talk'),cfg);
       cfg.plugins.allow.push('browser','memory-core');
       cfg.talk.agentId='platform';
+      cfg.plugins.entries.browser={enabled:true};
       fixtures.push('--mount','type=bind,src='+join(pair,'talk')+',dst=/opt/lord/talk,readonly');
       command='umask 077; cp -R /opt/lord/talk /opt/lord/runtime/talk; '+command;
     }else{

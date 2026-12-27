@@ -28,6 +28,7 @@ with sync_playwright() as p:
     assert user.post('/api/register', data={'handle': member, 'password': password}).ok
     assert user.get('/api/admin').status == 403
     assert user.get('/api/admin/operations').status == 403
+    assert user.post('/api/admin/capacity-test', data={}).status == 403
     for endpoint in ('/api/admin/alerts', '/api/admin/ads'):
         assert user.get(endpoint).status == 403
         assert user.post(endpoint, data={}).status == 403
@@ -119,6 +120,9 @@ with sync_playwright() as p:
     page.set_viewport_size({'width': 390, 'height': 844})
     section.get_by_role('button', name='Operations', exact=True).click()
     expect(section.get_by_text('Runtime telemetry unavailable.')).to_be_visible()
+    expect(section.get_by_role('heading', name='Concurrency per account')).to_be_visible()
+    expect(section.get_by_text('Business',exact=True)).to_be_visible()
+    expect(section.get_by_text('Each account runs one task',exact=False)).to_have_count(0)
     limit = section.get_by_label('Optional concurrent task ceiling')
     limit.fill('1')
     with page.expect_response(lambda r: r.url.endswith('/api/admin/operations') and r.request.method == 'POST') as saved:

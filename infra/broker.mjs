@@ -20,6 +20,7 @@ const running=work?.runRegistry();
 const talks=live?(await import('./tenant/gateway.mjs')).talkRegistry(runtime,{sharedDialog:true}):null;
 const cells=live?await import('./tenant/docker.mjs'):null;
 const cellOwners=new Set(),questionOwners=new Set();
+const diagnostic=live?(await import('./tenant/pool.mjs')).capacityTest(runtime):null;
 const warming=live?(await import('./tenant/pool.mjs')).preparations(runtime):null;
 const native=live?await import('./tenant/native.mjs'):null;
 const codingACP=live?(await import('./tenant/native-skills.mjs')).codingACP:null;
@@ -33,7 +34,7 @@ const server=createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   }
-  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/native','/stop','/chat','/warm','/generate','/talk','/python','/verify-site'].includes(req.url)))) return send(404, {});
+  if (req.method !== 'POST' || (req.url !== '/run' && (!runtime||req.url!=='/browser') && (!live||!['/capacity','/capacity-test','/native','/stop','/chat','/warm','/generate','/talk','/python','/verify-site'].includes(req.url)))) return send(404, {});
   if (!authorized(req)) return send(401, {});
   let dispatched=false;
   try {
@@ -46,7 +47,11 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),...(job?.bootSamples===true?{boots:cells.recentBoots()}:{}),lanes:1,taskQuestions:1,temporaryRelay:1,researchBatch:1,acp:1,native:1,work:1,python:1,parallelTeam:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
+    if(live&&req.url==='/capacity-test'){
+      if(!job||Object.keys(job).length!==1||!Number.isInteger(job.width))return send(400,{});
+      return diagnostic.start(job.width)?send(202,{accepted:true}):send(409,{});
+    }
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),diagnostic:diagnostic.snapshot(),...(job?.bootSamples===true?{boots:cells.recentBoots()}:{}),lanes:1,taskQuestions:1,temporaryRelay:1,researchBatch:1,acp:1,native:1,work:1,python:1,parallelTeam:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
     if(!allowed(job?.workspaceId))return send(403,{});
     if(live&&(req.url==='/python'||req.url==='/verify-site')){
       const site=req.url==='/verify-site';

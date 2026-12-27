@@ -450,12 +450,12 @@ async function chat(req,res,user,data,transient=false) {
     }
     db.exec('COMMIT');
   }catch(e){db.exec('ROLLBACK');throw e;}
-  const streamed=!temporary&&req.headers.accept==='application/x-ndjson';
+  const streamed=req.headers.accept==='application/x-ndjson';
   const send=event=>{if(streamed&&!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(event)+'\n');};
   let heartbeat;
   if(streamed){
     res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no'});
-    send({type:'start',thread:current});
+    send(temporary?{type:'wait'}:{type:'start',thread:current});
     heartbeat=setInterval(()=>send({type:'wait'}),10000);heartbeat.unref();
   }
   const setState=state=>db.prepare("UPDATE inference_uses SET state=? WHERE user=? AND request=? AND state='reserved'").run(state,user.id,id);
@@ -463,7 +463,7 @@ async function chat(req,res,user,data,transient=false) {
     // Isolated accounts never bypass OpenClaw during a rolling upgrade.
     // Reject before dispatch so the same request can safely be retried.
     const capacity=routing.live?await brokerCapacity(routing):null;
-    if(routing.live&&(capacity?.realtime!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
+    if(routing.live&&(capacity?.realtime!==1||temporary&&capacity.temporaryRelay!==1||talk&&capacity.talk!==1||capacity.draining||file?.images&&capacity.imageRelay!==1)){
       setState('rejected');
       throw fail(502,'provider_rejected');
     }
@@ -539,7 +539,7 @@ async function chat(req,res,user,data,transient=false) {
     const response=native?nativeResponse:(localReply?Response.json({choices:[{message:{content:localReply},finish_reason:'stop'}]}):await fetch(gateway,{method:'POST',redirect:'error',signal:AbortSignal.timeout(chatTimeout),
       headers:{Authorization:'Bearer '+gatewayKey,'Content-Type':'application/json',
         ...(temporary?{'X-OmniRoute-No-Memory':'true','X-OmniRoute-No-Cache':'true','X-OmniRoute-No-Log':'true'}:{})},
-      body:JSON.stringify({model:policy.route,...((policy.route==='chat'||policy.route.startsWith('lord-ir-'))?{safety_identifier:hash('lord-chat-safety-v1:'+hash('lord-runtime-v1:'+user.id))}:{}),messages:temporary||[identity,...context,...(style?[{role:'user',content:style}]:[]),{role:'user',content}],max_tokens:outputBudget,stream:streamed&&chatStream,...(streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
+      body:JSON.stringify({model:policy.route,...((policy.route==='chat'||policy.route.startsWith('lord-ir-'))?{safety_identifier:hash('lord-chat-safety-v1:'+hash('lord-runtime-v1:'+user.id))}:{}),messages:temporary||[identity,...context,...(style?[{role:'user',content:style}]:[]),{role:'user',content}],max_tokens:outputBudget,stream:!temporary&&streamed&&chatStream,...(!temporary&&streamed&&chatStream?{stream_options:{include_usage:true}}:{})})}));
     if(!response.ok){
       if(response.body)response.body.cancel().catch(()=>{});
       if(rejectedChat(response)||native&&response.status===409){
@@ -550,7 +550,7 @@ async function chat(req,res,user,data,transient=false) {
     }
     const filter=answerFilter(db,prompt);
     let answer='';
-    const append=delta=>{if(delta){answer+=delta;if(first===undefined&&answer.trim())first=performance.now();send({type:'delta',delta})}};
+    const append=delta=>{if(delta){answer+=delta;if(first===undefined&&answer.trim())first=performance.now();if(!temporary)send({type:'delta',delta})}};
     const read=await readChatAnswer(response,delta=>{
       if(temporary&&nativeTurn)return;
       if(nativeTurn&&delta.trim())gatewayFirst??=performance.now();
@@ -563,8 +563,11 @@ async function chat(req,res,user,data,transient=false) {
     if(temporary){
       if(!localReply&&!nativeTurn?.confirmed)ai.meter(workId,user.id,policy,usage);
       setState('complete');
-      if(principal(req)?.id!==user.id)return json(res,401,{error:'login'});
-      return json(res,201,{answer,truncated,...product.budget.receipt(user.id,workId)});
+      // Keep long private calls alive without streaming any actual text
+      // until the signed receipt and the same user session are confirmed.
+      if(principal(req)?.id!==user.id)return streamed?send({type:'error',code:'login'}):json(res,401,{error:'login'});
+      const final={answer,truncated,...product.budget.receipt(user.id,workId)};
+      return streamed?send({type:'private',...final}):json(res,201,final);
     }
     db.exec('BEGIN IMMEDIATE');
     try{

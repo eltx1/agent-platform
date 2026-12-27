@@ -223,6 +223,7 @@ async function request(path,data,signal){
    preparationView();
  }
  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+ if(path==='/api/private-chat')options.headers.Accept='application/x-ndjson';
  const authRequest=['/api/register','/api/login','/api/auth/google','/api/auth/google/start'].includes(path);
  const browserRequest=path==='/api/browser';
  if(authRequest||browserRequest)Object.assign(options,{mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error'});
@@ -244,6 +245,12 @@ async function request(path,data,signal){
    const response=await fetch(path,options);
    if(viewCheck&&response.ok)checkInterface(response.headers.get('x-lord-assets'));
    if(path.startsWith('/api/chat/status?'))checkChatResponse(response);
+   if(path==='/api/private-chat'&&response.ok&&response.headers.get('content-type')?.startsWith('application/x-ndjson')){
+     const line=(await response.text()).trim().split('\n').at(-1);
+     const result=JSON.parse(line);
+     if(result.type!=='private'||typeof result.answer!=='string')throw Error(result.code||'provider_failed');
+     return result;
+   }
    if(!authRequest&&path!=='/api/state'){
      const value=await response.json();
      if(!response.ok)throw Error(value.error||'network');

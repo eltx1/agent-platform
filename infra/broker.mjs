@@ -46,7 +46,7 @@ const server=createServer(async (req, res) => {
     }
     let job;
     try { job = JSON.parse(Buffer.concat(chunks).toString()); } catch { return send(400, {}); }
-    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),...(job?.bootSamples===true?{boots:cells.recentBoots()}:{}),lanes:1,researchBatch:1,acp:1,native:1,work:1,python:1,parallelTeam:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
+    if(live&&req.url==='/capacity')return send(200,{...runtime.capacity(),...(job?.bootSamples===true?{boots:cells.recentBoots()}:{}),lanes:1,temporaryRelay:1,researchBatch:1,acp:1,native:1,work:1,python:1,parallelTeam:1,realtime:1,repository:1,imageRelay:1,dialog:1,generate:1,talk:1});
     if(!allowed(job?.workspaceId))return send(403,{});
     if(live&&(req.url==='/python'||req.url==='/verify-site')){
       const site=req.url==='/verify-site';

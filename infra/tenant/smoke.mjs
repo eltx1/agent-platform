@@ -17,6 +17,8 @@ import assert from 'node:assert/strict';
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Disposable runner only');
 const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:120000}).trim();
 assert.deepEqual(await reopenSite('<!doctype html><main><h1>Preview</h1><a href="#details">Go</a><section id="details"><article>Text</article></section></main>'),{opened:true});
+assert.deepEqual(await reopenSite('<main><h1>Missing details</h1><article>Text</article><!-- <a href="#details"></a><div id="details"></div> --></main>'),{opened:false});
+console.log('PASS isolated site live DOM and missing target rejection');
 assert.deepEqual(await runCell('from statistics import mean\nprint(mean([4,8,12]))'),{state:'done',output:'8\n'});
 assert.deepEqual(await runCell('import csv, io\nprint(sum(int(r["n"]) for r in csv.DictReader(io.StringIO(input_text))))',
   'label,n\n"أ",9\n"ب",7'),{state:'done',output:'16\n'});

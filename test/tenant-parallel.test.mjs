@@ -335,3 +335,19 @@ test('parallel admission actually protects the cold primary from an intervening 
   f.tasks[0].finish();f.tasks[1].finish();await turn();
   assert.equal(f.meter.balance(f.ownerId,plan).held,0);
 });
+
+test('only overlap cold launches after a warm agent and spare measured CPU and memory',async t=>{
+  const f=subscriber(t,'Business');
+  for(let i=0;i<4;i++)f.submit(0,'Write a short story about winter '+i);
+  await f.tick();
+  const baseline={starting:1,agents:1,cpuPressure:false,availableMiB:5120};
+  for(const blocked of [{starting:2},{privateSessions:1},{availableMiB:5119},{cpuPressure:true},{cpuPressure:undefined},{canStartAgent:false}]){
+    f.probe({...baseline,...blocked});await f.tick(1200);
+    assert.equal(f.tasks.length,1);
+  }
+  f.probe(baseline);await f.tick(1200);
+  assert.equal(f.tasks.length,2);
+  assert.ok(f.meter.balance(f.ownerId,'Business').held>=24576);
+  f.probe({...baseline,starting:2});await f.tick(1200);
+  assert.equal(f.tasks.length,2);
+});

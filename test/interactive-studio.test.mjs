@@ -34,6 +34,20 @@ test('a local brief selects a bounded, editable data model without inventing tra
     assert.deepEqual(studioDraft(input),{category:'docx',body:input});
 });
 
+test('generated ledgers separate amount and description from accounting totals and preserve manual labels',()=>{
+  const prompt=studioBrief('app','اعمل لوحة مالية',t);
+  assert.match(prompt.title,/البيان/);
+  for(const [language,columns] of [['ar',['الأرباح','المصاريف']],['ar',['الإيرادات','المصروفات']],['en',['Income','Expense']],['en',['Amount','Amount']]]){
+    const input=JSON.stringify({...ledger,language,columns,rows:[['Books','out',255]]});
+    const parsed=JSON.parse(studioDraft(input,'txt').body);
+    assert.deepEqual(parsed.columns,language==='ar'?['البيان','المبلغ']:['Description','Amount']);
+    assert.deepEqual(parsed.rows,[['Books','out',255]]);
+    assert.equal(studioDraft(input,'app').body,input);
+  }
+  const custom=JSON.stringify({...ledger,columns:['نوع الخدمة','عدد الجنيهات']});
+  assert.equal(studioDraft(custom).body,custom);
+});
+
 test('typed app validation rejects unknown options, malformed rows, controls and unsafe totals',()=>{
   assert.deepEqual(readApp(body).rows[1],['بضاعة','in',8900]);
   for(const bad of [{app:'javascript'},{theme:'url()'},{title:'\u202eTest'}, {language:'xx'},{columns:[]},

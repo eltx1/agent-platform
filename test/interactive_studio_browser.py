@@ -170,6 +170,12 @@ def exercise(browser, origin, temp):
     tools.get_by_label("File brief", exact=True).fill("Build a task tracker")
     pick("Generate draft with Agent")
     runs = page.locator("dialog.agent-runs")
+    expect(runs.locator(".run-app h4")).to_have_text("Release list", timeout=15000)
+    expect(runs.locator(".run-app pre")).to_be_hidden()
+    expect(runs.locator(".run-prompt").last).not_to_contain_text("Return only JSON")
+    runs.get_by_text("Original app definition", exact=True).click()
+    expect(runs.locator(".run-app pre")).to_contain_text("Check the report")
+    runs.get_by_text("Original app definition", exact=True).click()
     runs.get_by_role("button", name="Transform", exact=True).click(timeout=15000)
     assert "Check the report" in dialog.locator("textarea").input_value()
     with page.expect_download() as agent:

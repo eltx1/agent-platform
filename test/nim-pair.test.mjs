@@ -105,7 +105,8 @@ test('real route probes require the intended function and a correct numerical re
     return Response.json({choices:[{message:{tool_calls:[{function:{name:'report_total',arguments:JSON.stringify({total:answer})}}]}}]});
   };
   assert.equal((await probe('kimi',env,send)).tool,true);
-  assert.equal((await probe('helium',env,send)).tool,false);
+  await assert.rejects(probe('helium',env,send));
+  assert.equal((await probe('agent',env,send)).tool,false);
   await assert.rejects(probe('kimi',{...env,CHAT_GATEWAY_URL:'https://example.com'},send));
 });
 test('Lightning only adds a third chat choice, after both primary routes and before Cloudflare',async()=>{

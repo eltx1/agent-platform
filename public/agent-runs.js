@@ -1063,7 +1063,10 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
       const ar=lang()==='ar',v=job.verification;
       const notes=[];
       if(v.passed){
-        notes.push((ar?'تمت مراجعة المتطلبات':'Requirements reviewed')+' · '+v.checks.length+'/'+v.checks.length);
+        const summary=v.evidence.arithmetic===true?
+          tr('تم التحقق محليًا من الحساب وصيغة الرقم','Calculation and number format checked locally'):
+          tr('تمت مراجعة المتطلبات','Requirements reviewed');
+        notes.push(summary+' · '+v.checks.length+'/'+v.checks.length);
         if(v.repaired)notes.push(ar?'تم التصحيح وإعادة الفحص':'Corrected and rechecked');
         if(v.evidence.python==='done')notes.push(ar?'نجحت اختبارات Python':'Python tests passed');
         if(v.evidence.browser)notes.push(ar?'تم فتح الصفحة في المتصفح':'Page opened in browser');

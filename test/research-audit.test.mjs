@@ -84,7 +84,7 @@ function service(t){
     attempts.push(options);return {id:randomUUID()};
   }}});
   const run=(data,session='mine',user=member)=>tools.action(user,session,data,()=>true);
-  return {run,leases,native,attempts,db,member};
+  return {run,leases,native,attempts,db,member,canPrepare:tools.canPrepareReport};
 }
 
 test('paused and busy accounts cannot start direct scholarly requests',async t=>{
@@ -101,9 +101,13 @@ test('paused and busy accounts cannot start direct scholarly requests',async t=>
 });
 
 test('research and alternate Web Fetch passages share reviewed snapshots, protect account and session, reject stale submissions',async t=>{
-  const {run,leases,native,attempts}=service(t);
+  const {run,leases,native,attempts,member,canPrepare}=service(t);
   const {ticket,items,revision}=await run({action:'research',query:'Solar evidence',angles:['missing','historic'],domains:'one.org,two.org',deep:true});
   assert.deepEqual(items.map(r=>r.url),['https://one.org/','https://two.org/']);
+  assert.equal(canPrepare(member.id,'mine',ticket),true);
+  assert.equal(canPrepare(member.id,'other',ticket),false);
+  assert.equal(canPrepare('other','mine',ticket),false);
+  assert.equal(canPrepare(member.id,'mine','expired'),false);
   assert.equal(revision,0);
   assert.deepEqual(leases,[{webSearch:true}]);
   assert.deepEqual(native.map(x=>x.args.query),['Solar evidence','missing','historic'].map(q=>q+' (site:one.org OR site:two.org)'));
@@ -288,4 +292,17 @@ test('busy gateway and index denials are distinct, never replayed and contain no
     }});
   assert.equal(count,1);assert.deepEqual(out.issues,{native:'busy',datacite:'denied'});
   assert.doesNotMatch(JSON.stringify(out),/private terms|private details/);
+});
+
+test('table headings are not missing citations and do not mask numerical claims or wrong references',()=>{
+  const report=citationReview([
+    '| Evidence | What it establishes |','| :--- | ---: |',
+    '| Field work | degradation in a sample [1] |',
+    'Loss was 12% | Observation','--- | ---',
+    'Data [7] | Interpretation','--- | ---',
+    'A long factual assertion | This is a sentence, not a heading.'
+  ].join('\n'),[{text:'field work'}]);
+  assert.equal(report.used,1);
+  assert.deepEqual(report.missing.map(x=>x.line),[4,8]);
+  assert.deepEqual(report.invalid,[{line:6,id:7}]);
 });

@@ -53,9 +53,17 @@ export function citationReview(answer,sources){
   const page=/(?:^|[\s(،,])(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})\s*\)?$/iu;
   const tail=/^\s*(?:[،,]\s*)?\(?\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})(?!\d)/iu;
   const citation=/\[\s*(\d{1,5}(?:\s*[-–—]\s*\d{1,5})?(?:\s*[,،]\s*\d{1,5}(?:\s*[-–—]\s*\d{1,5})?)*)(?:\s*[,،]\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5}))?\s*\]/giu;
-  for(const [i,raw] of answer.split(/\r?\n/).entries()){
+  const lines=answer.split(/\r?\n/);
+  for(const [i,raw] of lines.entries()){
     const line=raw.trim();
     if(!line||/^#{1,6} |^[-| :]+$/.test(line))continue;
+    // A Markdown table heading is not a factual assertion. Require a
+    // matching separator row. Preserve numeric claims and references.
+    if(line.includes('|')&&!/[\p{N}\[\]]/u.test(line)){
+      const cells=s=>s.trim().replace(/^\||\|$/g,'').split('|');
+      const divider=cells(lines[i+1]||'');
+      if(divider.length>1&&divider.length===cells(line).length&&divider.every(x=>/^\s*:?-{3,}:?\s*$/.test(x)))continue;
+    }
     // Keep a trailing reference with its sentence. A page abbreviation
     // followed by a number is not a sentence boundary.
     for(const part of line.split(/(?<!\bp\.)(?<!ص\.)(?<=[.!?؟。])\s+(?!\[)/iu)){

@@ -123,7 +123,7 @@ case "$1" in
     policy=cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849
     if [[ ! -e browser.json ]]; then
       tmp=$(mktemp "$app/.policy.XXXXXX")
-      curl -q --proto '=https' -fsS --max-time 40 --retry 2 https://raw.githubusercontent.com/microsoft/playwright/v1.56.0/utils/docker/seccomp_profile.json -o "$tmp"
+      cp "$app/infra/vendor/seccomp_profile.json" "$tmp"
       echo "$policy  $tmp" | sha256sum -c -
       chmod 0444 "$tmp"
       mv -nT "$tmp" browser.json

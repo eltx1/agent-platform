@@ -339,3 +339,12 @@ body:not(.guest) dialog.task-space[open]{display:flex;flex-direction:column;over
 .space-body .run-artifact th{background:var(--ws-selected)}
 .space-code pre{font:14px/1.65 ui-monospace,monospace;background:var(--card);text-align:left;tab-size:4}
 .space-code small{display:block;margin:10px 0;color:var(--ws-key);font-weight:650}
+
+.task-space .space-foot:not(:empty){max-height:42dvh;overflow-y:auto;overscroll-behavior:contain}
+.space-conversation{flex-basis:100%;min-width:0}
+.space-conversation summary{color:var(--ws-key);cursor:pointer;font-weight:600;line-height:1.4;padding:6px 0}
+.space-conversation>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.space-conversation input{flex:1 1 180px;min-width:0;max-width:100%;padding:10px;border-radius:10px;
+  font:inherit;font-size:1rem;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.space-conversation small{display:block;color:var(--muted)}
+.task-space .space-foot:has(details[open]){max-height:49dvh}

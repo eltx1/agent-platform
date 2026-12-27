@@ -66,8 +66,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.add_init_script("""window.LordSpeech={postMessage(packet){
      const {id,action,text}=JSON.parse(packet);
      if(action==='stop')return;
-     if(action==='speak')window.said=text;
-     queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id,event:'done',text:window.dictated})}));
+     if(action==='speak'){if(text.length>500)throw Error('Unsupported length');window.said=text;}
+     if(action==='listen')window.micTurns=(window.micTurns||0)+1;
+     const event=window.failDevice===action?'error':'done';
+     queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id,event,text:window.dictated})}));
    }};""")
    page.goto(origin + "/#signup")
    page.locator("#handle").fill("browser_agent")
@@ -285,10 +287,15 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    now=int(time.time()*1000)
    activity=[{"kind":"page-review","created":now+1}]
    independent=False
+   queued=True
    def timeline(route):
     response=route.fetch()
     task=response.json()
     assert task["activity"]==[]
+    if queued:
+     route.fulfill(response=response,json={**task,"state":"queued","result":None,
+       "events":[{"state":"queued","created":now-1000}],"control":{}})
+     return
     route.fulfill(response=response,json={**task,"state":"running","result":None,
       "events":[{"state":"running","created":now}],"activity":activity,
       "stagedFiles":[{"path":"src/report.js","originalLines":14,"stagedLines":22}],
@@ -299,6 +306,14 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.set_viewport_size({"width":350,"height":760})
    page.locator("#runsButton").click()
    runs.get_by_role("button",name="Export a table").click()
+   runs.get_by_role('button',name='مساحة العمل المباشرة').click()
+   expect(workspace).to_be_visible()
+   expect(workspace.locator('.task-question')).to_have_count(0)
+   workspace.locator('[data-key=browser]').click()
+   queued=False
+   expect(workspace.locator('.space-browser-progress')).to_contain_text('طلب موافقة',timeout=9000)
+   expect(workspace.locator('.task-question')).to_be_visible()
+   page.keyboard.press('Escape')
    latest=runs.locator(".run-live-step")
    expect(latest).to_have_text("طلب موافقة لفتح الصفحة")
    expect(runs.locator(".run-timeline")).to_be_hidden()
@@ -339,7 +354,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    questions=[]
    def ask_agent(route):
     questions.append(route.request.post_data_json)
-    route.fulfill(status=201,json={'answer':'قراءة الصفحة مؤكدة'})
+    route.fulfill(status=201,json={'answer':('مراجعة '*160+'آخر كلمة') if len(questions)==7 else 'قراءة الصفحة مؤكدة'})
    page.route('**/api/private-chat',ask_agent)
    for phrase in ['هل قرأ الصفحة؟','ما الدليل على ذلك؟']:
     page.evaluate("text=>{window.said='';window.dictated=text}",phrase)
@@ -350,6 +365,33 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert questions[0]['taskQuestion']['attempt']==now
    assert 'sensitive' not in str(questions) and 'Export a table' not in str(questions)
    assert len(broker.calls)==3
+   page.evaluate("window.failDevice='listen'")
+   workspace.locator('.task-question').click()
+   typed=workspace.locator('.space-conversation input')
+   expect(typed).to_be_visible()
+   page.evaluate("window.failDevice='speak'")
+   typed.fill('ماذا حدث؟')
+   typed.press('Enter')
+   expect(workspace.locator(':scope > p')).to_contain_text('قراءة الصفحة مؤكدة · تعذّر تشغيل الصوت')
+   assert len(questions)==3 and questions[2]['title']=='ماذا حدث؟'
+   expect(typed).to_have_value('')
+   repeat=workspace.get_by_role('button',name='محادثة صوتية · ٣ أسئلة')
+   page.evaluate("window.failDevice=null;window.micTurns=0;window.dictated='هل قرأ الصفحة؟'")
+   repeat.click()
+   expect(repeat).to_be_enabled()
+   assert page.evaluate('window.micTurns')==3
+   assert len(questions)==6 and all(len(q['turns'])==3 for q in questions[3:])
+   page.evaluate("window.dictated='توقف'")
+   repeat.click()
+   expect(repeat).to_be_enabled()
+   assert len(questions)==6 and page.evaluate('window.micTurns')==4
+   typed.fill('وضح المراجعة')
+   typed.press('Enter')
+   expect(repeat).to_be_enabled()
+   assert page.evaluate("window.said?.endsWith('آخر كلمة')")
+   assert page.evaluate('window.micTurns')==4
+   assert workspace.evaluate("el=>el.scrollWidth<=el.clientWidth")
+   print('PASS queued workspace follows first claim, typed recovery, bounded voice conversation and spoken stop')
    page.evaluate("window.dictated='اكتب ملخص'")
    workspace.get_by_role('button',name='تحدّث',exact=True).click()
    expect(workspace).to_be_hidden()

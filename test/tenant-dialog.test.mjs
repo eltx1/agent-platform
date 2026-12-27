@@ -370,3 +370,34 @@ test('a competing cold launch keeps one preparation slot but cannot strand a ret
   release.resolve();assert.deepEqual(await pending,{ready:true});
   now=2100;await p.sweep();assert.equal(p.status('returning').mode,'off');
 });
+
+test('report preparation retires only idle search grants, sharing a clean launch with analysis',async()=>{
+  let now=0,space=false;
+  const log=[],started=Promise.withResolvers(),release=Promise.withResolvers();
+  const p=pool({paused:()=>false,canFit:()=>space,memoryStatus:()=>({shared:true}),
+    async stop(){log.push('stop')},async start(k,mode,hosts){
+      log.push(hosts);
+      if(Array.isArray(hosts)&&!hosts.length){started.resolve();await release.promise}
+      return log.length;
+    }},{idle:1000,now:()=>now});
+  const registry=preparations(p);
+  space=true;
+  await p.run('alice',async()=>assert.equal(await p.warm('alice',[],undefined,true),false),{webSearch:true});
+  space=false;
+  assert.deepEqual(await registry.start('alice',[],true),{ready:false});
+  space=true;
+  assert.deepEqual(await registry.start('alice',[]),{ready:false});
+  const prep=registry.start('alice',[],true);
+  await started.promise;
+  const join=registry.before('alice',false,[]);
+  release.resolve();
+  assert.deepEqual(await prep,{ready:true});
+  await join;
+  await p.run('alice',async n=>assert.equal(n,3),[]);
+  assert.deepEqual(log,[{webSearch:true},'stop',[]]);
+  for(const scope of [['www.iana.org'],{webTool:'fetch',hostname:'one.org'},{repository:{job:'x'}},{webSearch:true,extra:true}]){
+    await p.run('alice',async()=>{},scope);
+    assert.deepEqual(await registry.start('alice',[],true),{ready:false});
+    assert.deepEqual(log.at(-1),scope);
+  }
+});

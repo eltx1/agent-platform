@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {taskCenter,taskExecutions} from '../lib/task-center.mjs';
-import {codeBlocks,spokenIntent,savedPythonCheck} from '../public/task-space.js';
+import {codeBlocks,spokenIntent,savedPythonCheck,taskPhrases} from '../public/task-space.js';
 
 function sandbox(t){
   const db=new DatabaseSync(':memory:');
@@ -178,4 +178,14 @@ test('saved verification appears only when a finished Python task has no command
   assert.equal(savedPythonCheck(job),'incomplete');
   job.verification.evidence.python='arbitrary text';
   assert.equal(savedPythonCheck(job),null);
+});
+
+test('long spoken explanations reach both native bridges intact without cutting a surrogate pair',()=>{
+  const text='س'.repeat(319)+'🟢'+'a'.repeat(730)+' كلمة أخيرة';
+  const parts=taskPhrases(text);
+  assert.ok(parts.length>=4);
+  assert.ok(parts.every(s=>s.isWellFormed()&&s.length<=500));
+  assert.equal(parts.join(''),text);
+  const words='مراجعة '.repeat(180).trim();
+  assert.equal(taskPhrases(words).join(' '),words);
 });

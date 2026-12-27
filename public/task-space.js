@@ -17,6 +17,23 @@ export function spokenIntent(text){
   return /^(?:status|what(?:'s| is) (?:the )?status|progress|how is it going|الحالة|الموقف|التقدم|فين|وصلت[يى]? (?:لفين|فين)|ايه (?:الاخبار|الأخبار|الحالة))$/u.test(s)?'status':
     /^(?:tokens|usage|الاستهلاك|التوكنات|استهلكت كام)$/u.test(s)?'usage':'direction';
 }
+// Both native speech bridges reject messages longer than 500 UTF-16
+// units. Short phrases also keep the web synthesizer responsive to Stop.
+export function taskPhrases(text){
+  const chunks=[];
+  let rest=text.trim();
+  while(rest){
+    let end=Math.min(rest.length,320);
+    if(end<rest.length){
+      const gap=rest.lastIndexOf(' ',end);
+      if(gap>=140)end=gap;
+      else if(/[\uD800-\uDBFF]/.test(rest[end-1]))end--;
+    }
+    chunks.push(rest.slice(0,end));
+    rest=rest.slice(end).trimStart();
+  }
+  return chunks;
+}
 export function codeBlocks(source){
   const blocks=[];
   if(typeof source!=='string'||source.length>64000)return blocks;
@@ -48,77 +65,111 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   head.append(title,label,dismiss);dialog.append(head,bar,body,foot,speech);document.body.append(dialog);
   let selected,id,attempt,watchTimer,generation=0,lastShape='',speaking=false;
   const device=speechDevice();
-  let questionRequest,voiceEpoch=0,turns=[];
+  let questionRequest,voiceEpoch=0,turns=[],queued=false,owner,question,submit,listen,repeat;
+  const canAsk=job=>Number.isSafeInteger(attempt)&&['running','complete','uncertain','paused'].includes(job.state)&&!job.control?.stopping;
+  function lockVoice(active){
+    speaking=active;
+    if(question)question.readOnly=active;
+    if(submit)submit.disabled=active||!question.value.trim();
+    if(listen)listen.disabled=active;
+    if(repeat)repeat.disabled=active;
+  }
   const valid=()=>dialog.open&&get()?.id===id&&!document.hidden&&!document.getElementById('privateBrowser')?.open;
   function stopVoice(){
     voiceEpoch++;questionRequest?.abort();questionRequest=null;
-    device.stop();speaking=false;speech.textContent='';
+    device.stop();lockVoice(false);speech.textContent='';
   }
   function stop(){
     generation++;clearTimeout(watchTimer);stopVoice();turns=[];body.replaceChildren();lastShape='';
+    if(question)question.value='';
+    if(submit)submit.disabled=true;
   }
   function close(){
     stop();if(dialog.open)dialog.close();
   }
   function snapshot(job){
-    const step=(job.activity||[]).map(milestone).filter(Boolean).at(-1);
+    const step=(job.activity||[]).filter(e=>!attempt||e.created>=attempt).map(milestone).filter(Boolean).at(-1);
     return [state(job.state),job.review?tr('موافقتك مطلوبة','Approval needed'):step].filter(Boolean).join(' · ');
   }
-  function speak(ask,explain=false){
+  function speak(ask,explain=false,written='',remaining=1){
     if(!valid()||!capabilities().voice||speaking){stopVoice();return}
+    if(explain&&(!canAsk(get())||owner!==capabilities().user?.handle))return;
     const languages=lang()==='ar'?'ar-EG':'en-US';
     const stamp=generation,session=++voiceEpoch,expectedHandle=capabilities().user?.handle;
     const current=()=>stamp===generation&&voiceEpoch===session&&valid()&&speaking&&capabilities().voice&&
       expectedHandle===capabilities().user?.handle&&attempt===get().control?.attempt;
-    speaking=true;
+    lockVoice(true);
+    let playback=false;
     (async()=>{
       try{
-        let intent='status';
-        if(ask){
-          speech.textContent=explain?tr('بسمع سؤالك عن خطوات المهمة…','Listening for a question about progress…'):tr('بسمعك… اسأل عن التقدم أو الاستهلاك، أو املي توجيه جديد.','Listening… Ask for status or usage, or dictate a direction.');
-          const heard=await device.perform('listen',languages,'',value=>{if(current())speech.textContent=value});
-          if(!current())return;
-          intent=spokenIntent(heard);
-          if(intent==='direction'&&explain){
-            if(!expectedHandle||!Number.isSafeInteger(attempt)||heard.length>2000)throw Error('invalid');
-            speech.textContent=tr('براجع حالة المهمة…','Checking task progress…');
-            const controller=questionRequest=new AbortController();
-            let result;
-            try{
-              result=await request('/api/private-chat',{taskQuestion:{id,attempt},title:heard,expectedHandle,
-                turns,requestId:crypto.randomUUID()},controller.signal);
-            }catch(err){
-              if(current())speech.textContent=err.message==='token_cap'?tr('الرصيد لا يكفي للسؤال.','Not enough tokens for this question.'):
-                tr('تعذّر تأكيد الرد. تقدر تسمع الحالة فورًا.','Could not confirm the reply. Hear status is still available.');
-              return;
-            }finally{
-              if(questionRequest===controller)questionRequest=null;
-              refreshUsage?.();
+        // Hands-free is explicit, limited to three turns and only continues
+        // after successful playback. Never collect a direction in this mode.
+        for(let round=0;round<remaining&&current();round++){
+          playback=false;
+          let intent='status';
+          if(ask){
+            if(!written)speech.textContent=explain?tr('بسمع سؤالك عن خطوات المهمة…','Listening for a question about progress…'):tr('بسمعك… اسأل عن التقدم أو الاستهلاك، أو املي توجيه جديد.','Listening… Ask for status or usage, or dictate a direction.');
+            const heard=written||await device.perform('listen',languages,'',value=>{if(current())speech.textContent=value});
+            if(!current()||explain&&!canAsk(get()))return;
+            intent=spokenIntent(heard);
+            if(remaining>1&&/^(?:stop|end call|وقف|توقف|كفاية|بس كده)[.؟!، ]*$/iu.test(heard)){
+              stopVoice();return;
             }
-            if(!current()||!result.answer)return;
-            turns=recentTurns([...turns,[heard,result.answer]]).slice(-3);
-            speech.textContent=result.answer;
-            try{await device.perform('speak',languages,result.answer.slice(0,900))}catch{} // keep the text if playback fails
-            return;
-          }
-          if(intent==='direction'){
-            const input=controls();
-            if(!input||input.disabled||input.readOnly||!input.isConnected||input.value.length+heard.length+1>input.maxLength){
-              speech.textContent=tr('تعذّر إضافة التوجيه. لم نرسله.','Could not add a direction. Nothing sent.');return;
+            if(intent==='direction'&&explain){
+              if(!expectedHandle||!Number.isSafeInteger(attempt)||heard.length>2000)throw Error('invalid');
+              speech.textContent=tr('براجع حالة المهمة…','Checking task progress…');
+              const controller=questionRequest=new AbortController();
+              let result;
+              try{
+                result=await request('/api/private-chat',{taskQuestion:{id,attempt},title:heard,expectedHandle,
+                  turns,requestId:crypto.randomUUID()},controller.signal);
+              }catch(err){
+                if(current())speech.textContent=err.message==='token_cap'?tr('الرصيد لا يكفي للسؤال.','Not enough tokens for this question.'):
+                  tr('تعذّر تأكيد الرد. تقدر تسمع الحالة فورًا.','Could not confirm the reply. Hear status is still available.');
+                return;
+              }finally{
+                if(questionRequest===controller)questionRequest=null;
+                refreshUsage?.();
+              }
+              if(!current()||!result.answer)return;
+              turns=recentTurns([...turns,[heard,result.answer]]).slice(-3);
+              if(written&&question)question.value='';
+              playback=true;
+              speech.textContent=result.answer;
+              for(const phrase of taskPhrases(result.answer)){
+                if(!current())return;
+                await device.perform('speak',languages,phrase);
+              }
+              continue;
             }
-            input.value=[input.value,heard].filter(Boolean).join('\n');
-            input.dispatchEvent(new Event('input',{bubbles:true}));
-            close();input.focus();input.scrollIntoView({block:'center'});return;
+            if(intent==='direction'){
+              const input=controls();
+              if(!input||input.disabled||input.readOnly||!input.isConnected||input.value.length+heard.length+1>input.maxLength){
+                speech.textContent=tr('تعذّر إضافة التوجيه. لم نرسله.','Could not add a direction. Nothing sent.');return;
+              }
+              input.value=[input.value,heard].filter(Boolean).join('\n');
+              input.dispatchEvent(new Event('input',{bubbles:true}));
+              close();input.focus();input.scrollIntoView({block:'center'});return;
+            }
           }
+          const job=get(),used=job.tokenUsage?.tokens;
+          const words=intent==='status'?snapshot(job):used==null?tr('لسه ما وصلش إيصال استهلاك','No metered usage yet'):
+            tr('الاستهلاك بالتوكنات ','Tokens used ')+used.toLocaleString(lang());
+          if(written&&question)question.value='';
+          playback=true;
+          speech.textContent=words;
+          await device.perform('speak',languages,words);
         }
-        const job=get(),used=job.tokenUsage?.tokens;
-        const words=intent==='status'?snapshot(job):used==null?tr('لسه ما وصلش إيصال استهلاك','No metered usage yet'):
-          tr('الاستهلاك بالتوكنات ','Tokens used ')+used.toLocaleString(lang());
-        speech.textContent=words;
-        await device.perform('speak',languages,words);
       }catch(error){
-        if(current()&&error.message!=='stopped')speech.textContent=tr('الصوت غير متاح. تقدر تكتب التوجيه في المهمة.','Voice is unavailable. Use the direction box instead.');
-      }finally{if(stamp===generation&&session===voiceEpoch)speaking=false}
+        if(!current()||error.message==='stopped')return;
+        if(playback){
+          speech.textContent+=' · '+tr('تعذّر تشغيل الصوت.','Audio playback unavailable.');
+        }else{
+          speech.textContent=explain?tr('تعذّر سماع السؤال. اكتبه هنا.','Could not hear the question. Type it here.'):
+            tr('الصوت غير متاح. تقدر تكتب التوجيه في المهمة.','Voice is unavailable. Use the direction box instead.');
+          if(explain&&question){question.closest('details').open=true}
+        }
+      }finally{if(stamp===generation&&session===voiceEpoch)lockVoice(false)}
     })();
   }
   function link(text,path){
@@ -252,9 +303,19 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   function render(){
     if(!valid())return close();
     const job=get();
+    if(owner!==capabilities().user?.handle)return close();
+    // The first claim binds a previously queued job to its attempt and
+    // may make it text-only. Rebuild all controls, never reuse a watcher.
+    if(queued&&job.state!=='queued'){
+      const tab=job.independent&&selected==='browser'?'activity':selected;
+      stop();configure(tab);return;
+    }
     if(job.control?.attempt!==attempt){close();return}
+    if(capabilities().voice&&Boolean(question)!==canAsk(job)){
+      stop();configure(selected);return;
+    }
     label.textContent=state(job.state);
-    if(!capabilities().voice&&foot.childElementCount){stopVoice();foot.replaceChildren()}
+    if(!capabilities().voice&&foot.childElementCount){stopVoice();turns=[];question=submit=repeat=listen=null;foot.replaceChildren()}
     const shape=JSON.stringify([selected,job.state,job.review?.id,job.control?.stopping,job.independent,selected==='browser'?[capabilities().browserBinding,capabilities().privateBrowserLive,job.phases?.attempt]:
       [job.activity,job.commands,savedPythonCheck(job),job.office,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
     if(shape===lastShape){if(selected==='browser')browserLog(job);return}
@@ -368,7 +429,13 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   }
   function show(tab='activity'){
     if(!get()||dialog.open)return;
-    id=get().id;attempt=get().control?.attempt;
+    id=get().id;owner=capabilities().user?.handle;
+    configure(tab);
+  }
+  function configure(tab){
+    queued=get().state==='queued';
+    attempt=get().control?.attempt;
+    question=submit=repeat=listen=null;
     title.textContent=tr('مساحة العمل المباشرة','Live workspace');
     dismiss.textContent=tr('إغلاق','Close');foot.replaceChildren();speech.textContent='';
     bar.replaceChildren();
@@ -382,17 +449,37 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
       const b=action(tr(ar,en),()=>choose(key));b.dataset.key=key;bar.append(b);
     }
     if(capabilities().voice){
-      const questions=Number.isSafeInteger(attempt)&&get().state!=='draft';
+      const questions=canAsk(get());
       foot.append(el('small',tr('خدمة الصوت ممكن تعالج كلامك عبر الإنترنت. التوجيهات بتتحفظ كمسودة.','Speech may be processed online. Directions stay as drafts.')),action(tr('تحدّث','Talk'),()=>speak(true)),action(tr('اسمع الحالة','Hear status'),()=>speak(false)),
         action(tr('أوقف الصوت','Stop audio'),stopVoice));
       if(questions){
-        const ask=action(tr('اسأل الإيجنت','Ask agent'),()=>speak(true,true));
-        ask.className='task-question';
-        foot.append(ask,el('small',tr('اسأل الإيجنت عن الخطوات بصوتك. السؤال يستهلك توكنات ويشمل آخر ٣ جولات وحالة المهمة فقط. مفيش تنفيذ أو موافقات.',
-          'Ask agent uses tokens for a spoken explanation of recent steps. Only status and up to 3 recent turns are shared. No actions or approvals.')));
+        listen=action(tr('اسأل الإيجنت','Ask agent'),()=>speak(true,true));
+        listen.className='task-question';
+        const more=el('details','','space-conversation');
+        more.append(el('summary',tr('اكتب سؤال أو ابدأ محادثة صوتية','Type a question or start a voice conversation')));
+        question=el('input');question.type='text';question.maxLength=2000;question.autocomplete='off';question.dir='auto';
+        question.placeholder=tr('اسأل عن آخر خطوات المهمة','Ask about recent steps');
+        question.setAttribute('aria-label',question.placeholder);
+        submit=action(tr('اسأل واقرأ الرد','Ask and read aloud'),()=>{
+          const text=question.value.trim();
+          if(text&&!speaking)speak(true,true,text);
+        });
+        submit.disabled=true;
+        question.oninput=()=>{submit.disabled=speaking||!question.value.trim()};
+        question.onkeydown=e=>{
+          if(e.key==='Enter'&&!e.isComposing){e.preventDefault();submit.click()}
+        };
+        repeat=action(tr('محادثة صوتية · ٣ أسئلة','Voice conversation · 3 questions'),()=>speak(true,true,'',3));
+        const line=el('div');line.append(question,submit);
+        more.append(line,repeat,el('small',tr(
+          'بعد كل رد صوتي الميكروفون هيفتح للسؤال التالي. قل «توقف» أو اضغط أوقف الصوت في أي وقت.',
+          'The mic reopens after each spoken reply. Say “stop” or press Stop audio at any time.')));
+        foot.append(listen,el('small',tr('الأسئلة بتستهلك توكنات وبتشارك الحالة وآخر ٣ جولات فقط. من غير تنفيذ أو موافقات.',
+          'Questions use tokens. Only status and up to 3 recent turns are shared. No actions or approvals.')),more);
       }
     }
-    dialog.showModal();choose(tab);
+    if(!dialog.open)dialog.showModal();
+    choose(tab);
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close()});
   window.addEventListener('pagehide',close);

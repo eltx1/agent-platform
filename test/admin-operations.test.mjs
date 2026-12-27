@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {availableParallelism} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {operations,readPolicy,workerHeartbeat,brokerCapacity} from '../lib/operations.mjs';
+import {modelOverlap,operations,readPolicy,workerHeartbeat,brokerCapacity} from '../lib/operations.mjs';
 import {tenantRouting} from '../lib/tenant-routing.mjs';
 import {browserAccess} from '../lib/browser-access.mjs';
 
@@ -274,4 +274,31 @@ test('only a fixed primary comparison reaches the broker with no account, prompt
   diagnostic.comparison.state='passed';
   assert.deepEqual(await api.testCapacity(operator,compare),{ok:true});
   assert.equal(posts,1);assert.equal(audit().at(-1).action,'boot-comparison');
+});
+
+test('model overlap counts distinct tasks of one account only within measured router calls',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const now=100000000;
+  assert.equal(modelOverlap(db,now),null);
+  db.exec(`CREATE TABLE ai_ledger(owner,work,created,channel);
+    CREATE TABLE token_calls(id,owner,channel,status,charged,created);
+    CREATE TABLE relay_timings(work,completeMs);
+    CREATE TABLE agent_jobs(id,owner);`);
+  let seq=0;
+  const add=(owner,id,held,settled,d,status='actual')=>{
+    const work=id+'/'+(++seq);
+    db.prepare('INSERT INTO ai_ledger VALUES(?,?,?,?)').run(owner,work,settled,'agent');
+    db.prepare('INSERT INTO token_calls VALUES(?,?,?,?,?,?)').run(work,owner,'agent',status,42,held);
+    db.prepare('INSERT INTO relay_timings VALUES(?,?)').run(work,d);
+    db.prepare('INSERT INTO agent_jobs SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM agent_jobs WHERE id=?)').run(id,owner,id);
+  };
+  add('a','secret',now-2000,now-500,1400);
+  add('a','secret',now-1900,now-510,1370);
+  add('b','other',now-2000,now-500,1400);
+  add('a','slow',now-2000,now-500,510); // holds overlap, router intervals uncertain
+  add('a','estimated',now-2000,now-500,1400,'estimated');
+  assert.equal(modelOverlap(db,now).width,1);
+  for(const id of ['second','third','fourth'])add('a',id,now-1200,now-100,1050);
+  assert.deepEqual(modelOverlap(db,now),{width:4,ms:546,at:now-1148});
+  assert.deepEqual(modelOverlap(db,now+86400000),{width:0,ms:0,at:null});
 });

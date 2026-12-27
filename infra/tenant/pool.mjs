@@ -174,7 +174,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
         canStartAgent:!draining&&!cpuPressure&&memory?.canStartAgent===true,
         canStartPrivate:!draining&&!cpuPressure&&memory?.canStartPrivate===true,draining};
     },
-    async warm(id,hosts,signal){
+    async warm(id,hosts,signal,afterSearch=false){
       const k=keyOf(id),entry=entries.get(k);
       if(!canPrepare(k))return false;
       if(entry){
@@ -184,7 +184,13 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
         // A speculative request cannot close a browser, task or repository.
         // An expired plain entry can be replaced before the next sweep.
         const voice=hosts?.talk===true&&entry.scope==='[]';
-        if(!plain&&!voice&&(!hosts?.chat||!JSON.parse(entry.scope).chat))return false;
+        // A reviewed deep-search preview can retire its idle, search-only
+        // gateway. Do not carry a single network permission into analysis.
+        // Other scopes, including public browser reads, remain untouched.
+        const report=afterSearch===true&&Array.isArray(hosts)&&hosts.length===0&&
+          entry.scope==='{"webSearch":true}'&&!entry.running&&!entry.capturing&&
+          driver.memoryStatus?.().shared===true&&driver.canFit?.('agent')===true;
+        if(!report&&!plain&&!voice&&(!hosts?.chat||!JSON.parse(entry.scope).chat))return false;
       }else if(max!==null&&entries.size>=max||driver.canFit&&!driver.canFit('agent'))return false;
       return lock(k,async()=>{await launch(k,'agent',hosts,true,signal);return true});
     },
@@ -313,7 +319,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
 export function preparations(runtime){
   const active=new Map();
   return {
-    async start(id,hosts){
+    async start(id,hosts,afterSearch=false){
       const prior=active.get(id);
       if(prior&&prior.scope===JSON.stringify(hosts))return {ready:await prior.done};
       if(prior&&hosts?.talk===true&&prior.scope==='[]'&&!prior.claimed){
@@ -325,7 +331,7 @@ export function preparations(runtime){
         return {ready:false,retry:true};
       }
       const controller=new AbortController();
-      const done=runtime.warm(id,hosts,controller.signal).catch(()=>false);
+      const done=runtime.warm(id,hosts,controller.signal,afterSearch).catch(()=>false);
       active.set(id,{scope:JSON.stringify(hosts),controller,done,claimed:false});
       try{return {ready:await done}}finally{active.delete(id)}
     },

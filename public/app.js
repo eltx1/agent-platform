@@ -575,12 +575,13 @@ function prepareConversation(){
  chatWarmup.plan(()=>mode==='chat'&&owner===state.user?.handle&&thread===currentThread&&
    !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),()=>prepareWorkspace(),'chat',thread);
 }
-function prepareTask(event){
+function prepareTask(event,researchTicket){
  const target=event.currentTarget;
  if(!target?.isConnected||!target.closest('dialog[open]')||!state.agentReady)return;
- return prepareWorkspace(false,'agent');
+ if(researchTicket&&(navigator.connection?.saveData||state.user?.membership?.tokens?.remaining===0))return;
+ return prepareWorkspace(false,'agent',researchTicket);
 }
-async function prepareWorkspace(retried=false,intent=mode){
+async function prepareWorkspace(retried=false,intent=mode,researchTicket){
  chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
  const thread=intent==='chat'?currentThread:null,owner=state.user.handle;
@@ -595,7 +596,7 @@ async function prepareWorkspace(retried=false,intent=mode){
  preparationView();
  setTimeout(()=>{if(preparation===x){preparation=null;preparationView()}},150000);
  let result;
- try{result=await request('/api/prepare-workspace',{mode:intent,thread,prepareId})}catch{}
+ try{result=await request('/api/prepare-workspace',{mode:intent,thread,prepareId,...(researchTicket?{researchTicket}:{})})}catch{}
  x.ready=result?.ready===true;x.skip=!x.ready;
  if(preparation===x)preparationView();
  x.wake=retryPreparation(result,{retried,

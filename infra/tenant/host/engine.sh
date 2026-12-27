@@ -67,8 +67,7 @@ publish(){
 sha=8eb00d61b5e78ffc0dcd628f056389b5859cc61d6fe3ce17b4a3a4b08143c8a5
 launcher=$bin/dockerd-rootless.sh
 if [[ ! -e $launcher && ! -L $launcher ]]; then
-  curl -q --proto '=https' --max-time 45 --retry 2 -fsS \
-    https://raw.githubusercontent.com/moby/moby/docker-v29.1.3/contrib/dockerd-rootless.sh -o "$work/launcher"
+  cp /opt/agent-platform/tenant-pilot/infra/vendor/dockerd-rootless.sh "$work/launcher"
   printf '%s  %s\n' "$sha" "$work/launcher" | sha256sum --check --status || die 'Unexpected upstream launcher'
   chmod 0700 "$work/launcher"
   publish "$work/launcher" "$launcher"

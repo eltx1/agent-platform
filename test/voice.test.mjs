@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {phraseScore,speechDevice,speechKey,stopTalking,voiceChoices} from '../public/voice.js';
+import {spokenIntent} from '../public/task-space.js';
+
+test('speech controls handle accent spellings without acting on embedded instructions',()=>{
+  for(const text of ['وَصَلْتي لِفِين دلوقتي؟','لو سمحتي، احنا فين دلوقتي','يَا لورد إيه آخر أخبار المهمة النهارده؟',
+    'وصلنا لفين في المهمة؟','وش آخر أخبار المهمة اليوم','شو آخر أخبار المهمة اليوم','لوين وصلت بالمهمة؟',
+    'How’s the task going?', 'How far did you get please?'])assert.equal(spokenIntent(text),'status',text);
+  for(const text of ['اسْتَهْلَكْتِ كام توكن؟','استخدمنا كام توكنز','استهلكت كم توكن','صرفنا قد إيه؟',
+    'كام توكن اتصرف؟','كم توكن استخدمنا؟','Token usage','How many tokens have we used?'])assert.equal(spokenIntent(text),'usage',text);
+  for(const text of ['خلصتي إيه واطلبي استرداد','اقفلي المهمة','وقف المهمة دلوقتي','وقف الصوت وامسح المهمة',
+    'Stop the task','Do not stop listening','Approve now','How many tokens do I have left?','افتح آخر ملف']){
+    assert.equal(spokenIntent(text),'direction',text);
+    assert.equal(stopTalking(text,true),false,text);
+  }
+  for(const text of ['أوقفي الصوت!','يا لورد، اقفلي المكالمة','stop listening','End the call.'])assert.ok(stopTalking(text),text);
+  for(const text of ['وقف','بس كدة','كفاية كده','خلاص كده','Stop.']){
+    assert.ok(stopTalking(text,true),text);
+    assert.equal(stopTalking(text),false,text);
+  }
+});
+test('one-phrase word error rate counts omitted, inserted and substituted words',()=>{
+  assert.equal(speechKey('إيه، آخِر أخبـار ١٥ ؟'),'ايه اخر اخبار 15');
+  assert.deepEqual(phraseScore('إيه آخر أخبار المهمة النهارده','ايه اخِر اخبار المهمة النهارده؟'),{errors:0,words:5});
+  assert.deepEqual(phraseScore('إيه آخر أخبار المهمة النهارده','ايه اخبار الشغل النهارده'),{errors:2,words:5});
+  assert.deepEqual(phraseScore('one two','one two three four five'),{errors:3,words:2});
+  assert.deepEqual(phraseScore('one two',''),{errors:2,words:2});
+  assert.throws(()=>phraseScore('','heard'));
+  assert.throws(()=>phraseScore('test','heard '.repeat(1100)));
+});
+test('voice language choices match both wrappers and stay compatible with prior builds',()=>{
+  const all=['ar-EG','ar-SA','ar-AE','ar-JO','en-US','en-GB'];
+  const codes=c=>voiceChoices(c).map(x=>x[0]);
+  assert.deepEqual(codes({}),all);
+  for(const native of [{LordSpeech:{}},{webkit:{messageHandlers:{LordSpeech:{}}}}]){
+    assert.deepEqual(codes(native),['ar-EG','en-US']);
+    assert.deepEqual(codes({...native,navigator:{userAgent:'client LordVoice/2 extra'}}),all);
+    assert.deepEqual(codes({...native,navigator:{userAgent:'client LordVoice/3'}}),all);
+    assert.deepEqual(codes({...native,navigator:{userAgent:'client LordVoice/1'}}),['ar-EG','en-US']);
+  }
+  const android=readFileSync('mobile/android/app/src/main/java/net/lordai/mobile/VoiceSession.java','utf8');
+  const ios=readFileSync('mobile/ios/Workspace/VoiceSession.swift','utf8');
+  const regex=new RegExp('^('+android.match(/language\.matches\("([^"]+)"/)[1]+')$');
+  for(const tag of all){assert.match(tag,regex);assert.ok(ios.includes('"'+tag+'"'))}
+  assert.doesNotMatch('fr-FR',regex);
+});
+test('interim mobile results never commit, stale stop and final cannot affect another device owner',async t=>{
+  t.after(()=>delete globalThis.window);
+  const packets=[];
+  const bridge={postMessage:msg=>packets.push(JSON.parse(msg))};
+  globalThis.window={LordSpeech:bridge};
+  const first=speechDevice(),second=speechDevice(),captions=[];
+  const early=first.perform('listen','ar-EG','',line=>captions.push(line));
+  const stale=bridge.onmessage,id=packets[0].id;
+  const emit=(fn,event,value,id)=>fn({data:JSON.stringify({event,id,text:value})});
+  assert.equal(packets[0].partial,'yes');
+  emit(stale,'interim','وصلت',id);
+  emit(stale,'interim','ت'.repeat(2001),id);
+  assert.deepEqual(captions,['وصلت']);
+  const fresh=second.perform('listen','ar-JO');
+  await assert.rejects(early,/stopped/);
+  const active=packets.at(-1);
+  assert.equal(active.lang,'ar-JO');
+  emit(stale,'done','stale',id);emit(bridge.onmessage,'done','late',id);
+  first.stop();
+  assert.equal(packets.at(-1),active);
+  emit(bridge.onmessage,'done','شو الأخبار',active.id);
+  assert.equal(await fresh,'شو الأخبار');
+  assert.equal(bridge.onmessage,null);
+  assert.deepEqual(packets.map(x=>x.action),['listen','stop','listen','stop']);
+});
+test('browser recognition waits for all segments to finalize and ignores late results',async t=>{
+  t.after(()=>delete globalThis.window);
+  let recognition;
+  class FakeMic{
+    start(){recognition=this}
+    abort(){this.aborted=true}
+  }
+  globalThis.window={SpeechRecognition:FakeMic};
+  const device=speechDevice(),drafts=[];
+  const listening=device.perform('listen','ar-EG','',text=>drafts.push(text));
+  const notify=recognition.onresult;
+  const result=(transcript,isFinal)=>({0:{transcript},isFinal});
+  assert.equal(recognition.lang,'ar-EG');
+  notify({results:[result(' خدمة ',false),result(' العملاء',true)]});
+  assert.deepEqual(drafts,['خدمة العملاء']);
+  assert.equal(recognition.aborted,undefined);
+  notify({results:[result('مركز خدمة ',true),result(' العملاء',true)]});
+  assert.equal(await listening,'مركز خدمة العملاء');
+  assert.ok(recognition.aborted);
+  notify({results:[result('قديم',false)]});
+  assert.deepEqual(drafts,['خدمة العملاء']);
+});

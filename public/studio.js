@@ -1,3 +1,4 @@
+import {readerAddress} from './agent-intent.js';
 import {workPanel} from './work-tools.js';
 const add=(tag,value='',cls='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=value;return n};
 const dt=t=>new Date(t).toLocaleString();
@@ -483,8 +484,8 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
        content.append(button(tr('ابدأ القراءة','Start reading'),async()=>{
          const url=address.value.trim(),q=question.value.trim();
          if(!q)return question.focus();
-         if(!/^https:\/\/[^\s\\?#@]+$/i.test(url)||!address.validity.valid){
-           status.textContent=tr('استخدم رابط HTTPS عام بدون معاملات.','Enter a public HTTPS address without a query string.');address.focus();return;
+         if(!readerAddress(url)||!address.validity.valid){
+           status.textContent=tr('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات أو رابط تسجيل دخول.','Use a public HTTPS page without credentials, query parameters or sign-in links.');address.focus();return;
          }
          const key=JSON.stringify([url,q]);
          if(stamp!==key){stamp=key;requestId=crypto.randomUUID()}

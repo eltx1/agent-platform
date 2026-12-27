@@ -5,7 +5,7 @@ import {setImmediate as nextTick} from 'node:timers/promises';
 import {agentJobs} from '../lib/agent-jobs.mjs';
 import {conversations} from '../lib/conversations.mjs';
 
-function fixture(t,{online=false,legacy=false,verify=null}={}){
+function fixture(t,{online=false,legacy=false,verify=null,routing}={}){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   t.mock.timers.enable({apis:['setInterval']});
@@ -30,7 +30,7 @@ function fixture(t,{online=false,legacy=false,verify=null}={}){
     INSERT INTO usage_agent VALUES ('a','reservation','old','2025-01');
   `);
   const chats=conversations(db);
-  return {db,jobs:agentJobs(db,product,{verify}),usage,chats};
+  return {db,jobs:agentJobs(db,product,{verify,routing}),usage,chats};
 }
 
 test('owner-only history paginates across equal timestamps and older drafts',t=>{
@@ -156,4 +156,24 @@ test('estimates account for mode, workload, selected file and task-level history
   const a=Array.from({length:6},()=>({shape:'multi',effort:'max',tokens:105419}));
   assert.equal(effortRange('short','max',0,a).samples,0);
   assert.ok(effortRange('multi','max',100,a).high>90000);
+});
+
+test('expired guided reads offer a fresh draft only to the owner and only for standalone reads',t=>{
+  const {db,jobs,usage}=fixture(t,{routing:{live:true,all:false,route:()=>null}});
+  const title='Read page https://example.org/\nWhat is the title?';
+  const {id}=jobs.draft('a',title);
+  assert.equal(jobs.detail('a',id).canPreparePageRead,undefined);
+  db.prepare("INSERT INTO agent_jobs VALUES(?,'a','uncertain',1,2)").run(id);
+  assert.equal(jobs.detail('a',id).canPreparePageRead,true);
+  assert.throws(()=>jobs.detail('b',id),{status:404});
+  db.prepare("UPDATE agent_jobs SET state='paused' WHERE id=?").run(id);
+  assert.equal(jobs.detail('a',id).canPreparePageRead,true);
+  for(const value of ['Open https://example.org/\nSubmit this form',title.replace('org/','org/login')]){
+    db.prepare('UPDATE work SET title=? WHERE id=?').run(value,id);
+    assert.equal(jobs.detail('a',id).canPreparePageRead,undefined);
+  }
+  db.prepare('UPDATE work SET title=? WHERE id=?').run(title,id);
+  db.prepare('INSERT INTO task_controls(job,attempt) VALUES(?,2)').run(id);
+  assert.equal(jobs.detail('a',id).canPreparePageRead,undefined);
+  assert.equal(usage('a'),0);
 });

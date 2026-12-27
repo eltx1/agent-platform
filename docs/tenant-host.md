@@ -1,5 +1,7 @@
 # Single-owner installation on the Lord host
 
+This document records the initial single-owner pilot. For a shared live host use [installation modes](workspace-architecture.md#installation-modes), the [operations guide](operations.md) and the [release receipt](release-receipt.md).
+
 Use the same reviewed revision for the broker, its image, network peers, and systemd units. A GitHub web promotion only installs server.mjs, lib and public. The external worker loads its new code on a separate restart. No infrastructure script runs as part of a web release.
 
 ## Preflight and boundaries

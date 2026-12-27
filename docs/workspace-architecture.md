@@ -1,5 +1,19 @@
 # Workspace architecture
 
+## Installation modes
+
+Follow the [local setup](../README.md#local-development) for the first launch. Use a separate SQLite file and an explicit origin for each environment. The browser and worker import shared modules in `public/`. Ship them with `lib/` and the web entry point.
+
+| Mode | Required components | What to verify |
+| --- | --- | --- |
+| Local workspace | Node 24 and a writable database directory | `GET /health`, registration, local calculations, saved drafts and CSV comparison. No external inference is assumed. |
+| Chat integration | Protected `CHAT_GATEWAY_URL`, `CHAT_GATEWAY_KEY`, `CHAT_MODEL` and positive `CHAT_DAILY_TURNS` | Enabled route and account permission, request deduplication, usage and recovery on a dropped response |
+| Legacy Agent broker | `AGENT_BROKER_URL` and `AGENT_BROKER_KEY` for the private broker. Enable `AGENT_EXTENDED_PROTOCOL=1` only with a compatible broker. | Draft versus submission, structured exports and worker restart as described in the [rollout](agent-worker-rollout.md) |
+| Isolated pilot | A provisioned tenant broker, `LORD_PRIVATE_BROWSER=1`, `LORD_TENANT_OWNERS` containing allowed immutable UUIDs, and a distinct protected `LORD_TENANT_KEY` of at least 32 characters | Confirm the isolated runtime and private viewer. Previously enrolled owners cannot silently fall back to the shared broker. |
+| All-owner live | Provisioned tenant services and relay, the isolation settings above with `LORD_TENANT_OWNERS=*`, `LORD_TENANT_LIVE=1`, matching protected credentials, web and a single external worker sharing `DB_PATH`, and configured inference routes | Host capacity, entitlement, token accounting, live owner isolation, review and [release receipts](release-receipt.md) |
+
+For external dispatch set `AGENT_WORKER_MODE=external` in the shared environment and run `node lib/agent-worker.mjs` separately from `node server.mjs`. Use the same release and absolute database path for both. The all-owner setting enrolls accounts persistently. Provision the tenant, viewer and runtime first. See [routing](../lib/tenant-routing.mjs) and [operations](operations.md).
+
 ## Request path
 
 1. The website and both WebViews load the same versioned client modules. The server authenticates a session, checks origin, resolves membership and feature access, and bounds input. Model and provider fields come from server policy.
@@ -23,10 +37,22 @@
 
 ## API map
 
-All actions below require the current session except the public reader. POST bodies are JSON. Browser clients supply a fresh request ID for a new operation and reuse it for a retry of the same payload. Public links never identify a user by handle.
+The routes below require the current session except the public reader and the Android policy endpoint. Admin routes check operator identity. POST bodies are JSON. Browser clients supply a fresh request ID for a new operation and reuse it for a retry of the same payload. Public links never identify a user by handle.
 
 | Route | Purpose |
 | --- | --- |
+| POST /api/chat · GET /api/chat/status | Submit or check a metered turn by receipt |
+| GET /api/conversation · POST /api/conversation/fork · POST /api/conversation/instructions | Inspect owned entries, branch at a selected turn or update personal instructions |
+| POST /api/private-chat | Temporary text exchanges with usage accounting |
+| POST /api/work · POST /api/agent/submit · POST /api/agent/reconcile | Save a draft, submit work or compare two CSV reports on the server |
+| GET /api/agent/runs · GET /api/agent/run · GET /api/agent/stream | Owner list, detail including verification and the event feed |
+| POST /api/agent/center · POST /api/agent/control | Task filters and notifications, review and attempt-bound controls |
+| GET /api/agent/artifact · GET /api/agent/site-preview | Download the completed output or preview the exported site |
+| POST /api/studio · POST /api/project-session | Workspace actions, project context and session controls |
+| POST /api/browser · GET /api/creations | Private browser actions and the owner's generated media history |
+| POST /api/message · GET /api/mobile/android | Send a private message or read the public device policy |
+| GET /api/admin/operations · POST /api/admin/capacity-test | Queue, rollout and interface observations, guarded synthetic host checks |
+| GET /api/admin/user-requests · GET /api/admin/android · GET /api/admin/ads | Member requests, device settings and advertising inventory |
 | POST /api/account/sessions | List device families or revoke other sessions with confirmation |
 | POST /api/lord | List, search, read, save, delete, recent, result, estimate, share, shareDraft, links and revoke |
 | GET /api/lord/file | Download an owned draft using its id and revision |

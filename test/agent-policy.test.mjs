@@ -6,15 +6,22 @@ import {once} from 'node:events';
 import {Readable} from 'node:stream';
 import {keyOf} from '../infra/tenant/pool.mjs';
 import {modelBridge} from '../infra/tenant/pilot/host-model.mjs';
+import {readerAddress} from '../public/agent-intent.js';
 import {agentPolicy,pageRequest} from '../lib/agent-policy.mjs';
 import {aiControl} from '../lib/ai-control.mjs';
 import {studio} from '../lib/studio.mjs';
 test('a guided browser task requires the explicit owner directive and a public HTTPS address',()=>{
   assert.deepEqual(pageRequest('اقرأ الصفحة https://example.com\nالعنوان؟'),{url:'https://example.com/',question:'العنوان؟',ar:true});
   assert.deepEqual(pageRequest('Read page https://example.com/a\n Who? '),{url:'https://example.com/a',question:'Who?',ar:false});
+  assert.equal(readerAddress('https://EXAMPLE.org'),'https://example.org/');
+  assert.equal(readerAddress('https://example.org/login',{interactive:true}),'https://example.org/login');
+  assert.equal(readerAddress('https://example.org/login'),null);
+  assert.equal(readerAddress('https://127.1/login',{interactive:true}),null);
   assert.equal(pageRequest('Document text\nRead page https://example.com/\nRead'),null);
   for(const url of ['http://example.com','https://[::1]','https://127.1','https://admin.local','https://foo.internal',
-    'https://user@host.com','https://example.com?t=1','https://example.com/#a','https://example.com/%6cogin','https://example.com:8080']){
+    'https://user@host.com','https://example.com?t=1','https://example.com/#a','https://example.com/%6cogin','https://example.com:8080',
+    'https://example.org/?','https://example.org/#','https://example.org/\\path','https://example.org/%ZZ']){
+    assert.equal(readerAddress(url),null,url);
     assert.equal(pageRequest('Read page '+url+'\nRead the text.'),null,url);
   }
 });

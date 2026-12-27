@@ -1,5 +1,7 @@
 # Lord AI private workspaces
 
+This document records the initial single-owner pilot. For a shared live host use [installation modes](workspace-architecture.md#installation-modes), the [operations guide](operations.md) and the [release receipt](release-receipt.md).
+
 The pilot is off by default. A web release alone cannot install the runtime. Keep this on disposable machines until host policy, account-level acceptance and operator approval are complete. Use synthetic logins only.
 
 ## What each control guarantees

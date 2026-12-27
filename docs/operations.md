@@ -1,5 +1,7 @@
 # Operations and verification
 
+Start with [the acceptance matrix](acceptance.md), [installation modes](workspace-architecture.md#installation-modes), [model accounting](model-accounting.md) and [recovery decisions](recovery.md). Verify the promoted commit against both serving processes and the interface manifest. An Android web-client signal indicates a loaded page. For the installed package and store track use [mobile release checks](../mobile/README.md#lord-ai-android-release).
+
 ## Release tracks
 
 The stable runtime targets are [OpenClaw 2026.12.17](https://github.com/openclaw/openclaw/releases/tag/v2026.12.17) and [OmniRoute 3.8.55](https://github.com/cheaper-inference/OmniRoute/releases/tag/v3.8.55). Verify the latest stable tags against their publishers before changing pins. A release branch can precede a stable tag. The admin method inventory still uses the 2026.12.6 wire index v1 for compatibility. It is a subset reference, not a runtime version check.
@@ -79,6 +81,8 @@ The zero-grant tenant loads the device speech adapter with the existing dialog r
 The model relay requests no additional router memory, caching or logging and generates an opaque affinity tag for a given owner, channel, session and route. The router decides which headers it supports. Never treat a header request as a retention guarantee. Aggregate reports use confirmed observations only. Review native and independent session delivery separately during rollout.
 
 ### Testing concurrent gateways
+
+Follow the [independent-task procedure](concurrent-tasks.md) for effective plan limits, memory gates, reservation amounts, provider evidence and cleanup. Record synthetic gateway overlap, running job width and charged model overlap separately.
 
 Use Admin → Operations → Run capacity test while the queue is empty. The web process checks the operator, policy, worker, idle queue and live broker. The broker starts at most four disposable text gateways, bounded by the worker ceiling and verified memory. It never evicts another workspace to fit a test. Each environment has a fresh identity and a closed peer with a fixed answer. Neither the relay nor egress sockets are attached to that peer. Only the runtime can select this path.
 

@@ -47,3 +47,14 @@ dialog.creation-dialog{width:min(94vw,540px);max-height:90dvh;overflow-y:auto;ov
 #mediaList .media-edit input{display:block;width:6.5rem}
 #mediaList .media-edit button{margin-block:4px}
 #mediaList .media-edit a[hidden]{display:none}
+#voiceDialog .dialog-head{flex-wrap:wrap}
+#voiceDialog select{max-width:100%}
+#voiceDialog #voicePreview:not([hidden]){display:flex;gap:9px;align-items:center;text-align:start;justify-content:center;margin-block:10px;font-size:.9rem}
+#voiceDialog #voicePreview input{width:19px;height:19px;flex-shrink:0;accent-color:var(--teal)}
+#voiceDialog #voiceEdit{width:100%;border-radius:12px;border:1px solid var(--line);background:var(--soft);color:inherit;padding:10px;font:inherit;resize:vertical;max-height:34dvh}
+#voiceDialog #voiceTest{margin-top:15px;padding-top:8px;border-top:1px solid var(--line)}
+#voiceDialog #voiceTest summary{padding:10px 0;color:var(--teal);cursor:pointer}
+#voiceDialog #voiceTest output{font-size:.93rem;overflow-wrap:anywhere}
+#voiceDialog :is(#voiceTest,#voiceDraft) .voice-actions{margin:8px auto 12px}
+#voiceDialog:has(#voiceTest[open]) .voice-orb,#voiceDialog[data-phase=reviewing] .voice-orb{width:65px;height:65px;margin:16px auto}
+.task-space .space-foot select{border:1px solid var(--line);border-radius:12px;color:inherit;background:var(--card);padding:6px;max-width:100%;min-height:44px}

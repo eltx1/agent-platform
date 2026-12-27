@@ -313,6 +313,8 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    runs.get_by_role('button',name='مساحة العمل المباشرة').click()
    expect(workspace).to_be_visible()
    expect(workspace.locator('.task-question')).to_have_count(0)
+   recent_export=page.locator('#historyList .recent-task').filter(has_text='Export a table').first.locator('.meta')
+   expect(recent_export).to_have_attribute('data-state','queued')
    workspace.locator('[data-key=browser]').click()
    queued=False
    expect(workspace.locator('.space-browser-progress')).to_contain_text('طلب موافقة',timeout=9000)
@@ -320,6 +322,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.keyboard.press('Escape')
    latest=runs.locator(".run-live-step")
    expect(latest).to_have_text("طلب موافقة لفتح الصفحة")
+   expect(recent_export).to_have_attribute('data-state','running')
    expect(runs.locator(".run-timeline")).to_be_hidden()
    activity.extend([{"kind":"approved","created":now+2},{"kind":"page-released","created":now+3},
                     {"kind":"browser-tab-open","created":now+3},{"kind":"page-read","created":now+4},{"kind":"unknown-private-event","created":now+5}])
@@ -360,9 +363,15 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     questions.append(route.request.post_data_json)
     route.fulfill(status=201,json={'answer':('مراجعة '*160+'آخر كلمة') if len(questions)==7 else 'قراءة الصفحة مؤكدة'})
    page.route('**/api/private-chat',ask_agent)
+   typed=workspace.locator('.space-conversation input')
    for phrase in ['هل قرأ الصفحة؟','ما الدليل على ذلك؟']:
-    page.evaluate("text=>{window.said='';window.dictated=text}",phrase)
+    before=len(questions)
+    page.evaluate("text=>{window.said='';window.dictated=text}",phrase+' خطأ')
     workspace.get_by_role('button',name='اسأل الإيجنت',exact=True).click()
+    expect(typed).to_have_value(phrase+' خطأ')
+    assert len(questions)==before
+    typed.fill(phrase)
+    typed.press('Enter')
     expect(workspace.locator(':scope > p')).to_have_text('قراءة الصفحة مؤكدة')
     assert page.evaluate("window.said")=='قراءة الصفحة مؤكدة'
    assert questions[0]['turns']==[] and questions[1]['turns']==[['هل قرأ الصفحة؟','قراءة الصفحة مؤكدة']]
@@ -371,7 +380,6 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert len(broker.calls)==3
    page.evaluate("window.failDevice='listen'")
    workspace.locator('.task-question').click()
-   typed=workspace.locator('.space-conversation input')
    expect(typed).to_be_visible()
    page.evaluate("window.failDevice='speak'")
    typed.fill('ماذا حدث؟')
@@ -437,6 +445,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.locator("#runsButton").click()
    runs.get_by_role("button",name="Export a table").click()
    expect(runs.locator(".run-limit-review")).to_be_visible()
+   expect(recent_export).to_have_attribute('data-state','complete')
    continuation=runs.get_by_role('button',name='Draft a continuation')
    expect(continuation).to_be_visible()
    assert runs.evaluate('el=>el.scrollWidth<=el.clientWidth')
@@ -450,6 +459,25 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    follow.fill('')
    page.keyboard.press('Escape')
    page.unroute("**/api/agent/run?id=*",capped_team)
+   # An expired snapshot can only seed a fresh, editable request. Preparing
+   # the request must not send anything to the broker or carry the old file.
+   new_read='Read page https://example.org/\nWhat is the title?'
+   def expired_page(route):
+    response=route.fetch()
+    task=response.json()
+    task.update(state='uncertain',title=new_read,format='txt',result='',context=None,source=None,canPreparePageRead=True)
+    route.fulfill(response=response,json=task)
+   page.route("**/api/agent/run?id=*",expired_page)
+   page.locator("#runsButton").click()
+   runs.get_by_role("button",name="Export a table").click()
+   runs.get_by_role('button',name='Prepare new page read').click()
+   expect(runs).not_to_be_visible()
+   expect(page.locator("#prompt")).to_have_value(new_read)
+   expect(page.locator("#agentFormat")).to_have_value("txt")
+   assert len(broker.calls)==3
+   page.locator("#prompt").fill("")
+   page.locator("#agentFormat").select_option("auto")
+   page.unroute("**/api/agent/run?id=*",expired_page)
    # Re-open the real task. Replay the same receipt after a lost HTTP answer.
    page.locator("#runsButton").click()
    runs.get_by_role("button",name="اكتب ملخص المبيعات").click()

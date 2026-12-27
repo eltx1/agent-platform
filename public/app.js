@@ -302,7 +302,19 @@ function displayAccount(){
  $('securityAccess').hidden=!state.user;
  $('securityAccess').textContent=language==='ar'?'أمان الحساب':'Account security';
 }
+// Update just the affected badge. Rebuilding the whole list here would
+// discard open entries and the element the dialog returns focus to.
+const recentTasks=new Map();
+let historyVersion=0;
+function updateRecentTask(id,job){
+ const row=recentTasks.get(id);
+ if(!row||row.item.job===job)return;
+ row.item.job=job;
+ row.show(job);
+ historyVersion++;
+}
 function history(){
+ recentTasks.clear();historyVersion++;
  const list=$('historyList');list.replaceChildren();
  $('historyHeading').parentElement.hidden=mode==='chat'||!state.work.length;
  for(const item of state.work){
@@ -315,11 +327,16 @@ function history(){
    for(const [key,label] of [['added','newer'],['removed','removed'],['common','common']])
      entry.append(node('div',t(label)+' ('+result[key].length+')\n'+(result[key].join('\n')||t('emptyValue')),'result'));
   }else if(item.mode==='agent'){
-    const terms={queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],complete:['مكتملة','Completed'],uncertain:['تحتاج مراجعة','Needs review'],cancelled:['أُلغيت','Cancelled']};
+    const terms={paused:['متوقفة','Paused'],queued:['في الانتظار','Queued'],running:['قيد التنفيذ','Running'],complete:['مكتملة','Completed'],uncertain:['تحتاج مراجعة','Needs review'],cancelled:['أُلغيت','Cancelled']};
     const row=chatButton('',()=>runs.open(item.id));row.className='recent-task';
     const name=node('span',item.title);name.dir='auto';
-    const status=node('span',terms[item.job]?.[language==='ar'?0:1]||t('draftTag'),'meta');
-    status.dataset.state=item.job||'draft';
+    const status=node('span','','meta');
+    const show=job=>{
+      status.textContent=terms[job]?.[language==='ar'?0:1]||t('draftTag');
+      status.dataset.state=job||'draft';
+    };
+    show(item.job);
+    recentTasks.set(item.id,{item,show});
     row.append(name,status,node('time',new Date(item.created).toLocaleDateString(language)));
     list.append(row);continue;
   }else entry.append(node('p',item.result||item.title,'result'));
@@ -340,7 +357,20 @@ function openChatSource(thread,entry){
  resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
  return true;
 }
-const runs=agentRuns({prepareTask,capabilities:()=>state,
+function stageTask(title,format,file){
+ if(!state.agentExtended&&(format!=='txt'||file))throw Error('offline');
+ if($('submit').disabled||!mayReplace())return false;
+ resetForm();mode='agent';
+ if(format==='reconcile'){changeTool(format,true);return true}
+ $('prompt').value=title;$('agentFormat').value=format;composer();
+ if(file)task.addFiles([file],0).catch(report);
+ requestAnimationFrame(()=>{
+   if(!$('desk').hidden&&mode==='agent'&&$('prompt').value===title&&!document.querySelector('dialog[open]'))$('prompt').focus();
+ });
+ return true;
+}
+const runs=agentRuns({prepareTask,updateRecentTask,capabilities:()=>state,
+ preparePageRead:title=>stageTask(title,'txt'),
  canFollowUp:()=>state.agentExtended,
  followUp(job,text=''){
    if(!mayReplace())return false;
@@ -632,7 +662,7 @@ const voiceUI=voiceChat({owner:()=>state.user?.handle,lang:()=>language,explain:
     const owner=state.user?.handle,thread=currentThread;
     if(!owner||!state.voice||mode!=='chat'||$('submit').disabled)throw Error('inference_pending');
     const requestId=crypto.randomUUID();
-    const sent={title,thread,requestId,voice:true,...(talkId?{talkId}:{})};
+    const sent={title,thread,requestId,expectedHandle:owner,voice:true,...(talkId?{talkId}:{})};
     if(preparation?.owner===owner&&preparation.mode==='chat'&&preparation.thread===thread)sent.prepareId=preparation.prepareId;
     preparation=null;preparationView();lastChat(owner,requestId);
     $('submit').disabled=true;
@@ -797,18 +827,32 @@ $('launchApps').onclick=async()=>{
      privateBrowser:()=>{if($('openBrowser').hidden)return notify(language==='ar'?'المتصفح غير متاح':'Browser unavailable');$('openBrowser').click()},
      studio:(tab,seed)=>studioUI.open(tab,'',seed).catch(report),
      generate:prompt=>{creativeUI.open('image');$('mediaPrompt').value=prompt},
-     stage:(title,format,file)=>{
-       if(!state.agentExtended&&(format!=='txt'||file))throw Error('offline');
-       if($('submit').disabled||!mayReplace())return false;
-       resetForm();mode='agent';
-       if(format==='reconcile'){changeTool(format,true);return true}
-       $('prompt').value=title;$('agentFormat').value=format;composer();
-       if(file)task.addFiles([file],0).catch(report);
-       requestAnimationFrame(()=>{
-         if(!$('desk').hidden&&mode==='agent'&&$('prompt').value===title&&!document.querySelector('dialog[open]'))$('prompt').focus();
-       });
-       return true;
-     }
+     async vision(title,file,active){
+       const expectedHandle=state.user?.handle,requestId=crypto.randomUUID();
+       const current=()=>active()&&expectedHandle&&state.user?.handle===expectedHandle;
+       if(!current()||!state.inference)throw Error('vision_unavailable');
+       // One new, metered vision turn. Never bind the result to an existing chat
+       // or replay the request during recovery from a broken stream.
+       const payload={title,file,expectedHandle,requestId};
+       let answer='';
+       try{
+         const result=await receiveChat({
+           submit:(signal,tick)=>chatStream(payload,delta=>{answer+=delta},refreshUsage,signal,tick),
+           active:current,lookup:()=>request('/api/chat/status?id='+encodeURIComponent(requestId))
+         });
+         if(!current())throw Error('inactive');
+         if(result.truncated)throw Error('incomplete');
+         if(!Object.hasOwn(result,'truncated')&&result.thread&&result.id){
+           const saved=await request('/api/conversation?'+new URLSearchParams({id:result.thread,focus:result.id}));
+           const item=saved.entries.find(x=>x.id===result.id&&x.mode==='reply');
+           if(!current()||!item||item.truncated)throw Error('incomplete');
+           answer=item.result;
+         }
+         if(!answer.trim())throw Error('incomplete');
+         return answer;
+       }finally{refreshUsage()}
+     },
+     stage:stageTask
    });
    appsUI.open();
  }catch(err){report(err)}
@@ -1499,9 +1543,14 @@ if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch
 let checkingJobs=false;
 setInterval(async()=>{
  if(checkingJobs||document.hidden||$('desk').hidden||!state.user||!state.work.some(item=>['queued','running'].includes(item.job)))return;
- const handle=state.user.handle;
+ const handle=state.user.handle,version=historyVersion;
  checkingJobs=true;
- try{const latest=await request('/api/state');if(state.user?.handle===handle&&latest.user?.handle===handle){state.work=latest.work;history();}}catch{}finally{checkingJobs=false;}
+ try{
+   const latest=await request('/api/state');
+   if(version===historyVersion&&state.user?.handle===handle&&latest.user?.handle===handle){
+     state.work=latest.work;history();
+   }
+ }catch{}finally{checkingJobs=false;}
 },5000);
 
 // Android resizes the layout around the IME. WKWebView can resize only the

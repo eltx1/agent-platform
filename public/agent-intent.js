@@ -110,3 +110,16 @@ export function effortRange(shape,effort,bytes,history=[]){
   const ceil=n>=5?Math.max(floor+100,Math.round(max*.35+samples[Math.ceil(n*.9)-1]*.65),extra*2):max;
   return {low:Math.floor(floor/100)*100,high:Math.ceil(ceil/100)*100,samples:n};
 }
+
+// The browser and server accept the same address syntax. The tenant still
+// checks DNS, network scope and approval before reading any page.
+export function readerAddress(raw,{interactive=false}={}){
+  if(typeof raw!=='string'||!/^https:\/\/[^\s\\?#@]{3,700}$/iu.test(raw))return null;
+  try{
+    const url=new URL(raw),host=url.hostname;
+    if(url.protocol!=='https:'||url.username||url.password||url.port||url.href.length>800||
+       !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(host)||/\.(?:localhost|local|internal|onion|invalid|test|home|lan)$/.test(host)||
+       (!interactive&&/(?:password|access[_-]?token|secret|auth(?:orize)?|reset|login|sign[_-]?in)/i.test(decodeURIComponent(url.pathname))))return null;
+    return url.href;
+  }catch{return null}
+}

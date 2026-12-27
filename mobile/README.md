@@ -2,6 +2,17 @@
 
 Android uses `new.ai.lordai.net`. The iOS bundle ID remains `app.superintelligent.workspace`.
 
+## What a web release changes
+
+Android and iOS load the shared workspace from the configured HTTPS origin. The web deployment updates pages and scripts. Native features require a separately built and installed wrapper. **Admin → Operations** records whether a client reported the loaded web revision. Verify the installed Android version with `adb shell dumpsys package new.ai.lordai.net` and inspect `versionCode` and `versionName` separately. See [delivery signals](../docs/release-receipt.md).
+
+### Voice and local file checks
+
+- Current native wrappers advertise `LordVoice/2` and accept `ar-EG`, `ar-SA`, `ar-AE`, `ar-JO`, `en-US` and `en-GB` when the device provides the corresponding voice services. Older native bridges offer Egyptian Arabic and US English. Test permission denial, cancellation, backgrounding, interruption, review before sending and playback. Check the [Arabic voice guide](../docs/lord-voice-media.ar.md) for the difference between a connection probe and a microphone test.
+- A compatible Android WebView exposes `LordFileSave` to the trusted workspace's main frame. The [document policy](android/app/src/main/java/net/lordai/mobile/DocumentPolicy.java) checks supported content and the 16 MiB limit. The [file handler](android/app/src/main/java/net/lordai/mobile/WorkspaceFiles.java) opens the Android document picker for CSV, PDF, PNG and translated DOCX exports. The user chooses the destination. A new web page alone cannot add this bridge to older installations.
+- Test each local output in [Lord Apps](../docs/lord-apps.ar.md). Cancel once, retry, reopen the saved file in an independent reader and verify the bytes or page, row and image dimensions. Separately test a completed task download with its authenticated origin. Exercise multiple file selection and confirm the app discards a pending save when the workspace changes.
+- Run `node --test test/android-files.test.mjs test/android-settings.test.mjs test/voice.test.mjs` from the repository root. On a disposable Linux runner with KVM and the SDK use the [WebView workflow](../.github/workflows/android-webview.yml). It runs `bash test/android_webview.sh` on an API 35 emulator with a synthetic audio fixture. Record the exact checks exercised. It cannot verify a Play installation, physical microphone acoustics or natural dialect accuracy.
+
 ## Sign in with Google
 
 Build new apps to use the native Google account picker. Older wrappers can
@@ -116,7 +127,7 @@ and [iOS UMP guide](https://developers.google.com/ad-manager/mobile-ads-sdk/ios/
 
 ## Lord AI Android release
 
-Version 1.1.5 (9) retains the Google Credential Manager bridge.
+The source targets **1.1.6 (10)** for `new.ai.lordai.net` and retains the Google Credential Manager bridge. This identifies the build in the checkout. Check the actual store track and installation separately.
 The release check inspects its code and the Play Services provider in the
 bundle alongside the Firebase app ID, package, shortcut and ad configuration.
 Use the same upload certificate as 1.1.3 (7) and verify both signed outputs.
@@ -140,9 +151,18 @@ do not include Firebase configuration.
 From the repository root run these commands before signing.
 
 ```sh
-gradle -p mobile/android assembleRelease bundleRelease
+gradle -p mobile/android assembleRelease bundleRelease -PworkspaceOrigin=https://lordai.net
 python3 mobile/verify-ads.py android bundle mobile/android/app/build/outputs/bundle/release/app-release.aab
 ```
+
+### Build, signing and Play evidence
+
+1. Check [Mobile wrapper builds](../.github/workflows/mobile.yml) for the exact source revision. A pull request or manual run can verify debug builds. The Android unsigned release steps run on an eligible `main` push with `LORD_ANDROID_GOOGLE_SERVICES_JSON`. If it is missing, a warning can coexist with a passing workflow and no release bundle.
+2. Inspect the `Lord-AI-Android-bundle-unsigned` and `Lord-AI-Android-release-unsigned` artifacts, record their hashes privately and confirm the bundle and APK metadata checks. Use protected signing infrastructure and the registered upload key. Keep key files and passwords outside the checkout and build logs.
+3. Verify the signed AAB with `jarsigner -verify -verbose -certs app-release.aab` and any signed test APK with `apksigner verify --verbose --print-certs app-release.apk`. Compare certificate fingerprints with the registered upload certificate. Never distribute the unsigned, debug or sample-ads artifacts as a production update.
+4. Use the intended Play listing and track. Record upload acceptance, review status and rollout separately. Verify an actual update and fresh installation from that track. Recheck sign-in, native save and app privacy with the Play-signed build. These workflows do not publish to Play.
+
+### Device policy
 
 Deploy the policy API before device testing. Administration → Android controls
 notifications, usage analytics and screen measurement. The Android app fetches

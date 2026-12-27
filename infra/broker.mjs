@@ -72,7 +72,7 @@ const server=createServer(async (req, res) => {
       const {workspaceId:id,scope}=job;
       if(scope!==null&&(typeof scope!=='string'||!/^[a-f0-9]{64}$/.test(scope)))return send(400,{});
       const chat=scope&&job.dialog!==true?{chat:scope}:null;
-      return send(200,await warming.start(id,job.voice===true&&chat?{talk:true,...chat}:chat||[]));
+      return send(200,await warming.start(id,job.voice===true&&chat?{talk:true,...chat}:chat||[],job.afterSearch===true&&scope===null&&job.voice!==true));
     }
     if(live&&req.url==='/talk'){
       const hosts=job.dialog===true?[]:{talk:true,chat:job.scope};

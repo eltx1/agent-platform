@@ -318,6 +318,14 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         };
         for(const b of boxes)b.onchange=update;
         update();
+        // Allow time for immediate page fetches. Never submit the query,
+        // selections or PDF to the warmup endpoint. A real fetch cancels
+        // incompatible preparation through the normal broker path.
+        if(prepareTask&&deep.checked&&r.ticket)setTimeout(()=>{
+          if(rev===serial&&current()&&result.isConnected&&!document.hidden&&
+             !compare.disabled&&!submitting&&!fetching&&!batch&&!r.items.some(x=>x.fetched))
+            prepareTask({currentTarget:result},r.ticket);
+        },1500);
       }),result);
     }
     if(ready&&rights.team&&roles.length>1){

@@ -486,6 +486,15 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
             el('strong',state?tr(...state):'—',schedule.status==='ready'?'ok':'attention'),
             group('admin-line',el('small',tr('سقف العامل لكل الحسابات','Worker ceiling across accounts')),el('bdi',schedule.workerCeiling??'—')),
             group('admin-line',el('small',tr('حسابات بأكثر من مهمة جارية','Accounts with overlapping tasks')),el('bdi',schedule.accounts)));
+          const overlap=schedule.modelOverlap;
+          if(overlap){
+            card.append(el('h4',tr('تداخل طلبات الموديل لحساب واحد','Model requests overlapping on one account')),
+              el('strong',overlap.width>1?number(overlap.width)+tr(' مهام مختلفة لمدة لا تقل عن ',' distinct tasks for at least ')+
+                number(overlap.ms)+tr(' ملّي ثانية',' ms')+' · '+new Date(overlap.at).toLocaleString(lang()):
+                tr('لم يتأكد تداخل طلبات بعد','No confirmed overlap yet')),
+              el('small',tr('من آخر ٢٠٤٨ طلب إيجنت خلال ٢٤ ساعة. نطابق فترات اتصال الموجّه بإيصالات الاستخدام الفعلي. لا نحسب الانتظار أو التجهيز.',
+                'Up to 2,048 recent agent calls in 24 hours. Only measured router intervals with usage receipts count. Queue and setup time are excluded.')));
+          }
           if(schedule.latest.length){
             card.append(el('h4',tr('آخر حجوزات التزامن خلال ٢٤ ساعة','Recent parallel admissions in 24 hours')));
             for(const a of schedule.latest)card.append(group('admin-line',

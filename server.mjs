@@ -318,6 +318,9 @@ async function prepare(req,user,d){
   const voice=d.mode==='voice';
   if(voice)d={...d,mode:'chat'};
   if(!routing.live||!['chat','agent'].includes(d.mode)||typeof d.prepareId!=='string'||!requestPattern.test(d.prepareId))return skip;
+  const report=d.researchTicket!==undefined;
+  if(report&&(voice||d.mode!=='agent'||!tools.canPrepareReport(user.id,token(req),d.researchTicket)||
+      readPolicy(db).paused||!engineLink.canUse(user.id,'research')||!engineLink.canUse(user.id,'webSearch')))return skip;
   limit('prepare:'+user.id,4,60000);
   const dest=routing.route(user.id),e=product.entitlement(user.id,Date.now(),false);
   if(voice&&(!chatEnabled||!creative.voice(e.code)||readPolicy(db).paused))return skip;
@@ -332,7 +335,7 @@ async function prepare(req,user,d){
   try{
     const response=await fetch(new URL('/warm',dest.url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(90000),
       headers:{Authorization:'Bearer '+dest.key,'Content-Type':'application/json'},
-      body:JSON.stringify({workspaceId:user.id,...(voice?{voice:true}:{}),dialog:d.mode==='chat'&&chatRoute(x.current)?.dialog!==0,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
+      body:JSON.stringify({workspaceId:user.id,...(voice?{voice:true}:{}),...(report?{afterSearch:true}:{}),dialog:d.mode==='chat'&&chatRoute(x.current)?.dialog!==0,scope:d.mode==='chat'?chatScope(user.id,x.current):null})});
     if(!response.ok)return skip;
     const result=await response.json();
     x.ready=result?.ready===true;

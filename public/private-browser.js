@@ -251,6 +251,7 @@ export function privateBrowser({request,language,owner}){
     message('سيب النافذة مفتوحة. ما تدخلش بيانات لحد ما تظهر الشاشة ويتأكد إيقاف الإيجنت.',
       'Keep this window open. Wait for the screen and confirmation that the agent has stopped before signing in.');
   }
+  let lastStatus;
   function buttons(){
     button.disabled=busy;
     watch.hidden=handoff.hidden=!live||Boolean(view||waiting);
@@ -261,6 +262,10 @@ export function privateBrowser({request,language,owner}){
     for(const b of controls){
       b.disabled=busy||!binding||(taking&&!['stop','status'].includes(b.dataset.action))||(b.dataset.action==='private'&&Boolean(view||waiting));
       if(b.dataset.action==='extend')b.hidden=!connected;
+      // Resume tears down the current desktop on the server. Do not
+      // offer it on an already active account or an unverified session.
+      if(b.dataset.action==='resume'&&!view&&lastStatus?.paused!==true)b.disabled=true;
+      if(b.dataset.action==='stop'&&!view&&lastStatus?.mode==='off')b.disabled=true;
       if(b.dataset.action==='resume'&&takeover){
         b.textContent=copy('رجّع التحكم وارجع للمهمة','Return control and view task');
         b.title=copy('تقدر تستأنف المهمة من تفاصيلها بعد مراجعة الخطوات الخارجية.','Resume the task separately after checking external actions.');
@@ -322,6 +327,7 @@ export function privateBrowser({request,language,owner}){
     if(action==='extend'&&!connected)return;
     if(action==='private'&&(view||(waiting||retry)&&waiting!==retry))return;
     busy=true;
+    lastStatus=null;
     if(!retry&&action!=='status'&&action!=='extend')disconnect();
     const id=generation,sessionBinding=binding;
     const active=()=>id===generation&&currentOwner===owner()&&binding===sessionBinding&&dialog.open;
@@ -385,13 +391,21 @@ export function privateBrowser({request,language,owner}){
         message('الإيجنت موقوف. راجع الوقت المتبقي.','Agent paused. Check the remaining time.');
       }else{
         if(view)disconnect();
+        lastStatus={mode:result.mode,paused:result.paused};
         if(result.mode==='busy')message('البيئة مشغولة. راجع الحالة بعد لحظات.','Environment busy. Check again shortly.');
+        else if(result.paused&&result.mode==='off'&&action!=='erase')message(
+          'سطح المكتب مغلق. الإيجنت موقوف. جلسات المواقع المحفوظة ممكن تفضل مسجلة بعد الاستئناف.',
+          'Desktop off. Agent paused. Saved website sessions may still be signed in when you resume.');
+        else if(result.paused&&result.mode==='private')message(
+          'الشاشة الخاصة نشطة والإيجنت موقوف. تأكد من إغلاق الصفحات الحساسة قبل الاستئناف.',
+          'Private desktop active. Agent paused. Close sensitive pages before resuming.');
         else if(result.paused)message(action==='erase'?'اتمسح ملف المتصفح. الإيجنت موقوف.':'الإيجنت موقوف لحد ما تستأنفه.',
           action==='erase'?'Browser profile deleted. Agent paused.':'Agent paused until you resume it.');
         else if(action==='resume'&&takeover&&result.mode==='off'&&result.paused===false){
           const id=takeover.id;
           close();button.dispatchEvent(new CustomEvent('return-task',{detail:id}));
         }
+        else if(result.mode==='agent')message('الإيجنت متاح وبيئة التشغيل شغالة.','Agent available. Desktop running.');
         else message('الإيجنت متاح. هيفتح بيئتك عند تشغيل مهمة.','Agent available. Your environment starts on demand.');
       }
     }catch(error){
@@ -563,7 +577,7 @@ export function privateBrowser({request,language,owner}){
   dialog.addEventListener('close',()=>{if(!dialog.open){takeover=null;disconnect()}});
   window.addEventListener('pagehide',()=>{if(dialog.open)close()});
   el('closeBrowser').onclick=close;
-  button.onclick=()=>{currentOwner=owner();dialog.showModal();change('status')};
+  button.onclick=()=>{lastStatus=null;currentOwner=owner();dialog.showModal();change('status')};
   button.addEventListener('take-task',event=>{
     const {id,attempt,turn=attempt}=event.detail||{};
     if(button.hidden||busy||dialog.open||!binding||!owner()||!live||

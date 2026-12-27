@@ -100,7 +100,9 @@ export function effortRange(shape,effort,bytes,history=[]){
   const team=shape==='multi'&&['max','balanced'].includes(effort);
   const depth=['deep','max'].includes(effort);
   const min=low+extra+(depth&&shape==='short'?1700:0);
-  const max=(team&&effort==='max'?70000:shape==='multi'&&!team?24500:high)+
+  const envelope=team?(effort==='max'?102000:70000):shape==='multi'?24500:
+    shape==='short'&&effort==='fast'?5000:high;
+  const max=envelope+
     (depth?6500:0)+extra*(team?6:shape==='short'&&!depth?1:3);
   const samples=history.filter(x=>x.shape===shape&&x.effort===effort&&x.tokens>0).map(x=>x.tokens).sort((a,b)=>a-b);
   const n=samples.length;

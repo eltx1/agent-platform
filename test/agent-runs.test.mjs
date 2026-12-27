@@ -133,6 +133,8 @@ test('effort is a closed choice bound to the owner, draft, idempotency key and a
   const req={requestId:'test-01',effort:'deep',run:true};
   const {id}=jobs.draft('a','short',null,req);
   assert.equal(jobs.detail('a',id).effort,'deep');
+  const estimate=jobs.detail('a',id).estimate;
+  assert.deepEqual({...estimate},effortRange('short','deep',5));
   assert.equal(jobs.draft('a','short',null,req).id,id);
   assert.throws(()=>jobs.draft('a','short',null,{...req,effort:'fast'}),/request_conflict/);
   assert.throws(()=>jobs.draft('a','short',null,{effort:'admin'}),/invalid/);
@@ -141,6 +143,7 @@ test('effort is a closed choice bound to the owner, draft, idempotency key and a
     db.prepare("INSERT INTO token_calls VALUES(?,?,1,'actual',?)").run(id+'/'+suffix,user,n);
   assert.deepEqual(recentCosts(db,'b'),[]);
   assert.equal(recentCosts(db,'a')[0].tokens,7250);
+  assert.deepEqual(jobs.detail('a',id).estimate,estimate);
 });
 test('estimates account for mode, workload, selected file and task-level history',()=>{
   assert.equal(strategy('fast').team,false);

@@ -80,7 +80,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     const fmt=n=>new Intl.NumberFormat(lang()).format(n);
     range.classList.toggle('over',!!warn);
     range.textContent=!prompt.trim()&&!files.length?desc[effort]:
-      tr('تقدير ','Est. ')+fmt(r.low)+'–'+fmt(r.high)+tr(' توكن',' tokens')+(r.samples>=5?tr(' · من سجلك',' · history'):'')+
+      tr('تقدير ','Est. ')+'\u2066'+fmt(r.low)+'–'+fmt(r.high)+'\u2069'+tr(' توكن',' tokens')+(r.samples>=5?tr(' · من سجلك',' · history'):'')+
       (warn?tr(' · قد يتجاوز رصيدك',' · may exceed balance'):'');
     range.title=desc[effort]+tr(' · تقدير تقريبي. المحاسبة على الاستخدام الفعلي.',' · Approximation. Actual usage is metered.');
     const labels={txt:tr('مستند','Document'),csv:tr('جدول','Spreadsheet'),site:tr('صفحة ويب','Web page')};

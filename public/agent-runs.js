@@ -892,6 +892,12 @@ export function agentRuns({prepareTask,review,editResult,request,lang,owner,enab
         metric(tr('التنفيذ','Execution'),start,returned),metric(tr('الفحص','Checks'),returned,reviewed)].filter(Boolean);
       if(metrics.length)answer.append(element('small',metrics.join(' · '),'usage-note'));
     }
+    if(job.estimate&&job.effort){
+      const mode=job.effort[0].toUpperCase()+job.effort.slice(1);
+      const {low,high}=job.estimate;
+      answer.append(element('small',mode+tr(' · التقدير قبل التشغيل ',' · Preflight ')+
+        '\u2066'+low.toLocaleString(lang())+'–'+high.toLocaleString(lang())+'\u2069'+tr(' توكن',' tokens'),'usage-note'));
+    }
     if(job.tokenUsage)answer.append(element('small',(job.tokenUsage.estimated?'≈ ':'')+job.tokenUsage.tokens.toLocaleString(lang())+(lang()==='ar'?' توكن للمهمة':' tokens for this task'),'usage-note'));
     if(job.tokenPaused){
       answer.append(element('p',t('token_cap'),'attention'));

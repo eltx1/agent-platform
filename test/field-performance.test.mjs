@@ -63,3 +63,9 @@ test('signed feedback can demote one task only, with sparse evidence ignored and
  assert.deepEqual(chosen.models,[models[1],models[0]]);
  assert.equal(ranking(models,stats,'simple',now,scores),null);
 });
+test('feedback mirrors active aliases, including Chat code and the light Agent pool',()=>{
+ const base={model:'catalog/id',channel:'chat',penalty:8};
+ const rows=signals([{...base,kind:'coding'},{...base,kind:'coding',channel:'agent',penalty:10},
+   {...base,kind:'summary'},{...base,kind:'summary',channel:'agent'},{...base,kind:'coding',channel:'vision',penalty:25}]);
+ assert.deepEqual(rows.map(([,k,p])=>[k,p]),[['coding',10],['summary',8],['light',8]]);
+});

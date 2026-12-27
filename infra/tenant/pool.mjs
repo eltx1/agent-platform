@@ -124,7 +124,22 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
   function privateState(e){
     return {paused:true,mode:'private',remainingMs:remaining(e)};
   }
+  function canPrepare(k){
+    return !draining&&!locks.has(k)&&!driver.paused(k)&&!driver.cpuPressure?.();
+  }
+  // Atomic, no await or launch. An unrelated cold start cannot consume
+  // this owner's existing clean gateway or suppress a genuine return.
+  function reuse(k,hosts){
+    const entry=entries.get(k);
+    if(entry?.mode!=='agent'||!entry.live||entry.scope!==JSON.stringify(hosts)||expired(entry))return false;
+    if(Array.isArray(hosts)&&!hosts.length&&entry.scope==='[]')entry.touched=now();
+    return true;
+  }
   return {
+    reusePlain(id){
+      const k=keyOf(id);
+      return canPrepare(k)&&reuse(k,[]);
+    },
     capacity(){
       let agents=0,privateSessions=0,starting=0;
       for(const e of entries.values()){
@@ -142,17 +157,11 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,now=monotonic}
     },
     async warm(id,hosts,signal){
       const k=keyOf(id),entry=entries.get(k);
-      if(draining||locks.has(k)||driver.paused(k)||driver.cpuPressure?.())return false;
+      if(!canPrepare(k))return false;
       if(entry){
         if(entry.mode!=='agent'||!entry.live)return false;
-        const same=entry.scope===JSON.stringify(hosts);
-        const plain=same&&entry.scope==='[]'&&Array.isArray(hosts)&&hosts.length===0;
-        if(same&&!expired(entry)){
-          // The user returned to the composer. Start the idle interval
-          // again only for their own workspace with no additional grants.
-          if(plain)entry.touched=now();
-          return true;
-        }
+        if(reuse(k,hosts))return true;
+        const plain=entry.scope==='[]'&&Array.isArray(hosts)&&hosts.length===0;
         // A speculative request cannot close a browser, task or repository.
         // An expired plain entry can be replaced before the next sweep.
         const voice=hosts?.talk===true&&entry.scope==='[]';
@@ -289,7 +298,10 @@ export function preparations(runtime){
         prior.controller.abort();
         await prior.done;
       }
-      if(active.size||runtime.capacity().starting)return {ready:false,retry:true};
+      if(active.size||runtime.capacity().starting){
+        if(Array.isArray(hosts)&&!hosts.length&&runtime.reusePlain?.(id))return {ready:true};
+        return {ready:false,retry:true};
+      }
       const controller=new AbortController();
       const done=runtime.warm(id,hosts,controller.signal).catch(()=>false);
       active.set(id,{scope:JSON.stringify(hosts),controller,done,claimed:false});

@@ -242,3 +242,17 @@ test('check figures only in the cited passages and export the evidence in plain 
   for(const word of [text,rows[0].excerpt,rows[1].url,rows[1].checked,'Page 13','Invalid source','Figures absent'])assert.ok(file.includes(word));
   assert.equal(citationReview('Estimate 89 [2]',rows).numbers.length,0);
 });
+
+test('quote checks normalize script variants, stay with cited rows and distinguish evidence scope',()=>{
+  const rows=[{title:'Study',kind:'abstract',url:'https://example.org/a',excerpt:'Total 123    samples in Cairo'},
+    {title:'Other',kind:'metadata',url:'https://example.org/b',excerpt:'في القاهرة الآن'},
+    {title:'Third',fetched:true,url:'https://example.org/c',excerpt:'unrelated'}];
+  const text='“TOTAL ١٢٣ samples” [1].\n«في القاهرة الآن» [1].\n"في القاهرة الآن" [1, 2].';
+  const r=citationReview(text,rows);
+  assert.equal(r.used,2);
+  assert.deepEqual(r.quotes,[{line:2,ids:[1],text:'في القاهرة الآن'}]);
+  const exportText=reportText(text,rows,r);
+  for(const label of ['Sources cited 2 / 3','Paper abstract','Publication metadata','Page passage','Quote absent from cited excerpts'])
+    assert.ok(exportText.includes(label));
+  assert.equal(citationReview('«عينة بحثية غير مطابقة» [1].\n'.repeat(500),rows).quotes.length,12);
+});

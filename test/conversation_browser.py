@@ -112,6 +112,31 @@ with tempfile.TemporaryDirectory() as tmp:
    assert 'Test output 5' not in reference['reply'] and 'Prefer metric' not in reference['reply']
    payload.update(sourceThread=db.execute('SELECT parent FROM branch_points').fetchone()[0],requestId=str(uuid.uuid4()))
    assert page.request.post(origin+'/api/work',data=payload,headers={'Origin':origin}).status==404
+   # A concurrent question is billed as a private turn. Neither the task
+   # title nor its context, account preferences or earlier chat are forwarded.
+   job=result.json()['id']
+   attempt=int(time.time()*1000)
+   db.execute("UPDATE work SET title='PRIVATE TASK TITLE' WHERE id=?",(job,))
+   db.execute("INSERT INTO agent_jobs SELECT id,user,'running',?,? FROM work WHERE id=?",(attempt,attempt,job))
+   db.execute('INSERT INTO task_controls(job,attempt) VALUES (?,?)',(job,attempt))
+   db.commit()
+   def ask(ref):
+    return page.request.post(origin+'/api/private-chat',data={'turns':[],'expectedHandle':'fixturechat',
+      'title':'Which steps happened?','taskQuestion':{'id':job,'attempt':ref},'requestId':str(uuid.uuid4())},headers={'Origin':origin})
+   active=page.request.post(origin+'/api/agent/center',data={'view':'active','term':'no match'},headers={'Origin':origin}).json()
+   assert not active['items'] and active['slots']['running']==1 and active['slots']['limit']==1
+   saved=db.execute('SELECT COUNT(*) FROM work').fetchone()
+   assert ask(attempt-1).status==409
+   response=ask(attempt)
+   assert response.status==201, response.text()
+   assert response.json()['answer']=='Test output 6'
+   assert 'Snapshot' in calls[-1][0]['content'] and 'running' in calls[-1][0]['content']
+   assert all(x not in str(calls[-1]) for x in ['PRIVATE TASK TITLE','Prefer metric','Test output 3','Please reformat'])
+   assert db.execute('SELECT COUNT(*) FROM work').fetchone()==saved
+   assert db.execute('SELECT prompt,work_id,state FROM inference_uses ORDER BY rowid DESC LIMIT 1').fetchone()==('',None,'complete')
+   db.execute('UPDATE creative_plans SET voice=0')
+   db.commit()
+   assert ask(attempt).status==403 and len(calls)==6
    assert not errors, errors
    browser.close()
  finally:

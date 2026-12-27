@@ -147,6 +147,12 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(page.locator("#agentFiles")).to_contain_text("brief.md")
    page.locator("#submit").click()
    expect(runs.locator(".run-site")).to_contain_text("North", timeout=12000)
+   runs.get_by_role('button',name='مساحة العمل المباشرة').click()
+   workspace=page.locator('dialog.task-space')
+   workspace.locator('[data-key=preview]').click()
+   expect(workspace.locator('.run-site')).to_contain_text('North')
+   expect(workspace.locator('.run-site')).not_to_contain_text('"theme"')
+   page.keyboard.press("Escape")
    assert broker.calls[2]["format"] == "site"
    assert broker.calls[2]["context"] == {"attachment":{"name":"brief.md","content":"North"}}
    runs.locator(".run-follow-up").click()
@@ -186,17 +192,24 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(runs.locator(".run-follow-up")).to_have_count(0)
    assert len(broker.calls)==3
    capture("matched")
+   runs.get_by_role('button',name='مساحة العمل المباشرة').click()
+   workspace.locator('[data-key=preview]').click()
+   expect(workspace.locator('.run-grid tbody tr')).to_have_count(4)
+   assert workspace.evaluate("el=>el.scrollWidth<=el.clientWidth")
+   page.keyboard.press("Escape")
    runs.get_by_role('button',name='حفظ كمهارة',exact=True).click()
    tools=page.locator('dialog.suite-dialog')
    tools.get_by_label('الاسم',exact=True).fill('Monthly private')
    tools.get_by_role('button',name='حفظ',exact=True).click()
    with page.expect_response(lambda reply: reply.url.endswith('/api/lord') and reply.request.post_data_json.get('action')=='read'):
     tools.get_by_role('button',name='Monthly private',exact=True).click()
-   tools.get_by_label('ملف CSV السابق',exact=True).set_input_files({'name':'jan.csv','mimeType':'text/csv','buffer':b'Domain,Revenue\na.example,4.5'})
+   tools.get_by_label('ملف CSV السابق',exact=True).set_input_files({'name':'jan.csv','mimeType':'text/csv','buffer':b'Domain,Revenue,private\na.example,4.5,NEVER_UPLOAD'})
    tools.get_by_label('ملف CSV الجديد',exact=True).set_input_files({'name':'feb.csv','mimeType':'text/csv','buffer':b'Domain,Revenue\na.example,8.1'})
    with page.expect_response('**/api/agent/reconcile') as compared:
     tools.get_by_role('button',name='تشغيل يدوي',exact=True).click()
    assert compared.value.ok,compared.value.status
+   assert compared.value.request.post_data_json['template']['revision']==1
+   assert 'NEVER_UPLOAD' not in compared.value.request.post_data and 'jan.csv' not in compared.value.request.post_data
    expect(runs.locator('.run-comparison dd')).to_have_text(['4.5','8.1','3.6'])
    assert len(broker.calls)==3
    print('PASS local CSV template replay, correct totals, no LLM')
@@ -250,7 +263,8 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     assert task["activity"]==[]
     route.fulfill(response=response,json={**task,"state":"running","result":None,
       "events":[{"state":"running","created":now}],"activity":activity,
-      "commands":[{"state":"error","language":"Python 3","diagnostic":"AssertionError","assertions":14,
+      "stagedFiles":[{"path":"src/report.js","originalLines":14,"stagedLines":22}],
+      "commands":[{"state":"error","language":"Python 3","diagnostic":"AssertionError","assertions":14,"testErrorLine":9,
                    "started":now,"ended":now+21,"output":"sensitive raw output"}],
       "control":{"attempt":now,"resumes":0},"independent":independent})
    page.route("**/api/agent/run?id=*",timeline)
@@ -281,7 +295,11 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     if key=='browser':
      workspace.locator('.space-browser-log summary').click()
      expect(workspace.locator('.space-browser-log')).to_contain_text('فتح الإيجنت تبويبًا فارغًا')
+    if key=='files':
+     expect(workspace).to_contain_text('src/report.js')
+     expect(workspace).to_contain_text('عدد السطور')
     if key=='terminal':
+     expect(workspace.locator('.space-terminal')).to_contain_text('سطر الاختبار 9')
      expect(workspace.locator('.space-terminal')).to_contain_text('AssertionError')
      expect(workspace.locator('.space-terminal')).to_contain_text('14')
      expect(workspace).not_to_contain_text('sensitive raw output')
@@ -457,6 +475,9 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    pick('Version history · v2')
    tools.get_by_label('Earlier revision',exact=True).select_option('1')
    expect(tools.locator('.artifact-revisions .lord-slide')).to_have_count(2)
+   tools.get_by_text('Compare with saved version · v2',exact=True).click()
+   expect(tools.locator('.revision-compare pre').first).to_contain_text('Outcomes')
+   expect(tools.locator('.revision-compare pre').last).to_contain_text('Changed slide')
    pick('Restore as new revision')
    expect(tools.get_by_role('button',name='Version history · v3',exact=True)).to_be_visible()
    expect(tools.locator('.artifact-preview .lord-slide')).to_have_count(2)
@@ -471,7 +492,13 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(tools.locator('.project-brain pre')).to_contain_text('Improve retention')
    expect(tools.locator('.project-brain pre')).to_contain_text('Quarterly slides')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
-   print('PASS project file references, live preview and restore with version history')
+   pick('Continue from here')
+   expect(tools.get_by_label('Task instructions',exact=True)).to_have_value('Continue from the last confirmed project state. Summarize completed and open work, then take the next safe step. Check uncertain outcomes and avoid repeating work. Ask for confirmation before any sensitive action.')
+   expect(tools.get_by_role('combobox',name='Project',exact=True).locator('option:checked')).to_have_text('Results')
+   assert len(broker.calls)==4
+   tools.get_by_label('Task instructions',exact=True).fill('')
+   tools.get_by_role('combobox',name='Project',exact=True).select_option('')
+   print('PASS project recap, reviewed continuation, file references, live preview, comparison and restore')
    pick('Lord Skills')
    expect(tools.locator('.lord-card')).to_have_count(18)
    categories=tools.get_by_label('Skill category',exact=True)
@@ -802,13 +829,47 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    runs.get_by_role('button',name='Save as Skill',exact=True).click(timeout=5000)
    expect(tools.get_by_label('Reusable instructions',exact=True)).to_have_value('Export a table')
    expect(tools.get_by_label('Output format',exact=True)).to_have_value('csv')
+   expect(tools.get_by_label('Require a new file on every run',exact=True)).to_be_checked()
+   tools.get_by_label('Name',exact=True).fill('Monthly export')
+   pick('Save')
+   pick('Monthly export')
+   pick('Run manually')
+   expect(tools.get_by_text('Choose a new file to run this skill.',exact=True)).to_be_visible()
    tools.get_by_label('New file for this run',exact=True).set_input_files({'name':'june.csv','mimeType':'text/csv','buffer':b'item,qty\nWater,2'})
    expect(tools.get_by_text('This run will include the new file text · june.csv',exact=True)).to_be_visible()
-   pick('Run manually')
+   tools.get_by_text('Review extracted text',exact=True).click()
+   expect(tools.locator('.artifact-editor details pre')).to_contain_text('Water,2')
+   with page.expect_request('**/api/work') as submitted:
+    pick('Run manually')
+   assert submitted.value.post_data_json['template']['revision']==1
    expect(runs.locator('.run-current .run-grid')).to_be_visible(timeout=10000)
    assert broker.calls[-1]['context']=={'attachment':{'name':'june.csv','content':'item,qty\nWater,2'}}
    assert broker.calls[-1]['format']=='csv'
    print('PASS fresh CSV skill run did not replay prior input or chat context')
+   # A filled field can make a harmless template sensitive. Recheck the
+   # expanded request on every run, even if a client claims an old approval.
+   def post(path,payload,expected):
+    response=page.request.post(origin+path,data=payload,headers={'Origin':origin})
+    assert response.status==expected, (path,response.status,response.text()[:80])
+    return response.json()
+   last=submitted.value.post_data_json
+   old=last['template']
+   change=dict(action='save',kind='template',id=old['id'],revision=old['revision'],category='task',
+               name='Monthly export',body='{{action}} the report',fileRequired=True,format='csv')
+   changed=post('/api/lord',change,200)
+   post('/api/work',{**last,'requestId':'obsolete'},409)
+   active=dict(template=dict(id=old['id'],revision=changed['revision'],values=['Send']),
+               mode='agent',title='Send the report',format='csv',run=True,review='approved')
+   assert post('/api/work',{**active,'requestId':'nofile'},400)['error']=='file_required'
+   before=len(broker.calls)
+   for i in range(2):
+    result=post('/api/work',{**active,'file':last['file'],'requestId':'reviewed-'+str(i)},201)
+    assert result['review']
+    requests=page.request.get(origin+'/api/studio').json()['reviews']
+    ticket=next(r for r in requests if r['job']==result['id'] and r['state']=='pending')
+    post('/api/studio',dict(action='decline',id=ticket['id']),200)
+   assert len(broker.calls)==before
+   print('PASS obsolete skill blocked and every sensitive replay requires its own approval')
    page.keyboard.press('Escape')
    page.locator('#lang').click()
    page.goto(origin+'/#agent-workspace')

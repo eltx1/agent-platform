@@ -119,3 +119,44 @@ test('session expiry closes a connected screen without any keystroke activity',{
   sessions.delete('first');
   await closed;
 });
+
+import {browserTurn} from '../lib/browser-access.mjs';
+import {DatabaseSync} from 'node:sqlite';
+
+test('a late watch or takeover cannot follow a resumed job, another owner or an independent text lane',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state,updated);
+    CREATE TABLE task_lanes(job TEXT);
+    INSERT INTO agent_jobs VALUES('one','alice','running',123),('two','bob','running',123),('three','alice','running',321);
+    INSERT INTO task_lanes VALUES('three')`);
+  const scope=browserTurn(db,'alice',{});
+  assert.deepEqual(scope,{task:'one',attempt:123});
+  for(const invalid of [{task:'two'},{task:'three'},{task:'one',attempt:'123'},{task:'one',attempt:122},{attempt:123}])
+    assert.throws(()=>browserTurn(db,'alice',invalid,true),{code:'no_active_task'});
+  db.exec("UPDATE agent_jobs SET updated=124 WHERE id='one'");
+  assert.throws(()=>browserTurn(db,'alice',scope),{code:'no_active_task'});
+  db.exec("UPDATE agent_jobs SET state='complete' WHERE id='one'");
+  assert.equal(browserTurn(db,'alice',{},true),null);
+  assert.throws(()=>browserTurn(db,'alice',scope,true),{code:'no_active_task'});
+});
+
+test('an expired preview cannot initiate capture or deliver pixels already in flight',async t=>{
+  const access=browserAccess({principal:()=>a,token:()=> 'session',origin,enabled:true,assets:'.',secret:'test'});
+  const control={action:'watch',binding:access.binding({})};
+  let window=null,calls=0;
+  const read=()=>access.control({},{},a,control,()=>window);
+  const frame='iVBORw0KGgoAAAA';
+  t.mock.method(globalThis,'fetch',async()=>{
+    if(++calls===1)window={};
+    return Response.json({frame,private:'SECRET'});
+  });
+  assert.deepEqual(await read(),{withheld:true,preparing:true});
+  assert.equal(calls,0);
+  window={};
+  assert.deepEqual(await read(),{withheld:true,preparing:true});
+  assert.deepEqual(await read(),{frame});
+  assert.equal(calls,2);
+  window=null;
+  await assert.rejects(access.control({},{},a,{...control,binding:'wrong'},()=>window),{status:401});
+});

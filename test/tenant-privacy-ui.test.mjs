@@ -46,7 +46,7 @@ function fixture(t,{ar=false,live=true,respond}={}){
     button.dataset={action};dialog.append(button);
   }
   dialog.controls=Object.values(actions);
-  const props={document:{getElementById:id=>els[id],createElement:tag=>new Element(tag)},
+  const props={document:Object.assign(new EventTarget(),{getElementById:id=>els[id],createElement:tag=>new Element(tag)}),
     window:new EventTarget(),location:{host:'test.invalid'},confirm:()=>true};
   for(const [name,value] of Object.entries(props)){
     const original=Object.getOwnPropertyDescriptor(globalThis,name);
@@ -165,6 +165,7 @@ test('task takeover isolates first, stops a single attempt and returns only afte
   els.openBrowser.dispatchEvent(new CustomEvent('take-task',{detail:{id:'live-job',attempt:331}}));
   await flush();
   assert.deepEqual(calls.map(c=>c.body.action),['status','handoff','stop']);
+  assert.deepEqual(calls[1].body,{action:'handoff',binding:'binding',task:'live-job',attempt:331});
   assert.deepEqual(calls.at(-1),{path:'/api/agent/control',body:{id:'live-job',attempt:331,action:'stop'}});
   assert.equal(find('Keyboard'),undefined);
   t.mock.timers.tick(1801);
@@ -191,4 +192,30 @@ test('uncertain handoff cannot stop a task or expose a private keyboard',async t
   assert.deepEqual(calls.map(c=>c.body.action),['status','handoff']);
   assert.equal(find('Keyboard'),undefined);
   assert.equal(els.privateScreen.inert,true);
+});
+
+test('local zoom, background privacy and explicit re-entry do not send keys or resume the agent',async t=>{
+  const {els,actions,find,calls}=fixture(t);
+  await Promise.resolve();
+  await actions.private.onclick();
+  const view=Viewer.current;
+  view.dispatchEvent(new Event('connect'));
+  find('Enlarge').onclick();
+  assert.equal(view.scaleViewport,false);
+  assert.equal(view.clipViewport,true);
+  assert.equal(view.dragViewport,true);
+  find('Pan screen').onclick();
+  assert.equal(view.dragViewport,false);
+  find('Fit screen').onclick();
+  assert.equal(view.scaleViewport,true);
+  assert.equal(view.clipViewport,false);
+  document.hidden=true;document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(view.viewOnly,true);
+  assert.equal(els.privateScreen.hidden,true);
+  document.hidden=false;document.dispatchEvent(new Event('visibilitychange'));
+  find('Address bar').onclick();
+  assert.equal(view.sent.length,0);
+  find('Show private screen').onclick();
+  assert.equal(view.viewOnly,false);assert.equal(els.privateScreen.hidden,false);
+  assert.deepEqual(calls.map(c=>c.body.action),['status','private']);
 });

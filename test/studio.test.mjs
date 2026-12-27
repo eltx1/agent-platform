@@ -123,3 +123,55 @@ test('Project Brain pins only owned drafts, excludes stale versions and derives 
   assert.throws(()=>desk.write('a',{...p1,action:'project'}),/stale/);
   assert.equal(desk.list('b').projects.length,0);
 });
+
+test('project recap survives a full queue, guards changing work and never forwards old approvals',t=>{
+  const {desk,db,app,now}=setup(t);
+  const p=desk.write('a',{action:'project',name:'Accounts',memory:'',brain:{recall:true}}).id;
+  const prep=()=>desk.write('a',{action:'brainPreview',id:p,updated:now()});
+  const start={action:'start',title:'Check report',role:'data',project:p,request:'base'};
+  const {id}=desk.write('a',start);
+  db.prepare("UPDATE work SET result=? WHERE id=?").run('Reviewed\n'+'a'.repeat(3000)+'\nNext step: check August',id);
+  db.prepare("UPDATE agent_jobs SET state='complete',updated=? WHERE id=?").run(now()-100,id);
+  const initial=prep();
+  for(let i=0;i<22;i++){
+    db.prepare("INSERT INTO work VALUES(?,'a','agent','Check pending data','private partial',?)").run('item-'+i,now());
+    db.prepare("INSERT INTO agent_jobs VALUES(?,'a',?,?,?)").run('item-'+i,i===0?'uncertain':'queued',now(),now()+i);
+    db.prepare("INSERT INTO project_tasks VALUES(?,?,'data',NULL)").run('item-'+i,p);
+  }
+  const review=desk.write('a',{...start,request:'review',title:'Send private destination'});
+  assert.ok(review.review);
+  const active=prep(),ctx=JSON.parse(active.content);
+  assert.equal(ctx.awaitingApproval,1);
+  assert.equal(ctx.pending.length,4);
+  assert.equal(ctx.pending[0].state,'uncertain');
+  assert.equal(ctx.lastCompleted[0].role,'data');
+  assert.match(ctx.lastCompleted[0].excerpt,/^Reviewed[\s\S]*Next step: check August$/);
+  assert.ok(ctx.lastCompleted[0].excerpt.length<=750);
+  assert.doesNotMatch(active.content,/private partial|private destination|^Act as a/);
+  const run={...start,title:'نكمل',request:'recap',projectStamp:initial.stamp};
+  const before=app.entitlement('a').agentUsed;
+  assert.throws(()=>desk.write('a',run),/stale/);
+  assert.equal(app.entitlement('a').agentUsed,before);
+  db.prepare("UPDATE agent_jobs SET state='cancelled' WHERE id LIKE 'item-%'").run();
+  run.projectStamp=prep().stamp;
+  assert.throws(()=>desk.write('b',run),/not_found/);
+  const resumed=desk.write('a',run);
+  assert.equal(desk.write('a',run).id,resumed.id);
+  assert.equal(desk.list('a').reviews[0].state,'pending');
+  assert.equal(desk.list('a').reviews[0].job,review.id);
+  assert.equal(app.entitlement('a').agentUsed,before+1);
+});
+
+test('legacy notes, names and past answers containing credentials stay out of project context',t=>{
+  const {desk,db,now}=setup(t);
+  const project={action:'project',name:'Data',memory:'',brain:{recall:true}};
+  for(const key of ['name','memory'])assert.throws(()=>desk.write('a',{...project,[key]:'api_key=private'}),/unsafe_memory/);
+  const {id}=desk.write('a',project);
+  const job=desk.write('a',{action:'start',project:id,role:'coding',title:'Status',request:'latest'});
+  db.prepare("UPDATE work SET result='Done. password=excluded' WHERE id=?").run(job.id);
+  db.prepare("UPDATE agent_jobs SET state='complete' WHERE id=?").run(job.id);
+  const preview={action:'brainPreview',id,updated:now()};
+  assert.equal(JSON.parse(desk.write('a',preview).content).lastCompleted,undefined);
+  db.prepare("UPDATE projects SET memory='secret=old' WHERE id=?").run(id);
+  assert.throws(()=>desk.write('a',preview),/unsafe_memory/);
+});

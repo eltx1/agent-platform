@@ -236,3 +236,55 @@ test('direct read accepts single Arabic and English questions, retaining multi-s
     'Open example.com/login','Open example.com?delete=1','Do not open example.com','افتح example.com واضغط وقولي النتيجة'])
     assert.equal(directRead(text),text);
 });
+
+test('public reader frames require a live signed permit and end before the page text is analyzed',async t=>{
+  const {db,reader,policy,toggle}=fixture(t);
+  db.exec("ALTER TABLE agent_jobs ADD COLUMN updated INTEGER DEFAULT 21; UPDATE work SET title='Read page https://example.org/help'||char(10)||'Heading?' WHERE id='b'");
+  const read=()=>policy.preview('bob','b',21);
+  const {ticket}=await reader({action:'begin'});
+  assert.equal(read(),null);
+  await reader({action:'permit',ticket});
+  assert.ok(read());
+  assert.equal(policy.preview('alice','b',21),null);
+  assert.equal(policy.preview('bob','b',22),null);
+  await reader({action:'snapshot',ticket,text:'Main heading: Example'});
+  assert.equal(read(),null);
+});
+
+test('only the next signed native callback for the same tab can reveal a public preview',async t=>{
+  const {db,model,policy,kinds}=fixture(t);
+  db.exec("ALTER TABLE agent_jobs ADD COLUMN updated INTEGER DEFAULT 35; UPDATE work SET title='Open https://example.com and read the heading' WHERE id='a'");
+  const read=()=>policy.preview('alice','a',35);
+  const select=more=>model({action:'select',bindBrowser:true,...more});
+  const url='https://example.com/',detail=JSON.stringify([{action:'open',targetUrl:url}]);
+  const open=async()=>{
+    const {call}=await select();
+    const {ticket}=await model({action:'result',call,browser:true,detail});
+    await model({action:'decision',call,ticket});
+    await model({action:'finishOpen',call:(await select()).call,url,ticket,tabOpened:true});
+    return ticket;
+  };
+  const first=await open();
+  assert.equal(read(),null);
+  await select({loadedTab:randomUUID()});
+  await select({loadedTab:first});
+  assert.equal(read(),null);
+  const second=await open();
+  const turn=await select({loadedTab:second});
+  assert.ok(read());
+  assert.equal(kinds().filter(k=>k==='browser-tab-loaded').length,1);
+  assert.doesNotMatch(JSON.stringify(policy.activity('alice','a')),/example|https:|ticket/);
+  await model({action:'result',call:turn.call,browser:true,detail:''});
+  assert.equal(read(),null);
+});
+
+test('a revoked preview never reopens from a prior permit even when access returns',async t=>{
+  const {db,reader,policy,toggle}=fixture(t);
+  db.exec("ALTER TABLE agent_jobs ADD COLUMN updated INTEGER DEFAULT 21; UPDATE work SET title='Read page https://example.org/help'||char(10)||'Heading?' WHERE id='b'");
+  const read=()=>policy.preview('bob','b',21);
+  const {ticket}=await reader({action:'begin'});
+  await reader({action:'permit',ticket});
+  assert.ok(read());
+  toggle(false);assert.equal(read(),null);
+  toggle(true);assert.equal(read(),null);
+});

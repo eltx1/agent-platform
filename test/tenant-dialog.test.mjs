@@ -317,3 +317,42 @@ test('preparation never renews privileged scopes or a paused workspace',async()=
     assert.equal(p.status('alice').mode,'off');
   }
 });
+
+test('a competing cold launch keeps one preparation slot but cannot strand a returning plain composer',async()=>{
+  const starting=Promise.withResolvers(),release=Promise.withResolvers();
+  let now=0,boots=0,pressure=false,paused=false;
+  const p=pool({paused:()=>paused,cpuPressure:()=>pressure,stop:async()=>{},
+    async start(){
+      if(++boots===4){starting.resolve();await release.promise}
+      return boots;
+    }},{idle:1000,now:()=>now,max:5});
+  const registry=preparations(p);
+  await p.run('returning',async()=>{},[]);
+  await p.run('browser',async()=>{},['www.iana.org']);
+  await p.run('untouched',async()=>{},[]);
+  now=900;
+  const pending=registry.start('first',[]);
+  await starting.promise;
+  const deferred={ready:false,retry:true};
+  assert.deepEqual(await registry.start('absent',[]),deferred);
+  assert.deepEqual(await registry.start('browser',[]),deferred);
+  assert.deepEqual(await registry.start('returning',{chat:scope}),deferred);
+  pressure=true;
+  assert.deepEqual(await registry.start('untouched',[]),deferred);
+  pressure=false;paused=true;
+  assert.deepEqual(await registry.start('untouched',[]),deferred);
+  paused=false;
+  assert.deepEqual(await registry.start('returning',[]),{ready:true});
+  now=1050;
+  assert.deepEqual(await registry.start('untouched',[]),deferred);
+  await p.sweep();
+  assert.equal(p.status('untouched').mode,'off');
+  assert.equal(p.status('browser').mode,'off');
+  await p.run('returning',async n=>{
+    assert.equal(n,1);
+    assert.deepEqual(await registry.start('returning',[]),deferred);
+  },[]);
+  assert.equal(boots,4);
+  release.resolve();assert.deepEqual(await pending,{ready:true});
+  now=2100;await p.sweep();assert.equal(p.status('returning').mode,'off');
+});

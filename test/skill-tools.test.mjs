@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {skillData,templateFields,renderTemplate} from '../public/skill-tools.js';
+import {skillData,templateFields,renderTemplate,comparisonFiles} from '../public/skill-tools.js';
 import {workOperation} from '../infra/tenant/native-work.mjs';
 import {skills} from '../infra/tenant/native-skills.mjs';
 import {approvedSkills,validatePlan} from '../lib/task-controls.mjs';
@@ -78,4 +78,19 @@ test('native skill-creator is review-only and every approved guide requires curr
     assert.equal(calls.filter(x=>x==='skills.files.get').length,1);
   }
   for(const skill of ['healthcheck','clawhub','create-template','tmux'])assert.throws(()=>validatePlan({skill},'platform',()=>true));
+});
+
+test('repeat comparisons keep exact decimal strings, omit unrelated columns and reject mixed currencies',()=>{
+  const input={key:'site',amount:'gross'};
+  const first='site,gross,currency,contact\n"example, inc.",9007199254740992.000000000001,USD,private@example.com';
+  const next='gross,contact,currency,site\n"12,345.01",do not disclose,usd,"example, inc."';
+  const files=comparisonFiles([first,next],input);
+  assert.deepEqual(files,[
+    {name:'baseline.csv',content:'site,gross\n"example, inc.",9007199254740992.000000000001'},
+    {name:'new.csv',content:'site,gross\n"example, inc.","12,345.01"'}
+  ]);
+  assert.throws(()=>comparisonFiles([first,next.replace('usd','EUR')],input),/mixed_currencies/);
+  assert.throws(()=>comparisonFiles([first,next.replace('contact','Site')],input));
+  assert.throws(()=>comparisonFiles([first,next.replace('gross','net')],input));
+  assert.throws(()=>comparisonFiles([first,'site,gross\n'+'x'.repeat(24000)+',0'],input),/document_long/);
 });

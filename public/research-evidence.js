@@ -33,14 +33,22 @@ export function diverseSelection(items,span=false,limit=8){
   items.forEach((_,i)=>take(i));
   return picks;
 }
+export function sourceLabel(row,ar=false){
+  const kind=row.page?'pdf':row.fetched?'passage':row.kind;
+  const name={pdf:['صفحة من الملف','PDF page'],passage:['نص من الصفحة','Page passage'],
+    abstract:['ملخّص الدراسة','Paper abstract'],metadata:['بيانات النشر','Publication metadata']};
+  return (Object.hasOwn(name,kind)?name[kind]:['مقتطف بحث','Search excerpt'])[ar?0:1];
+}
 // Review individual statements and page references. Matching a citation
 // to an evidence row does not prove that the passage supports the claim.
 export function citationReview(answer,sources){
-  const hits=sources.map(()=>[]),missing=[],invalid=[],pages=[],numbers=[];
+  const hits=sources.map(()=>[]),missing=[],invalid=[],pages=[],numbers=[],quotes=[];
   let count=0,tagged=0;
   const digits=s=>s.replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15));
   const numerals=text=>digits(text).replace(/[٫]/gu,'.').replace(/(\d)[,٬](?=\d{3}(?:\D|$))/gu,'$1')
     .match(/\d+(?:\.\d+)?/g)??[];
+  const normalized=s=>digits(s.normalize('NFKC')).toLowerCase().replace(/\s+/gu,' ').trim();
+  const passages=sources.map(s=>normalized(s.excerpt??s.text??''));
   const known=sources.map(s=>new Set(numerals([s.excerpt??s.text,s.date].filter(Boolean).join(' '))));
   const page=/(?:^|[\s(،,])(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})\s*\)?$/iu;
   const tail=/^\s*(?:[،,]\s*)?\(?\s*(?:p(?:age)?\.?|ص(?:فحة)?\.?|الصفحة)\s*(\d{1,5})(?!\d)/iu;
@@ -83,13 +91,21 @@ export function citationReview(answer,sources){
         const unseen=[...new Set(numerals(prose))].filter(x=>![...ids].some(n=>known[n-1].has(x)));
         if(unseen.length)numbers.push({line:i+1,ids:[...ids],values:unseen.slice(0,8)});
       }
+      if(ids.size&&quotes.length<12){
+        for(const found of part.matchAll(/«([^«»]{8,500})»|“([^“”]{8,500})”|"([^"]{8,500})"/gu)){
+          const text=found[1]||found[2]||found[3],quote=normalized(text);
+          if(quote.length>=8&&![...ids].some(n=>passages[n-1].includes(quote)))
+            quotes.push({line:i+1,ids:[...ids],text:text.slice(0,240)});
+          if(quotes.length>=12)break;
+        }
+      }
       count++;
       if(ids.size&&!flagged)tagged++;
       else if(!ids.size&&!flagged&&missing.length<12)missing.push({line:i+1,text:part.slice(0,180)});
       for(const n of ids)if(hits[n-1].length<8)hits[n-1].push({line:i+1,text:part.slice(0,240)});
     }
   }
-  return {count,tagged,missing,invalid,pages,hits,numbers};
+  return {count,tagged,missing,invalid,pages,hits,numbers,quotes,used:hits.filter(x=>x.length).length};
 }
 
 // A local plain-text export cannot run source markup or load tracking media.
@@ -98,16 +114,19 @@ export function reportText(answer,sources,review,ar=false){
   const lines=[answer,'',t('المراجع والمقتطفات المستخدمة','References and cited excerpts')];
   for(const [i,s] of sources.entries()){
     lines.push('',('['+(i+1)+'] '+s.title),s.page?t('صفحة ','Page ')+s.page:s.url);
+    lines.push(sourceLabel(s,ar));
     if(s.date)lines.push(s.date);
     if(s.checked)lines.push(t('تاريخ البحث ','Retrieved ')+s.checked);
     lines.push(s.excerpt??s.text??'');
   }
   lines.push('',t('مراجعة الإحالات','Citation review'),review.tagged+' / '+review.count,
+    t('المصادر المُستشهد بها ','Sources cited ')+review.used+' / '+sources.length,
     t('مطابقة الأرقام لا تثبت صحة الاستنتاجات.','Matching numbers do not establish that a claim is true.'));
   const note=(hit,label,value)=>lines.push(t('سطر ','Line ')+hit.line+' · '+label+' · '+value);
   for(const h of review.missing)note(h,t('بلا إحالة','Missing citation'),h.text);
   for(const h of review.invalid)note(h,t('مرجع غير موجود','Invalid source'),h.id);
   for(const h of review.pages)note(h,t('راجع صفحة المصدر','Check source page'),'['+h.id+'] '+h.expected);
   for(const h of review.numbers)note(h,t('أرقام غائبة عن المقتطف','Figures absent from excerpt'),h.values.join(', '));
+  for(const h of review.quotes)note(h,t('اقتباس لم نجده في المقتطفات','Quote absent from cited excerpts'),'['+h.ids.join(', ')+'] '+h.text);
   return lines.join('\n').replace(/[\u202a-\u202e\u2066-\u2069]/gu,'');
 }

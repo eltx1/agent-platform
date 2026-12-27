@@ -173,3 +173,70 @@ test('local CSV skills retain only the matching columns from a completed owned c
   assert.deepEqual({...result.pair},expected);
   assert.doesNotMatch(JSON.stringify(result),/private\.csv|delta/);
 });
+
+test('file-bound skills enforce current owner, revision, exact variable expansion and a fresh attachment',t=>{
+  const db=fixture(t);
+  let enabled=true;
+  const ws=workspace(db,{canUse:()=>enabled,desk:{present:x=>x}});
+  db.exec(`CREATE TABLE ai_providers(name TEXT);
+    ALTER TABLE agent_options ADD COLUMN context TEXT;
+    INSERT INTO work VALUES('batch','a','Export report','Success','agent',1);
+    INSERT INTO agent_jobs VALUES('batch','a','complete');
+    INSERT INTO agent_options VALUES('batch','csv','{"attachment":{"name":"jan.csv","content":"private values"}}')`);
+  const task=ws.action('a',{action:'result',id:'batch',template:true});
+  assert.equal(task.fileRequired,true);
+  const payload={kind:'template',action:'save',source:'batch',category:'task',name:'Billing',body:'Export {{month}} for {{الناشر}}',format:'csv'};
+  const base=ws.action('a',payload);
+  const item=ws.action('a',{kind:'template',action:'read',id:base.id});
+  assert.equal(item.fileRequired,true);
+  assert.doesNotMatch(JSON.stringify(item),/jan\.csv|private values/);
+  assert.throws(()=>ws.action('a',{...payload,fileRequired:'no'}),/invalid/);
+  assert.throws(()=>ws.action('a',{...payload,body:'password=temporary'}),/unsafe_memory/);
+  const ref={...base,values:['July','شركة']},run={channel:'agent',title:'Export July for شركة',format:'csv',hasFile:true};
+  assert.doesNotThrow(()=>ws.checkTemplate('a',ref,run));
+  assert.throws(()=>ws.checkTemplate('a',ref,{...run,hasFile:false}),/file_required/);
+  assert.throws(()=>ws.checkTemplate('b',ref,run),/not_found/);
+  assert.throws(()=>ws.checkTemplate('a',ref,{...run,format:'site'}),/stale/);
+  assert.throws(()=>ws.checkTemplate('a',ref,{...run,channel:'guide'}),/stale/);
+  assert.throws(()=>ws.checkTemplate('a',ref,{...run,title:'Unrelated request'}),/stale/);
+  assert.throws(()=>ws.checkTemplate('a',{...ref,values:['July']},run),/invalid/);
+  assert.throws(()=>ws.checkTemplate('a',{...ref,values:['July',' ']},run),/invalid/);
+  enabled=false;
+  assert.throws(()=>ws.checkTemplate('a',ref,run),/forbidden/);
+  enabled=true;
+  const edit=ws.action('a',{...payload,...base,fileRequired:false});
+  assert.throws(()=>ws.checkTemplate('a',ref,run),/stale/);
+  assert.doesNotThrow(()=>ws.checkTemplate('a',{...ref,revision:edit.revision},{...run,hasFile:false}));
+  db.prepare("UPDATE agent_options SET context=?").run(JSON.stringify({attachment:{name:'project-memory.txt',content:'private project notes'}}));
+  const copy=ws.action('a',payload);
+  assert.equal(ws.action('a',{action:'read',kind:'template',id:copy.id}).fileRequired,false);
+});
+
+test('saved local comparison bindings cannot silently switch columns or use an agent route',t=>{
+  const db=fixture(t),ws=workspace(db,{canUse:()=>true,desk:{present:x=>x}});
+  db.exec(`CREATE TABLE ai_providers(name);
+    INSERT INTO work VALUES('t','a','Compare','Done','agent',1);
+    INSERT INTO agent_jobs VALUES('t','a','complete');
+    CREATE TABLE agent_references(job TEXT,summary TEXT);
+    INSERT INTO agent_references VALUES('t','{"key":"Publisher","amount":"Net"}')`);
+  const saved=ws.action('a',{kind:'template',action:'save',category:'task',source:'t',name:'Monthly',body:'Compare'});
+  const ref={...saved,values:[]},run={channel:'pair',title:'Compare',key:'Publisher',amount:'Net'};
+  assert.doesNotThrow(()=>ws.checkTemplate('a',ref,run));
+  assert.throws(()=>ws.checkTemplate('a',ref,{...run,amount:'Gross'}),/stale/);
+  assert.throws(()=>ws.checkTemplate('a',ref,{...run,channel:'agent'}),/stale/);
+});
+
+import {revisionSpan} from '../public/studio-preview.js';
+test('unchanged downloads retain draft history and comparison isolates the edited range',t=>{
+  const db=fixture(t),ws=workspace(db,{canUse:()=>true});
+  const input={kind:'draft',action:'save',category:'txt',name:'Notes',body:'First\nSecond'};
+  const saved=ws.action('a',input);
+  assert.equal(ws.action('a',{...input,...saved}).revision,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM draft_revisions').get().n,0);
+  assert.throws(()=>ws.action('a',{...input,...saved,revision:0}),/stale/);
+  assert.equal(revisionSpan('أ\r\nب','أ\nب'),null);
+  assert.deepEqual(revisionSpan('أ\nب\nج','أ\nج'),{line:2,earlier:['ب'],current:[]});
+  assert.deepEqual(revisionSpan('a','a\n<x>'),{line:2,earlier:[],current:['<x>']});
+  const huge='x\n'.repeat(30000);
+  assert.deepEqual(revisionSpan(huge+'a',huge+'b'),{line:30001,earlier:['a'],current:['b']});
+});

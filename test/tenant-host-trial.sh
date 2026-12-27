@@ -443,10 +443,11 @@ for(;;){
 async function readPage(decision){
   const {id}=await b.call('studio',{action:'page',url:decision==='decline'?'https://www.iana.org/account':'https://www.iana.org/help/example-domains',question:'Read the heading and first navigation link.',request:randomUUID()});
   const until=Date.now()+155000;
-  let decided=false;
+  let decided=false,observed=false;
   for(;;){
     const job=await b.call('agent/run?id='+id);
     if(job.state==='complete'){
+      assert.equal(observed,decision==='approve','Only public reads may expose a desktop');
       console.log('Guided browser outcome',job.result.slice(0,115));
       assert.equal(decided,decision==='decline');
       if(decision==='approve')assert.equal(job.result.trim(),'VERIFIED HEADING');
@@ -458,14 +459,24 @@ async function readPage(decision){
       assert.equal(decision,'decline');
       assert.deepEqual(JSON.parse(job.review.detail),[{action:'open',url:'https://www.iana.org/account'}]);
       const frame=await b.browser('watch');
-      assert.ok(frame.frame.startsWith('iVBORw0KGgo')&&frame.task===id&&frame.review.id===job.review.id);
+      assert.ok(frame.withheld&&!frame.frame&&frame.task===id&&frame.review.id===job.review.id);
+      assert.equal(frame.attempt,job.phases.attempt);
       await b.call('browser',{action:'handoff'},409);
       await a.call('studio',{action:'approve',id:job.review.id},409);
       await b.call('studio',{action:decision,id:job.review.id});
       await b.call('studio',{action:'approve',id:job.review.id},409);
       decided=true;
     }
-    await wait(1300);
+    if(decision==='approve'&&!observed&&job.state==='running'&&job.activity.some(x=>x.kind==='page-released')&&
+       !job.activity.some(x=>x.kind==='page-read')){
+      const frame=await b.browser('watch');
+      if(frame.frame){
+        assert.ok(frame.frame.startsWith('iVBORw0KGgo')&&frame.task===id&&!frame.review);
+        assert.equal(frame.attempt,job.phases.attempt);
+        observed=true;
+      }
+    }
+    await wait(decision==='approve'&&job.state==='running'&&!observed?500:1300);
   }
 }
 await readPage('decline');

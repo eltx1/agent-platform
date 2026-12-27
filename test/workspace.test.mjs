@@ -121,7 +121,13 @@ test('accounts, private results, public posts and origin checks', async t => {
     assert.equal(deck.status,200);
     assert.match(deck.headers.get('content-type'),/presentationml/);
     assert.ok(Buffer.from(await deck.arrayBuffer()).includes('ppt/slides/slide2.xml'));
-    assert.equal((await call({...doc,...saved})).status,200);
+    const unchanged=await call({...doc,...saved});
+    assert.equal(unchanged.status,200);
+    assert.equal((await unchanged.json()).revision,saved.revision);
+    assert.equal((await download(a)).status,200);
+    const changed=await call({...doc,...saved,body:doc.body+'\nUpdated'});
+    assert.equal(changed.status,200);
+    assert.equal((await changed.json()).revision,saved.revision+1);
     assert.equal((await download(a)).status,409);
     assert.equal((await call({...doc,...saved})).status,409);
     const estimate=await (await call({action:'estimate',channel:'chat',bytes:30,calls:1})).json();

@@ -26,7 +26,9 @@ try{
   cfg.talk.agentId='platform';
   writeFileSync(dir+'/lord.json',JSON.stringify(cfg));
   chmodSync(dir,0o755);
-  for(const variant of ['baseline','candidate']){
+  // Keep the third variant on the disposable runner. Compare memory and
+  // actual readiness with identical application flags before any rollout.
+  for(const variant of ['baseline','candidate','candidate-gc32']){
     const name='lord-boot-'+randomUUID(),start=Date.now();
     try{
       docker('run','-d','--pull=never','--init','--name',name,'--network=none','--user=node',
@@ -35,7 +37,9 @@ try{
         '--mount','type=bind,src='+dir+'/lord.json,dst=/opt/lord/lord.json,readonly','-e','OPENCLAW_GATEWAY_TOKEN','-e','OPENCLAW_STATE_DIR=/home/node/.openclaw','-e','OPENCLAW_CONFIG_PATH=/opt/lord/runtime/openclaw.json',
         '-e','OPENCLAW_DISABLE_BONJOUR=1','-e','OPENCLAW_TELEMETRY=0','-e','OPENCLAW_GATEWAY_STARTUP_TRACE=1',
         '-e','OPENCLAW_SKIP_CANVAS_HOST=1','-e','OPENCLAW_SKIP_GMAIL_WATCHER=1','-e','OPENCLAW_DISABLE_GATEWAY_LOCAL_TERMINALS=1',
-        ...(variant==='candidate'?launchEnv:[]),'--entrypoint','/bin/sh','lord-tenant:2026.12.17','-ec',
+        ...(variant==='baseline'?[]:launchEnv),
+        ...(variant==='candidate-gc32'?['-e','NODE_OPTIONS=--max-semi-space-size=32']:[]),
+        '--entrypoint','/bin/sh','lord-tenant:2026.12.17','-ec',
         'umask 077; cp -R /opt/lord/test/talk /opt/lord/runtime/talk; exec /usr/local/bin/agent.sh');
       docker('exec',name,'node','-e',`
         const until=Date.now()+80000;
@@ -46,6 +50,13 @@ try{
           await new Promise(r=>setTimeout(r,150));
         }process.exit(1)})();`);
       console.log('COLD-READY',variant,Date.now()-start,'ms');
+      const heap=docker('exec',name,'node','-e',`
+        const read=p=>require('node:fs').readFileSync('/sys/fs/cgroup/memory.'+p,'utf8');
+        const mib=n=>Math.ceil(Number(n)/1048576);
+        console.log(mib(require('node:v8').getHeapStatistics().heap_size_limit),
+          mib(read('current')),require('node:fs').existsSync('/sys/fs/cgroup/memory.peak')?mib(read('peak')):'n/a');
+      `);
+      console.log('COLD-MIB',variant,'V8-limit current peak',heap);
       const trace=docker('logs',name);
       for(const [,phase,duration] of trace.matchAll(/startup trace:\s+([a-zA-Z0-9._-]+) ([0-9.]+)ms/g)){
         if(Number(duration)>100)console.log('COLD-PHASE',variant,phase,duration);

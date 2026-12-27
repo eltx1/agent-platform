@@ -459,7 +459,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     }));
     async function downloadApp(){
       if(!current()||rev!==serial||category.value!=='app')return;
-      return saveBlob(new Blob([appHTML(body.value)],{type:'text/html;charset=utf-8'}),'Lord-Studio.html');
+      return saveBlob(new Blob([appHTML(body.value)],{type:'text/html;charset=utf-8'}),'Lord-Studio.html',()=>current()&&rev===serial);
     }
     if(studio){
       const code=controls.querySelector('.app-download');

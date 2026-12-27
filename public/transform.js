@@ -21,13 +21,16 @@ const check=(s,max=64000)=>{
 function nativeApp(){
   return Boolean(window.LordFileSave)||/AgentPlatformAndroid\//.test(navigator.userAgent);
 }
-export async function saveBlob(blob,filename){
+export async function saveBlob(blob,filename,current=()=>true){
   if(nativeApp()&&(!window.LordFileSave||!/[.](pdf|png|docx)$/.test(filename))){
     alert(document.documentElement.lang==='ar'?'افتح لورد من المتصفح لتنزيل هذه الصيغة.':'Open Lord in a browser to download this format.');
-    return;
+    return false;
   }
+  if(nativeApp()&&blob.size>16*1024*1024)tooLong();
   const {saveFile}=await import('./app-lab.js');
+  if(!current())return false;
   saveFile(blob,filename);
+  return true;
 }
 
 function sourceText(value,format,ar){
@@ -266,7 +269,8 @@ export function transformButton({value,title,format,ar,request,current=()=>true}
         try{
           const blob=await convert({value:editor.value,title:name.value.trim()||'Lord AI',format:target,ar,request,signal:controller.signal});
           if(!active())return;
-          await saveBlob(blob,'Lord-AI.'+target);
+          if(!await saveBlob(blob,'Lord-AI.'+target,active)){status.textContent='';return}
+          if(!active())return;
           status.textContent=t('الملف جاهز للتنزيل','File prepared for download')+' · '+label;
         }catch(e){
           if(!active())return;

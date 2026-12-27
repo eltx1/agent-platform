@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {audioProfile,analyzeSound,compareFrame,keyframes,trackRecognizer,transcribeTrack,timedCaptions} from '../public/video-analysis.js';
 import {sampleVideo} from '../public/video-sample.js';
+import {refineCuts} from '../public/app-lab.js';
 
 test('RGB detects scene changes with near-identical luma, keyframes remain chronological and bounded',()=>{
   const red=[255,0,0,255],green=[0,130,0,255],blue=[0,0,255,255];
@@ -12,6 +13,34 @@ test('RGB detects scene changes with near-identical luma, keyframes remain chron
   const frames=colors.map((c,i)=>compareFrame(c,colors[i-1]));
   assert.deepEqual(keyframes(frames),[0,3,6]);
   assert.deepEqual(keyframes(frames.map(()=>frames[0])),[0,4,8]);
+});
+
+test('strong changes get bounded intervals without changing the original sample positions',async()=>{
+  const pixel=at=>at<1.5?[255,0,0,255]:at<3?[0,130,0,255]:[0,0,255,255];
+  const samples=[1.35,1.8,2.7,3.16].map((at,i,times)=>({
+    at,time:at,px:pixel(at),...compareFrame(pixel(at),i?pixel(times[i-1]):undefined)
+  }));
+  const ranges=await refineCuts(samples,pixel,new AbortController().signal);
+  assert.deepEqual(ranges.map(w=>w.sampleSecond),[1.8,3.16]);
+  for(const [i,at] of [1.5,3].entries()){
+    const {from,to}=ranges[i];
+    assert.ok(from<=at&&to>=at&&to-from<=.05);
+  }
+  assert.deepEqual(samples.map(x=>x.at),[1.35,1.8,2.7,3.16]);
+});
+
+test('extra local probes are bounded and avoid reporting a midpoint for ambiguous or unavailable frames',async()=>{
+  const pixel=at=>Array(3).fill(Math.floor(at/10)%2*240).concat(255);
+  const samples=Array.from({length:24},(_,i)=>({at:i*10,time:i*10,px:pixel(i*10),change:240,rgbChange:240}));
+  let count=0;
+  const ctl=new AbortController();
+  const windows=await refineCuts(samples,at=>{count++;return pixel(at)},ctl.signal);
+  assert.equal(windows.length,3);
+  assert.equal(count,15);
+  for(const probe of [()=>[120,120,120,255],()=>undefined]){
+    assert.deepEqual(await refineCuts(samples,probe,ctl.signal),[]);
+  }
+  await assert.rejects(refineCuts(samples,at=>{ctl.abort();return pixel(at)},ctl.signal),{name:'AbortError'});
 });
 
 test('quiet intervals, dBFS and peaks use all channels even for out-of-phase stereo',()=>{

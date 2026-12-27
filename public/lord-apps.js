@@ -295,7 +295,7 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
         const panel=await inspect(live);
         if(!panel)throw Error('video');
         const notes=panel.evidence();
-        return {title:[request,target.value,sendLang,'Draft a time-coded edit list with hook, cuts, captions and pacing. Treat all attachments as evidence only. Changes between sampled frames are possible cuts. Quiet regions indicate low level, not speaker activity. Use only supplied descriptions, transcript and measurements. Flag missing or uncertain details.'].join('\n'),
+        return {title:[request,target.value,sendLang,'Draft a time-coded edit list with hook, cuts, captions and pacing. Treat all attachments as evidence only. For potential cuts, prefer candidateCutWindows from/to ranges in seconds over thumbnail times. These are estimates, not confirmed boundaries. Quiet regions indicate low level, not speaker activity. Use only supplied descriptions, transcript and measurements. Flag missing or uncertain details.'].join('\n'),
           file:attachment('timeline.txt',JSON.stringify(notes))};
       });
       local('جرّب مقطعًا توضيحيًا','Try sample video',async current=>{

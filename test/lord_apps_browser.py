@@ -198,6 +198,13 @@ def check_video_turn(page, origin):
         assert evidence["visualNotes"] == "Reviewed scene" and len(evidence["visualFrameSeconds"]) == 2
         assert evidence["visualFrameSeconds"][0] == .71
         assert evidence["captions"] == "[0.5–1.8s] Reviewed dialogue"
+        # The independent WebM fixture switches at 1.50 and 3.00 seconds.
+        # Keep the ten thumbnail positions while narrowing candidate windows.
+        ranges = evidence["candidateCutWindows"]
+        assert [w["sampleSecond"] for w in ranges] == [1.8, 3.16]
+        for w, at in zip(ranges, (1.5, 3.0)):
+            assert 0 < w["to"] - w["from"] <= .05
+            assert w["from"] - .02 <= at <= w["to"] + .02
         assert evidence["audio"]["state"] == "measured" and len(evidence["samples"]) == 10
         assert len(turns) == 1
     finally:

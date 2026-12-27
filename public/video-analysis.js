@@ -207,7 +207,11 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
   const selected=keyframes(frames);
   const summary=el('strong',(sample?t('مقطع تجريبي · ','Sample video · '):'')+details.width+' × '+details.height+' · '+details.duration+'s');
   const cuts=frames.filter(x=>delta(x)>=15).sort((a,b)=>delta(b)-delta(a)).slice(0,5).sort((a,b)=>a.time-b.time);
-  const hint=cuts.length?t('تغيّر بصري محتمل قرب ','Possible visual transitions near ')+cuts.map(x=>x.time+'s').join(' · '):t('تغيّر بصري محدود بين العينات','Little visual change across the samples');
+  const intervals=cuts.map(frame=>{
+    const range=details.candidateCutWindows?.find(w=>w.sampleSecond===frame.time);
+    return '\u2066'+(range?range.from+'–'+range.to:frame.time)+'s\u2069';
+  });
+  const hint=cuts.length?t('نطاقات أو أوقات تقريبية لتغيّر المشهد ','Possible transitions, estimated ranges or sample times ')+intervals.join(' · '):t('تغيّر بصري محدود بين العينات','Little visual change across the samples');
   const player=el('video');
   player.controls=true;player.playsInline=true;player.preload='metadata';
   player.setAttribute('aria-label',t('معاينة الفيديو المحلي','Preview local clip'));

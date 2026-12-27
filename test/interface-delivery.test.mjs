@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {linkedHomes,interfaceDigest,viewSignals} from '../lib/interface-delivery.mjs';
+import {linkedHomes,interfaceFiles,interfaceDigest,viewSignals} from '../lib/interface-delivery.mjs';
 import {monitor} from '../scripts/production-monitor.mjs';
 
 const read=name=>readFileSync(new URL('../public/'+name,import.meta.url));
@@ -61,7 +61,7 @@ test('manual checks and delayed pushes verify only the promoted sources and rech
       assert.equal(options.headers['CF-Access-Client-Secret'],undefined);
       assert.equal(options.redirect,'error');
       if(url===base+'git/ref/heads/release/staging'){
-        if(++refs===2)assert.equal(files.size,6);
+        if(++refs===2)assert.equal(files.size,interfaceFiles.length);
         return Response.json({object:{sha:refs===1?sha:final}});
       }
       assert.equal(options.headers.Accept,'application/vnd.github.raw+json');

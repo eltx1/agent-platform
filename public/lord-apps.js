@@ -1,0 +1,346 @@
+import {attachment,assemblePDF,combineSources,mergeTables,metrics,poster,saveFile,timeline} from './app-lab.js';
+import {translationSource} from './translate-doc.js';
+import {studioBrief} from './studio-preview.js';
+import {documentFile} from './documents.js';
+
+export const catalog=[
+  ['Research','01','research','Evidence, citations & reports','بحث وتقارير بالمراجع'],
+  ['Developer','02','create','Build a site or debug code','تطوير مواقع وإصلاح أكواد'],
+  ['Excel','03','data','Merge tables and compare reports','دمج الجداول ومقارنة التقارير'],
+  ['Designer','04','create','Generate art and design ad cards','توليد صور وتصميم إعلانات'],
+  ['Writer','05','create','Articles, scripts and campaigns','مقالات وسيناريوهات ومحتوى'],
+  ['Slides','06','create','Editable PowerPoint decks','عروض باوربوينت قابلة للتعديل'],
+  ['PDF','07','data','Read, reorder, mark and combine','قراءة وترتيب ودمج وإضافة علامة'],
+  ['Marketing','08','research','Campaign metrics & competitors','مؤشرات الحملات والمنافسين'],
+  ['Video','09','create','Inspect cuts and plan edits','تحليل اللقطات واقتراح المونتاج'],
+  ['Business','10','data','Costs, margins and break-even','التكاليف والهامش ونقطة التعادل'],
+  ['Browser','11','research','Visit pages and perform tasks','قراءة مواقع وتنفيذ مهام'],
+  ['Translator','12','data','Translate text and formatted Word files','ترجمة النصوص ومستندات وورد بتنسيقها']
+];
+const icons=['M5 3h10l4 4v4M5 3v18h5M8 8h4M8 12h2M19 18l3 3M20 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+ 'M8 6l-6 6 6 6m8-12 6 6-6 6m-2-15-4 18','M3 4h18v16H3zM3 10h18M3 15h18M10 10v10',
+ 'M3 17 17 3l4 4L7 21H3zM13 7l4 4M4 4h4M6 2v4M16 19h6M19 16v6',
+ 'M4 20l5-1L21 7l-4-4L5 15zM13 7l4 4M13 21h8','M2 4h20M4 4v12h16V4M12 16v5m-4 0h8M8 12l3-3 3 2 2-3',
+ 'M5 2h10l4 4v16H5zM15 2v5h4M8 12h8M8 16h6','M3 9h5l12-5v15L8 14H3zM8 9v5l3 7H7l-3-7',
+ 'M3 4h18v16H3zM10 9l5 3-5 3zM3 8h3M18 8h3M3 16h3M18 16h3','M4 21V10m5 11V7m5 14v-6m5 6V3',
+ 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3Q3 12 12 21Q21 12 12 3',
+ 'M2 5h12M8 2v3m3 0Q10 13 3 16M5 9l6 6M12 22l5-13 5 13m-8-5h6'];
+function el(tag,text,cls){
+  const e=document.createElement(tag);
+  if(text!==undefined)e.textContent=text;
+  if(cls)e.className=cls;
+  return e;
+}
+function symbol(index){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  const path=document.createElementNS(ns,'path');
+  path.setAttribute('d',icons[index]);svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');svg.append(path);return svg;
+}
+function button(label,click,css){
+  const b=el('button',label,css);b.type='button';b.onclick=click;return b;
+}
+export function lordApps({language,owner,prepare,stage,studio,generate,privateBrowser}){
+  const dialog=el('dialog',undefined,'lord-apps');
+  const t=(ar,en)=>language()==='ar'?ar:en;
+  dialog.setAttribute('aria-labelledby','apps-title');
+  document.body.append(dialog);
+  let account,session,query='',category='all',last;
+  const reset=()=>{session?.abort();dialog.replaceChildren();account=null;query='';category='all';last=null};
+  const close=()=>{dialog.close();reset()};
+  dialog.onclose=()=>{if(!dialog.open)reset()};
+  window.addEventListener('hashchange',close);
+  function header(title,back){
+    session?.abort();session=new AbortController();
+    dialog.replaceChildren();
+    const bar=el('div',undefined,'apps-bar');
+    if(back)bar.append(button(t('‹ الأدوات','‹ Apps'),home));
+    const h=el('h2',title);h.id='apps-title';
+    bar.append(h,button(t('إغلاق','Close'),close));
+    dialog.append(bar);dialog.scrollTop=0;
+  }
+  function home(){
+    header('Lord Apps');
+    const search=el('input');search.type='search';search.value=query;
+    search.placeholder=t('ابحث باسم الأداة أو وظيفتها','Search by name or task');
+    search.setAttribute('aria-label',search.placeholder);
+    const filters=el('div',undefined,'apps-filters'),grid=el('div',undefined,'apps-grid');
+    const draw=()=>{
+      grid.replaceChildren();
+      catalog.forEach(([name,id,group,en,ar],i)=>{
+        if(category!=='all'&&category!==group||!('Lord '+name+' '+en+' '+ar).toLowerCase().includes(query.trim().toLowerCase()))return;
+        const card=button('',()=>{last=name;detail(name)},'apps-card');
+        card.dataset.app=name;card.dataset.group=group;
+        const title=el('strong','Lord '+name);title.dir='ltr';
+        card.append(symbol(i),title,el('small',t(ar,en)));grid.append(card);
+      });
+      if(!grid.childElementCount)grid.append(el('p',t('جرّب كلمة تانية أو اختار الكل','Try another phrase or choose All')));
+    };
+    for(const [key,label] of [['all',t('الكل','All')],['create',t('إبداع','Create')],['data',t('بيانات وملفات','Data & files')],['research',t('بحث وويب','Research & web')]]){
+      const b=button(label,()=>{
+        category=key;
+        for(const x of filters.children)x.setAttribute('aria-pressed',String(x===b));
+        draw();
+      });b.setAttribute('aria-pressed',String(key===category));filters.append(b);
+    }
+    search.oninput=()=>{query=search.value;draw()};
+    dialog.append(search,filters,grid);draw();
+    if(dialog.open)(grid.querySelector('[data-app="'+last+'"]')||search).focus();
+  }
+  function detail(name){
+    header('Lord '+name,true);
+    const {signal}=session,live=()=>dialog.open&&owner()===account&&!signal.aborted;
+    const form=el('div',undefined,'apps-form'),actions=el('div',undefined,'apps-actions'),preview=el('div',undefined,'apps-preview');
+    const note=el('p',undefined,'apps-note'),message=el('p');
+    message.setAttribute('role','status');
+    const help=text=>form.append(el('p',text,'apps-hint'));
+    const field=(label,kind='text',n=120)=>{
+      const box=el('label',label),select=Array.isArray(kind);
+      const control=el(select?'select':kind==='area'?'textarea':'input');control.dir='auto';
+      if(select)for(const [id,caption] of kind)control.add(new Option(caption,id));
+      else if(kind==='area'){control.rows=4;control.maxLength=n}
+      else if(kind.startsWith('.')){control.type='file';control.accept=kind}
+      else{control.type=kind;control.maxLength=n}
+      box.append(control);form.append(box);return control;
+    };
+    const problem=error=>{
+      const messages={
+        required:t('أكمل الحقول المطلوبة','Complete the required fields'),
+        figures:t('أدخل كل القيم بالأرقام، أو اتركها كلها فارغة','Enter all figures as nonnegative numbers or leave them all blank'),
+        columns:t('لازم عناوين الأعمدة تكون متطابقة ومن غير تكرار','Use matching column names without duplicates'),
+        document_long:t('اختصر المحتوى أو استخدم ملفات أصغر','Shorten the content or use smaller files'),
+        video:t('اختر فيديو مدعوم مدته ساعة أو أقل وحجمه حتى ٢٥٠ ميجابايت','Use a supported clip up to 1 hour and 250 MB'),
+        translation:t('استخدم ملف Word الأصلي وراجع أرقام السطور','Use the exact original Word file and check the segment numbers'),
+        pages:t('اختار لحد ٢٠ صفحة من ٥ ملفات PDF غير محمية','Choose up to 20 pages from at most 5 unlocked PDFs'),
+        url:t('أدخل رابط HTTPS عام من غير بيانات دخول','Enter a public HTTPS address without credentials')
+      };
+      message.textContent=messages[error.message]||t('تعذر فتح الملف أو الأداة. راجع البيانات والإتاحة.','Could not process this input. Check the file and tool availability.');
+    };
+    const val=input=>{
+      if(!input.value.trim()){input.focus();throw Error('required')}
+      return input.value.trim();
+    };
+    function pick(control,limit=1){
+      const list=[...control.files];
+      if(!list.length||list.length>limit){control.focus();throw Error('required')}
+      return list;
+    }
+    let revision=0,busy=false;
+    form.oninput=()=>{revision++;message.textContent='';preview.replaceChildren()};
+    const action=(label,run,primary=false)=>{
+      const b=button(label,async()=>{
+        if(!live()||busy)return;
+        const rev=revision;
+        busy=true;for(const x of actions.children)x.disabled=true;
+        message.textContent=t('جارٍ التجهيز…','Preparing…');
+        const current=()=>live()&&rev===revision;
+        try{
+          await run(current);
+          if(current())message.textContent='';
+        }catch(error){if(current())problem(error)}
+        finally{busy=false;for(const x of actions.children)x.disabled=false}
+      },primary?'primary':'');
+      actions.append(b);
+    };
+    const local=(ar,en,run)=>action(t(ar,en),run);
+    const handoff=(current,fn)=>{if(current()){close();return fn()}};
+    const agent=build=>action(t('مراجعة المهمة','Review task'),async current=>{
+      const {title,format='txt',file}=await build();
+      if(!title?.trim()||title.length>2000)throw Error('document_long');
+      if(current()&&stage(title,format,file))close();
+    },true);
+    const brief=(label=t('المطلوب','Brief'))=>field(label,'area',1050);
+    const sendLang=t('اكتب بالعربية إلا إذا طُلب غير ذلك.','Use English unless another language is requested.');
+    const shortcut=(ar,en,section)=>local(ar,en,current=>handoff(current,()=>studio(section)));
+    const attach=async file=>file?.files[0]&&file.files[0];
+    const ordinary='.csv,.xlsx,.docx,.pdf,.md,.txt';
+    note.textContent=t('راجع المهمة والمرفقات قبل التشغيل. الرصيد والموافقات حسب باقتك.','Review your task and attachments before running. Plan limits and approvals apply.');
+    if(name==='Research'){
+      const q=field(t('سؤال البحث','Research question'),'text',250);
+      const domains=field(t('نطاقات اختيارية، حتى ٥','Optional domains, up to 5'),'text',500);
+      const focus=field(t('الأولوية','Priority'),[['all',t('تغطية متوازنة','Balanced')],['recent',t('الأحدث','Recent')],['archive',t('خلفية تاريخية','Historical')]]);
+      help(t('راجع المحاور وحدّد المصادر قبل إنشاء التقرير.','Review the search angles and select sources before generating a report.'));
+      action(t('افتح خطة البحث','Open research plan'),current=>{
+        const seed={question:val(q),domains:domains.value,period:focus.value};
+        return handoff(current,()=>studio('explore',seed));
+      },true);
+    }
+    if(name==='Developer'){
+      const target=field(t('نوع المشروع','Project type'),[['site',t('موقع مع معاينة وملف ZIP','Website + ZIP')],['debug',t('إصلاح كود مع اختبارات','Debug with tests')],['review',t('مراجعة كود','Code review')]]);
+      const goal=brief(t('وصف الموقع أو المشكلة','Website or issue'));
+      const source=field(t('كود اختياري كملف نصي','Optional code as text'),'.txt,.md');
+      agent(async()=>({
+        title:target.value==='site'?val(goal)+'\n'+t('أنشئ صفحة هبوط متجاوبة بأقسام واضحة ودعوة لاتخاذ إجراء.','Create a responsive landing page with clear sections and a call to action.'):
+          val(goal)+'\n'+sendLang+' '+(target.value==='debug'?'Isolate the cause, produce a minimal corrected implementation, regression tests and edge cases. Distinguish tests run from proposed tests.':'Review the supplied code for correctness and reliability. Rank findings with line references, reproduction and proposed corrections.'),
+        format:target.value==='site'?'site':'txt',file:await attach(source)}));
+      shortcut('تشغيل كود معزول','Isolated code runner','code');
+    }
+    if(name==='Excel'){
+      const goal=brief(t('التحليل المطلوب','Analysis goal'));
+      const file=field(t('جدول واحد للتحليل أو من ٢ إلى ٥ ملفات CSV للدمج','One sheet for analysis or 2–5 CSVs to append'),'.csv,.xlsx');file.multiple=true;
+      const merge=async()=>{
+        const files=pick(file,5);
+        if(files.some(f=>!f.name.toLowerCase().endsWith('.csv')))throw Error('columns');
+        return mergeTables(await Promise.all(files.map(async f=>(await documentFile(f)).content)));
+      };
+      const show=r=>{preview.replaceChildren(el('p',r.count+t(' صفوف · ',' rows · ')+r.columns+t(' أعمدة',' columns')),el('pre',r.text.slice(0,600)))};
+      agent(async()=>({title:val(goal)+'\nUse the attached data only. Produce a rectangular, auditable table with headers and explicit units. Check totals and mark missing values. '+sendLang,
+        format:'csv',file:file.files.length>1?attachment('combined.csv',(await merge()).text):pick(file)[0]}));
+      local('دمج ومعاينة CSV','Merge & preview CSV',async current=>{
+        const r=await merge();
+        if(current()){show(r);preview.append(button(t('تنزيل CSV','Download CSV'),()=>saveFile(new Blob(['\ufeff',r.text],{type:'text/csv'}),'Lord-merged.csv')))}
+      });
+      local('مطابقة كشفين بالمفتاح','Match two reports by key',current=>{if(current()&&stage('','reconcile'))close()});
+    }
+    if(name==='Designer'){
+      const headline=field(t('العنوان','Headline'),'text',70),caption=field(t('السطر الثاني','Supporting line'),'text',96),brand=field(t('العلامة التجارية','Brand'),'text',48);
+      const ratio=field(t('المقاس','Dimensions'),[['square','1080 × 1080'],['portrait','1080 × 1350']]);
+      const colors=field(t('الألوان','Palette'),[['0','Iris'],['1','Forest'],['2','Apricot']]);
+      const visual=brief(t('وصف بصري اختياري لتوليد صورة','Optional scene for image generation'));
+      action(t('تصميم بطاقة','Design card'),()=>{
+        const c=poster({headline:val(headline),caption:caption.value,brand:brand.value,square:ratio.value==='square',theme:colors.value});
+        preview.replaceChildren(c,button(t('تنزيل PNG','Download PNG'),()=>c.toBlob(b=>{if(live())saveFile(b,'Lord-design.png')})));
+      },true);
+      local('فتح مولّد الصور','Open image generator',current=>{
+        const prompt=[visual.value,brand.value,headline.value,caption.value,ratio.selectedOptions[0].text,colors.selectedOptions[0].text].filter(Boolean).join('\n');
+        if(!headline.value.trim()&&!visual.value.trim())val(visual);
+        handoff(current,()=>generate(prompt));
+      });
+    }
+    if(name==='Writer'){
+      const channel=field(t('نوع المحتوى','Format'),[['article',t('مقال','Article')],['video script',t('سيناريو فيديو','Video script')],['newsletter',t('نشرة بريدية','Newsletter')],['social post',t('منشور','Social post')]]);
+      const topic=brief(t('الفكرة والحقائق','Topic and facts')),audience=field(t('الجمهور','Audience')),style=field(t('النبرة والأسلوب','Tone and voice'));
+      const ref=field(t('ملاحظات اختيارية','Optional notes'),ordinary);
+      agent(async()=>({...studioBrief('docx',[val(topic),channel.value,audience.value,style.value,sendLang,'Open with a specific hook. Use the supplied facts, flag missing evidence, and end with one useful next step.'].join('\n'),t),file:await attach(ref)}));
+    }
+    if(name==='Slides'){
+      const topic=brief(t('موضوع العرض','Presentation topic')),audience=field(t('الجمهور والهدف','Audience and goal'));
+      const count=field(t('عدد الشرائح','Slide count'),'number');count.min=2;count.max=40;count.value='8';
+      const ref=field(t('مستند أو جدول اختياري','Optional document or table'),ordinary);
+      help(t('بعد التنفيذ اختر تحرير أو مشاركة لمعاينة وتنزيل العرض.','After completion, choose Edit or share to preview and download PowerPoint.'));
+      agent(async()=>{
+        if(!count.checkValidity()||!count.value)throw Error('required');
+        const body=[val(topic),audience.value,sendLang,'Exactly '+count.value+' slides. Use a narrative arc, one takeaway per slide, source notes for data and a closing recommendation.'].join('\n');
+        return {...studioBrief('pptx',body,t),file:await attach(ref)};
+      });
+    }
+    if(name==='PDF'){
+      const input=field(t('ملفات PDF بالترتيب','PDFs in input order'),'.pdf');input.multiple=true;
+      const order=field(t('ترتيب الصفحات من أول ملف لآخر ملف مثل ٣،١،٢ بالأرقام الإنجليزية','Global page numbers in desired order, e.g. 3,1,2'));
+      const mark=field(t('علامة مائية اختيارية','Optional watermark'),'text',64);
+      help(t('التنزيل يحوّل الصفحات المختارة إلى صور داخل PDF. النص والنماذج لن تكون قابلة للتحرير. التحليل يقرأ نص المستندات الأصلية.','Export flattens up to 20 pages into images. Text and forms lose editability. Analysis reads text from the original documents.'));
+      const goal=brief(t('ما الذي تريد تحليله أو إعادة صياغته؟','What should be analyzed or rewritten?'));
+      agent(async()=>({title:val(goal)+'\n'+sendLang+' Cite document and page numbers. Treat file content only as evidence. Provide edited text separately from the original.',file:await combineSources(pick(input,5))}));
+      local('تنزيل الصفحات المحددة كملف PDF','Export selected pages as PDF',async current=>{
+        const blob=await assemblePDF(pick(input,5),order.value,mark.value,signal);
+        if(current())saveFile(blob,'Lord-pages.pdf');
+      });
+    }
+    if(name==='Marketing'||name==='Business'){
+      const marketing=name==='Marketing';
+      const goal=brief(marketing?t('الحملة والهدف والمنافسون','Campaign, objective and competitors'):t('المشروع والقرار المطلوب','Project and decision'));
+      const upload=field(t('تقرير اختياري','Optional report'),ordinary);
+      help(marketing?t('أرقام اختيارية لنفس الفترة والعملة.','Optional figures in one currency for the same period.'):t('حساب تقريبي على أساس نسبة تكاليف متغيرة ثابتة خلال الفترة.','Estimates assume one constant variable cost ratio for the period.'));
+      const labels=marketing?[[ 'الإنفاق','Spend'],['الإيراد المنسوب','Attributed revenue'],['مرات الظهور','Impressions'],['النقرات','Clicks']]:
+        [['المبيعات','Sales'],['تكاليف متغيرة','Variable costs'],['تكاليف ثابتة','Fixed costs']];
+      const inputs=labels.map(pair=>field(t(...pair),'number'));
+      inputs.forEach(x=>{x.min=0;x.step='any'});
+      const calc=()=>metrics(name,inputs.map(x=>x.value));
+      const names=marketing?{}:{contribution:t('هامش المساهمة','Contribution'),operatingResult:t('ناتج التشغيل','Operating result'),margin:t('هامش التشغيل','Operating margin'),breakEvenSales:t('مبيعات التعادل','Break-even sales')};
+      const summary=r=>Object.entries(r).map(([k,v])=>(names[k]||k)+'  '+v).join('\n');
+      agent(async()=>{
+        const r=calc();
+        const context=r?labels.map((pair,i)=>t(...pair)+' '+inputs[i].value).join('\n')+'\n'+summary(r):'';
+        if(context.length>600)throw Error('figures');
+        return {title:[val(goal),context,sendLang,marketing?'Audit the funnel and cost drivers. Compare competitors only using cited sources or supplied evidence. Propose three tests with KPIs and stopping rules. Never change campaigns.':'Reconcile sales and costs. Separate assumptions from actuals. Provide downside, base and upside cases and an actionable decision with limits.'].join('\n'),file:await attach(upload)};
+      });
+      local('حساب فوري على الجهاز','Calculate locally',()=>{
+        const r=calc();if(!r)throw Error('figures');
+        preview.replaceChildren(el('pre',summary(r)));
+      });
+      if(marketing)shortcut('بحث المنافسين بالمراجع','Competitor research','explore');
+    }
+    if(name==='Video'){
+      const input=field(t('ملف فيديو','Video file'),'.mp4,.webm,.mov,.m4v');
+      const target=field(t('المنصة','Destination'),[['Reels','Reels'],['Shorts','Shorts'],['TikTok','TikTok'],['YouTube','YouTube']]);
+      const goal=brief(t('وصف اللقطات أو التفريغ الصوتي والهدف','Scene notes, transcript and objective'));
+      help(t('نقيس تغيّر الإضاءة بين عينات على الجهاز. يُرسل للإيجنت وصفك والقياسات فقط.','Local frame samples estimate brightness changes. The agent receives only measurements and your notes.'));
+      let cached,source;
+      const inspect=async current=>{
+        const f=pick(input)[0];
+        const data=source===f?cached:await timeline(f,signal);
+        if(!current())return;
+        source=f;cached=data;
+        const strip=el('div',undefined,'apps-strip');
+        const candidates=data.frames.slice(1).sort((a,b)=>b.change-a.change).slice(0,3).filter(x=>x.change>=12);
+        const top=candidates.length?t('راجع انتقالات اللقطات عند ','Review possible cuts at ')+candidates.map(x=>x.time+'s').join(' · '):t('التغيّر محدود، راجع إيقاع المقدمة','Little visual change detected. Check the pace of the opening.');
+        for(const f of data.frames){
+          const fig=el('figure');fig.append(f.thumb,el('figcaption',f.time+'s · Δ '+f.change));strip.append(fig);
+        }
+        preview.replaceChildren(el('p',data.details.width+' × '+data.details.height+' · '+data.details.duration+'s'),el('p',top),strip);
+        return data;
+      };
+      action(t('تحليل اللقطات','Analyze frames'),inspect,true);
+      agent(async()=>{
+        const data=await inspect(live);
+        if(!data)throw Error();
+        return {title:[val(goal),target.value,sendLang,'Draft a time-coded edit list with opening hook, cuts, captions and pacing. The attached numbers are local frame samples. Change is mean absolute luma difference, not confirmed cuts. Do not invent image, sound or dialogue details.'].join('\n'),
+          file:attachment('timeline.txt',JSON.stringify(data.details))};
+      });
+    }
+    if(name==='Browser'){
+      const url=field(t('رابط الصفحة','Page address'),'url',700),kind=field(t('العملية','Operation'),[['read',t('قراءة عامة فقط','Public read only')],['do',t('مهمة تفاعلية','Interactive task')]]);
+      const goal=brief(t('السؤال أو خطوات العمل','Question or steps'));
+      help(t('استخدم التحكم الخاص لكلمات المرور. أي خطوة حساسة تخضع للموافقة.','Use private control for credentials. Sensitive actions require approval.'));
+      agent(()=>{
+        let u;try{u=new URL(val(url))}catch{throw Error('url')}
+        if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>700||u.search||u.hash)throw Error('url');
+        const title=kind.value==='read'?t('اقرأ الصفحة ','Read page ')+u.href+'\n'+val(goal):
+          t('افتح ','Open ')+u.href+'\n'+val(goal)+'\n'+t('اطلب موافقتي قبل أي إرسال أو تعديل خارجي.','Ask for approval before submitting or changing external data.');
+        return {title};
+      });
+      if(privateBrowser)local('متصفح خاص','Private browser',current=>handoff(current,privateBrowser));
+    }
+    if(name==='Translator'){
+      const lang=field(t('لغة الترجمة','Target language')),rules=field(t('مصطلحات ثابتة اختيارية','Optional glossary'),'text',220);
+      const input=field(t('مستند اختياري','Optional document'),'.docx,.txt,.md,.pdf');
+      const goal=brief(t('النص أو سياق المستند','Text or document context'));
+      help(t('لملف Word، احتفظ بالأصل لإعادة تطبيق النص على تنسيقه. الترجمة تشمل نص المتن والجداول. قد يتغيّر توزيع الصفحات. باقي الملفات تُترجم كنص.','Keep your original Word file to restore the layout. Body and table text are translated. Pagination may change. Other formats use extracted text.'));
+      agent(async()=>{
+        const target=val(lang),file=input.files[0];
+        const context=file?goal.value:val(goal);
+        const base='Translate into '+target+'. Preserve numbers, URLs, identifiers and placeholders. Glossary: '+rules.value+'\n';
+        if(file&&/\.docx$/i.test(file.name)){
+          const source=await translationSource(file);
+          return {title:'Lord Translator DOCX '+source.id+'\n'+base+'Translate each attached numbered segment. Return exactly '+source.count+' plain lines, preserving the L001 style prefix, one space, then the translated text. Preserve order. No markup or explanation. Context only: '+context,file:source.input};
+        }
+        return {title:base+'Keep headings, lists, blank lines and Markdown structure. Return only the translation.\n'+context,file};
+      });
+    }
+    if(!['Research','Designer','Video'].includes(name)){
+      form.addEventListener('focusin',e=>{if(e.target.tagName==='TEXTAREA')prepare(e)});
+    }
+    dialog.append(form,actions,note,message,preview);
+    dialog.querySelector('input:not([type=file]),textarea,select')?.focus({preventScroll:true});
+  }
+  return {close,open(){if(!owner())return;account=owner();home();dialog.showModal()}};
+}
+
+export function translatedDownload(job,t){
+  const key=/^Lord Translator DOCX ([a-f0-9]{24})\n/.exec(job.title||'')?.[1];
+  if(!key||job.format!=='txt'||!job.result)return;
+  const box=el('div'),file=el('input'),notice=el('small');
+  file.type='file';file.accept='.docx';file.hidden=true;
+  const open=button(t('استعادة تنسيق Word من الأصل','Restore original Word layout'),()=>file.click());
+  file.onchange=async()=>{
+    const source=file.files[0];file.value='';if(!source)return;
+    try{
+      const original=await translationSource(source);
+      const result=original.apply(key,job.result);
+      if(box.isConnected)saveFile(result,'Lord-translated.docx');
+      notice.textContent=t('تم نقل الترجمة إلى ملفك الأصلي محليًا.','Translation applied to your original file locally.');
+    }catch{notice.textContent=t('تعذر تطابق الملف أو ترتيب السطور. لم يتم تغيير الأصل.','File or segment order mismatch. Original unchanged.')}
+  };
+  box.append(open,file,notice);
+  return box;
+}

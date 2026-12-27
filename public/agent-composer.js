@@ -356,5 +356,5 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     if(pending?.signature!==signature)pending={signature,id:crypto.randomUUID()};
     return {path:pair?'/api/agent/reconcile':'/api/work',data:{...data,requestId:pending.id},revision};
   }
-  return {render,clear,back,follow,error,payload,changed:ticket=>ticket!==revision,hasFiles:()=>files.length>0};
+  return {render,clear,back,follow,error,addFiles,payload,changed:ticket=>ticket!==revision,hasFiles:()=>files.length>0};
 }

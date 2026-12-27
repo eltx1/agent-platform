@@ -689,6 +689,8 @@ function composer(){
    $('prompt').placeholder=t('chat');$('submit').textContent=t(state.inference?'send':'draft');
    $('visibility').textContent=t(state.inference?'visibility':'offline');
  }
+ $('launchApps').parentElement.hidden=!agent||!state.user;
+ $('launchApps').querySelector('small').textContent=language==='ar'?'١٢ أداة متخصصة':'12 specialized tools';
  task.render({agent,tool,source:sourceEntry,sourceFile:agentSourceFile});
 }
 const broadcast=livePanel({request,lang:()=>language,report});
@@ -782,6 +784,35 @@ function authLabels(){
  $('password').title=t('passLabel');
  $('close').setAttribute('aria-label',language==='ar'?'إغلاق':'Close');$('password').autocomplete=register?'new-password':'current-password';
 }
+let appsUI;
+$('launchApps').onclick=async()=>{
+ const current=state.user?.handle;
+ if(!current||$('submit').disabled)return;
+ try{
+   const {lordApps}=await import('./lord-apps.js');
+   if(state.user?.handle!==current||$('desk').hidden||document.querySelector('dialog[open]'))return;
+   appsUI??=lordApps({
+     language:()=>language,owner:()=>state.user?.handle,
+     prepare:e=>{if(!navigator.connection?.saveData&&state.user?.membership?.tokens?.remaining!==0)prepareTask(e)},
+     privateBrowser:()=>{if($('openBrowser').hidden)return notify(language==='ar'?'المتصفح غير متاح':'Browser unavailable');$('openBrowser').click()},
+     studio:(tab,seed)=>studioUI.open(tab,'',seed).catch(report),
+     generate:prompt=>{creativeUI.open('image');$('mediaPrompt').value=prompt},
+     stage:(title,format,file)=>{
+       if(!state.agentExtended&&(format!=='txt'||file))throw Error('offline');
+       if($('submit').disabled||!mayReplace())return false;
+       resetForm();mode='agent';
+       if(format==='reconcile'){changeTool(format,true);return true}
+       $('prompt').value=title;$('agentFormat').value=format;composer();
+       if(file)task.addFiles([file],0).catch(report);
+       requestAnimationFrame(()=>{
+         if(!$('desk').hidden&&mode==='agent'&&$('prompt').value===title&&!document.querySelector('dialog[open]'))$('prompt').focus();
+       });
+       return true;
+     }
+   });
+   appsUI.open();
+ }catch(err){report(err)}
+};
 const studioUI=taskStudio({prepareTask,request,video,openChatSource,lang:()=>language,user:()=>state.user,refresh:load,show:id=>runs.open(id),report});
 const showBrowser=privateBrowser({request,language:()=>language,owner:()=>state.user?.handle});
 function render(){
@@ -849,7 +880,7 @@ function startExample(example){
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 function applyState(next){
- if(next.user?.handle!==state.user?.handle){conversationsUI.clear();chatWarmup.stop();preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
+ if(next.user?.handle!==state.user?.handle){appsUI?.close();conversationsUI.clear();chatWarmup.stop();preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
  state=next;
  language=resolveLanguage(state.user);
  if(!stateReady)$('authGo').disabled=false;

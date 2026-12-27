@@ -110,7 +110,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
     }
     mode.onchange=()=>render();render();
   }
-  function explore(){
+  function explore(seed){
     if(!ready)root.append(add('p',t('تشغيل البحث والتعاون في انتظار تحديث محرك مساحة العمل.','Search and collaboration require the workspace service update.')));
     if(ready&&rights.webSearch&&rights.research){
       lookupTools();
@@ -143,6 +143,10 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
       const reset=()=>{serial++;result.replaceChildren()};
       parallel.onchange=q.oninput=domains.oninput=topic.oninput=counter.oninput=period.onchange=reset;
       deep.onchange=()=>{reset();plan.hidden=!deep.checked;if(deep.checked&&!topic.value)draftPlan()};
+      if(seed?.question){
+        q.value=seed.question;domains.value=seed.domains;period.value=seed.period;
+        deep.checked=true;deep.onchange();q.dataset.researchSeed='1';
+      }
       box.append(button(t('ابحث عن مصادر','Find sources'),async()=>{
         if(!q.value.trim())return q.focus();
         const rev=++serial;

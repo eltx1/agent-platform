@@ -144,6 +144,10 @@ def verify(folder, screenshot):
             if not server.current.wait(60):
                 raise RuntimeError("Member WebView did not load the current local interface")
             wait_for_text("Agent", "الوكيل")
+            adb("shell", "input", "tap", *wait_for_text("Lord Apps"))
+            wait_for_text("Data & files", "بيانات وملفات")
+            adb("shell", "input", "tap", *wait_for_text("Close", "إغلاق"))
+            print("PASS Android WebView opened the Lord Apps catalog", flush=True)
             adb("shell", "input", "tap", *wait_for_text("Chat", "الدردشة"))
             wait_for_text("New conversation", "محادثة جديدة")
             adb("shell", "input", "tap", *wait_for_text("Agent", "الوكيل"))

@@ -526,6 +526,12 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
       copy.setAttribute('aria-live','polite');copy.prepend(icon('copy'));assets.append(copy);
     }
     assets.append(download(site?'zip':job.format));
+    if(job.state==='complete'&&job.title?.startsWith('Lord Translator DOCX ')&&job.result){
+      import('./lord-apps.js').then(({translatedDownload})=>{
+        const box=translatedDownload(job,tr);
+        if(box&&assets.isConnected)assets.append(box);
+      }).catch(()=>{});
+    }
     if(job.office&&!site)assets.append(download(csv?'xlsx':'docx',true));
     if(editResult&&!job.summary)assets.append(button(lang()==='ar'?'تحرير أو مشاركة':'Edit or share',()=>{dialog.close();return editResult(job.id)}));
     if(editResult)assets.append(button(tr('حفظ كمهارة','Save as Skill'),()=>{dialog.close();return editResult(job.id,'skills')}));

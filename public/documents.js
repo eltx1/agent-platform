@@ -3,7 +3,7 @@ const bad=(code='invalid_file')=>{throw Error(code)};
 const text=data=>new TextDecoder('utf-8',{fatal:true}).decode(data);
 const limit=(value,max=24000)=>{if(new TextEncoder().encode(value).length>max)bad('document_long');return value};
 const elements=(root,tag)=>Array.from(root.getElementsByTagNameNS('*',tag));
-async function archive(file){
+export async function archive(file){
   const data=new Uint8Array(await file.arrayBuffer()),view=new DataView(data.buffer);
   const u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true);
   let end=data.length-22;
@@ -19,7 +19,7 @@ async function archive(file){
     if((total+=size)>32*1024*1024||u32(pos)!==0x04034b50)bad('document_long');
     const offset=pos+30+u16(pos+26)+u16(pos+28);
     if(offset+bytes>u32(end+16))bad();
-    entries.set(name,{offset,bytes,size,method:u16(at+10)});
+    entries.set(name,{offset,bytes,size,method:u16(at+10),crc:u32(at+16)});
     at+=46+len+u16(at+30)+u16(at+32);
   }
   async function xml(name){
@@ -39,7 +39,7 @@ async function archive(file){
     if(doc.getElementsByTagName('parsererror').length)bad();
     return doc;
   }
-  return {xml,has:name=>entries.has(name)};
+  return {xml,has:name=>entries.has(name),entries};
 }
 async function office(file,word){
   const {xml,has}=await archive(file);

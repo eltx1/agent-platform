@@ -109,6 +109,84 @@ def expect_pixels(page, samples):
     }""", arg=samples, timeout=12000)
 
 
+def private_roundtrip(pw, page, number, tmp):
+    """A real form login and multipart upload. The only origin is this runner."""
+    import http.server
+    import threading
+    from urllib.parse import parse_qs
+    from email import policy
+    from email.parser import BytesParser
+    pin, session = secrets.token_hex(4), secrets.token_hex(20)
+    payload = secrets.token_bytes(317)
+    uploaded = threading.Event()
+
+    class Fixture(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def send(self, html, login=False):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            if login:
+                self.send_header("Set-Cookie", "test=" + session + "; HttpOnly; SameSite=Strict; Path=/")
+            self.end_headers()
+            self.wfile.write(html.encode())
+
+        def do_GET(self):
+            if self.path != "/":
+                return self.send_error(404)
+            self.send('<form action="/login" method="post"><input type="password" name="pin" autofocus><button>Login</button></form>')
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length < 4096:
+                return self.send_error(400)
+            body = self.rfile.read(length)
+            if self.path == "/login" and parse_qs(body.decode()) == {"pin": [pin]}:
+                return self.send('<form action="/file" method="post" enctype="multipart/form-data">'
+                                 '<input type="file" name="upload"><button>Upload</button></form>', True)
+            if self.path == "/file" and self.headers.get("Cookie") == "test=" + session:
+                envelope = ("Content-Type: " + self.headers["Content-Type"] + "\r\n\r\n").encode()
+                parts = list(BytesParser(policy=policy.default).parsebytes(envelope + body).iter_parts())
+                if len(parts) == 1 and parts[0].get_filename() == "fixture.bin" and parts[0].get_payload(decode=True) == payload:
+                    uploaded.set()
+                    return self.send("<p>Upload verified</p>")
+            self.send_error(403)
+
+    with http.server.ThreadingHTTPServer((host, 0), Fixture) as endpoint:
+        threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+        browser = pw.chromium.launch(executable_path=os.environ["CHROME_BIN"], headless=False,
+                                     env={**os.environ, "DISPLAY": f":{number}"}, args=["--disable-save-password-bubble"])
+        try:
+            remote = browser.new_page()
+            remote.set_default_timeout(8000)
+            url = f"http://{host}:{endpoint.server_port}"
+            remote.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url + "/") else r.abort())
+            remote.goto(url)
+            remote.bring_to_front()
+            remote.locator("input").focus()
+            # Xvfb has no window manager. Explicitly focus the disposable browser.
+            subprocess.run(["xdotool", "search", "--onlyvisible", "--class", "chrome", "windowfocus", "--sync"],
+                           env={**os.environ, "DISPLAY": f":{number}"}, timeout=5, check=True)
+            keys = page.locator("#privateKeys")
+            for ch in [*pin, "Enter"]:
+                keys.get_by_role("button", name=ch, exact=True).click()
+            sample = tmp / "fixture.bin"
+            sample.write_bytes(payload)
+            remote.locator('input[type=file]').set_input_files(sample)
+            remote.get_by_role("button", name="Upload").focus()
+            keys.get_by_role("button", name="Enter", exact=True).click()
+            expect(remote.locator("p")).to_have_text("Upload verified")
+            assert uploaded.is_set()
+            expect(page.locator("#privateStatus")).to_contain_text("Agent stopped")
+            assert pin not in page.locator("body").inner_text()
+            print("PASS private remote keyboard login, session-bound multipart bytes, agent remains stopped", flush=True)
+        finally:
+            browser.close()
+            endpoint.shutdown()
+
+
 with ExitStack() as stack:
     tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     http, https, rfb, ws = ports()
@@ -227,6 +305,7 @@ with ExitStack() as stack:
             assert {"open", "read", "write"} <= relay_posts, relay_posts
         else:
             assert not relay_posts, "The baseline must exercise real WebSocket transport"
+            private_roundtrip(pw, page, number, tmp)
         assert imports.get("/viewer/core/rfb.js") == 200
         assert any(path.startswith("/viewer/vendor/") for path in imports)
         assert all(status == 200 for status in imports.values()), imports

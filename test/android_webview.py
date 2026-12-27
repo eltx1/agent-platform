@@ -27,6 +27,11 @@ class WebViewProxy(http.server.BaseHTTPRequestHandler):
         headers["Host"] = "localhost:8443"
         if self.path == "/api/state" and self.server.member:
             headers["Cookie"] = self.server.member
+        if self.path == "/voice-receipt" and self.server.member:
+            self.server.spoken.set()
+            self.send_response(204)
+            self.end_headers()
+            return
         upstream = http.client.HTTPConnection("127.0.0.1", 4173, timeout=10)
         try:
             upstream.request("GET", self.path, headers=headers)
@@ -34,6 +39,20 @@ class WebViewProxy(http.server.BaseHTTPRequestHandler):
             body = response.read()
         finally:
             upstream.close()
+        if self.path.split("?")[0] == "/app.js" and self.server.member:
+            body += b"""
+; (async () => {
+    if (!window.LordSpeech) throw Error('Native bridge missing');
+    const {speechDevice} = await import('/voice.js');
+    const {spokenIntent} = await import('/task-space.js');
+    const dev = speechDevice();
+    const heard = await dev.perform('listen','en-US');
+    if (spokenIntent(heard) !== 'status') throw Error('Voice intent error');
+    await dev.perform('speak','en-US','running');
+    dev.stop();
+    await fetch('/voice-receipt');
+})().catch(e=>console.error('Voice probe failed',e.message));
+"""
         self.send_response(response.status)
         for key in ("Content-Type", "Cache-Control", "Content-Security-Policy", "X-Lord-Assets"):
             if response.getheader(key):
@@ -51,6 +70,7 @@ class WebViewProxy(http.server.BaseHTTPRequestHandler):
                     and headers.get("X-Lord-View") == revision
                     and "AgentPlatformAndroid/1" in headers.get("User-Agent", "").split()
                     and expected):
+                print("Matched Android asset revision",revision,flush=True)
                 self.server.current.set()
 
 
@@ -112,6 +132,7 @@ def verify(folder, screenshot):
     tls.load_cert_chain(folder / "server.pem", folder / "server.key")
     with http.server.ThreadingHTTPServer(("127.0.0.1", 8443), WebViewProxy) as server:
         server.member = None
+        server.spoken = threading.Event()
         server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         server.current = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -149,6 +170,11 @@ def verify(folder, screenshot):
             adb("shell", "input", "tap", *wait_for_text("Agent", "الوكيل"))
             wait_for_text("Private workspace", "مساحة العمل الخاصة")
             print("Member WebView rendered Agent, opened Chat and switched back to Agent.")
+            if not server.spoken.wait(50):
+                raise RuntimeError("No Android voice response")
+            logs = adb("logcat", "-d", "LordProbe:I", "*:S")
+            assert b"Virtual input frames 1600" in logs and b"Virtual output bytes " in logs
+            print("PASS WebView voice, virtual mic frames, fixture transcript, Android spoken response and playback callback")
         finally:
             server.shutdown()
 

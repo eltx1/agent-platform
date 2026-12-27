@@ -32,7 +32,14 @@ openssl x509 -req -in "$tmp/server.csr" -CA "$debug/res/raw/guest_ca.pem" \
 rm "$tmp/ca.key"
 cat > "$debug/AndroidManifest.xml" <<'XML'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:networkSecurityConfig="@xml/guest_trust"/>
+  <application android:networkSecurityConfig="@xml/guest_trust">
+    <service android:name="net.lordai.mobile.EmulatorMic" android:exported="true" android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE">
+      <intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter>
+    </service>
+    <service android:name="net.lordai.mobile.EmulatorSpeech" android:exported="true">
+      <intent-filter><action android:name="android.intent.action.TTS_SERVICE"/></intent-filter>
+    </service>
+  </application>
 </manifest>
 XML
 cat > "$debug/res/xml/guest_trust.xml" <<'XML'
@@ -44,6 +51,20 @@ cat > "$debug/res/xml/guest_trust.xml" <<'XML'
 </network-security-config>
 XML
 
+# Only inject provider selection into the copy. Keep production callbacks,
+# first-party checks, microphone permission checks and bridge unchanged.
+mkdir -p "$debug/java/net/lordai/mobile"
+cp test/Emulator{Speech,Mic}.java "$debug/java/net/lordai/mobile/"
+espeak -w "$tmp/running.wav" 'running'
+python3 - "$tmp/running.wav" "$debug/res/raw/running.pcm" <<'PYTHON'
+import sys, wave
+with wave.open(sys.argv[1]) as sample:
+    assert (sample.getframerate(), sample.getsampwidth(), sample.getnchannels()) == (22050, 2, 1)
+    open(sys.argv[2], 'wb').write(sample.readframes(sample.getnframes()))
+PYTHON
+voice=$(find "$tmp/mobile/android/app/src/main" -name VoiceSession.java)
+sed -i 's/createSpeechRecognizer(activity);/createSpeechRecognizer(activity,new android.content.ComponentName(activity,EmulatorMic.class));/; /speaker = new TextToSpeech/,/^            }));/s/^            }));/            }),activity.getPackageName());/' "$voice"
+grep -q 'activity.getPackageName()' "$voice"
 export ANDROID_AVD_HOME="$tmp/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 device="$ANDROID_AVD_HOME/lord_guest.avd"
@@ -67,11 +88,12 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb install -t "$tmp/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+adb shell pm grant new.ai.lordai.net android.permission.RECORD_AUDIO
 adb reverse tcp:8443 tcp:8443
 HOST=127.0.0.1 PORT=4173 APP_ORIGIN=https://localhost:8443 DB_PATH="$tmp/guest.sqlite" node server.mjs &
 web_pid=$!
 curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/health >/dev/null
 python3 test/android_webview.py "$tmp" "$RUNNER_TEMP/lord-android-guest.png" || {
-    adb logcat -d -t 500 'chromium:E' 'AndroidRuntime:E' '*:S' | tail -n 30
+    adb logcat -d -t 500 'LordProbe:I' 'chromium:E' 'AndroidRuntime:E' '*:S' | tail -n 30
     exit 1
 }

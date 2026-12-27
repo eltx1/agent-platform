@@ -1,5 +1,5 @@
 import {recentTurns} from './conversation-tools.js';
-import {speechDevice} from './voice.js';
+import {speechDevice,speechKey,stopTalking,voicePicker} from './voice.js';
 
 function el(tag,text='',cls=''){
   const n=document.createElement(tag);
@@ -12,10 +12,30 @@ const tabs=[
   ['activity','النشاط','Activity'],['browser','المتصفح','Browser'],['terminal','الأوامر','Terminal'],
   ['files','الملفات','Files'],['preview','المعاينة','Preview'],['team','الفريق','Team']
 ];
+// Intent matching is anchored to the complete utterance. Anything more
+// complex is a draft or a read-only question, never an action.
+const statusPhrases=[
+  /^(?:task )?(?:status|progress)(?: update)?$/,
+  /^what(?:'s| is) (?:the |my )?(?:task )?status$/,
+  /^how(?:'s| is) (?:it|the task) going$/,
+  /^(?:how far (?:did you get|have you got)|where are we)$/,
+  /^(?:الحال[ةه]|الموقف|التقدم|فين|وين|خلصتي? ايه|احنا فين دلوقتي|المهم[هة] وصلت لفين)$/u,
+  /^وصل(?:تي?|نا) (?:ل?[فو]ين|لايه)(?: (?:في المهم[هة]|دلوقتي|لحد دلوقتي|بالمهم[هة]))?$/u,
+  /^ل?[فو]ين وصل(?:تي?|نا)(?: بالمهم[هة])?(?: لهلا)?$/u,
+  /^(?:ايه|وش|شو|ايش|اي) (?:اخر )?(?:الاخبار|الحال[ةه]|(?:حال[هة]|اخبار|وضع) المهم[هة])(?: النهارد[هة]| اليوم)?$/u
+];
+const usagePhrases=[
+  /^(?:(?:token )?usage|tokens|how many tokens (?:did (?:we|you) use|have (?:we|you) used|used))$/,
+  /^(?:الاستهلاك|التوكنات|استهلاك (?:التوكنات|المهم[هة]))$/u,
+  /^(?:صرف|استهلك|استخدم)(?:تي?|نا) (?:كام|كم|قد ايه)(?: (?:توكن(?:ز|ات)?|توكين|توكينات|tokens?))?$/u,
+  /^(?:كام|كم) (?:توكن(?:ز|ات)?|توكين|توكينات|tokens?)(?: (?:(?:استهلك|استخدم)(?:تي?|نا)|اتصرف))?$/u
+];
 export function spokenIntent(text){
-  const s=text.toLowerCase().replace(/[؟?!.,،]/g,'').trim();
-  return /^(?:status|what(?:'s| is) (?:the )?status|progress|how is it going|الحالة|الموقف|التقدم|فين|وصلت[يى]? (?:لفين|فين)|ايه (?:الاخبار|الأخبار|الحالة))$/u.test(s)?'status':
-    /^(?:tokens|usage|الاستهلاك|التوكنات|استهلكت كام)$/u.test(s)?'usage':'direction';
+  const s=speechKey(text).replace(/^(?:(?:لو سمحتي?|يا لورد|من فضلك|please) )+/u,'')
+    .replace(/ (?:لو سمحتي?|يا لورد|من فضلك|please)$/u,'');
+  if(statusPhrases.some(pattern=>pattern.test(s)))return 'status';
+  if(usagePhrases.some(pattern=>pattern.test(s)))return 'usage';
+  return 'direction';
 }
 // Both native speech bridges reject messages longer than 500 UTF-16
 // units. Short phrases also keep the web synthesizer responsive to Stop.
@@ -56,7 +76,7 @@ export function savedPythonCheck(job){
   if(outcome==='done')return job.verification?.passed===true?'passed':null;
   return ['error','timeout','limit','output_limit'].includes(outcome)?'incomplete':null;
 }
-export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stream,controls,artifactPreview,refreshUsage}){
+export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voiceState=state,voiceEvent=milestone,stream,controls,artifactPreview,refreshUsage}){
   const dialog=el('dialog','','task-space'),head=el('div','','space-head'),bar=el('div','','space-nav');
   const title=el('h2'),dismiss=action('',()=>dialog.close()),body=el('section','','space-body');
   const label=el('small'),foot=el('div','','space-foot'),speech=el('p','','muted');
@@ -65,10 +85,13 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   head.append(title,label,dismiss);dialog.append(head,bar,body,foot,speech);document.body.append(dialog);
   let selected,id,attempt,watchTimer,generation=0,lastShape='',speaking=false;
   const device=speechDevice();
+  let locale,cutIn;
   let questionRequest,voiceEpoch=0,turns=[],queued=false,owner,question,submit,listen,repeat;
   const canAsk=job=>Number.isSafeInteger(attempt)&&['running','complete','uncertain','paused'].includes(job.state)&&!job.control?.stopping;
   function lockVoice(active){
     speaking=active;
+    if(locale)locale.disabled=active;
+    if(cutIn)cutIn.hidden=true;
     if(question)question.readOnly=active;
     if(submit)submit.disabled=active||!question.value.trim();
     if(listen)listen.disabled=active;
@@ -87,19 +110,36 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   function close(){
     stop();if(dialog.open)dialog.close();
   }
-  function snapshot(job){
-    const step=(job.activity||[]).filter(e=>!attempt||e.created>=attempt).map(milestone).filter(Boolean).at(-1);
-    return [state(job.state),job.review?tr('موافقتك مطلوبة','Approval needed'):step].filter(Boolean).join(' · ');
+  function snapshot(job,language,say){
+    const step=(job.activity||[]).filter(e=>!attempt||e.created>=attempt).map(e=>voiceEvent(e,language)).filter(Boolean).at(-1);
+    return [voiceState(job.state,language),job.review?say('موافقتك مطلوبة','Approval needed'):step].filter(Boolean).join(' · ');
   }
   function speak(ask,explain=false,written='',remaining=1){
     if(!valid()||!capabilities().voice||speaking){stopVoice();return}
     if(explain&&(!canAsk(get())||owner!==capabilities().user?.handle))return;
-    const languages=lang()==='ar'?'ar-EG':'en-US';
+    const languages=locale.value,language=languages.slice(0,2);
+    const say=(ar,en)=>language==='ar'?ar:en;
+    const review=explain&&!written&&remaining===1&&language==='ar';
+    if(review&&question?.value.trim()){
+      question.closest('details').open=true;question.focus();
+      speech.textContent=tr('عندك سؤال مكتوب. ابعته أو امسحه قبل التسجيل.','Send or clear your draft before recording.');return;
+    }
     const stamp=generation,session=++voiceEpoch,expectedHandle=capabilities().user?.handle;
     const current=()=>stamp===generation&&voiceEpoch===session&&valid()&&speaking&&capabilities().voice&&
       expectedHandle===capabilities().user?.handle&&attempt===get().control?.attempt;
     lockVoice(true);
     let playback=false;
+    const readAloud=async words=>{
+      playback=true;
+      if(cutIn)cutIn.hidden=false;
+      speech.textContent=words;
+      try{
+        for(const phrase of taskPhrases(words)){
+          if(!current())return;
+          await device.perform('speak',languages,phrase);
+        }
+      }finally{if(current()&&cutIn)cutIn.hidden=true}
+    };
     (async()=>{
       try{
         // Hands-free is explicit, limited to three turns and only continues
@@ -112,11 +152,16 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
             const heard=written||await device.perform('listen',languages,'',value=>{if(current())speech.textContent=value});
             if(!current()||explain&&!canAsk(get()))return;
             intent=spokenIntent(heard);
-            if(remaining>1&&/^(?:stop|end call|وقف|توقف|كفاية|بس كده)[.؟!، ]*$/iu.test(heard)){
+            if(!written&&stopTalking(heard,remaining>1)){
               stopVoice();return;
             }
             if(intent==='direction'&&explain){
               if(!expectedHandle||!Number.isSafeInteger(attempt)||heard.length>2000)throw Error('invalid');
+              if(review&&question){
+                question.value=heard;question.closest('details').open=true;question.focus();
+                speech.textContent=tr('راجع سؤالك، وبعدها اضغط «اسأل واقرأ الرد».','Review your question before sending.');
+                return;
+              }
               speech.textContent=tr('براجع حالة المهمة…','Checking task progress…');
               const controller=questionRequest=new AbortController();
               let result;
@@ -134,12 +179,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
               if(!current()||!result.answer)return;
               turns=recentTurns([...turns,[heard,result.answer]]).slice(-3);
               if(written&&question)question.value='';
-              playback=true;
-              speech.textContent=result.answer;
-              for(const phrase of taskPhrases(result.answer)){
-                if(!current())return;
-                await device.perform('speak',languages,phrase);
-              }
+              await readAloud(result.answer);
               continue;
             }
             if(intent==='direction'){
@@ -153,12 +193,10 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
             }
           }
           const job=get(),used=job.tokenUsage?.tokens;
-          const words=intent==='status'?snapshot(job):used==null?tr('لسه ما وصلش إيصال استهلاك','No metered usage yet'):
-            tr('الاستهلاك بالتوكنات ','Tokens used ')+used.toLocaleString(lang());
+          const words=intent==='status'?snapshot(job,language,say):used==null?say('لسه ما وصلش إيصال استهلاك','No metered usage yet'):
+            say('الاستهلاك بالتوكنات ','Tokens used ')+used.toLocaleString(language);
           if(written&&question)question.value='';
-          playback=true;
-          speech.textContent=words;
-          await device.perform('speak',languages,words);
+          await readAloud(words);
         }
       }catch(error){
         if(!current()||error.message==='stopped')return;
@@ -315,7 +353,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
       stop();configure(selected);return;
     }
     label.textContent=state(job.state);
-    if(!capabilities().voice&&foot.childElementCount){stopVoice();turns=[];question=submit=repeat=listen=null;foot.replaceChildren()}
+    if(!capabilities().voice&&foot.childElementCount){stopVoice();turns=[];question=submit=repeat=listen=locale=cutIn=null;foot.replaceChildren()}
     const shape=JSON.stringify([selected,job.state,job.review?.id,job.control?.stopping,job.independent,selected==='browser'?[capabilities().browserBinding,capabilities().privateBrowserLive,job.phases?.attempt]:
       [job.activity,job.commands,savedPythonCheck(job),job.office,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
     if(shape===lastShape){if(selected==='browser')browserLog(job);return}
@@ -435,7 +473,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
   function configure(tab){
     queued=get().state==='queued';
     attempt=get().control?.attempt;
-    question=submit=repeat=listen=null;
+    question=submit=repeat=listen=locale=cutIn=null;
     title.textContent=tr('مساحة العمل المباشرة','Live workspace');
     dismiss.textContent=tr('إغلاق','Close');foot.replaceChildren();speech.textContent='';
     bar.replaceChildren();
@@ -450,9 +488,16 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
     }
     if(capabilities().voice){
       const questions=canAsk(get());
+      locale=el('select');voicePicker(locale,tr);
+      foot.append(locale);
       foot.append(el('small',tr('خدمة الصوت ممكن تعالج كلامك عبر الإنترنت. التوجيهات بتتحفظ كمسودة.','Speech may be processed online. Directions stay as drafts.')),action(tr('تحدّث','Talk'),()=>speak(true)),action(tr('اسمع الحالة','Hear status'),()=>speak(false)),
         action(tr('أوقف الصوت','Stop audio'),stopVoice));
       if(questions){
+        cutIn=action(tr('قاطع واسأل','Interrupt and ask'),()=>{
+          if(cutIn.hidden||!speaking||!valid()||!canAsk(get()))return;
+          stopVoice();speak(true,true);
+        });
+        cutIn.hidden=true;
         listen=action(tr('اسأل الإيجنت','Ask agent'),()=>speak(true,true));
         listen.className='task-question';
         const more=el('details','','space-conversation');
@@ -472,9 +517,9 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,stre
         repeat=action(tr('محادثة صوتية · ٣ أسئلة','Voice conversation · 3 questions'),()=>speak(true,true,'',3));
         const line=el('div');line.append(question,submit);
         more.append(line,repeat,el('small',tr(
-          'بعد كل رد صوتي الميكروفون هيفتح للسؤال التالي. قل «توقف» أو اضغط أوقف الصوت في أي وقت.',
-          'The mic reopens after each spoken reply. Say “stop” or press Stop audio at any time.')));
-        foot.append(listen,el('small',tr('الأسئلة بتستهلك توكنات وبتشارك الحالة وآخر ٣ جولات فقط. من غير تنفيذ أو موافقات.',
+          'الوضع ده بيبعت الأسئلة تلقائيًا من غير مراجعة. بعد كل رد الميكروفون هيفتح تاني. قل «توقف» أو اضغط أوقف الصوت في أي وقت.',
+          'Questions are sent automatically. The mic reopens after each reply. Say “stop” or press Stop audio at any time.')));
+        foot.append(listen,cutIn,el('small',tr('الأسئلة بتستهلك توكنات وبتشارك الحالة وآخر ٣ جولات فقط. من غير تنفيذ أو موافقات.',
           'Questions use tokens. Only status and up to 3 recent turns are shared. No actions or approvals.')),more);
       }
     }

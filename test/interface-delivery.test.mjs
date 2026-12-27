@@ -79,3 +79,10 @@ test('manual checks and delayed pushes verify only the promoted sources and rech
   await assert.rejects(verify({final:newer}),/changed during/);
   await assert.rejects(verify({missing:true}),/files are unavailable/);
 });
+
+test('the receipt covers each voice, editorial, browser and video entry point',()=>{
+  const expected=interfaceDigest(read);
+  for(const path of ['agent-runs.js','agent-intent.js','studio.js','task-space.js','voice.js','creative.css','video-analysis.js','video-sample.js']){
+    assert.notEqual(interfaceDigest(name=>name===path?Buffer.from('other build'):read(name)),expected,path);
+  }
+});

@@ -25,6 +25,31 @@ def check_apps(page, origin):
                                          [("one", b"code,value\nA,2"), ("two", b"value,code\n4,B")]])
             buttons.nth(1).click()
             expect(app.locator("pre")).to_contain_text('"B","4"')
+        if key == "Video":
+            # Built-in fixture contains real VP8 frames and an Opus speech track.
+            # No camera, microphone or submitted model call is required.
+            calls = []
+            def reject_submission(route):
+                calls.append(route.request.url)
+                route.abort()
+            page.route("**/api/chat", reject_submission)
+            try:
+                buttons.nth(2).click()
+                video = app.locator(".lord-video")
+                expect(video.locator(".video-levels")).to_contain_text("dBFS", timeout=15000)
+                expect(video.locator("canvas")).to_have_count(10)
+                assert video.locator("video").evaluate("v=>v.paused")
+                video.locator(".video-seek").nth(4).click()
+                assert video.locator("video").evaluate("v=>v.paused && Math.abs(v.currentTime - 1.8)<.08")
+                choices = video.locator('input[type=checkbox]')
+                expect(video.locator("input:checked")).to_have_count(3)
+                assert choices.nth(1).is_disabled()
+                choices.first.uncheck()
+                assert choices.nth(1).is_enabled()
+                assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                assert not calls
+            finally:
+                page.unroute("**/api/chat", reject_submission)
         if key == "Designer":
             fields.first.fill("Lord light")
             buttons.first.click()
@@ -42,6 +67,7 @@ def check_apps(page, origin):
     page.keyboard.press("Escape")
     page.set_default_timeout(30000)
     expect(app).not_to_be_visible()
+    check_video_turn(page, origin)
 
 
 def check_briefs(page):
@@ -53,6 +79,11 @@ def check_briefs(page):
         if key == "Translator":
             app.locator("input[type=text]").first.fill("Arabic")
         if key == "Browser":
+            for url in ("https://admin.local/", "https://127.1/", "https://example.org/%6cogin", "https://example.org/?"):
+                app.locator("input[type=url]").fill(url)
+                app.locator(".apps-actions button").first.click()
+                expect(app.get_by_role("status")).to_contain_text("HTTPS")
+                expect(page.locator("#prompt")).to_have_value("")
             app.locator("input[type=url]").fill("https://example.org/")
         app.locator(".apps-actions button").first.click()
         expect(app).not_to_be_visible(timeout=4000)
@@ -62,3 +93,91 @@ def check_briefs(page):
             assert "slides" in page.locator("#prompt").input_value()
         page.locator("#prompt").fill("")
     page.locator("#agentFormat").select_option("auto")
+
+
+def check_video_turn(page, origin):
+    """Check the consent boundary and draft payload with a local member fixture."""
+    import base64
+    import json
+
+    turns = []
+
+    def vision_state(route):
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "inference": True})
+
+    def vision_turn(route):
+        turns.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/x-ndjson",
+                      body='{"type":"delta","delta":"Scene estimate"}\n{"type":"done","truncated":false}\n')
+
+    def reject_work(route):
+        route.fulfill(status=400, json={'error': 'invalid_file'})
+
+    try:
+        page.set_default_timeout(10000)
+        page.route("**/api/state", vision_state)
+        page.route("**/api/chat", vision_turn)
+        # Intercept the draft before it can persist or affect another test.
+        page.route("**/api/work", reject_work)
+        page.goto(origin + "/#agent")
+        page.reload()
+        page.locator("#launchApps").click()
+        app = page.locator("dialog.lord-apps")
+        app.locator('[data-app="Video"]').click()
+        app.locator(".apps-form textarea").fill("Private edit goal")
+        buttons = app.locator(".apps-actions button")
+        buttons.nth(2).click()
+        video = app.locator(".lord-video")
+        expect(video.locator(".video-levels")).to_contain_text("dBFS")
+        captions = video.locator('input[type=file]')
+        dialogue = video.locator('textarea').last
+        captions.set_input_files(dict(name="dialogue.vtt", mimeType="text/vtt",
+                                      buffer=b"WEBVTT\n\n00:00.500 --> 00:01.800\nPrivate dialogue"))
+        expect(dialogue).to_have_value("[0.5–1.8s] Private dialogue")
+        expect(captions).to_be_disabled()
+        choices = video.locator('input[type=checkbox]')
+        choices.first.uncheck()
+        video.locator('input:checked').first.uncheck()
+        video.locator("video").evaluate('''v => new Promise(resolve=>{
+          v.addEventListener("seeked",resolve,{once:true}); v.currentTime=.71;
+        })''')
+        video.locator("div > button").first.click()
+        expect(choices).to_have_count(11)
+        expect(video.locator("input:checked")).to_have_count(2)
+        assert not turns
+        video.locator(":scope > button").first.click()
+        descriptions = video.locator("textarea").first
+        expect(descriptions).to_have_value("Scene estimate")
+        assert len(turns) == 1
+        sent = turns[0]
+        assert sent["expectedHandle"] and "thread" not in sent and "Private" not in json.dumps(sent)
+        images = sent['file']['images']
+        assert len(images) == 2 and sent['file']['content'].count("Image ") == 2
+        for url in images:
+            prefix, data = url.split(",", 1)
+            assert prefix == "data:image/jpeg;base64"
+            raw = base64.b64decode(data, validate=True)
+            assert raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9")
+        descriptions.fill("Reviewed scene")
+        dialogue.fill("[0.5–1.8s] Reviewed dialogue")
+        buttons.nth(1).click()
+        expect(page.locator("#agentFiles")).to_contain_text("timeline.txt")
+        with page.expect_request("**/api/work") as request:
+            page.locator("#saveTask").click()
+        draft = request.value.post_data_json
+        assert "Private edit goal" in draft["title"] and draft["run"] is False
+        assert "data:image" not in json.dumps(draft) and "Private dialogue" not in json.dumps(draft)
+        evidence = json.loads(draft["file"]["content"])
+        assert evidence["visualNotes"] == "Reviewed scene" and len(evidence["visualFrameSeconds"]) == 2
+        assert evidence["visualFrameSeconds"][0] == .71
+        assert evidence["captions"] == "[0.5–1.8s] Reviewed dialogue"
+        assert evidence["audio"]["state"] == "measured" and len(evidence["samples"]) == 10
+        assert len(turns) == 1
+    finally:
+        page.unroute("**/api/work", reject_work)
+        page.unroute("**/api/chat", vision_turn)
+        page.unroute("**/api/state", vision_state)
+        page.set_default_timeout(30000)
+        page.reload()
+        expect(page.locator("#desk")).to_be_visible()

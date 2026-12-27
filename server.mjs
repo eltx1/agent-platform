@@ -116,7 +116,7 @@ staticFiles.set('/studio-preview.js',['studio-preview.js','text/javascript']);
 staticFiles.set('/result.js',['result.js','text/javascript']);
 staticFiles.set('/research-evidence.js',['research-evidence.js','text/javascript']);
 staticFiles.set('/media-editor.js',['media-editor.js','text/javascript']);
-for(const file of ['lord-apps.js','app-lab.js','translate-doc.js'])staticFiles.set('/'+file,[file,'text/javascript']);
+for(const file of ['lord-apps.js','app-lab.js','translate-doc.js','video-analysis.js','video-sample.js'])staticFiles.set('/'+file,[file,'text/javascript']);
 staticFiles.set('/lord.js',['lord.js','text/javascript']);
 staticFiles.set('/lord.css',['lord.css','text/css']);
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);

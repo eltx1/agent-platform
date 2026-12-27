@@ -23,6 +23,7 @@ def check_creative(browser,origin):
  with page.expect_request('**/api/chat') as sent:
   page.locator('#startVoice').click()
  assert sent.value.post_data_json['voice'] is True
+ assert sent.value.post_data_json['expectedHandle']=='voicefixture'
  assert sent.value.post_data_json['title']=='Hello voice fixture'
  expect(page.locator('body')).to_have_attribute('data-relistening','yes',timeout=15000)
  assert page.evaluate('listenCount')==2
@@ -101,6 +102,9 @@ def check_creative(browser,origin):
  page.close()
  print('PASS voice consent, one chat turn, speech playback, automatic listen, pause and private media UI')
  check_live_voice(browser,origin)
+ check_voice_control(browser,origin)
+ check_stale_review(browser,origin)
+ check_task_interrupt(browser,origin)
 
 def check_live_voice(browser,origin):
  # Serve a deterministic Talk API to the real mobile UI. The separate
@@ -157,3 +161,164 @@ def check_live_voice(browser,origin):
  assert all(e['callId']==events[4]['callId'] for e in events[4:])
  page.close()
  print('PASS live check without mic, Talk binding, interruption, immediate listening and clean close')
+
+def check_voice_control(browser,origin):
+ # Deterministic device-level transcript events exercise the production UI.
+ # These do not estimate an Arabic recognizer's accuracy.
+ page=browser.new_page(viewport={'width':360,'height':740},locale='ar-EG',
+  user_agent='Mobile AgentPlatformAndroid/1 LordVoice/2')
+ page.add_init_script("""window.voicelog=[];window.voicemsg='';
+   window.LordSpeech={postMessage(input){
+     const msg=JSON.parse(input);
+     voicelog.push(msg);
+     const emit=(event,text)=>this.onmessage?.({data:JSON.stringify({id:msg.id,event,text})});
+     if(msg.action==='stop')return;
+     if(msg.action==='listen'){
+       emit('interim','مسودة غير نهائية');
+       if(!voicemsg)return;
+       const words=voicemsg;voicemsg='';
+       setTimeout(()=>emit('done',words),60)
+     }else setTimeout(()=>emit('done',''),30);
+   }};""")
+ sent=[]
+ page.on('request',lambda req:sent.append(req.post_data_json) if req.url in [origin+'/api/chat',origin+'/api/talk'] else None)
+ page.goto(origin)
+ page.locator('#handle').fill('dialectfixture')
+ page.locator('#password').fill('only-test-password')
+ page.locator('#authGo').click()
+ page.locator('#chatMode').click()
+ page.locator('#voiceOpen').click()
+ dialog=page.locator('#voiceDialog')
+ expect(dialog).to_be_visible()
+ expect(dialog.locator('#voiceLocale option')).to_have_count(6)
+ dialog.locator('#voiceLocale').select_option('ar-EG')
+ dialog.locator('#voiceTest summary').click()
+ expect(dialog.locator('#testPhrase')).to_have_text('إيه آخر أخبار المهمة النهارده')
+ assert not page.evaluate("voicelog.length")
+ page.evaluate("voicemsg='ايه اخر أخبار الشغل النهارده؟'")
+ dialog.locator('#sampleMic').click()
+ expect(dialog.locator('#sampleResult')).to_contain_text('20%')
+ assert [p['action'] for p in page.evaluate('voicelog')]==['listen','stop']
+ dialog.locator('#voiceLocale').select_option('ar-JO')
+ dialog.locator('#sampleSpeaker').click()
+ expect(dialog.locator('#sampleSpeaker')).to_be_enabled()
+ assert page.evaluate("voicelog.at(-2).lang")=='ar-JO'
+ assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+ dialog.locator('#voiceLocale').select_option('ar-EG')
+ expect(dialog.locator('#voiceReview')).to_be_checked()
+ dialog.locator('#voiceLocale').select_option('en-US')
+ expect(dialog.locator('#voiceReview')).not_to_be_checked()
+ dialog.locator('#voiceReview').check()
+ dialog.locator('#voiceReview').uncheck()
+ dialog.locator('#voiceLocale').select_option('ar-EG')
+ expect(dialog.locator('#voiceReview')).to_be_checked()
+ dialog.locator('#voiceReview').uncheck()
+ dialog.locator('#voiceLocale').select_option('ar-JO')
+ expect(dialog.locator('#voiceReview')).not_to_be_checked()
+ dialog.locator('#voiceLocale').select_option('ar-EG')
+ dialog.locator('#voiceReview').check()
+ page.evaluate("voicemsg='اكتبي مسودة'")
+ dialog.locator('#startVoice').click()
+ expect(dialog.locator('#voiceEdit')).to_have_value('اكتبي مسودة')
+ assert not sent
+ dialog.locator('#voiceEdit').fill('    ')
+ expect(dialog.locator('#voiceSend')).to_be_disabled()
+ page.evaluate("voicemsg='تعديل مهم'")
+ dialog.locator('#voiceRetry').click()
+ expect(dialog.locator('#voiceEdit')).to_have_value('تعديل مهم')
+ assert not sent
+ dialog.locator('#voiceEdit').fill('رسالة بعد التصحيح')
+ page.evaluate("voicemsg='وقّفي الصوت!'")
+ with page.expect_request('**/api/chat') as event:
+  dialog.locator('#voiceSend').click()
+ assert event.value.post_data_json['title']=='رسالة بعد التصحيح'
+ assert event.value.post_data_json['expectedHandle']=='dialectfixture'
+ expect(dialog.locator('#startVoice')).to_be_visible(timeout=15000)
+ assert len(sent)==1
+ page.evaluate("voicemsg='لا ترسلي المسودة'")
+ dialog.locator('#startVoice').click()
+ expect(dialog.locator('#voiceEdit')).to_have_value('لا ترسلي المسودة')
+ dialog.locator('#pauseVoice').click()
+ expect(dialog.locator('#voiceEdit')).to_have_value('')
+ page.evaluate("voicemsg='ت'.repeat(2001)")
+ dialog.locator('#startVoice').click()
+ expect(dialog.locator('#voiceSend')).to_be_visible()
+ expect(dialog.locator('#voiceSend')).to_be_disabled()
+ expect(dialog.locator('#voiceLimit')).not_to_be_empty()
+ dialog.locator('#voiceEdit').fill('لا ترسلي المسودة')
+ expect(dialog.locator('#voiceSend')).to_be_enabled()
+ dialog.locator('#endVoice').click()
+ expect(dialog).not_to_be_visible()
+ expect(page.locator('#voiceEdit')).to_have_value('')
+ assert len(sent)==1
+ page.close()
+ print('PASS prompted microphone score, speaker, Arabic edit, retry, verbal pause, cancellation and single opt-in send')
+
+def check_stale_review(browser,origin):
+ # Use the actual voice dialog with a mutable identity and no network route.
+ page=browser.new_page(viewport={'width':320,'height':660},locale='ar-EG')
+ page.goto(origin)
+ page.evaluate("""async()=>{
+   window.LordSpeech={postMessage(message){
+     const {id,action}=JSON.parse(message);
+     if(action==='listen')this.onmessage({data:JSON.stringify({id,event:'done',text:'سؤال خاص'})});
+   }};
+   window.currentOwner='user1';window.currentThread='first';window.posts=[];
+   const {voiceChat}=await import('/voice.js');
+   window.chatFixture=voiceChat({owner:()=>currentOwner,lang:()=>'ar',thread:()=>currentThread,
+     turn:async words=>posts.push(words),liveTalk:()=>false,explain:()=>'',request:()=>{throw Error('unexpected call')}});
+   chatFixture.open();
+ }""")
+ dialog=page.locator('#voiceDialog')
+ for transition in ["window.currentThread='other'","window.currentOwner='user2'"]:
+  dialog.locator('#startVoice').click()
+  expect(dialog.locator('#voiceEdit')).to_have_value('سؤال خاص')
+  assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+  page.evaluate(transition)
+  dialog.locator('#voiceSend').click()
+  expect(dialog.locator('#voiceEdit')).to_have_value('')
+  expect(dialog.locator('#startVoice')).to_be_visible()
+  assert page.evaluate('posts')==[]
+ page.close()
+ print('PASS unsent voice review cannot cross accounts or conversations')
+
+def check_task_interrupt(browser,origin):
+ # A simulated older playback callback must not close a newly started turn.
+ page=browser.new_page(viewport={'width':360,'height':740},locale='en-US',
+  user_agent='Mobile AgentPlatformAndroid/1 LordVoice/2')
+ page.goto(origin)
+ page.evaluate("""async()=>{
+   window.LordSpeech={postMessage(message){
+     const data=JSON.parse(message);
+     window.logs.push(data);
+     if(data.action==='speak'&&!window.late){
+       const receiver=this.onmessage;
+       window.late=()=>receiver({data:JSON.stringify({id:data.id,event:'done'})});
+     }
+   }};
+   window.logs=[];
+   const {taskSpace}=await import('/task-space.js');
+   const job={id:'test',state:'running',control:{attempt:110},events:[],activity:[],tokenUsage:{tokens:317}};
+   const workspace=taskSpace({get:()=>job,tr:(ar,en)=>en,lang:()=>'en',state:s=>s,
+     voiceState:(s,lang)=>lang==='ar'?'شغال':s,capabilities:()=>({voice:true,user:{handle:'tester'}}),
+     request:()=>{throw Error('unexpected call')}});
+   workspace.show()
+ }""")
+ workspace=page.locator('dialog.task-space[open]')
+ workspace.get_by_label('Voice language').select_option('ar-SA')
+ workspace.get_by_role('button',name='Hear status').click()
+ expect(workspace.locator(':scope > p')).to_have_text('شغال')
+ workspace.get_by_role('button',name='Interrupt and ask').click()
+ assert page.evaluate("logs.map(x=>x.action)")==['speak','stop','listen']
+ assert page.evaluate("logs.every(x=>x.action==='stop'||x.lang==='ar-SA')")
+ page.evaluate("""()=>{
+   late();
+   LordSpeech.onmessage({data: JSON.stringify({id:logs.at(-1).id,event:'done',text:'استهلكنا كم توكن؟'})})
+ }""")
+ expect(workspace.locator(':scope > p')).to_contain_text('الاستهلاك بالتوكنات')
+ assert page.evaluate("logs.map(x=>x.action)")==['speak','stop','listen','stop','speak']
+ workspace.get_by_role('button',name='Stop audio').click()
+ expect(workspace.get_by_role('button',name='Interrupt and ask')).not_to_be_visible()
+ assert page.evaluate("logs.at(-1).action")=='stop'
+ page.close()
+ print('PASS in-task speech locale, interrupt and ask, stale completion rejection and local usage answer')

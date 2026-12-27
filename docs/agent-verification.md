@@ -4,16 +4,32 @@ OpenClaw owns the task, session, tools, approvals and execution. The jobs worker
 
 ## Delivery
 
+For narrow contracts, mechanical evidence can resolve the result before planning. Examples include a verified tool-free [integer expression](../lib/integer-verification.mjs) with an explicit number-only constraint, a literal table that survives cleaning and workbook validation, and supported public page fields with fresh owner-scoped evidence. The original Agent request still runs. Other reviewed results follow these steps.
+
 1. Ask the permitted agent route for at most 40 requirements and optional Python assertions. Only the original instruction, direction, format and detected Python signatures enter this step.
 2. Apply the same output cleaning as delivery. Validate requested strict JSON, read CSV, reopen supported generated archives and check member integrity. The isolated site browser opens the exported index over a temporary loopback server and checks the DOM and navigation target. The browser container has no external network or user profile.
 3. Run a single supported Python block or requested JSON Python field with generated assertions through the existing restricted cell service. Cache only the exit state within this attempt. The runtime requires the completion marker after assertions. Neither stdout nor stderr is forwarded to the reviewer.
-4. Send the final candidate, selected task reference, checks and requirements to a tool-free reviewer. Prefer the permitted chat route if the account has enabled token accounting and that route differs. Routing aliases may share underlying models. Each inference reserves and settles separately on the original task. Allow up to two audit passes, each with a 45-second gateway deadline, plus one planning call and at most one extra request for missing Python assertions.
+4. Send the final candidate, selected task reference, checks and requirements to a tool-free reviewer. Prefer the permitted chat route if the account has enabled token accounting and that route differs. Routing aliases may share underlying models. Each inference reserves and settles separately on the original task. Allow up to two normal audit rounds, one planning call and at most one extra request for missing Python assertions. Each verification inference has its own 45-second gateway deadline. See the additional bounded editor and reviewer calls below.
 5. Require one verdict per requirement and a verbatim supporting span for each pass. Apply at most one set of unique non-overlapping edits for failed items. Keep supporting text for passing items. Repeat checks and audit after changes. Never repeat an external side effect during repair.
 
-A failed review leaves the job uncertain and prevents export. The run detail shows the review outcome. The database stores verdict flags and limited file, browser and Python evidence. It omits review prompts, assessor prose and code output. Live streaming is a draft until the worker commits the checked result.
+A failed review prevents export. Review uncertainty leaves the job in Needs review. Quota exhaustion can pause it. The run detail shows the review outcome. The database stores verdict flags and limited file, browser and Python evidence. It omits review prompts, assessor prose and code output. Live streaming is a draft until the worker commits the checked result.
+
+## Exact word counts
+
+[The prose checker](../lib/word-target.mjs) applies to recognized standalone text requests for a single story, tale or essay with one explicit target between 10 and 4,000 words. Example requests include `Write a story in exactly 120 words.` and `اكتب قصة في ١٢٠ كلمة`. Attachments, follow-up directions, structured formats, quoted source work, approximate ranges and multi-line briefs should not be used to test this specific gate.
+
+The checker counts contiguous non-whitespace spans in the cleaned output, including opening and closing markers. Arabic letter variants and punctuation do not split a word unless there is whitespace. For a recognized matching opening and closing instruction, those markers must survive revision. The report exposes the actual count and target. Verify the final count independently and read the story for continuity.
+
+If the length misses the target, up to two tool-free editor calls may propose exact replacements. The worker accepts only unambiguous, non-overlapping spans and uses measured word deltas to select a subset. It does not truncate the story or fill the gap with repeated words. When proposals overlap, only a compatible combination can be used. The worker saves every improvement before requesting another pass. After an interrupted edit, a blank resume starts at the latest saved text. A mismatch after the bounded attempts blocks completion with `word_count`. A matching count still requires the ordinary content audit. A displayed count alone cannot certify the other requirements.
+
+## Reviewer and page evidence
+
+[The runtime](../lib/verification-runtime.mjs) shares a single fallback across an invalid review envelope and a selected alternate review route returning HTTP 404, 413, 422, 502, 503 or 504. The fallback uses the permitted Agent route and its own allowance check. An explicit negative verdict, exhausted allowance or denied permission cannot trigger a retry for a more favorable grade. A fallback never dispatches the original task, reopens a page or replays a write.
+
+A guided public read requires temporary evidence bound to the owner, task and approved address. Certain narrow heading and description questions can be checked directly against the approved page outline and text. Ambiguous content still requires review. The evidence is discarded when execution ends. Follow [recovery instructions](recovery.md) for expired proof, interrupted reviews and external effects.
 
 ## Limits and validation
 
 Assessors may miss requirements or cite weak evidence. Python checks cover standalone code within the existing cell limits. UI exports are generated on demand. Browser checks cover packaged sites, excluding external deployments or authenticated pages. There is no automatic repository test runner, arbitrary file access, or replay of user-approved operations. The reviewer cannot infer success from claims about external work.
 
-Run node --test test/agent-verification.test.mjs test/agent-runs.test.mjs and npm test. The isolated runtime workflow checks Chromium in the pinned Docker image and the host trial uses synthetic provider responses to check billing. Update the broker and worker together. If the browser service is absent, a site review fails closed.
+Run `node --test test/agent-verification.test.mjs test/agent-runs.test.mjs test/agent-checkpoints.test.mjs test/word-target.test.mjs` and `npm test`. The isolated runtime workflow checks Chromium in the pinned Docker image and the host trial uses synthetic provider responses to check billing. Update the broker and worker together. If the browser service is absent, a site review fails closed.

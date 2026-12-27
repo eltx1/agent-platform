@@ -8,10 +8,11 @@ import {subscriptionEvents} from '../lib/subscriptions.mjs';
 import {aiControl} from '../lib/ai-control.mjs';
 import {studio} from '../lib/studio.mjs';
 import {tenantRouting} from '../lib/tenant-routing.mjs';
-import {verifyResult} from '../lib/agent-verification.mjs';
+import {verifyResult,reopen} from '../lib/agent-verification.mjs';
+import {renderSitePage,siteSourceZip} from '../lib/agent-site-artifact.mjs';
 import {checkpoints} from '../lib/agent-checkpoints.mjs';
 
-test('review recovery survives a worker restart, owner checks and quota exhaustion without redispatch',async t=>{
+function reviewWorker(t,result,ask,openSite){
   const db=new DatabaseSync(':memory:');
   const owner=crypto.randomUUID();
   db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,handle TEXT UNIQUE);
@@ -25,12 +26,8 @@ test('review recovery survives a worker restart, owner checks and quota exhausti
   const routing=tenantRouting(db,{LORD_PRIVATE_BROWSER:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_LIVE:'1',LORD_TENANT_KEY:'x'.repeat(48)});
   const ai=aiControl(db,{model:'local',admin:()=>false});
   t.mock.timers.enable({apis:['setInterval']});
-  let count=0,plans=0,reviews=0;
-  const verify=input=>verifyResult({...input,ask:async(s,d,phase)=>{
-    if(phase==='plan'){plans++;return '{"requirements":["The answer"]}'}
-    if(++reviews===1)throw Object.assign(Error(),{code:'token_cap'});
-    return '{"covered":true,"checks":[{"id":0,"ok":true,"quote":"42"}]}';
-  }});
+  let count=0;
+  const verify=input=>verifyResult({...input,ask,openSite,retryReview:true});
   const start=()=>agentJobs(db,product,{routing,authorize:ai.admit,verify});
   let jobs=start();
   studio(db,{jobs});
@@ -40,8 +37,20 @@ test('review recovery survives a worker restart, owner checks and quota exhausti
       agents:0,privateSessions:0,starting:0,availableMiB:32000,canStartAgent:true,canStartPrivate:true,draining:false});
     count++;
     const r=JSON.parse(opts.body);
-    return Response.json({taskId:r.taskId,workspaceId:owner,result:'42'});
+    return Response.json({taskId:r.taskId,workspaceId:owner,result});
   });
+  return {db,owner,jobs,dispatches:()=>count,reload:()=>jobs=start()};
+}
+
+test('review recovery survives a worker restart, owner checks and quota exhaustion without redispatch',async t=>{
+  let plans=0,reviews=0;
+  const worker=reviewWorker(t,'42',async(s,d,phase)=>{
+    if(phase==='plan'){plans++;return '{"requirements":["The answer"]}'}
+    if(++reviews===1)throw Object.assign(Error(),{code:'token_cap'});
+    return '{"covered":true,"checks":[{"id":0,"ok":true,"quote":"42"}]}';
+  });
+  const {db,owner}=worker;
+  let jobs=worker.jobs;
   const {id}=jobs.draft(owner,'Verify the answer to 6 times 7.',null,{requestId:'recover',run:true});
   t.mock.timers.tick(1000);await turn();
   const first=jobs.detail(owner,id);
@@ -51,7 +60,7 @@ test('review recovery survives a worker restart, owner checks and quota exhausti
   assert.equal(checkpoints(db).read(id,'someone-else'),undefined);
   await jobs.stop();
   db.prepare("UPDATE agent_jobs SET state='running' WHERE id=?").run(id);
-  jobs=start();
+  jobs=worker.reload();
   assert.equal(jobs.detail(owner,id).state,'paused');
   const data={id,attempt:first.control.attempt,action:'resume',reviewed:true};
   await assert.rejects(jobs.control('someone-else',data));
@@ -62,11 +71,88 @@ test('review recovery survives a worker restart, owner checks and quota exhausti
   await assert.rejects(jobs.control(owner,{...data,effect:'confirmed'}));
   t.mock.timers.tick(1000);await turn();
   assert.equal(jobs.detail(owner,id).result,'42');
-  assert.equal(count,1);
+  assert.equal(worker.dispatches(),1);
   assert.equal(plans,1);
   assert.equal(reviews,2);
   assert.equal(checkpoints(db).read(id,owner),undefined);
   assert.throws(()=>checkpoints(db).write({id,owner,updated:first.control.attempt},'draft',{raw:'stale'}));
+});
+
+test('a partial Arabic length repair survives quota loss and worker reload without replay',async t=>{
+  const phases=[];
+  const raw='نور البحر\nعادت سلمى تبحث عن قاربها.\nنور البحر';
+  const worker=reviewWorker(t,raw,async(_,data,phase)=>{
+    phases.push(phase);
+    if(phase==='plan')return JSON.stringify({requirements:['قصة من اثنتي عشرة كلمة']});
+    if(phase==='prose'){
+      if(data.current===9)return JSON.stringify({changes:[{from:'عادت',to:'عادت فجرا'}]});
+      if(phases.length===3)throw Object.assign(Error(),{code:'token_cap'});
+      return JSON.stringify({changes:[{from:'قاربها.',to:'قاربها عند المرسى.'}]});
+    }
+    return JSON.stringify({covered:true,checks:[{id:0,ok:true,quote:'عند المرسى.'}]});
+  });
+  const {db,owner,jobs}=worker;
+  const {id}=jobs.draft(owner,'اكتب قصة من ١٢ كلمة. ابدأ واختم بعبارة «نور البحر».',null,{requestId:'story',run:true});
+  t.mock.timers.tick(1000);await turn();
+  const first=jobs.detail(owner,id);
+  assert.equal(first.state,'paused');
+  assert.equal(first.control.checkpoint.stage,'repair');
+  assert.equal(first.verification.reason,'quota');
+  assert.equal(first.verification.evidence.whitespaceWordCount,10);
+  assert.equal(first.result,'');
+  assert.equal(checkpoints(db).read(id,owner).raw,raw.replace('عادت','عادت فجرا'));
+  assert.equal(checkpoints(db).read(id,'someone-else'),undefined);
+  await jobs.stop();
+  const resumed=worker.reload();
+  await resumed.control(owner,{id,attempt:first.control.attempt,action:'resume',reviewed:true});
+  t.mock.timers.tick(1000);await turn();
+  const last=resumed.detail(owner,id);
+  assert.equal(last.state,'complete');
+  assert.equal(last.result,'نور البحر\nعادت فجرا سلمى تبحث عن قاربها عند المرسى.\nنور البحر');
+  assert.equal(last.verification.evidence.whitespaceWordCount,12);
+  assert.ok(last.verification.passed&&last.verification.repaired);
+  assert.equal(worker.dispatches(),1);
+  assert.deepEqual(phases,['plan','prose','prose','prose','review']);
+  assert.equal(checkpoints(db).read(id,owner),undefined);
+});
+
+test('site recovery reopens the export, repairs rejected content and verifies the final ZIP',async t=>{
+  const previous=process.env.AGENT_EXTENDED_PROTOCOL;
+  process.env.AGENT_EXTENDED_PROTOCOL='1';
+  t.after(()=>{if(previous===undefined)delete process.env.AGENT_EXTENDED_PROTOCOL;else process.env.AGENT_EXTENDED_PROTOCOL=previous});
+  const title='River Reading Room, a fictional library in a riverside garden. Include a quiet reading area and a community book club.\nCreate a responsive landing page with clear sections and a call to action.';
+  const spec={language:'en',theme:'citrus',brand:'River Reading Room',title:'Read by the river',
+    summary:'A fictional library in a riverside garden.',button:'Explore the rooms',sections:[
+      {title:'Quiet reading area',body:'Bring a book to a shaded bench.'},
+      {title:'Gatherings',body:'Hours vary.'}]};
+  const pages=[],audits=[];
+  const worker=reviewWorker(t,JSON.stringify(spec),async(system,data,phase)=>{
+    if(phase==='plan')return JSON.stringify({requirements:['Library and setting','Reading area','Club','Responsive sections','Action']});
+    audits.push(data.evidence);
+    if(audits.length===1)throw Error('review unavailable');
+    const club='Join the community book club each week.';
+    const checks=[spec.summary,spec.sections[0].title,club,'"sections"',spec.button]
+      .map((quote,id)=>({id,ok:data.deliverable.includes(quote),quote:data.deliverable.includes(quote)?quote:''}));
+    return JSON.stringify({covered:true,checks,edits:checks[2].ok?[]:[{id:2,from:'Hours vary.',to:club}]});
+  },async html=>{pages.push(html);return true});
+  const {jobs,owner}=worker;
+  const {id}=jobs.draft(owner,title,null,{requestId:'site',format:'site',run:true});
+  t.mock.timers.tick(1000);await turn();
+  const first=jobs.detail(owner,id);
+  assert.equal(first.verification.reason,'audit_offline');
+  assert.equal(first.control.checkpoint.stage,'checked');
+  assert.throws(()=>jobs.artifact(owner,id));
+  await jobs.control(owner,{id,attempt:first.control.attempt,action:'resume',reviewed:true});
+  t.mock.timers.tick(1000);await turn();
+  assert.equal(worker.dispatches(),1);
+  assert.equal(pages.length,3);
+  assert.equal(pages[0],pages[1]);
+  assert.match(pages[2],/Join the community book club/);
+  assert.match(pages[2],/<a href="#details">Explore the rooms<\/a>/);
+  assert.ok(audits.every(e=>e.browser&&e.viewport&&e.responsiveGrid&&e.internalButton&&e.sections===2));
+  assert.deepEqual(jobs.detail(owner,id).verification.checks,[true,true,true,true,true]);
+  const zip=siteSourceZip(renderSitePage(jobs.artifact(owner,id).result));
+  assert.equal(reopen(zip,'index.html'),pages[2]);
 });
 
 test('a repaired draft survives an unavailable reviewer and cannot restart the edit loop',async()=>{

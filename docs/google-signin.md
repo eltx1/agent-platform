@@ -51,6 +51,7 @@ Run from the repository root using Node 24 and Playwright with Chromium.
 ```sh
 node --test test/firebase-login.test.mjs test/google*.test.mjs test/registration.test.mjs
 CHROME_BIN=/path/to/chromium python3 test/google_browser.py
+CHROME_BIN=/path/to/chromium python3 test/google_browser.py --firebase
 ```
 
 The browser test uses disposable local keys, mock provider callbacks and real server sessions. It exercises direct and Firebase web flows, popup cancellation, Android and iOS bridge contracts, cross-device identity reuse, Android logout, password login, and an admin policy change while an old signup form remains open. The Node tests also cover invalid tokens, replay, concurrent attempts, expiration, policy conflicts, permissions and account linking.

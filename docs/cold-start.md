@@ -2,6 +2,12 @@
 
 The reported 44 s wake and 76 s permission switch are elapsed observations. Neither measurement identifies which component used those seconds. The 32 s difference alone is insufficient to charge the old container, OpenClaw, the router or the model. The following changes target costs reproduced before any model request.
 
+## Client preparation
+
+The [client preparation rules](../public/workspace-preparation.js) share a ready zero-grant workspace between the same account's Agent and new Chat. Existing threads and skipped attempts cannot transfer readiness across modes. Private-browser actions and capability-scoped research invalidate the old readiness hint. The first eligible page is the signed-in root or `#agent`. Hidden pages and unrelated navigation should not trigger speculative work.
+
+After a transient deferral the client may retry preparation once with jitter. The delay is roughly 2.5–4.5 seconds while composing and 8–12 seconds for speculative preparation. Recheck visibility, owner, scope and work already underway. Preparation never submits a paid model request. For latency testing measure time from user action to first visible text separately from readiness, provider completion and result verification. Use the [idle-host comparison](operations.md#testing-concurrent-gateways) for matched startup profiles.
+
 ## Where time goes
 
 1. The broker can join compatible speculative work. A live workspace can serve the same grants without relaunch. On changed grants the broker retires the tenant and its forwarding peer while holding the owner lock. The browser has a bounded profile flush and Docker gives the process a graceful stop window. The two independent, label-filtered inventory calls for the network and peer now overlap. Removal still happens in order.

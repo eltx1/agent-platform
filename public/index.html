@@ -239,9 +239,22 @@
  <div class="voice-orb" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
  <strong id="voiceStatus" role="status"></strong>
  <p dir="auto" id="heardText"></p><p dir="auto" id="spokenText"></p>
+ <div id="voiceDraft" tabindex="-1" role="group" aria-labelledby="voiceStatus" hidden>
+  <textarea dir="auto" id="voiceEdit" rows="3" maxlength="2000" autocomplete="off" spellcheck="false"></textarea>
+  <small id="voiceLimit" role="status"></small>
+  <div class="voice-actions"><button type="button" id="voiceSend" class="primary"></button><button type="button" id="voiceRetry"></button></div>
+ </div>
+ <label id="voicePreview"><input type="checkbox" id="voiceReview"><span></span></label>
  <label id="bargeOption" hidden><input type="checkbox" id="bargeVoice"><span></span></label>
  <div class="voice-actions"><button type="button" id="checkVoice" hidden></button><button type="button" id="startVoice" class="primary"></button><button type="button" id="pauseVoice" hidden></button><button type="button" id="skipVoice" hidden></button><button type="button" id="endVoice"></button></div>
  <small id="voiceInfo"></small>
+ <details id="voiceTest">
+  <summary></summary>
+  <small></small>
+  <p id="testPhrase" dir="auto"></p>
+  <div class="voice-actions"><button type="button" id="sampleMic"></button><button type="button" id="sampleSpeaker"></button></div>
+  <output id="sampleResult" dir="auto"></output>
+ </details>
 </dialog>
 <dialog class="creation-dialog" id="mediaDialog" aria-labelledby="mediaTitle">
  <div class="dialog-head"><h2 id="mediaTitle"></h2><button type="button" id="closeMedia">×</button></div>

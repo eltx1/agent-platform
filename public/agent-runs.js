@@ -193,7 +193,7 @@ export function pythonSnippet(result){
     !/[\u0000\r\u202a-\u202e\u2066-\u2069]/u.test(code)?code:null;
 }
 
-export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
+export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabilities=()=>({}),review,editResult,request,lang,owner,enabled,reload,refreshUsage,report,openSource,followUp,canFollowUp=()=>true}){
   const dialog=element('dialog',undefined,'agent-runs');
   const heading=element('h2');
   heading.id='agentRunHeading';heading.tabIndex=-1;
@@ -230,6 +230,8 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
   const number=n=>new Intl.NumberFormat(lang()).format(n);
 
   const space=taskSpace({lang,tr,state:t,request,capabilities,artifactPreview,refreshUsage,
+    voiceState:(key,language)=>labels[key]?.[language==='ar'?0:1]??key,
+    voiceEvent:(e,language)=>Object.hasOwn(milestones,e.kind)?milestones[e.kind][language==='ar'?0:1]:null,
     milestone:e=>Object.hasOwn(milestones,e.kind)?milestones[e.kind][lang()==='ar'?0:1]:null,
     get:()=>dialog.open&&session===owner()?detail:null,stream:()=>feed?.id===selected?feed.text:'',
     controls:()=>content.querySelector('.work-controls textarea,.run-reply textarea')||footer.querySelector('.run-reply textarea')});
@@ -1096,6 +1098,14 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
       answer.append(element('p',notes.join(' · '),v.passed?'muted':'attention run-limit-review'));
     }
     if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
+    if(job.canPreparePageRead&&preparePageRead&&enabled()&&['paused','uncertain'].includes(job.state)){
+      answer.append(element('p',tr(
+        'لقطة الصفحة القديمة غير متاحة. راجع الرابط والسؤال قبل إرسال طلب جديد. القراءة تحتاج موافقة جديدة وقد تستهلك توكنات.',
+        'The previous page snapshot is unavailable. Review the address and question before submitting. A new read needs fresh approval and may use tokens.')),
+        button(tr('جهّز قراءة جديدة','Prepare new page read'),()=>{
+          if(dialog.open&&selected===job.id&&detail?.state===job.state&&preparePageRead(job.title))dialog.close();
+        }));
+    }
     if(job.state==='complete'){
       if(job.control?.parts?.some(p=>p.replyLimitReached)){
         answer.append(element('p',lang()==='ar'?'بلغ رد واحد على الأقل حد الطول. راجع النتيجة لاحتمال نقصها. إرسال متابعة يستهلك توكنات.':
@@ -1142,6 +1152,7 @@ export function agentRuns({prepareTask,capabilities=()=>({}),review,editResult,r
         const notice=changed&&sameTurn&&content.querySelector('.work-controls [role="status"]')?.textContent;
         if(detail?.tokenUsage?.tokens!==data.tokenUsage?.tokens||
            (detail&&detail.state!==data.state&&!active(data.state)))void refreshUsage?.();
+        updateRecentTask?.(data.id,data.state);
         detail=data;live(data);
         if(changed){
           drawDetail();

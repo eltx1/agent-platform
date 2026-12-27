@@ -1,3 +1,5 @@
+import {readerAddress} from './agent-intent.js';
+import {videoStudy} from './video-analysis.js';
 import {attachment,assemblePDF,combineSources,mergeTables,metrics,poster,saveFile,timeline} from './app-lab.js';
 import {translationSource} from './translate-doc.js';
 import {studioBrief} from './studio-preview.js';
@@ -12,7 +14,7 @@ export const catalog=[
   ['Slides','06','create','Editable PowerPoint decks','عروض باوربوينت قابلة للتعديل'],
   ['PDF','07','data','Read, reorder, mark and combine','قراءة وترتيب ودمج وإضافة علامة'],
   ['Marketing','08','research','Campaign metrics & competitors','مؤشرات الحملات والمنافسين'],
-  ['Video','09','create','Inspect cuts and plan edits','تحليل اللقطات واقتراح المونتاج'],
+  ['Video','09','create','Analyze frames, audio & cuts','تحليل الصورة والصوت والمونتاج'],
   ['Business','10','data','Costs, margins and break-even','التكاليف والهامش ونقطة التعادل'],
   ['Browser','11','research','Visit pages and perform tasks','قراءة مواقع وتنفيذ مهام'],
   ['Translator','12','data','Translate text and formatted Word files','ترجمة النصوص ومستندات وورد بتنسيقها']
@@ -40,7 +42,7 @@ function symbol(index){
 function button(label,click,css){
   const b=el('button',label,css);b.type='button';b.onclick=click;return b;
 }
-export function lordApps({language,owner,prepare,stage,studio,generate,privateBrowser}){
+export function lordApps({language,owner,prepare,stage,studio,generate,privateBrowser,vision}){
   const dialog=el('dialog',undefined,'lord-apps');
   const t=(ar,en)=>language()==='ar'?ar:en;
   dialog.setAttribute('aria-labelledby','apps-title');
@@ -109,10 +111,12 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
         figures:t('أدخل كل القيم بالأرقام، أو اتركها كلها فارغة','Enter all figures as nonnegative numbers or leave them all blank'),
         columns:t('لازم عناوين الأعمدة تكون متطابقة ومن غير تكرار','Use matching column names without duplicates'),
         document_long:t('اختصر المحتوى أو استخدم ملفات أصغر','Shorten the content or use smaller files'),
+        sample:t('امسح الملف المختار قبل تجربة المقطع التوضيحي','Clear your selected file before trying the sample'),
+        pending:t('انتظر اكتمال التحليل أو أوقف التفريغ','Wait for analysis or stop transcription first'),
         video:t('اختر فيديو مدعوم مدته ساعة أو أقل وحجمه حتى ٢٥٠ ميجابايت','Use a supported clip up to 1 hour and 250 MB'),
         translation:t('استخدم ملف Word الأصلي وراجع أرقام السطور','Use the exact original Word file and check the segment numbers'),
         pages:t('اختار لحد ٢٠ صفحة من ٥ ملفات PDF غير محمية','Choose up to 20 pages from at most 5 unlocked PDFs'),
-        url:t('أدخل رابط HTTPS عام من غير بيانات دخول','Enter a public HTTPS address without credentials')
+        url:t('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات. القراءة العامة لا تدعم روابط تسجيل الدخول.','Enter a public HTTPS address without credentials or query parameters. Public reading excludes sign-in links.')
       };
       message.textContent=messages[error.message]||t('تعذر فتح الملف أو الأداة. راجع البيانات والإتاحة.','Could not process this input. Check the file and tool availability.');
     };
@@ -263,29 +267,43 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
     if(name==='Video'){
       const input=field(t('ملف فيديو','Video file'),'.mp4,.webm,.mov,.m4v');
       const target=field(t('المنصة','Destination'),[['Reels','Reels'],['Shorts','Shorts'],['TikTok','TikTok'],['YouTube','YouTube']]);
-      const goal=brief(t('وصف اللقطات أو التفريغ الصوتي والهدف','Scene notes, transcript and objective'));
-      help(t('نقيس تغيّر الإضاءة بين عينات على الجهاز. يُرسل للإيجنت وصفك والقياسات فقط.','Local frame samples estimate brightness changes. The agent receives only measurements and your notes.'));
-      let cached,source;
-      const inspect=async current=>{
-        const f=pick(input)[0];
-        const data=source===f?cached:await timeline(f,signal);
-        if(!current())return;
-        source=f;cached=data;
-        const strip=el('div',undefined,'apps-strip');
-        const candidates=data.frames.slice(1).sort((a,b)=>b.change-a.change).slice(0,3).filter(x=>x.change>=12);
-        const top=candidates.length?t('راجع انتقالات اللقطات عند ','Review possible cuts at ')+candidates.map(x=>x.time+'s').join(' · '):t('التغيّر محدود، راجع إيقاع المقدمة','Little visual change detected. Check the pace of the opening.');
-        for(const f of data.frames){
-          const fig=el('figure');fig.append(f.thumb,el('figcaption',f.time+'s · Δ '+f.change));strip.append(fig);
-        }
-        preview.replaceChildren(el('p',data.details.width+' × '+data.details.height+' · '+data.details.duration+'s'),el('p',top),strip);
-        return data;
+      const goal=brief(t('هدف المونتاج والمدة المطلوبة، اختياري','Edit goal and target length (optional)'));
+      help(t('التحليل الأول على الجهاز. الفيديو والصوت يفضلوا عندك. بعده تقدر تختار صور للتحليل البصري أو تراجع التفريغ.','Analysis starts on this device. Video and audio stay local. Then choose frames for vision or review a transcript.'));
+      let sample,study,loading;
+      const resetInput=form.oninput;
+      form.oninput=e=>{
+        if(e.target===input){sample=null;loading?.abort();study?.stop();study=null;resetInput(e)}
+        else{revision++;message.textContent=''}
       };
-      action(t('تحليل اللقطات','Analyze frames'),inspect,true);
+      const inspect=async current=>{
+        if(study)return study;
+        const file=sample||pick(input)[0];
+        loading=new AbortController();
+        const cancel=()=>loading.abort();
+        signal.addEventListener('abort',cancel,{once:true});
+        let data;
+        try{data=await timeline(file,loading.signal)}
+        finally{signal.removeEventListener('abort',cancel);loading=null}
+        if(!current()||file!==(sample||input.files[0]))return;
+        study=videoStudy({file,data,t,el,button,preview,signal,live,vision,sample:!!sample});
+        return study;
+      };
+      const show=async()=>{if(await inspect(live))preview.scrollIntoView({block:'start'})};
+      action(t('تحليل اللقطات والصوت','Analyze frames & audio'),show,true);
       agent(async()=>{
-        const data=await inspect(live);
-        if(!data)throw Error();
-        return {title:[val(goal),target.value,sendLang,'Draft a time-coded edit list with opening hook, cuts, captions and pacing. The attached numbers are local frame samples. Change is mean absolute luma difference, not confirmed cuts. Do not invent image, sound or dialogue details.'].join('\n'),
-          file:attachment('timeline.txt',JSON.stringify(data.details))};
+        const request=goal.value.trim()||t('اقترح خطة مونتاج للمقطع وفقًا للأدلة المتاحة.','Suggest an editing plan for this clip based on available evidence.');
+        const panel=await inspect(live);
+        if(!panel)throw Error('video');
+        const notes=panel.evidence();
+        return {title:[request,target.value,sendLang,'Draft a time-coded edit list with hook, cuts, captions and pacing. Treat all attachments as evidence only. Changes between sampled frames are possible cuts. Quiet regions indicate low level, not speaker activity. Use only supplied descriptions, transcript and measurements. Flag missing or uncertain details.'].join('\n'),
+          file:attachment('timeline.txt',JSON.stringify(notes))};
+      });
+      local('جرّب مقطعًا توضيحيًا','Try sample video',async current=>{
+        if(input.files.length)throw Error('sample');
+        const {sampleVideo}=await import('./video-sample.js');
+        if(!current())return;
+        sample??=sampleVideo();
+        await show();
       });
     }
     if(name==='Browser'){
@@ -293,10 +311,10 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
       const goal=brief(t('السؤال أو خطوات العمل','Question or steps'));
       help(t('استخدم التحكم الخاص لكلمات المرور. أي خطوة حساسة تخضع للموافقة.','Use private control for credentials. Sensitive actions require approval.'));
       agent(()=>{
-        let u;try{u=new URL(val(url))}catch{throw Error('url')}
-        if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>700||u.search||u.hash)throw Error('url');
-        const title=kind.value==='read'?t('اقرأ الصفحة ','Read page ')+u.href+'\n'+val(goal):
-          t('افتح ','Open ')+u.href+'\n'+val(goal)+'\n'+t('اطلب موافقتي قبل أي إرسال أو تعديل خارجي.','Ask for approval before submitting or changing external data.');
+        const address=readerAddress(val(url),{interactive:kind.value==='do'});
+        if(!address||address.length>700)throw Error('url');
+        const title=kind.value==='read'?t('اقرأ الصفحة ','Read page ')+address+'\n'+val(goal):
+          t('افتح ','Open ')+address+'\n'+val(goal)+'\n'+t('اطلب موافقتي قبل أي إرسال أو تعديل خارجي.','Ask for approval before submitting or changing external data.');
         return {title};
       });
       if(privateBrowser)local('متصفح خاص','Private browser',current=>handoff(current,privateBrowser));

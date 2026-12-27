@@ -2,12 +2,16 @@
 
 Start with [the member guide in Arabic](lord-workspace.ar.md), [architecture](workspace-architecture.md) and [the operations guide](operations.md). The code and tests in the same revision are authoritative for available features. Check the gateway and receipts before reporting a production change.
 
-For release acceptance, use [the private-account test sequence](operations.md#repeatable-acceptance-on-a-private-account). Use the [Android release guide](../mobile/README.md#lord-ai-android-release) for the current package, build inputs and signature checks.
+For release acceptance, start with [the platform test matrix](acceptance.md) and [the private-account test sequence](operations.md#repeatable-acceptance-on-a-private-account). Use the [Android release guide](../mobile/README.md#lord-ai-android-release) for the current package, build inputs and signature checks.
 
 ## Product and integrations
 
 | Area | Guide | Implementation |
 | --- | --- | --- |
+| Lord Apps | [دليل الأدوات والملفات](lord-apps.ar.md) · [Acceptance cases](acceptance.md#lord-apps) | [Catalog](../public/lord-apps.js) · [Local transforms](../public/app-lab.js) · [Word translation](../public/translate-doc.js) |
+| Task Center and concurrency | [Independent work, plans and budgets](concurrent-tasks.md) · [المهام والتحكم](lord-workspace.ar.md#متابعة-التنفيذ-واستلام-المتصفح) | [Task Center](../lib/task-center.mjs) · [Admission](../lib/parallel-jobs.mjs) · [Controls](../lib/task-controls.mjs) |
+| Verification and recovery | [Output review](agent-verification.md) · [Recovering safely](recovery.md) | [Worker](../lib/agent-jobs.mjs) · [Checkpoints](../lib/agent-checkpoints.mjs) · [Verification](../lib/agent-verification.mjs) |
+| Projects and conversations | [Project memory and repeatable tasks](lord-workspace.ar.md#تكملة-مشروع-أو-إعادة-تشغيل-مهمة) | [Project Brain](../lib/project-brain.mjs) · [Conversations](../lib/conversations.mjs) · [Temporary Chat](../lib/chat-extras.mjs) |
 | Workspace tools | [Feature map](openclaw-features.ar.md) · [OpenClaw work](openclaw-work.ar.md) | [Studio](../public/studio.js) · [Workspace](../public/lord.js) |
 | Studio and sharing | [Editing, guest access and revocation](studio-sharing.md) | [Guest view](../public/result.js) · [Previews](../public/studio-preview.js) |
 | Account and devices | [Member sessions](lord-workspace.ar.md) · [Google login and enrollment](google-signin.md) | [Registration switch](../lib/registration-policy.mjs) · [Session lifecycle](../lib/member-sessions.mjs) |
@@ -19,11 +23,13 @@ For release acceptance, use [the private-account test sequence](operations.md#re
 | Multi-stage work | [Lobster](lobster-workflows.md) | [Workflow state](../lib/workflows.mjs) |
 | Connected services | [Channels and devices](channel-pairing.md) | [Delegated sources](../lib/work-sources.mjs) · [GitHub](../lib/github-workspace.mjs) |
 | Voice and media | [Talk and media](lord-voice-media.ar.md) | [Media controls](../public/creative.js) · [Talk](../public/voice.js) |
+| Inference and costs | [Routing](intelligent-routing.md) · [Rates and accounting](model-accounting.md) | [Model policy](../lib/ai-control.mjs) · [Cost calculation](../lib/model-cost.mjs) |
 | Ads and memberships | [Activation](ads-activation.md) · [Product settings](../README.md#product-configuration) | [Admin](../public/ai-admin.js) · [Quotas](../lib/token-budget.mjs) |
 | Social, private messages and wallets | [Product overview](../README.md#social-and-private-work) | [Web routes](../server.mjs) |
 
 ## Deployment and support
 
+- [Mobile builds, signing and publication](../mobile/README.md) and [Social video storage](../integrations/cloudflare/README.md) have separate prerequisites.
 - [Release verification](release-receipt.md), [operations](operations.md), [monitoring](monitor.md) and [worker rollout](agent-worker-rollout.md) cover different parts of a release.
 - [Host pilot](tenant-host.md) and [pilot walkthrough](tenant-pilot.md) describe the original single-owner installation. For an existing shared installation follow the [operations guide](operations.md).
 - [Domain migration](lordai-cutover.md) and [earlier roadmap](product-plan.ar.md) are historical records. A feature in a roadmap does not imply that a provider, account or plan has it enabled.

@@ -1,5 +1,6 @@
 // Local transformations never send file contents to a model. The composer
 // receives an explicit, reviewable attachment when the owner asks for one.
+import {analyzeSound,compareFrame} from './video-analysis.js';
 import {readCsv} from './agent-csv.js';
 import {documentFile} from './documents.js';
 export function attachment(name,content){
@@ -84,8 +85,8 @@ export function poster({headline,caption,brand,square,theme}){
   return c;
 }
 
-// Sample luminance change, not semantic events. Work on downscaled local
-// frames and immediately release the media element when the dialog closes.
+// These are measured changes between samples. Only an explicit request
+// in the video panel can dispatch selected frames to the vision route.
 export async function timeline(file,signal){
   if(!file?.size||file.size>250*1024*1024)throw Error('video');
   const v=document.createElement('video'),url=URL.createObjectURL(file);
@@ -114,19 +115,19 @@ export async function timeline(file,signal){
       if(i)await until('seeked',()=>v.currentTime=at);
       g.drawImage(v,0,0,c.width,c.height);
       const px=g.getImageData(0,0,c.width,c.height).data;
-      let delta=0,brightness=0;
-      for(let j=0;j<px.length;j+=4){
-        px[j]=.3*px[j]+.59*px[j+1]+.11*px[j+2];
-        brightness+=px[j];
-        if(prev)delta+=Math.abs(prev[j]-px[j]);
-      }
+      const metrics=compareFrame(px,prev);
       prev=px;
-      const thumb=document.createElement('canvas');thumb.width=240;thumb.height=Math.max(1,Math.min(430,Math.round(240*v.videoHeight/v.videoWidth)));
+      // Preserve geometry for both the preview and the opt-in JPEG relay.
+      const thumb=document.createElement('canvas');
+      const scale=Math.min(1,480/Math.max(v.videoWidth,v.videoHeight));
+      thumb.width=Math.max(1,Math.round(v.videoWidth*scale));
+      thumb.height=Math.max(1,Math.round(v.videoHeight*scale));
       thumb.getContext('2d').drawImage(v,0,0,thumb.width,thumb.height);
-      frames.push({time:+at.toFixed(2),change:Math.round(delta*4/px.length),luma:Math.round(brightness*4/px.length),thumb});
+      frames.push({time:+at.toFixed(2),...metrics,thumb});
     }
-    const details={width:v.videoWidth,height:v.videoHeight,duration:+v.duration.toFixed(2),samples:frames.map(({thumb,...row})=>row)};
-    return {details,frames};
+    const {audio,buffer}=await analyzeSound(file,v.duration,signal);
+    const details={width:v.videoWidth,height:v.videoHeight,duration:+v.duration.toFixed(2),audio,samples:frames.map(({thumb,...row})=>row)};
+    return {details,frames,buffer};
   }finally{v.removeAttribute('src');v.load();URL.revokeObjectURL(url)}
 }
 

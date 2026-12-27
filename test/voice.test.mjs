@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {phraseScore,speechDevice,speechKey,stopTalking,voiceChoices} from '../public/voice.js';
+import {phraseScore,playbackHint,speechDevice,speechKey,stopTalking,voiceChoices} from '../public/voice.js';
 import {spokenIntent} from '../public/task-space.js';
 
 test('speech controls handle accent spellings without acting on embedded instructions',()=>{
@@ -92,4 +92,54 @@ test('browser recognition waits for all segments to finalize and ignores late re
   assert.ok(recognition.aborted);
   notify({results:[result('قديم',false)]});
   assert.deepEqual(drafts,['خدمة العملاء']);
+});
+
+function webPlayback(t){
+  t.after(()=>delete globalThis.window);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const synth=new EventTarget(),spoken=[];
+  let voices=[];
+  synth.getVoices=()=>voices;
+  synth.speak=line=>spoken.push(line);
+  synth.cancel=()=>{};
+  globalThis.window={speechSynthesis:synth,SpeechSynthesisUtterance:class{}};
+  return {spoken,device:speechDevice(),load(...langs){
+    voices=langs.map(lang=>({lang}));
+    synth.dispatchEvent(new Event('voiceschanged'));
+  }};
+}
+test('browser playback waits for the requested language and speaks once despite delayed voice changes',async t=>{
+  const {device,spoken,load}=webPlayback(t);
+  const pending=device.perform('speak','ar-EG','مرحبا');
+  load('en-US');
+  assert.equal(spoken.length,0);
+  load('en-US','ar-SA','ar_EG');
+  load('ar-EG');
+  t.mock.timers.tick(1200);
+  assert.equal(spoken.length,1);
+  assert.equal(spoken[0].voice.lang,'ar_EG');
+  spoken[0].onend();
+  await pending;
+  load('en-US','ar-SA');
+  const fallback=device.perform('speak','ar-EG','مرحبا');
+  assert.equal(spoken[1].voice.lang,'ar-SA');
+  spoken[1].onerror({error:'not-allowed'});
+  await assert.rejects(fallback,/tts_blocked/);
+});
+test('stopping cancels delayed browser playback and missing voices provide localized guidance',async t=>{
+  const {device,spoken,load}=webPlayback(t);
+  const pending=device.perform('speak','ar-EG','مرحبا');
+  device.stop();
+  load('ar-EG');
+  t.mock.timers.tick(1200);
+  await assert.rejects(pending,/stopped/);
+  for(const code of ['tts_language','tts_empty']){
+    const missing=device.perform('speak','en-GB','Hi');
+    t.mock.timers.tick(1200);
+    await assert.rejects(missing,new RegExp(code));
+    assert.match(playbackHint(code,(ar,en)=>en),/voice/i);
+    assert.match(playbackHint(code,ar=>ar),/إعدادات/);
+    load();
+  }
+  assert.equal(spoken.length,0);
 });

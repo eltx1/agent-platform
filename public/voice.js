@@ -51,6 +51,15 @@ export function phraseScore(expected,heard){
   return {errors:row.at(-1),words:target.length};
 }
 
+export function playbackHint(code,tr){
+  switch(code){
+    case 'tts_empty':return tr('المتصفح مش لاقي أصوات للقراءة. فعّل تحويل النص لكلام في إعدادات الجهاز أو جرّب متصفح تاني.','No reading voices found. Enable text-to-speech in device settings or try another browser.');
+    case 'tts_language':return tr('مفيش صوت متاح للغة دي. نزّل صوت للغة المختارة من إعدادات الجهاز أو غيّر لغة الصوت.','Install a voice for this language in device settings or change the voice language.');
+    case 'tts_blocked':return tr('المتصفح منع تشغيل الصوت. اسمح للصوت على الموقع واضغط اختبار السماعة.','Allow sound for this site, then tap Test speaker.');
+    case 'tts_error':return tr('تعذّرت القراءة. راجع مخرج الصوت وخدمة تحويل النص لكلام وجرّب اختبار السماعة تاني.','Check your audio output and text-to-speech service, then try Test speaker again.');
+  }
+}
+
 // Each invocation owns the microphone OR playback. Late events from a stopped
 // session cannot submit another message or turn the microphone back on.
 let activeSpeech;
@@ -98,17 +107,39 @@ export function speechDevice(){
           }else send(packet).then(d=>finish(d.event,d.text),()=>finish('error'));
           return;
         }
-        if(action==='speak'?(!tts||!window.SpeechSynthesisUtterance):!Recognition)return finish('unavailable');
+        if(action==='speak'&&(!tts||!window.SpeechSynthesisUtterance))return finish('tts_empty');
+        if(action!=='speak'&&!Recognition)return finish('unavailable');
         if(action==='speak'){
-          const line=new SpeechSynthesisUtterance(text);
+          const line=new window.SpeechSynthesisUtterance(text);
           line.lang=lang;
-          const voices=tts.getVoices(),tag=v=>v.lang.toLowerCase().replace('_','-');
-          const voice=voices.find(v=>tag(v)===lang.toLowerCase())||voices.find(v=>tag(v).split('-')[0]===lang.split('-')[0]);
-          if(voice)line.voice=voice;
-          line.onend=()=>finish('done');
-          line.onerror=()=>finish('error');
-          cleanup=()=>{line.onend=line.onerror=null;tts.cancel()};
-          tts.speak(line);
+          // Browser voice inventories can arrive asynchronously in several batches.
+          // Only use a regional fallback within the requested language.
+          let waiting,started=false;
+          const changed=()=>play(false);
+          const detach=()=>{clearTimeout(waiting);tts.removeEventListener?.('voiceschanged',changed)};
+          cleanup=()=>{
+            detach();line.onend=line.onerror=null;
+            if(started)try{tts.cancel()}catch{}
+          };
+          function play(last){
+            if(done||started)return;
+            try{
+              const voices=tts.getVoices(),tag=v=>(v.lang||'').toLowerCase().replace('_','-');
+              const voice=voices.find(v=>tag(v)===lang.toLowerCase())||voices.find(v=>tag(v).split('-')[0]===lang.split('-')[0]);
+              if(!voice){
+                if(last)finish(voices.length?'tts_language':'tts_empty');
+                return;
+              }
+              started=true;detach();line.voice=voice;
+              line.onend=()=>finish('done');
+              line.onerror=e=>finish(e.error==='not-allowed'?'tts_blocked':
+                ['language-unavailable','voice-unavailable'].includes(e.error)?'tts_language':'tts_error');
+              tts.speak(line);
+            }catch{finish('tts_error')}
+          }
+          tts.addEventListener?.('voiceschanged',changed);
+          waiting=setTimeout(()=>play(true),1200);
+          play(false);
         }else{
           const mic=new Recognition();
           mic.lang=lang;mic.continuous=false;mic.interimResults=true;
@@ -180,7 +211,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   const preferences=new Map();
   function lost(s,e){
     if(session!==s)return;
-    stop();show('idle',errors[e.message]?.()||errors.talk_offline());
+    stop();show('idle',playbackHint(e.message,tr)||errors[e.message]?.()||errors.talk_offline());
   }
   async function connect(s){
     show('connecting',tr('بنوصل بالمحادثة المباشرة…','Connecting to live voice…'));
@@ -456,7 +487,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         if(!s.next)await new Promise(r=>setTimeout(r,280));
       }
     }catch(e){
-      if(live()){stop();show('idle',errors[e.message]?.()||explain(e.message)||errors.error())}
+      if(live()){stop();show('idle',playbackHint(e.message,tr)||errors[e.message]?.()||explain(e.message)||errors.error())}
     }finally{if(session===s)stop()}
   }
   start.onclick=loop;

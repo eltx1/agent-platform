@@ -102,3 +102,65 @@ test('actual relay strips schemas and stale tool results for opted-out jobs, and
   assert.deepEqual(f.holds,[estimates[0].textInput,estimates[1].estimatedInput]);
   assert.equal(f.bills.length,2);
 });
+
+test('closed arithmetic does not send the browser schema, but mixed instructions keep it',async t=>{
+  const f=fixture(t);
+  for(const title of ['Calculate 19 × 19 + 2. Return only the number.', 'احسبلي ١٩ × ١٩ + ٢، الناتج بس', 'What is (5+3)/4?', '٢ + ٥']){
+    assert.equal((await f.select(title)).browserEnabled,false,title);
+    assert.equal(f.holds.at(-1),120);
+  }
+  for(const title of ['Calculate 19 × 19 + 2. Then check example.com','احسب ٤+٥ وافتح الموقع','Visit 1-2.example.test','3/4 of today’s price','open https://example.com/a/2+4']){
+    assert.equal((await f.select(title)).browserEnabled,undefined,title);
+    assert.equal(f.holds.at(-1),902);
+  }
+});
+
+import {plainInput} from '../lib/effort.mjs';
+import {tokenBudget} from '../lib/token-budget.mjs';
+test('reserve from stable metered first turns, preserve owner, route, freshness, headroom and actual billing',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const title='Compute 22 * 3', now=Date.now();
+  const estimate=(n=5600)=>plainInput(db,'a','fresh','light',title,n,now);
+  assert.equal(estimate(),5600);
+  db.exec(`CREATE TABLE plans(code TEXT PRIMARY KEY); INSERT INTO plans VALUES('Starter');
+    CREATE TABLE users(id TEXT PRIMARY KEY);INSERT INTO users VALUES('a');
+    CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state);
+    CREATE TABLE ai_task_kind(job TEXT PRIMARY KEY,kind);
+    CREATE TABLE ai_ledger(work TEXT PRIMARY KEY,owner,route,channel,input,created);
+    CREATE TABLE relay_timings(work TEXT PRIMARY KEY,toolBytes);
+    CREATE TABLE agent_adaptive(job TEXT PRIMARY KEY);INSERT INTO agent_adaptive VALUES('fresh');
+    CREATE TABLE agent_activity(job,kind);
+    CREATE TABLE agent_options(job TEXT PRIMARY KEY);`);
+  const budget=tokenBudget(db,{live:true,active:true});
+  for(let i=0;i<5;i++){
+    assert.equal(estimate(),5600);
+    const job='prev'+i, work=job+'/x';
+    db.prepare("INSERT INTO agent_jobs VALUES(?,'a','complete')").run(job);
+    db.prepare("INSERT INTO ai_task_kind VALUES(?,'simple')").run(job);
+    db.prepare("INSERT INTO agent_adaptive VALUES(?)").run(job);
+    db.prepare("INSERT INTO agent_activity VALUES(?,'agent-request'),(?,'agent-response')").run(job,job);
+    db.prepare("INSERT INTO relay_timings VALUES(?,0)").run(work);
+    db.prepare("INSERT INTO ai_ledger VALUES(?,'a','light','agent',?,?)").run(work,3670+i,now-i);
+    db.prepare("INSERT INTO token_calls VALUES(?,'a','Starter','agent',0,1,6000,3680,'actual')").run(work);
+  }
+  assert.equal(estimate(),4760);
+  assert.equal(estimate(7000),7000);
+  for(const change of [
+    "UPDATE ai_ledger SET owner='b'","UPDATE ai_ledger SET route='other'","UPDATE ai_ledger SET created=1",
+    "UPDATE ai_ledger SET input=3900 WHERE work='prev1/x';UPDATE ai_ledger SET input=3040 WHERE work='prev2/x'",
+    "UPDATE relay_timings SET toolBytes=42","UPDATE token_calls SET status='estimated'",
+    "INSERT INTO agent_options VALUES('fresh')","INSERT INTO agent_activity VALUES('fresh','page-read')",
+    "DELETE FROM agent_adaptive WHERE job='fresh'","UPDATE agent_jobs SET state='paused'"]){
+    db.exec('SAVEPOINT check_sample;'+change);
+    assert.equal(estimate(),5600,change);
+    db.exec('ROLLBACK TO check_sample;RELEASE check_sample');
+  }
+  budget.override('a','Starter',5000);
+  const policy={plan:'Starter',channel:'agent'};
+  assert.throws(()=>budget.hold('raw','a',policy,1536,5600,now),/token_cap/);
+  assert.equal(budget.hold('ok','a',policy,1536,estimate(),now),240);
+  assert.equal(budget.balance('a','Starter',now).remaining,0);
+  budget.settle('ok','a',{prompt_tokens:3690,completion_tokens:2},()=>{});
+  assert.equal(budget.balance('a','Starter',now).remaining,1308);
+});

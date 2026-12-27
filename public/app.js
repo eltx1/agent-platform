@@ -606,7 +606,7 @@ function composer(){
  const box=$('tokenPlan');box.hidden=!state.user||!state.inference||!!tool;
  if(budgetKey!==budgetState){
    budgetKey=budgetState;box.replaceChildren();
-   if(!box.hidden)estimateBox({root:box,add:node,request,tr:(ar,en)=>language==='ar'?ar:en,
+   if(!box.hidden)estimateBox({root:box,add:node,request,perCall:mode==='agent'&&state.privateBrowserLive,tr:(ar,en)=>language==='ar'?ar:en,
      current:()=>budgetKey===budgetState,read:()=>({text:$('prompt').value,channel:mode}),
      button:(label,fn)=>chatButton(label,()=>fn().catch(report)),
      field:(parent,text)=>{const wrap=node('label',text),item=node('input','');item.maxLength=10;wrap.append(item);parent.append(wrap);return item}

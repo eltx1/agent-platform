@@ -122,3 +122,17 @@ test('rollback both sources and all account changes if either pool becomes empty
  assert.equal(read('chat').models.length,3);
  assert.equal(db.prepare('SELECT count(*) n FROM provider_connections').get().n,3);
 });
+
+import {benchmarkReport} from '../lib/model-evals.mjs';
+test('live benchmark snapshot excludes account pins, stale evidence and error text',async()=>{
+  const {db}=setup();
+  const j=reserve(db,now);finish(db,j,{score:.75,ms:2},null,now);
+  const rows=benchmarkReport(db,now);
+  assert.deepEqual(rows.find(r=>r.model===j.m.model).grades[j.kind],[75,1,0]);
+  assert.doesNotMatch(JSON.stringify(rows),/pin|allowedConnection|history/);
+  assert.equal(benchmarkReport(db,now+16*day)[0].grades[j.kind][0],null);
+  const api=evaluationLink(db,'test');
+  const send=(_,o)=>Response.json(api.accept(JSON.parse(o.body)));
+  await exchange('test',{chat:3,agent:2,remaining:0,connected:0,removedChat:1,removedAgent:1,removedAccounts:1,benchmarks:rows},send);
+  assert.deepEqual(api.status().benchmarks,rows);
+});

@@ -241,3 +241,8 @@ body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
 @media(max-width:350px){
  #desk .workspace-starter{font-size:.76rem;padding:7px;gap:4px}
 }
+
+#desk #effortBar:not([hidden]){display:flex;grid-column:1/-1;min-width:0;align-items:center;gap:10px;flex-wrap:wrap;margin:3px 0 6px}
+#desk #taskEffort{box-sizing:border-box;width:auto;max-width:100%;border:1px solid var(--line,#cbd5df);padding:6px 10px;border-radius:14px;font:inherit;font-weight:600;font-size:13px;min-height:34px;cursor:pointer}
+#desk #effortRange{font-size:12px;line-height:1.4;flex:1 1 130px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#desk #effortRange.over{color:#b45309;font-weight:650}

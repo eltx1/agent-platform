@@ -256,10 +256,16 @@ const registration=githubSetup(db,{origin});
 const googleRegistration=googleSetup(db,{origin});
 const workAccounts=workSources(db,{origin,registered:registration.client,googleRegistered:googleRegistration.client});
 const repository=githubWorkspace(db,workAccounts.repository);
+import {recentCosts} from './lib/effort.mjs';
 import {evaluationLink} from './lib/evaluation-link.mjs';
-const evalLink=evaluationLink(db,gatewayKey);
+import {performanceSchema,performanceReport,observeModel,signals} from './lib/model-performance.mjs';
+performanceSchema(db);
+const evalLink=evaluationLink(db,gatewayKey,()=>signals(performanceReport(db)));
 const stages=stageTimings(db);
-const agentAccess=agentPolicy(db,{relayStats:stages.relay,output,repository,blockedTurn:jobs.blockedTurn,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
+const agentAccess=agentPolicy(db,{relayStats:(work,timing,meta)=>{
+  if(!meta?.rejected)stages.relay(work,timing);
+  observeModel(db,work,timing,meta);
+},output,repository,blockedTurn:jobs.blockedTurn,canUse:engineLink.canUse,browserEnabled:owner=>engineLink.canUse(owner,'browser'),key:gatewayKey,readerKey:routing.live?process.env.LORD_TENANT_KEY:null,live:routing.enabled,product,ai});
 const rooms=liveRooms(db);
 setInterval(()=>rooms.sweep(),10000).unref();
 const python=pythonCells({routing,authorized:id=>engineLink.canUse(id,'coding')&&
@@ -482,9 +488,15 @@ async function chat(req,res,user,data) {
             send({type:'wait',stage:'reserved'});
             return allowed;
           },
-          cancel:()=>product.budget.cancel(workId,user.id),
-          record:(usage,timing)=>{
-            if(product.budget.settle(workId,user.id,usage,()=>ai.meter(workId,user.id,policy,usage)))stages.relay(workId,timing);
+          cancel:timing=>{
+            product.budget.cancel(workId,user.id);
+            observeModel(db,workId,timing,{channel:policy.channel,kind,rejected:true});
+          },
+          record:(usage,timing,truncated)=>{
+            if(product.budget.settle(workId,user.id,usage,()=>ai.meter(workId,user.id,policy,usage))){
+              stages.relay(workId,timing);
+              observeModel(db,workId,timing,{channel:policy.channel,kind,truncated});
+            }
           },
           valid:()=>{
           if(principal(req)?.id!==user.id)return false;
@@ -587,7 +599,7 @@ async function serveChat(req,res,user,data){
 async function api(req,res,path) {
   if(req.method==='POST'&&path==='/_local/media-generation')return creative.relay(req,res);
   if(req.method==='POST'&&path==='/api/ops/evaluation'&&origin==='https://lordai.net'){
-    const reply=evalLink.accept(await readBody(req,4096));
+    const reply=evalLink.accept(await readBody(req,65536));
     if(!reply)throw fail(404,'not_found');
     return json(res,200,reply);
   }
@@ -725,7 +737,7 @@ async function api(req,res,path) {
     const report=ai.read(user,new URL(req.url,origin).searchParams.get('month'));
     const connections=Object.fromEntries(Object.entries(workAccounts.status(user.id)).map(([k,v])=>[k,!!v.configured]));
     const cap=await brokerCapacity(routing,{bootSamples:true});
-    return json(res,200,{...report,connections,stages:stages.report(report.month),router:stages.router(report.month),catalogAudit:evalLink.status(),
+    return json(res,200,{...report,connections,stages:stages.report(report.month),router:stages.router(report.month),catalogAudit:evalLink.status(),modelPerformance:performanceReport(db),
       boots:stages.bootReport(cap?.boots),routingAudit:routeAudit(report)});
   }
   if(req.method==='GET'&&path==='/api/mobile/android')return json(res,200,android.get());
@@ -769,7 +781,7 @@ async function api(req,res,path) {
       delete row.format;
       delete row.hasContext;
     }
-    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,threads:user?threads.list(user.id):[],googleClientId,googleFirebase,
+    return json(res,200,{user:user?{handle:user.handle,language:accountLanguage(user),admin:product.admin(user),membership:product.entitlement(user.id)}:null,work,effortHistory:user&&routing.live?recentCosts(db,user.id):[],threads:user?threads.list(user.id):[],googleClientId,googleFirebase,
        passwordSignup:signupPolicy.get().passwordSignup,
        googleLink: user&&googleClientId ? (googleLogin.status(user.id)?'linked':db.prepare("SELECT 1 FROM users WHERE id=? AND hash!=''").get(user.id)?'available':null) : null,
        privateBrowser:routing.allowed(user),privateBrowserLive:routing.live&&routing.allowed(user),browserBinding:routing.allowed(user)?browser.binding(req):null,
@@ -1233,7 +1245,7 @@ async function api(req,res,path) {
     if(review&&!routing.route(user.id))throw fail(503,'offline');
     const draft=jobs.draft(user.id,title,data.sourceEntry??null,{
       includeSource:data.includeSource,includeAttachment:data.includeAttachment,format:data.format,
-      previous:data.previous,file:files.parse(data.file),run:review?false:data.run,requestId:data.requestId
+      effort:data.effort,previous:data.previous,file:files.parse(data.file),run:review?false:data.run,requestId:data.requestId
     });
     if(review&&desk.requireReview(user.id,draft.id,title))draft.review=true;
     return json(res,201,draft);

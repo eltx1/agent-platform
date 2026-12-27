@@ -3,9 +3,9 @@ import {studioDraft,previewNode,studioBrief,siteFields} from './studio-preview.j
 import {studioMedia} from './media-editor.js';
 import {documentFile} from './documents.js';
 
-export function estimateBox({root,add,button,field,tr:t,request,read,current,prepareEstimate,guides}){
+export function estimateBox({root,add,button,field,tr:t,request,read,current,prepareEstimate,guides,perCall=false}){
   const box=add('details','','lord-budget'),out=add('p'),rev=()=>JSON.stringify(read());
-  box.append(add('summary',t('تقدير التكلفة وخطة التنفيذ','Estimate cost & plan')));
+  box.append(add('summary',perCall?t('تكلفة استدعاء واحد','Single call estimate'):t('تقدير التكلفة وخطة التنفيذ','Estimate cost & plan')));
   const guide=guides?.length?field(box,t('أضف تعليمات مهارة للتقدير','Include skill instructions in estimate'),'',
     [['',t('الطلب وحده','Brief only')],...guides.map(x=>[x.id,t(...guideLabels(x))])]):null;
   let revision=0;

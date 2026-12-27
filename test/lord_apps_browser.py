@@ -41,11 +41,24 @@ def check_apps(page, origin):
                 assert video.locator("video").evaluate("v=>v.paused")
                 video.locator(".video-seek").nth(4).click()
                 assert video.locator("video").evaluate("v=>v.paused && Math.abs(v.currentTime - 1.8)<.08")
-                choices = video.locator('input[type=checkbox]')
-                expect(video.locator("input:checked")).to_have_count(3)
+                choices = video.locator('figure input[type=checkbox]')
+                expect(video.locator("figure input:checked")).to_have_count(3)
                 assert choices.nth(1).is_disabled()
                 choices.first.uncheck()
                 assert choices.nth(1).is_enabled()
+                # Low-memory browsers keep the default model only. Opening the
+                # panel loads the real helper but must never start a worker.
+                page.evaluate("""() => {
+                  Object.defineProperty(navigator,'deviceMemory',{value:2, configurable:true});
+                  window.videoWorkers=0;
+                  window.Worker=class extends Worker {constructor(...args){super(...args);window.videoWorkers++}};
+                }""")
+                model = video.locator(".video-local-model")
+                model.locator("summary").click()
+                expect(model).to_contain_text("65")
+                expect(model.locator("input[type=checkbox]")).to_have_count(0)
+                assert page.evaluate("window.videoWorkers") == 0
+                page.evaluate("() => { delete navigator.deviceMemory; window.Worker=Object.getPrototypeOf(window.Worker); }")
                 assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
                 assert not calls
             finally:
@@ -67,6 +80,13 @@ def check_apps(page, origin):
     page.keyboard.press("Escape")
     page.set_default_timeout(30000)
     expect(app).not_to_be_visible()
+    launch.click()
+    app.locator('[data-app="Designer"]').click()
+    app.locator('.apps-form input').first.fill("Private headline")
+    app.locator('textarea').fill("Only the garden")
+    app.locator('.apps-actions button').last.click()
+    expect(page.locator('#mediaPrompt')).to_have_value('Only the garden')
+    page.locator('#closeMedia').click()
     check_video_turn(page, origin)
 
 
@@ -111,6 +131,25 @@ def check_video_turn(page, origin):
         route.fulfill(status=200, content_type="application/x-ndjson",
                       body='{"type":"delta","delta":"Scene estimate"}\n{"type":"done","truncated":false}\n')
 
+    def optional_model(route):
+        # Stub only the local recognizer. Its sole media argument must already
+        # be the chosen slice of the decoded clip, never the original file.
+        route.fulfill(content_type="text/javascript", body="""
+          export const speechDownloadMB=65,speechEnhancedMB=195;
+          export const speechSupported=()=>true;
+          window.videoPasses=0;window.qualitySelections=[];
+          export async function recognizeSpeech(input,locale,signal,progress,options){
+            window.qualitySelections.push(options);
+            if(!(input instanceof AudioBuffer)||Math.abs(input.duration-1.6)>.001||
+              locale!=='en-US'||!input.getChannelData(0).some(s=>Math.abs(s)>.02))throw Error('audio');
+            progress({phase:'recognizing',percent:40});
+            if(++window.videoPasses===1)await new Promise((_,reject)=>{
+              signal.addEventListener('abort',()=>reject(new DOMException('stopped','AbortError')),{once:true});
+            });
+            return {text:'Private model words',gaps:[{start:.1,end:.5}],segments:[{start:.7,end:1.02,text:'Private model words'}]};
+          }
+        """)
+
     def reject_work(route):
         route.fulfill(status=400, json={'error': 'invalid_file'})
 
@@ -118,12 +157,14 @@ def check_video_turn(page, origin):
         page.set_default_timeout(10000)
         page.route("**/api/state", vision_state)
         page.route("**/api/chat", vision_turn)
+        page.route("**/offline-speech.js*", optional_model)
         # Intercept the draft before it can persist or affect another test.
         page.route("**/api/work", reject_work)
         page.goto(origin + "/#agent")
         page.reload()
         # Exercise the real clip track, stub only the platform speech decoder.
         page.evaluate("""() => {
+          Object.defineProperty(navigator,'deviceMemory',{value:8,configurable:true});
           window.SpeechRecognition = class {
             get processLocally(){return this.local}
             set processLocally(on){this.local=on}
@@ -157,6 +198,48 @@ def check_video_turn(page, origin):
         expect(captions).to_be_disabled()
         dialogue.fill("")
         expect(captions).to_be_enabled()
+        model = video.locator(".video-local-model")
+        model.locator("summary").click()
+        assert video.locator("select option").all_text_contents()[:4] == ["ar-EG", "ar-SA", "ar-AE", "ar-JO"]
+        expect(model).to_contain_text("65")
+        expect(model).to_contain_text("195")
+        quality = model.get_by_role("checkbox")
+        expect(quality).not_to_be_checked()
+        assert page.evaluate("window.videoPasses") == 0 and not turns
+        model.locator("input[type=number]").first.fill("1.2")
+        model.locator("input[type=number]").last.fill("2.8")
+        run = model.get_by_role("button", name="تنزيل النموذج عند الحاجة والتفريغ محليًا")
+        run.click()
+        expect(model.get_by_role("status")).to_contain_text("40%")
+        expect(quality).to_be_disabled()
+        assert page.evaluate("window.qualitySelections") == [{}]
+        model.get_by_role("button", name="إلغاء التفريغ المحلي").click()
+        expect(model.get_by_role("status")).to_contain_text("أُلغي")
+        expect(dialogue).to_have_value("")
+        quality.check()
+        run.click()
+        draft_box = model.locator("textarea")
+        expect(draft_box).to_have_value("[1.9–2.22s] Private model words")
+        expect(dialogue).to_have_value("")
+        expect(model.get_by_role("status")).to_contain_text("1.3–1.7s")
+        assert page.evaluate("window.videoPasses") == 2 and not turns
+        assert page.evaluate("window.qualitySelections") == [{}, {"quality": "small"}]
+        draft_box.fill("[1.9–2.22s] Checked words")
+        model.get_by_role("button", name="إضافة النص المراجع للحوار").click()
+        expect(dialogue).to_have_value("[1.9–2.22s] Checked words")
+        video.get_by_text("راجع الحوار مع الفيديو", exact=True).click()
+        video.get_by_role("button", name="1.9s · Checked words").click()
+        expect(video.locator("video + p")).to_have_text("Checked words")
+        assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        dialogue.fill("")
+        # Unapproved model output must still be absent from the task.
+        expect(model.locator("input[type=number]").first).to_have_value("2.8")
+        model.locator("input[type=number]").first.fill("1.2")
+        model.locator("input[type=number]").last.fill("2.8")
+        run.click()
+        expect(draft_box).to_have_value("[1.9–2.22s] Private model words")
+        expect(dialogue).to_have_value("")
+        assert not turns
         captions.set_input_files(dict(name="dialogue.vtt", mimeType="text/vtt",
                                       buffer=b"WEBVTT\n\n00:00.500 --> 00:01.800\nPrivate dialogue"))
         expect(dialogue).to_have_value("[0.5–1.8s] Private dialogue")
@@ -168,15 +251,15 @@ def check_video_turn(page, origin):
           const frame = new VideoFrame(v);
           try { return frame.duration > 0 } finally { frame.close() }
         }''')
-        choices = video.locator('input[type=checkbox]')
+        choices = video.locator('figure input[type=checkbox]')
         choices.first.uncheck()
-        video.locator('input:checked').first.uncheck()
+        video.locator('figure input:checked').first.uncheck()
         video.locator("video").evaluate('''v => new Promise(resolve=>{
           v.addEventListener("seeked",resolve,{once:true}); v.currentTime=.71;
         })''')
         video.locator("div > button").first.click()
         expect(choices).to_have_count(11)
-        expect(video.locator("input:checked")).to_have_count(2)
+        expect(video.locator("figure input:checked")).to_have_count(2)
         assert not turns
         video.locator(":scope > button").first.click()
         descriptions = video.locator("textarea").first
@@ -201,6 +284,7 @@ def check_video_turn(page, origin):
         draft = request.value.post_data_json
         assert "Private edit goal" in draft["title"] and draft["run"] is False
         assert "data:image" not in json.dumps(draft) and "Private dialogue" not in json.dumps(draft)
+        assert "Private model words" not in json.dumps(draft)
         evidence = json.loads(draft["file"]["content"])
         assert evidence["visualNotes"] == "Reviewed scene" and len(evidence["visualFrameSeconds"]) == 2
         assert evidence["visualFrameSeconds"][0] == .71
@@ -222,6 +306,7 @@ def check_video_turn(page, origin):
     finally:
         page.unroute("**/api/work", reject_work)
         page.unroute("**/api/chat", vision_turn)
+        page.unroute("**/offline-speech.js*", optional_model)
         page.unroute("**/api/state", vision_state)
         page.set_default_timeout(30000)
         page.reload()

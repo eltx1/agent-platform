@@ -1,27 +1,40 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {phraseScore,playbackHint,speechDevice,speechKey,stopTalking,voiceChoices} from '../public/voice.js';
+import {canDictate,phraseScore,playbackHint,speechDevice,speechKey,stopTalking,voiceChoices} from '../public/voice.js';
 import {spokenIntent} from '../public/task-space.js';
 
 test('speech controls handle accent spellings without acting on embedded instructions',()=>{
   for(const text of ['وَصَلْتي لِفِين دلوقتي؟','لو سمحتي، احنا فين دلوقتي','يَا لورد إيه آخر أخبار المهمة النهارده؟',
     'وصلنا لفين في المهمة؟','وش آخر أخبار المهمة اليوم','شو آخر أخبار المهمة اليوم','لوين وصلت بالمهمة؟',
+    'بعد إذنك، إحنا وصلنا لفين لحد دلوقتي؟','ممكن تطمنيني على الشغل؟','إحنا عملنا إيه لحد دلوقتي؟','إيه اللي خلص من المهمة؟',
+    'وين وصلنا الحين؟','المهمة أخبارها إيه','شو صار بالمهمة؟','يا لورد، وين وصل الشغل؟','وصلنا لوين هلا؟',
     'How’s the task going?', 'How far did you get please?'])assert.equal(spokenIntent(text),'status',text);
   for(const text of ['اسْتَهْلَكْتِ كام توكن؟','استخدمنا كام توكنز','استهلكت كم توكن','صرفنا قد إيه؟',
-    'كام توكن اتصرف؟','كم توكن استخدمنا؟','Token usage','How many tokens have we used?'])assert.equal(spokenIntent(text),'usage',text);
+    'كام توكن اتصرف؟','كم توكن استخدمنا؟','قديش استهلكنا؟','استهلاك المهمة كام؟','المهمة أخدت كام توكن؟',
+    'كام توكن استهلكنا لحد دلوقتي','Token usage','How many tokens have we used?'])assert.equal(spokenIntent(text),'usage',text);
   for(const text of ['خلصتي إيه واطلبي استرداد','اقفلي المهمة','وقف المهمة دلوقتي','وقف الصوت وامسح المهمة',
-    'Stop the task','Do not stop listening','Approve now','How many tokens do I have left?','افتح آخر ملف']){
+    'Stop the task','Do not stop listening','Approve now','How many tokens do I have left?','افتح آخر ملف',
+    'لو سمحتي اقفلي المايك وابعتي الرد','ممكن تشوفي وصلتي لفين وتكملي؟','استهلاك المهمة كام وكم باقي؟','قديش ضل معي؟']){
     assert.equal(spokenIntent(text),'direction',text);
     assert.equal(stopTalking(text,true),false,text);
   }
-  for(const text of ['أوقفي الصوت!','يا لورد، اقفلي المكالمة','stop listening','End the call.'])assert.ok(stopTalking(text),text);
+  for(const text of ['أوقفي الصوت!','يا لورد، اقفلي المكالمة','بعد إذنك، سكّري المايك','اطفي الصوت يا لورد','اقفل الميكروفون من فضلك','وقفي المايكروفون','stop listening','End the call.'])assert.ok(stopTalking(text),text);
   for(const text of ['وقف','بس كدة','كفاية كده','خلاص كده','Stop.']){
     assert.ok(stopTalking(text,true),text);
     assert.equal(stopTalking(text),false,text);
   }
 });
+test('one-shot microphone capture is separate from the native speech bridges',()=>{
+  const web={MediaRecorder:class{},navigator:{mediaDevices:{getUserMedia(){throw Error('do not record')}}}};
+  assert.equal(canDictate(web),true);
+  assert.equal(canDictate({...web,LordSpeech:{}}),false);
+  assert.equal(canDictate({...web,webkit:{messageHandlers:{LordSpeech:{}}}}),false);
+  assert.equal(canDictate({...web,navigator:{...web.navigator,userAgent:'AgentPlatformIOS/1'}}),false);
+  assert.equal(canDictate({navigator:web.navigator}),false);
+});
 test('one-phrase word error rate counts omitted, inserted and substituted words',()=>{
+  assert.equal(speechKey('١٥ و ۲۳'),'15 و 23');
   assert.equal(speechKey('إيه، آخِر أخبـار ١٥ ؟'),'ايه اخر اخبار 15');
   assert.deepEqual(phraseScore('إيه آخر أخبار المهمة النهارده','ايه اخِر اخبار المهمة النهارده؟'),{errors:0,words:5});
   assert.deepEqual(phraseScore('إيه آخر أخبار المهمة النهارده','ايه اخبار الشغل النهارده'),{errors:2,words:5});

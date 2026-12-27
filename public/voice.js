@@ -15,10 +15,12 @@ export function voiceChoices(client){
   return speechLocales.filter(([id])=>!limited||id==='ar-EG'||id==='en-US');
 }
 export function voicePicker(select,tr,previous){
-  select.replaceChildren(...voiceChoices(window).map(([tag,label])=>new Option(label,tag)));
+  const choices=voiceChoices(window),base=tr('ar-EG','en-US');
+  select.replaceChildren(...choices.map(([tag,label])=>new Option(label,tag)));
   select.setAttribute('aria-label',tr('لغة الصوت','Voice language'));
-  select.value=previous||tr('ar-EG','en-US');
-  if(!select.value)select.value=tr('ar-EG','en-US');
+  const preferred=(navigator.languages||[]).find(tag=>tag.startsWith(base.slice(0,3))&&choices.some(([id])=>id===tag));
+  select.value=previous||preferred||base;
+  if(!select.value)select.value=base;
 }
 // Normalize recognition spelling variants only for local controls and scoring.
 // Submitted utterances and direction drafts always retain their original text.
@@ -26,12 +28,17 @@ export function speechKey(text){
   return text.normalize('NFKC').toLowerCase().replace(/[’]/gu,"'")
     .replace(/[\u0640\u064b-\u065f\u0670]/gu,'').replace(/[أإآٱ]/gu,'ا').replace(/ى/gu,'ي')
     .replace(/[٠-٩]/gu,d=>String(d.charCodeAt(0)-1632))
+    .replace(/[۰-۹]/gu,d=>String(d.charCodeAt(0)-1776))
     .replace(/[^\p{L}\p{N}']+/gu,' ').trim();
 }
+export function spokenCommand(text){
+  return speechKey(text).replace(/^(?:(?:لو سمحتي?|يا لورد|من فضلك|بعد اذنك|ممكن|please) )+/u,'')
+    .replace(/ (?:لو سمحتي?|يا لورد|من فضلك|بعد اذنك|please)$/u,'');
+}
 export function stopTalking(text,short=false){
-  const key=speechKey(text);
-  return /^(?:(?:please )?(?:stop listening|pause voice|stop talking|end (?:the )?(?:call|voice chat))|(?:يا لورد )?(?:وقف|اوقف|وقفي|اوقفي|اقفل|اقفلي|انهي) (?:الصوت|المكالم[هة]|المحادث[هة] الصوتي[هة]|الاستماع))$/u.test(key)||
-    short&&/^(?:stop|توقف[ي]?|وقف[ي]?|كفاي[هة](?: كد[هة])?|(?:بس|خلاص) كد[هة])$/u.test(key);
+  const key=spokenCommand(text);
+  return /^(?:stop listening|pause voice|stop talking|end (?:the )?(?:call|voice chat)|(?:ا?وقفي?|ا?قفلي?|سكري?|انهي|اطفي|اقطعي?) (?:الصوت|المكالم[هة]|المحادث[هة] الصوتي[هة]|الاستماع|المايك|الم(?:اي|ي)كر(?:و)?فون))$/u.test(key)||
+    short&&/^(?:stop|توقفي?|وقفي?|كفاي[هة](?: كد[هة])?|(?:بس|خلاص) كد[هة]|خلص هيك|بس خلاص)$/u.test(key);
 }
 // Levenshtein distance on words. Insertions may make WER greater than 100%.
 // This is a single prompted phrase score, never a claim about an accent.
@@ -58,6 +65,177 @@ export function playbackHint(code,tr){
     case 'tts_blocked':return tr('المتصفح منع تشغيل الصوت. اسمح للصوت على الموقع واضغط اختبار السماعة.','Allow sound for this site, then tap Test speaker.');
     case 'tts_error':return tr('تعذّرت القراءة. راجع مخرج الصوت وخدمة تحويل النص لكلام وجرّب اختبار السماعة تاني.','Check your audio output and text-to-speech service, then try Test speaker again.');
   }
+}
+
+// Independent, one-shot recorder. Only an explicit click can open the mic.
+// No request carries audio, and a successful transcript is always a draft.
+export function canDictate(client=window){
+  return !client.LordSpeech&&!client.webkit?.messageHandlers?.LordSpeech&&
+    !/AgentPlatform(?:Android|IOS)\//.test(client.navigator?.userAgent||'')&&
+    !!(client.MediaRecorder&&client.navigator?.mediaDevices?.getUserMedia);
+}
+export function localSpeechLabel(tr){
+  return tr('إملاء على الجهاز','On-device dictation');
+}
+export function localDictation({locale,tr,signal,active}){
+  if(signal.aborted||!active()||!canDictate())return Promise.resolve(null);
+  return new Promise(resolve=>{
+    function node(tag,label=''){
+      const item=document.createElement(tag);
+      item.textContent=label;
+      if(tag==='button')item.type='button';
+      return item;
+    }
+    const panel=node('dialog'),title=node('h2',localSpeechLabel(tr)),note=node('small'),status=node('p');
+    const actions=node('div'),audio=node('audio'),record=node('button'),finish=node('button'),convert=node('button');
+    const enhanced=node('label'),quality=node('input');
+    quality.type='checkbox';enhanced.hidden=true;
+    const cancel=node('button',tr('إلغاء','Cancel')),controller=new AbortController();
+    const abort=()=>close(null);
+    panel.className='creation-dialog voice-local';
+    panel.setAttribute('aria-label',title.textContent);
+    status.setAttribute('role','status');
+    status.textContent=tr('بنتأكد إن المتصفح بيدعم الإملاء…','Checking browser support…');
+    actions.className='voice-actions';
+    record.className=convert.className='primary';
+    record.textContent=tr('ابدأ التسجيل','Start recording');
+    finish.textContent=tr('أوقف التسجيل','Stop recording');
+    convert.textContent=tr('حوّل التسجيل لنص','Transcribe on device');
+    audio.controls=true;audio.preload='metadata';audio.setAttribute('aria-label',tr('اسمع تسجيلك','Review recording'));
+    audio.hidden=record.hidden=finish.hidden=convert.hidden=true;
+    actions.append(record,finish,convert,cancel);
+    panel.append(title,note,enhanced,status,audio,actions);
+    document.body.append(panel);
+    let stream,recorder,stopTimer,started,url,clip,closed=false,engine;
+    const monitor=setInterval(()=>{
+      if(!valid())return abort();
+      if(!finish.hidden){
+        const seconds=Math.max(0,Math.ceil((started+30000-performance.now())/1000));
+        const label=tr('بنسجّل… متبقي '+seconds+' ثانية','Recording… '+seconds+' seconds left');
+        if(status.textContent!==label)status.textContent=label;
+      }
+    },250);
+    function valid(){return !closed&&panel.open&&!signal.aborted&&!document.hidden&&active()}
+    function stopTracks(){
+      clearTimeout(stopTimer);
+      stream?.getTracks().forEach(t=>t.stop());stream=null;
+    }
+    function discard(){
+      if(recorder){
+        recorder.ondataavailable=recorder.onerror=recorder.onstop=null;
+        if(recorder.state!=='inactive')try{recorder.stop()}catch{}
+        recorder=null;
+      }
+      stopTracks();
+      if(url){
+        audio.pause();audio.removeAttribute('src');audio.load();
+        URL.revokeObjectURL(url);url=null;
+      }
+      clip=null;audio.hidden=finish.hidden=convert.hidden=true;
+    }
+    function close(value){
+      if(closed)return;
+      closed=true;clearInterval(monitor);controller.abort();
+      signal.removeEventListener('abort',abort);
+      discard();panel.close();panel.remove();resolve(value);
+    }
+    cancel.onclick=panel.oncancel=panel.onclose=abort;
+    signal.addEventListener('abort',abort,{once:true});
+    panel.showModal();
+    const messages={
+      unsupported:tr('المتصفح مش بيدعم الإملاء المحلي. جرّب جهاز تاني أو اكتب رسالتك.','On-device speech is unavailable here. Try another device or type instead.'),
+      download:tr('فشل تنزيل النموذج. راجع الاتصال والمساحة وجرب التحويل تاني.','Check your connection and available storage, then try transcribing again.'),
+      audio:tr('تعذّرت قراءة التسجيل. جرّب تسجّل تاني.','Could not read the recording. Try recording again.'),
+      limit:tr('التسجيل طويل أو حجمه كبير. سجّل مقطع أقصر.','Recording too long or large. Record a shorter clip.'),
+      'no-speech':tr('ما سمعتش كلام واضح. قرّب الميكروفون وسجّل تاني.','No clear speech detected. Move closer and record again.'),
+      timeout:tr('التحويل أخد وقت طويل. جرّب تسجيل أقصر.','Transcription timed out. Try a shorter clip.'),
+      busy:tr('فيه تحويل شغّال على الجهاز. استنى لما يخلص وجرب تاني.','Another transcription is running. Wait for it to finish and try again.'),
+      engine:tr('تعذّر تشغيل النموذج على الجهاز. جرّب تقفل تبويبات تانية أو اكتب رسالتك.','Could not start the on-device model. Close other tabs or type instead.')
+    };
+    import('./offline-speech.js').then(module=>{
+      if(!valid())return abort();
+      if(!module.speechSupported()){status.textContent=messages.unsupported;return}
+      engine=module;
+      const size=module.speechDownloadMB,more=module.speechEnhancedMB;
+      note.textContent=tr('التسجيل لحد ٣٠ ثانية وبيفضل على جهازك. أول تحويل بينزّل نموذج حوالي '+size+' ميجابايت وممكن يتحفظ في المتصفح. التحويل من غير توكنات. راجع النص قبل إرساله من باقتك.',
+        'Record up to 30 seconds. Audio stays on this device. First use downloads about '+size+' MB, which the browser can cache. Transcription uses no tokens. Review the text before sending with your plan.');
+      if(Number.isFinite(more)&&(navigator.deviceMemory==null||navigator.deviceMemory>=8)){
+        enhanced.append(quality,node('span',tr('نموذج أكبر · حوالي '+more+' ميجابايت. يفضّل على كمبيوتر بذاكرة ٨ جيجابايت أو أكتر. ممكن ياخد وقت أطول.',
+          'Larger model · about '+more+' MB. Best on a computer with 8 GB RAM or more. May take longer.')));
+        enhanced.hidden=false;
+      }
+      status.textContent=tr('الميكروفون مغلق','Microphone off');
+      record.hidden=false;
+    }).catch(()=>{if(valid())status.textContent=messages.unsupported});
+    function failed(message){
+      discard();record.hidden=quality.disabled=false;status.textContent=message;
+    }
+    record.onclick=async()=>{
+      if(!valid()||!engine||record.hidden)return;
+      discard();record.hidden=quality.disabled=true;
+      status.textContent=tr('في انتظار إذن الميكروفون…','Waiting for microphone access…');
+      try{
+        const input=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true}});
+        if(!valid()){input.getTracks().forEach(t=>t.stop());return abort()}
+        stream=input;
+        const rec=recorder=new MediaRecorder(stream,{audioBitsPerSecond:64000});
+        const chunks=[];let bytes=0;
+        rec.ondataavailable=({data})=>{
+          if(rec!==recorder||!data.size)return;
+          bytes+=data.size;
+          if(bytes>2*1024*1024)return failed(messages.limit);
+          chunks.push(data);
+        };
+        rec.onerror=()=>{if(rec===recorder)failed(messages.audio)};
+        rec.onstop=()=>{
+          if(rec!==recorder)return;
+          stopTracks();recorder=null;
+          if(!valid())return abort();
+          if(!bytes)return failed(messages.audio);
+          clip=new Blob(chunks,{type:rec.mimeType||chunks[0].type});
+          url=URL.createObjectURL(clip);audio.src=url;
+          finish.hidden=true;quality.disabled=false;
+          audio.hidden=convert.hidden=record.hidden=false;
+          record.textContent=tr('سجّل من جديد','Record again');
+          status.textContent=tr('الميكروفون مغلق. اسمع التسجيل أو حوّله لنص.','Microphone off. Listen or transcribe.');
+        };
+        rec.start(500);started=performance.now();
+        finish.hidden=false;
+        status.textContent=tr('بنسجّل…','Recording…');
+        stopTimer=setTimeout(stopRecording,30000);
+      }catch(e){
+        if(valid())failed(e.name==='NotAllowedError'?tr('اسمح باستخدام الميكروفون للموقع.','Allow microphone access for this site.'):messages.audio);
+        else abort();
+      }
+    };
+    function stopRecording(){
+      if(finish.hidden||!recorder)return;
+      finish.hidden=true;
+      try{if(recorder.state!=='inactive')recorder.stop()}catch{failed(messages.audio)}
+      stopTracks();
+    }
+    finish.onclick=stopRecording;
+    convert.onclick=async()=>{
+      if(!valid())return abort();
+      if(!clip||convert.hidden)return;
+      record.hidden=convert.hidden=audio.hidden=quality.disabled=true;audio.pause();
+      status.textContent=tr('بنحضّر النموذج على جهازك…','Preparing the local model…');
+      try{
+        const answer=await engine.recognizeSpeech(clip,locale,controller.signal,progress=>{
+          if(!valid())return;
+          const pct=Number.isFinite(progress.percent)?' '+Math.round(Math.max(0,Math.min(100,progress.percent)))+'%':'';
+          status.textContent=(progress.phase==='loading'?tr('تحميل النموذج…','Loading model…'):tr('تحويل الصوت لنص…','Transcribing…'))+pct;
+        },!enhanced.hidden&&quality.checked?{quality:'small'}:{});
+        if(!valid())return abort();
+        if(!answer?.text?.trim())throw Error('no-speech');
+        close(answer.text.trim());
+      }catch(e){
+        if(!valid()||e.name==='AbortError')return abort();
+        status.textContent=messages[e.message]||messages.engine;
+        record.hidden=convert.hidden=audio.hidden=quality.disabled=false;
+      }
+    };
+  });
 }
 
 // Each invocation owns the microphone OR playback. Late events from a stopped
@@ -204,7 +382,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   const tr=(ar,en)=>lang()==='ar'?ar:en;
   const device=speechDevice();
   const check=$('checkVoice'),option=$('bargeOption'),barge=$('bargeVoice');
-  const review=$('voiceReview'),draft=$('voiceDraft'),edit=$('voiceEdit'),send=$('voiceSend'),retry=$('voiceRetry');
+  const review=$('voiceReview'),draft=$('voiceDraft'),edit=$('voiceEdit'),send=$('voiceSend'),retry=$('voiceRetry'),local=$('voiceLocal');
   const test=$('voiceTest'),sample=$('testPhrase'),result=$('sampleResult'),mic=$('sampleMic'),speaker=$('sampleSpeaker');
   const control=(s,op,extra={})=>request('/api/talk',{op,callId:s.id,...extra});
   let session,closing;
@@ -233,11 +411,18 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     dialog.dataset.phase=phase;
     status.textContent=label;
     skip.hidden=phase!=='speaking';
+    local.hidden=phase!=='idle'||!canDictate();
   }
   function stop(){
     if(!session)return;
     const s=session;
     session=null;
+    s.recording?.abort();
+    local.hidden=!canDictate();
+    if(s.recording){
+      $('voicePreview').hidden=$('voiceInfo').hidden=false;
+      consent();
+    }
     s.dismiss?.();
     clearInterval(s.pulse);
     s.release?.();
@@ -307,8 +492,9 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     }catch(e){if(live())lost(s,e)}
     finally{if(session===s)stop()}
   }
-  function approve(s,words){
-    show('reviewing',tr('راجع رسالتك قبل الإرسال','Review your message before sending'));
+  function approve(s,words,restored=false){
+    show('reviewing',restored?tr('رجّعنا المسودة السابقة. راجعها قبل الإرسال.','Previous draft restored. Review it before sending.'):
+      tr('راجع رسالتك قبل الإرسال','Review your message before sending'));
     user.textContent=text.textContent='';
     draft.hidden=false;
     edit.lang=s.lang;edit.value=words;
@@ -321,7 +507,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         resolve(value);
       };
       s.dismiss=()=>done(null);
-      retry.onclick=()=>done(null);
+      retry.onclick=()=>{s.backup=edit.value;done(null)};
       edit.oninput=()=>{
         const tooLong=edit.value.length>edit.maxLength;
         $('voiceLimit').textContent=tooLong?errors.long():'';
@@ -356,6 +542,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     edit.setAttribute('aria-label',tr('عدّل الرسالة','Edit voice message'));
     send.textContent=tr('إرسال','Send message');
     retry.textContent=tr('تسجيل من جديد','Try again');
+    local.textContent=localSpeechLabel(tr);
     test.querySelector('summary').textContent=tr('اختبر اللهجة والسماعة','Check speech and playback');
     test.querySelector('small').textContent=tr('اقرأ الجملة بعد الضغط على اختبار الميكروفون. القياس يخص الجملة دي فقط. لا نرسل الاختبار للشات ولا نخصم توكنات.','Tap Test microphone, then read the phrase. The score covers this phrase only. No chat submission or token use.');
     mic.textContent=tr('اختبار الميكروفون','Test microphone');
@@ -374,6 +561,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     const started=performance.now();
     const s=session={id:crypto.randomUUID(),lang:locale.value};
     start.hidden=check.hidden=locale.disabled=barge.disabled=true;
+    local.hidden=true;
     try{
       await connect(s);
       if(session!==s)return;
@@ -400,11 +588,15 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     if(s.connected)s.next=listen(s);
     else show('thinking',tr('أوقفت القراءة. بنكمّل حفظ الرد…','Playback stopped. Finishing this turn…'));
   }
-  async function loop(){
-    if(session||document.hidden||!dialog.open||!owner())return;
+  async function loop(onDevice=false){
+    if(session||start.disabled||document.hidden||!dialog.open||!owner()||onDevice&&!canDictate())return;
     test.open=false;test.hidden=review.disabled=true;
     user.textContent=text.textContent='';
-    const s=session={account:owner(),lang:locale.value,review:review.checked,turn:0,id:liveTalk()?crypto.randomUUID():undefined};
+    const s=session={account:owner(),lang:locale.value,review:onDevice||review.checked,turn:0,id:!onDevice&&liveTalk()?crypto.randomUUID():undefined};
+    if(onDevice){
+      s.recording=new AbortController();
+      $('voicePreview').hidden=$('voiceInfo').hidden=option.hidden=true;
+    }
     const live=()=>session===s&&dialog.open&&!document.hidden&&owner()===s.account;
     start.hidden=check.hidden=true;pause.hidden=false;barge.disabled=locale.disabled=true;
     let silence=0;
@@ -422,23 +614,30 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
       while(live()){
         s.turn++;
         const currentThread=thread?.();
-        let {words,error:e}=await (s.next||listen(s));
+        if(onDevice)show('local',localSpeechLabel(tr));
+        let {words,error:e}=onDevice?{words:await localDictation({locale:s.lang,tr,signal:s.recording.signal,
+          active:()=>live()&&thread?.()===currentThread})}:await (s.next||listen(s));
         s.next=null;
+        if(!live())return;
+        if(thread?.()!==currentThread)throw Error('stopped');
+        const restored=!!s.backup?.trim()&&(onDevice&&!words||e&&['silence','timeout','denied','unavailable','error'].includes(e.message));
+        if(restored){words=s.backup;e=null}
+        s.backup=null;
+        if(onDevice&&!words){show('idle',errors.stopped());return}
         if(e){
           if(e.message==='silence'&&++silence<3){await new Promise(r=>setTimeout(r,500));continue}
           throw e;
         }
-        if(!live())return;
         if(!words?.trim())throw Error('silence');
         if(words.length>edit.maxLength&&!s.review)throw Error('long');
         silence=0;
-        if(stopTalking(words)){stop();show('idle',errors.stopped());return}
+        if(!onDevice&&!restored&&stopTalking(words)){stop();show('idle',errors.stopped());return}
         if(s.review){
-          words=await approve(s,words);
+          words=await approve(s,words,restored);
           if(!live())return;
+          if(thread?.()!==currentThread)throw Error('stopped');
           if(!words)continue;
         }
-        if(thread?.()!==currentThread)throw Error('stopped');
         user.textContent=words;text.textContent='';
         show('thinking',tr('بفكّر…','Thinking…'));
         let pending='',spoken=Promise.resolve(),audioError,answer='';
@@ -484,13 +683,15 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
           if(live())await control(s,'end');
         }
         if(!answer.trim())throw Error('error');
+        if(onDevice){show('idle',tr('وصل الرد. الميكروفون مغلق.','Reply received. Microphone off.'));return}
         if(!s.next)await new Promise(r=>setTimeout(r,280));
       }
     }catch(e){
       if(live()){stop();show('idle',playbackHint(e.message,tr)||errors[e.message]?.()||explain(e.message)||errors.error())}
     }finally{if(session===s)stop()}
   }
-  start.onclick=loop;
+  start.onclick=()=>loop();
+  local.onclick=()=>loop(true);
   end.onclick=clear;
   pause.onclick=()=>{stop();show('idle',errors.stopped())};
   skip.onclick=()=>interrupt(session);

@@ -41,6 +41,7 @@ The routes below require the current session except the public reader and the An
 
 | Route | Purpose |
 | --- | --- |
+| GET /api/speech-assets/{name} | [Pinned transcription assets](on-device-speech.md) for one-shot browser workers. No media input. |
 | POST /api/chat · GET /api/chat/status | Submit or check a metered turn by receipt |
 | GET /api/conversation · POST /api/conversation/fork · POST /api/conversation/instructions | Inspect owned entries, branch at a selected turn or update personal instructions |
 | POST /api/private-chat | Temporary text exchanges with usage accounting |

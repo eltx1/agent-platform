@@ -67,6 +67,7 @@ import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
+import {speechDelivery} from './lib/speech-delivery.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,6 +75,7 @@ import { fileURLToPath } from 'node:url';
 const derive = promisify(scrypt);
 const root = dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.DB_PATH || resolve(root, 'data/workspace.sqlite');
+const deliverSpeech=speechDelivery(resolve(dirname(dbPath),'speech-assets'));
 mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(dbPath,{timeout:5000});
 db.exec(`
@@ -116,7 +118,7 @@ staticFiles.set('/studio-preview.js',['studio-preview.js','text/javascript']);
 staticFiles.set('/result.js',['result.js','text/javascript']);
 staticFiles.set('/research-evidence.js',['research-evidence.js','text/javascript']);
 staticFiles.set('/media-editor.js',['media-editor.js','text/javascript']);
-for(const file of ['lord-apps.js','app-lab.js','translate-doc.js','video-analysis.js','video-sample.js'])staticFiles.set('/'+file,[file,'text/javascript']);
+for(const file of ['lord-apps.js','app-lab.js','translate-doc.js','video-analysis.js','video-sample.js','offline-speech.js','transcription-worker.js'])staticFiles.set('/'+file,[file,'text/javascript']);
 staticFiles.set('/lord.js',['lord.js','text/javascript']);
 staticFiles.set('/lord.css',['lord.css','text/css']);
 staticFiles.set('/skill-library.js',['skill-library.js','text/javascript']);
@@ -149,7 +151,7 @@ for (const [path, [, type]] of staticFiles) {
       staticFiles.has(uri) ? `${attr}="${uri}?v=${assetRevision}"` : match);
     assetBodies.set(path, Buffer.from(html));
   } else if (type === 'text/javascript') {
-    const code = source.toString().replace(/((?:from\s+|import\(\s*)['"]\.\/[\w.-]+\.js)(['"])/g, `$1?v=${assetRevision}$2`);
+    const code = source.toString().replace(/((?:from\s+|import\(\s*|new URL\(\s*)['"]\.\/[\w.-]+\.js)(['"])/g, `$1?v=${assetRevision}$2`);
     assetBodies.set(path, Buffer.from(code));
   } else if (type === 'application/manifest+json') {
     const manifest = JSON.parse(source);
@@ -681,6 +683,18 @@ async function api(req,res,path) {
     res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'public, max-age=60, must-revalidate',
       'Content-Length':Buffer.byteLength(contents)});
     return res.end(req.method==='GET'?contents:undefined);
+  }
+  if(path.startsWith('/api/speech-assets/')){
+    if(!user)throw fail(401,'login');
+    if(req.method!=='GET'||path!==req.url)throw fail(404,'not_found');
+    limit('speech-assets:'+user.id,36,60000);
+    try{
+      if(await deliverSpeech(path.slice('/api/speech-assets/'.length),res))return;
+    }catch{
+      if(!res.destroyed)throw fail(503,'speech_asset_unavailable');
+      return;
+    }
+    throw fail(404,'not_found');
   }
   if(path==='/api/setup/nvidia'){
     if(origin!=='https://lordai.net'||!user||req.url!==path)throw fail(404,'not_found');
@@ -1403,6 +1417,10 @@ const server=http.createServer(async(req,res)=>{
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
     }
+    // Only this isolated worker may compile WASM. The page and other workers
+    // retain their own policies. No cross-origin scripts or network access.
+    if(path==='/transcription-worker.js')res.setHeader('Content-Security-Policy',
+      "default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'none'; frame-ancestors 'none'");
     const file=staticFiles.get(path);
     if(file && (req.method==='GET' || req.method==='HEAD')){
       if(path==='/'){

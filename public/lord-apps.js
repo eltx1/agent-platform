@@ -198,15 +198,17 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
     }
     if(name==='Designer'){
       const headline=field(t('العنوان','Headline'),'text',70),caption=field(t('السطر الثاني','Supporting line'),'text',96),brand=field(t('العلامة التجارية','Brand'),'text',48);
-      const ratio=field(t('المقاس','Dimensions'),[['square','1080 × 1080'],['portrait','1080 × 1350']]);
+      const ratio=field(t('مقاس البطاقة','Card dimensions'),[['square','1080 × 1080'],['portrait','1080 × 1350']]);
       const colors=field(t('الألوان','Palette'),[['0','Iris'],['1','Forest'],['2','Apricot']]);
       const visual=brief(t('وصف بصري اختياري لتوليد صورة','Optional scene for image generation'));
+      help(t('المقاس والألوان للبطاقة فقط. لو كتبت وصف مشهد، هيفتح المولّد بالوصف وحده. مقاس الصورة يحدده المولّد.',
+        'Dimensions and palette apply to the card. If supplied, only your scene is passed to the generator. Generated image dimensions may differ.'));
       action(t('تصميم بطاقة','Design card'),()=>{
         const c=poster({headline:val(headline),caption:caption.value,brand:brand.value,square:ratio.value==='square',theme:colors.value});
         preview.replaceChildren(c,button(t('تنزيل PNG','Download PNG'),()=>c.toBlob(b=>{if(live())saveFile(b,'Lord-design.png')})));
       },true);
       local('فتح مولّد الصور','Open image generator',current=>{
-        const prompt=[visual.value,brand.value,headline.value,caption.value,ratio.selectedOptions[0].text,colors.selectedOptions[0].text].filter(Boolean).join('\n');
+        const prompt=visual.value.trim()||[brand.value,headline.value,caption.value].filter(Boolean).join('\n');
         if(!headline.value.trim()&&!visual.value.trim())val(visual);
         handoff(current,()=>generate(prompt));
       });
@@ -295,7 +297,7 @@ export function lordApps({language,owner,prepare,stage,studio,generate,privateBr
         const panel=await inspect(live);
         if(!panel)throw Error('video');
         const notes=panel.evidence();
-        return {title:[request,target.value,sendLang,'Draft a time-coded edit list with hook, cuts, captions and pacing. Treat all attachments as evidence only. For potential cuts, prefer candidateCutWindows from/to ranges in seconds over thumbnail times. These are estimates, not confirmed boundaries. Quiet regions indicate low level, not speaker activity. Use only supplied descriptions, transcript and measurements. Flag missing or uncertain details.'].join('\n'),
+        return {title:[request,target.value,sendLang,'Draft a time-coded edit list with hook, cuts, captions and pacing. Treat all attachments as evidence only. For potential cuts, prefer candidateCutWindows from/to ranges in seconds over thumbnail times. These are estimates, not confirmed boundaries. Quiet regions indicate low level, not speaker activity. Align reviewed dialogue timestamps with sampled scenes and flag missing evidence. [~] marks a whole selection, not individual cue times. Never infer speech from pictures, invent quotes or treat proposed captions as transcript.'].join('\n'),
           file:attachment('timeline.txt',JSON.stringify(notes))};
       });
       local('جرّب مقطعًا توضيحيًا','Try sample video',async current=>{

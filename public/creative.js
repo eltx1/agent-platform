@@ -73,6 +73,12 @@ export function creativePanel({owner,request,lang,refresh,explain}){
         const preview=el(x.kind==='image'?'img':'video');
         if(x.kind==='image'){preview.alt=x.prompt;preview.loading='lazy'}
         else{preview.controls=true;preview.playsInline=true;preview.preload='metadata'}
+        const dimensions=el('small');
+        const size=()=>{
+          const w=preview.naturalWidth||preview.videoWidth,h=preview.naturalHeight||preview.videoHeight;
+          if(w&&h)dimensions.textContent=tr('المقاس الأصلي ','Original size ')+w+' × '+h+' px';
+        };
+        preview.addEventListener(x.kind==='image'?'load':'loadedmetadata',size,{once:true});
         preview.src=url;
         const download=el('a',tr('تنزيل','Download'));
         download.href=url+'&download=1';download.download='';
@@ -85,7 +91,7 @@ export function creativePanel({owner,request,lang,refresh,explain}){
         const actions=el('div',null,'creation-actions');actions.append(download,remove);
         const editor=mediaEditor({source:preview,kind:x.kind,el,tr,live:()=>live(s)});
         item.dispose=editor.dispose;
-        item.append(preview,editor.box,actions);
+        item.append(preview,dimensions,editor.box,actions);
       }else item.append(el('strong',x.state==='running'?tr('جاري التوليد… تقدر تقفل النافذة وترجع هنا.','Generating… You can close this window and come back.'):
         problem(x.failure,tr)+tr(' ما أعدناش الطلب تلقائيًا.',' No automatic retry was made.')));
       if(card){card.dispose?.();card.replaceWith(item)}else list.append(item);

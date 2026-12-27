@@ -488,3 +488,8 @@ dialog.lord-apps::backdrop{background:#0c183680;backdrop-filter:blur(5px)}
 .lord-apps .lord-video video{display:block;width:100%;height:auto;max-height:36dvh;background:#11131a;border-radius:12px}
 .lord-apps .lord-video .video-seek{display:block;width:100%;min-height:0;margin-block:6px;padding:0;border:0;background:transparent}
 .lord-apps .lord-video .video-seek canvas{margin:0}
+
+.lord-video summary{cursor:pointer;font-weight:550}
+.lord-video details[open],.video-local-model > div{display:grid;gap:10px;min-width:0}
+.lord-video .video-model-quality{display:flex;align-items:center;gap:10px;cursor:pointer}
+.lord-video .video-model-quality input[type=checkbox]{flex:none;width:20px;height:20px;accent-color:var(--primary)}

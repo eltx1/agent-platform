@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {audioProfile,analyzeSound,compareFrame,keyframes,trackRecognizer,transcribeTrack,timedCaptions} from '../public/video-analysis.js';
+import {audioProfile,analyzeSound,compareFrame,keyframes,trackRecognizer,transcribeTrack,timedCaptions,speechDraft,speechCues,speechExcerpt} from '../public/video-analysis.js';
 import {sampleVideo} from '../public/video-sample.js';
 import {refineCuts} from '../public/app-lab.js';
 
@@ -233,4 +233,49 @@ test('corrupt, oversized, misordered, missing and out-of-clip captions cannot be
   for(const data of ['',Uint8Array.of(255),cue+'\u0000','x'.repeat(24001),cue+'\n\n00:00.100 --> 00:00.200\nOlder',
     cue+'\nSecond\n'+cue,'00:00.000 --> 00:00.000\nEmpty','00:00.000 --> 00:03.900\nToo late'])
     await assert.rejects(timedCaptions(new File([data],'captions.srt'),3),/video_captions/);
+});
+
+test('on-device drafts shift cue times to the original video and preserve words when alignment fails',()=>{
+  const full={text:'أهلا بك',segments:[{start:0,end:.5,text:'أهلا'},{start:.7,end:1.12,text:'بك'}]};
+  const draft=speechDraft(full,123,124.1);
+  assert.equal(draft.timed,true);
+  assert.equal(draft.content,'[123–123.5s] أهلا\n[123.7–124.1s] بك');
+  assert.deepEqual(speechCues(draft.content,140),[
+    {start:123,end:123.5,text:'أهلا'},{start:123.7,end:124.1,text:'بك'}
+  ]);
+  for(const segments of [[],[full.segments[1]],full.segments.slice().reverse(),
+    [{start:-1,end:1,text:full.text}],[{start:0,end:null,text:full.text}],null]){
+    const coarse=speechDraft({...full,segments},123,124.1);
+    assert.deepEqual(coarse,{content:'[~123–124.1s] أهلا بك',timed:false});
+    assert.deepEqual(speechCues(coarse.content,140),[]);
+  }
+  assert.deepEqual(speechCues('[1–1s] zero\n[10–12s] beyond clip\n[1-2s] caption',8),[{start:1,end:2,text:'caption'}]);
+  assert.throws(()=>speechDraft({text:'  '},0,5),/no-speech/);
+  assert.throws(()=>speechDraft({text:'x'.repeat(10000)},0,1),/long/);
+  assert.throws(()=>speechDraft(full,0,121),/limit/);
+});
+
+test('audio excerpt reads only the requested samples and cancels before touching the media',async t=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'AudioBuffer');
+  t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'AudioBuffer',descriptor);else delete globalThis.AudioBuffer});
+  globalThis.AudioBuffer=class{
+    constructor({numberOfChannels,length,sampleRate}){
+      this.length=length;this.sampleRate=sampleRate;this.numberOfChannels=numberOfChannels;
+      this.channels=Array.from({length:numberOfChannels},()=>new Float32Array(length));
+    }
+    copyToChannel(source,i){this.channels[i].set(source)}
+    getChannelData(i){return this.channels[i]}
+  };
+  const file={arrayBuffer(){assert.fail('attempted to read the raw clip')}};
+  const source=new AudioBuffer({numberOfChannels:2,length:20,sampleRate:10});
+  source.copyToChannel([1,2,3,4,5,6,7,8],0);source.copyToChannel([1,3,5,7,9,11,13,15],1);
+  const signal=new AbortController().signal;
+  const slice=await speechExcerpt(file,source,.3,.7,signal);
+  assert.equal(slice.length,4);
+  assert.deepEqual([...slice.getChannelData(0)],[4,5,6,7]);
+  assert.deepEqual([...slice.getChannelData(1)],[7,9,11,13]);
+  assert.equal(await speechExcerpt(file,source,0,2,signal),source);
+  await assert.rejects(speechExcerpt(file,null,0,12,AbortSignal.abort()),{name:'AbortError'});
+  for(const [a,b] of [[-1,4],[0,0],[5,4],[0,121],[NaN,1]])
+    await assert.rejects(speechExcerpt(file,null,a,b,signal),/limit/);
 });

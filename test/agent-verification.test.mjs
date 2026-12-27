@@ -36,7 +36,8 @@ test('14 real passing assertions do not excuse a wrong conclusion, no rerun of u
   const tests=Array.from({length:14},(_,i)=>'assert double('+i+') == '+2*i).join('\n');
   const raw='```python\ndef double(n): return n*2\n```\nAnswer: 27';
   let calls=0;
-  const cell=async code=>{
+  const cell=async (code,assertions)=>{
+    assert.equal(assertions,14);
     calls++;
     assert.equal(code.split('assert ').length,15);
     assert.equal(spawnSync('python3',['-I','-S','-c',code]).status,0);

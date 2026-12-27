@@ -62,6 +62,13 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page = browser.new_page(viewport={"width": 390, "height": 844}, locale="ar-EG", accept_downloads=True)
    errors = []
    page.on("pageerror", lambda error: errors.append(str(error)))
+   # Stub the device, never open a real microphone in this test.
+   page.add_init_script("""window.LordSpeech={postMessage(packet){
+     const {id,action,text}=JSON.parse(packet);
+     if(action==='stop')return;
+     if(action==='speak')window.said=text;
+     queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id,event:'done',text:window.dictated})}));
+   }};""")
    page.goto(origin + "/#signup")
    page.locator("#handle").fill("browser_agent")
    page.locator("#password").fill("synthetic-password")
@@ -179,6 +186,20 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(runs.locator(".run-follow-up")).to_have_count(0)
    assert len(broker.calls)==3
    capture("matched")
+   runs.get_by_role('button',name='حفظ كمهارة',exact=True).click()
+   tools=page.locator('dialog.suite-dialog')
+   tools.get_by_label('الاسم',exact=True).fill('Monthly private')
+   tools.get_by_role('button',name='حفظ',exact=True).click()
+   with page.expect_response(lambda reply: reply.url.endswith('/api/lord') and reply.request.post_data_json.get('action')=='read'):
+    tools.get_by_role('button',name='Monthly private',exact=True).click()
+   tools.get_by_label('ملف CSV السابق',exact=True).set_input_files({'name':'jan.csv','mimeType':'text/csv','buffer':b'Domain,Revenue\na.example,4.5'})
+   tools.get_by_label('ملف CSV الجديد',exact=True).set_input_files({'name':'feb.csv','mimeType':'text/csv','buffer':b'Domain,Revenue\na.example,8.1'})
+   with page.expect_response('**/api/agent/reconcile') as compared:
+    tools.get_by_role('button',name='تشغيل يدوي',exact=True).click()
+   assert compared.value.ok,compared.value.status
+   expect(runs.locator('.run-comparison dd')).to_have_text(['4.5','8.1','3.6'])
+   assert len(broker.calls)==3
+   print('PASS local CSV template replay, correct totals, no LLM')
    page.keyboard.press("Escape")
    page.set_viewport_size({"width": 320, "height": 760})
    page.locator("#lang").click()
@@ -192,7 +213,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    # Mock only the image turn. Require consent, then attach a reviewed extract.
    def vision_state(route):
     res=route.fetch()
-    route.fulfill(response=res,json={**res.json(),"inference":True})
+    route.fulfill(response=res,json={**res.json(),"inference":True,"voice":True})
    turns=[]
    def vision_chat(route):
     turns.append(route.request.post_data_json)
@@ -222,12 +243,16 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    # and approval ownership are checked independently in native-events.test.mjs.
    now=int(time.time()*1000)
    activity=[{"kind":"page-review","created":now+1}]
+   independent=False
    def timeline(route):
     response=route.fetch()
     task=response.json()
     assert task["activity"]==[]
     route.fulfill(response=response,json={**task,"state":"running","result":None,
-      "events":[{"state":"running","created":now}],"activity":activity})
+      "events":[{"state":"running","created":now}],"activity":activity,
+      "commands":[{"state":"error","language":"Python 3","diagnostic":"AssertionError","assertions":14,
+                   "started":now,"ended":now+21,"output":"sensitive raw output"}],
+      "control":{"attempt":now,"resumes":0},"independent":independent})
    page.route("**/api/agent/run?id=*",timeline)
    page.set_viewport_size({"width":350,"height":760})
    page.locator("#runsButton").click()
@@ -236,21 +261,62 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    expect(latest).to_have_text("طلب موافقة لفتح الصفحة")
    expect(runs.locator(".run-timeline")).to_be_hidden()
    activity.extend([{"kind":"approved","created":now+2},{"kind":"page-released","created":now+3},
-                    {"kind":"page-read","created":now+4},{"kind":"unknown-private-event","created":now+5}])
+                    {"kind":"browser-tab-open","created":now+3},{"kind":"page-read","created":now+4},{"kind":"unknown-private-event","created":now+5}])
    expect(latest).to_have_text("وصل نص الصفحة",timeout=10000)
    expect(runs.locator(".run-timeline")).to_be_hidden()
    runs.locator(".run-log summary").click()
-   expect(runs.locator(".run-timeline li")).to_have_count(5)
+   expect(runs.locator(".run-timeline li")).to_have_count(6)
    expect(runs).not_to_contain_text("unknown-private-event")
    assert runs.evaluate("el=>el.scrollWidth<=el.clientWidth")
    capture("activity-ar")
+   runs.get_by_role('button',name='مساحة العمل المباشرة').click()
+   workspace=page.locator('dialog.task-space')
+   expect(workspace).to_be_visible()
+   expect(workspace.locator('.space-nav button')).to_have_count(6)
+   expect(workspace.locator('.space-body')).to_contain_text('وصل نص الصفحة')
+   expect(workspace).not_to_contain_text('unknown-private-event')
+   for key in ['browser','terminal','files','preview','team','activity']:
+    workspace.locator('[data-key='+key+']').click()
+    assert workspace.evaluate("el=>el.scrollWidth<=el.clientWidth")
+    if key=='browser':
+     workspace.locator('.space-browser-log summary').click()
+     expect(workspace.locator('.space-browser-log')).to_contain_text('فتح الإيجنت تبويبًا فارغًا')
+    if key=='terminal':
+     expect(workspace.locator('.space-terminal')).to_contain_text('AssertionError')
+     expect(workspace.locator('.space-terminal')).to_contain_text('14')
+     expect(workspace).not_to_contain_text('sensitive raw output')
+     capture('live-terminal-ar')
+   capture('live-workspace-ar')
+   page.evaluate("window.dictated='وصلتي لفين؟'")
+   workspace.get_by_role('button',name='تحدّث',exact=True).click()
+   page.wait_for_function("window.said?.includes('وصل نص الصفحة')")
+   page.evaluate("window.dictated='اكتب ملخص'")
+   workspace.get_by_role('button',name='تحدّث',exact=True).click()
+   expect(workspace).to_be_hidden()
+   expect(runs.locator('.work-controls textarea')).to_have_value('اكتب ملخص')
+   assert len(broker.calls)==3
+   independent=True
    page.keyboard.press("Escape")
    page.locator("#lang").click()
    page.locator("#runsButton").click()
    runs.get_by_role("button",name="Export a table").click()
    expect(latest).to_have_text("Page text received")
-   expect(runs.locator(".run-timeline li")).to_have_count(5)
+   expect(runs.locator(".run-timeline li")).to_have_count(6)
+   expect(runs.locator('.run-independent')).to_have_text('Independent · text only')
+   runs.get_by_role('button',name='Live workspace').click()
+   expect(workspace.locator('[data-key=browser]')).to_have_count(0)
+   page.keyboard.press('Escape')
    capture("activity-en")
+   runs.get_by_role('button',name='All tasks',exact=True).click()
+   runs.locator('[data-group=complete]').click()
+   runs.get_by_role('searchbox').fill('export a table')
+   expect(runs.locator('.run-title')).to_have_count(1)
+   runs.locator('[data-group=draft]').click()
+   expect(runs.locator('.run-title')).to_have_count(0)
+   runs.locator('[data-group=alerts]').click()
+   expect(runs.locator('.run-title')).to_have_count(1)
+   assert runs.evaluate("el=>el.scrollWidth<=el.clientWidth")
+   capture('notifications-en')
    page.keyboard.press('Escape')
    expect(runs).not_to_be_visible()
    page.unroute("**/api/agent/run?id=*",timeline)
@@ -325,6 +391,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    page.keyboard.press("Escape")
    import re
    def studio_caps(route):
+    if route.request.method!='GET':return route.continue_()
     reply=route.fetch()
     assert reply.ok
     data=reply.json()
@@ -333,7 +400,7 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
     data['engine']['acpSource']=True
     data['engine']['python']=True
     data['engine']['parallelTeam']=True
-    data['projects']=[{'id':'demo','name':'Sandbox'}]
+    data['projects'].append({'id':'demo','name':'Sandbox'})
     route.fulfill(response=reply,json=data)
    page.route('**/api/studio',studio_caps)
    page.route('**/api/agent-insights',lambda route:route.fulfill(json={
@@ -371,6 +438,26 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert deck.value.suggested_filename=='Lord-AI.pptx'
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    capture('studio-slides')
+   tools.get_by_label('Content',exact=True).fill('Changed slide')
+   pick('Save')
+   pick('Version history · v2')
+   tools.get_by_label('Earlier revision',exact=True).select_option('1')
+   expect(tools.locator('.artifact-revisions .lord-slide')).to_have_count(2)
+   pick('Restore as new revision')
+   expect(tools.get_by_role('button',name='Version history · v3',exact=True)).to_be_visible()
+   expect(tools.locator('.artifact-preview .lord-slide')).to_have_count(2)
+   pick('Projects')
+   expect(tools.get_by_role('heading',name='Project Brain')).to_be_visible()
+   tools.get_by_label('Goals',exact=True).fill('Improve retention')
+   tools.get_by_text('Link Studio files',exact=True).click()
+   tools.get_by_label('Quarterly slides · v3',exact=True).check()
+   tools.get_by_label('Project name',exact=True).fill('Results')
+   pick('Save project')
+   pick('Preview saved context for next task')
+   expect(tools.locator('.project-brain pre')).to_contain_text('Improve retention')
+   expect(tools.locator('.project-brain pre')).to_contain_text('Quarterly slides')
+   assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   print('PASS project file references, live preview and restore with version history')
    pick('Lord Skills')
    expect(tools.locator('.lord-card')).to_have_count(18)
    categories=tools.get_by_label('Skill category',exact=True)
@@ -433,15 +520,18 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    tools.get_by_label('Make a template from a completed task',exact=True).select_option(index=1)
    tools.get_by_label('Name',exact=True).fill('Reusable notes')
    tools.get_by_label('Reusable instructions',exact=True).fill('Prepare {{project}} and {{الفترة}} for {{project}}')
+   tools.get_by_label('New file for this run',exact=True).set_input_files({'name':'new.csv','mimeType':'text/csv','buffer':b'item,quantity\nFresh,2'})
+   expect(tools.get_by_text('This run will include the new file text · new.csv',exact=True)).to_be_visible()
    tools.get_by_label('project',exact=True).fill('Fixture')
    tools.get_by_label('الفترة',exact=True).fill('April')
    expect(tools.get_by_text('Prepare Fixture and April for Fixture',exact=True)).to_be_visible()
    with page.expect_request(lambda req: req.url.endswith('/api/lord') and req.post_data_json.get('action')=='save') as draft:
     pick('Save')
    assert draft.value.post_data_json['body']=='Prepare {{project}} and {{الفترة}} for {{project}}'
-   assert 'April' not in draft.value.post_data
+   assert 'April' not in draft.value.post_data and 'Fresh' not in draft.value.post_data and 'new.csv' not in draft.value.post_data
    pick('Reusable notes')
    expect(tools.get_by_label('project',exact=True)).to_have_value('')
+   expect(tools.get_by_label('New file for this run',exact=True)).to_have_value('')
    assert tools.evaluate('el=>el.scrollWidth<=el.clientWidth')
    pick('Lord Computer')
    expect(tools.get_by_role('button',name='Code & Python',exact=True)).to_be_visible()
@@ -477,6 +567,9 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
      return route.fulfill(json={'items':[{'title':'IANA','text':'Source','url':'https://www.iana.org/','date':''}],'via':'gateway'})
     if action in ('enrich','passage'):
      payload=route.request.post_data_json
+     if payload['index']==1:
+      assert payload['ticket']=='preview' and action=='enrich'
+      return route.fulfill(status=503,json={'error':'no_sources'})
      assert payload['ticket']=='preview' and payload['index']==0
      if action=='passage':assert payload['part']==0
      return route.fulfill(json={'text':'Alternate page passage' if action=='passage' else 'Best page passage',
@@ -560,6 +653,10 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    pick('Previous passage')
    expect(tools.get_by_text('Alternate page passage',exact=True)).to_be_visible()
    expect(tools.get_by_role('button',name='Next passage',exact=True)).to_be_visible()
+   expect(compare).to_be_enabled()
+   pick('Read selected pages (up to 4)')
+   expect(tools.get_by_text('Pages read 0 · Previous excerpt retained for 1',exact=True)).to_be_visible()
+   expect(tools.get_by_text('Alternate page passage',exact=True)).to_be_visible()
    expect(compare).to_be_enabled()
    print('PASS per-result origin, editable deep plan and manual source balancing')
    tools.get_by_label('Search terms',exact=True).fill('Selected')
@@ -684,6 +781,20 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
    assert broker.calls[-1].get('context') is None
    assert '```slides' in broker.calls[-1]['prompt']
    print('PASS Studio brief through worker and isolated test broker to editable slides')
+   page.unroute('**/api/skill-library')
+   page.keyboard.press('Escape')
+   page.locator('#runsButton').click()
+   runs.get_by_role('button',name='Export a table').click()
+   runs.get_by_role('button',name='Save as Skill',exact=True).click(timeout=5000)
+   expect(tools.get_by_label('Reusable instructions',exact=True)).to_have_value('Export a table')
+   expect(tools.get_by_label('Output format',exact=True)).to_have_value('csv')
+   tools.get_by_label('New file for this run',exact=True).set_input_files({'name':'june.csv','mimeType':'text/csv','buffer':b'item,qty\nWater,2'})
+   expect(tools.get_by_text('This run will include the new file text · june.csv',exact=True)).to_be_visible()
+   pick('Run manually')
+   expect(runs.locator('.run-current .run-grid')).to_be_visible(timeout=10000)
+   assert broker.calls[-1]['context']=={'attachment':{'name':'june.csv','content':'item,qty\nWater,2'}}
+   assert broker.calls[-1]['format']=='csv'
+   print('PASS fresh CSV skill run did not replay prior input or chat context')
    page.keyboard.press('Escape')
    page.locator('#lang').click()
    page.goto(origin+'/#agent-workspace')
@@ -705,3 +816,4 @@ with tempfile.TemporaryDirectory(prefix="agent-ui-") as temp:
 # Separate browser and origin prevent a previous fixture from approving a stage.
 import runpy
 runpy.run_path(str(Path(__file__).with_name("lobster_browser.py")))
+runpy.run_path(str(Path(__file__).with_name("conversation_browser.py")))

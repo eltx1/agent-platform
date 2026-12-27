@@ -81,3 +81,15 @@ body.lord-public{background:#faf9f6;color:#201f1c}
   .lord-public main{background:#161e35;border-color:#334166}
   .lord-public main header,.lord-public main header strong b{color:#c2cbff}
 }
+
+.project-brain h3,.artifact-revisions h4{margin:0}
+.project-brain .lord-grid{grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr))}
+.project-brain .lord-grid textarea{min-height:4.5rem;resize:vertical}
+.project-brain .work-choice{overflow-wrap:anywhere}
+.artifact-revisions,.artifact-preview{min-width:0;overflow-wrap:anywhere;padding:12px;border:1px solid var(--line);border-radius:16px}
+.artifact-revisions .lord-preview{max-height:16rem}
+.artifact-canvas{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);align-items:start}
+.artifact-canvas textarea{min-height:15rem;resize:vertical}
+@media(min-width:950px){.artifact-canvas{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.artifact-preview>.lord-preview{max-height:24rem}
+.artifact-preview>strong{color:var(--muted);font-size:.84rem}

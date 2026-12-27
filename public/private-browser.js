@@ -186,7 +186,7 @@ export function privateBrowser({request,language,owner}){
   const observation=document.createElement('div');observation.className='browser-controls';observation.append(watch,handoff);line.after(observation);
   const step=document.createElement('section');step.hidden=true;step.className='watch-review';
   step.setAttribute('aria-live','polite');observation.after(step);
-  let watching=false,watchTimer,taking=false,deciding=false;
+  let takeover=null,watching=false,watchTimer,taking=false,deciding=false;
   let live=false,removeKeys,leaseEnd=0,waiting,retryTimer;
   function clearWait(withdraw){
     clearTimeout(retryTimer);
@@ -233,6 +233,13 @@ export function privateBrowser({request,language,owner}){
     for(const b of controls){
       b.disabled=busy||!binding||(taking&&!['stop','status'].includes(b.dataset.action))||(b.dataset.action==='private'&&Boolean(view||waiting));
       if(b.dataset.action==='extend')b.hidden=!connected;
+      if(b.dataset.action==='resume'&&takeover){
+        b.textContent=copy('رجّع التحكم وارجع للمهمة','Return control and view task');
+        b.title=copy('تقدر تستأنف المهمة من تفاصيلها بعد مراجعة الخطوات الخارجية.','Resume the task separately after checking external actions.');
+      }else if(b.dataset.action==='resume'){
+        b.title='';
+        b.textContent=copy(b.dataset.ar,b.dataset.en);
+      }
     }
   }
   function disconnect(){
@@ -273,6 +280,9 @@ export function privateBrowser({request,language,owner}){
     if(action==='erase')return confirm(copy(
       'تمسح كل جلسات المتصفح والكوكيز وبيانات المواقع على لورد؟ دي خطوة نهائية. التنزيلات والمهام وأذونات المواقع الخارجية هتفضل موجودة.',
       'Permanently delete this browser profile, cookies and site data? Downloads, tasks and external account authorizations are kept.'));
+    if(action==='resume'&&takeover)return confirm(copy(
+      'قفلت التبويبات الحساسة؟ هترجّع للإيجنت إمكانية الوصول للحسابات المفتوحة. لو المهمة متوقفة، استأنفها بنفسك من تفاصيلها بعد مراجعة العمليات الخارجية.',
+      'Have you closed sensitive tabs? The agent will regain access to signed-in accounts. If the task is paused, check external actions and resume it from task details.'));
     if(action==='resume')return confirm(copy(
       'قفلت صفحات كلمات المرور والبيانات الحساسة؟ بعد استئناف الإيجنت هيقدر يستخدم الحسابات المفتوحة.',
       'Have you closed sensitive tabs and password forms? Resuming gives the agent access to signed-in accounts.'));
@@ -348,6 +358,10 @@ export function privateBrowser({request,language,owner}){
         if(result.mode==='busy')message('البيئة مشغولة. راجع الحالة بعد لحظات.','Environment busy. Check again shortly.');
         else if(result.paused)message(action==='erase'?'اتمسح ملف المتصفح. الإيجنت موقوف.':'الإيجنت موقوف لحد ما تستأنفه.',
           action==='erase'?'Browser profile deleted. Agent paused.':'Agent paused until you resume it.');
+        else if(action==='resume'&&takeover&&result.mode==='off'&&result.paused===false){
+          const id=takeover.id;
+          close();button.dispatchEvent(new CustomEvent('return-task',{detail:id}));
+        }
         else message('الإيجنت متاح. هيفتح بيئتك عند تشغيل مهمة.','Agent available. Your environment starts on demand.');
       }
     }catch(error){
@@ -455,6 +469,17 @@ export function privateBrowser({request,language,owner}){
         if(!active())return;
         if(!result.paused||result.mode==='private')throw Error();
         if(result.mode!=='busy'){end();return change('private')}
+        if(action==='handoff'&&takeover?.attempt){
+          // Pause the exact attempt only after the broker has closed new
+          // admissions. Never replay if the abort request is inconclusive.
+          const {id,attempt}=takeover;
+          message('طلبنا إيقاف الدور. استنى تأكيد العزل.','Stopping the turn. Wait for private isolation.');
+          const stopped=await request('/api/agent/control',{action:'stop',id,attempt}).catch(()=>null);
+          if(!active())return;
+          message(stopped?.requested?'في انتظار إيقاف الدور بأمان.':'لم يتأكد الإيقاف. هنستنى انتهاء الدور بأمان.',
+            stopped?.requested?'Waiting for the turn to stop safely.':'Stop unconfirmed. Waiting for the turn to finish safely.');
+          action='status';watchTimer=setTimeout(next,1800);return;
+        }
         message('استنى المهمة الحالية تخلص. المهام التالية موقوفة لحد الاستئناف.','Finishing this task. Further tasks stay paused until you resume.');
         action='status';watchTimer=setTimeout(next,3000);
       }catch(error){
@@ -477,10 +502,19 @@ export function privateBrowser({request,language,owner}){
     disconnect();
     dialog.close();
   }
-  dialog.addEventListener('close',()=>{if(!dialog.open)disconnect()});
+  dialog.addEventListener('close',()=>{if(!dialog.open){takeover=null;disconnect()}});
   window.addEventListener('pagehide',()=>{if(dialog.open)close()});
   el('closeBrowser').onclick=close;
   button.onclick=()=>{currentOwner=owner();dialog.showModal();change('status')};
+  button.addEventListener('take-task',event=>{
+    const {id,attempt}=event.detail||{};
+    if(button.hidden||busy||dialog.open||!binding||!owner()||!live||
+       typeof id!=='string'||!/^[-a-z0-9_]{1,64}$/i.test(id))return;
+    takeover={id,attempt:Number.isSafeInteger(attempt)?attempt:null};
+    currentOwner=owner();dialog.showModal();
+    message('بنوقف المشاهدة ونعزل المتصفح. لا تدخل بيانات دلوقتي.','Isolating your browser. Do not enter credentials yet.');
+    void handoff.onclick();
+  });
   button.addEventListener('preview-task',event=>{
     if(button.hidden||busy||dialog.open||!binding||!owner()||typeof event.detail!=='string'||!/^[\w-]{1,64}$/.test(event.detail))return;
     if(!live)return button.click();

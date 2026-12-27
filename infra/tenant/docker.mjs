@@ -39,11 +39,14 @@ export function sandbox(){
 // containers. Keep core RPC, model, browser, speech and memory plugins.
 export const launchEnv=['-e','OPENCLAW_SKIP_CHANNELS=1','-e','OPENCLAW_DISABLE_BUNDLED_SOURCE_OVERLAYS=1',
   '-e','OPENCLAW_DISABLE_BUNDLED_ENTRY_SOURCE_FALLBACK=1'];
-export function options(k,mode,config,pilotDir,link){
+export function options(k,mode,config,pilotDir,link,scratch=false){
   if(!/^[a-f0-9]{64}$/.test(k)||!['agent','private'].includes(mode))throw Error('Invalid runtime');
   const agent=mode==='agent';
   const memory=runtimeMemoryMiB(link?mode:'agent')+'m';
-  const mount=(v,p)=>['--mount','type=volume,src='+volume(k,v)+',dst='+p];
+  // The image already owns the directories. The disposable container
+  // layer dies with the job, without attaching any user volume.
+  if(scratch&&(!agent||!link||pilotDir))throw Error('Invalid scratch runtime');
+  const mount=(v,p)=>scratch?[]:['--mount','type=volume,src='+volume(k,v)+',dst='+p];
   const flags=['run','-d','--pull=never','--name',name(k),'--label',label+'='+k,'--init',
     '--hostname','lord-workspace','--user','node','--cap-drop=ALL','--security-opt=no-new-privileges',
     '--pids-limit=384','--memory='+memory,'--memory-swap='+memory,'--cpus=2','--shm-size=384m',
@@ -290,6 +293,7 @@ export async function dockerPool(){
         }
         throw Error('Private browser unavailable');
       }
+      const scratch=live&&hosts?.scratch===true;
       const started=performance.now(),timing=coldTiming(prior);
       let ready=false;
       try{
@@ -297,11 +301,12 @@ export async function dockerPool(){
         signal?.throwIfAborted();
         const [,link]=await prepareTogether(
           ()=>timing.phase('volumes_ms',async()=>{
+            if(scratch)return;
             if(live)await prepareVolumes(kind=>storage(k,kind,true));
             else for(const kind of ['state','profile','downloads'])await storage(k,kind,true);
           }),
           ()=>timing.phase('network_ms',()=>links?.prepare(k,mode,hosts)));
-        const args=options(k,mode,link?.config||config,pilotDir,link);
+        const args=options(k,mode,link?.config||config,pilotDir,link,scratch);
         args.splice(1,0,sandbox(),...probeArgs);
         signal?.throwIfAborted();
         const container=await timing.phase('container_ms',()=>docker(args,{OPENCLAW_GATEWAY_TOKEN:randomBytes(32).toString('hex')}));

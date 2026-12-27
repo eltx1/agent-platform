@@ -230,3 +230,15 @@ test('public Crossref list requests share one slot across searches, recover from
   assert.equal(peak,1);assert.equal(starts.length,2);
   assert.ok(starts[1]-starts[0]>=1000);
 });
+
+import {reportText} from '../public/research-evidence.js';
+test('check figures only in the cited passages and export the evidence in plain text',()=>{
+  const rows=[{title:'Paper',url:'file:page/13',page:13,excerpt:'Growth ١٠٫٥% from 2,300 records.'},
+    {title:'Second',url:'https://example.org',excerpt:'The estimate is 89',checked:'2026-01-01'}];
+  const text='الزيادة 10.5% من ٢٬٣٠٠ عينة [١، ص ١٣].\nEstimate was ٨٩ [1, p. 13].\nWrong reference [99]';
+  const check=citationReview(text,rows);
+  assert.deepEqual(check.numbers,[{line:2,ids:[1],values:['89']}]);
+  const file=reportText(text,rows,check);
+  for(const word of [text,rows[0].excerpt,rows[1].url,rows[1].checked,'Page 13','Invalid source','Figures absent'])assert.ok(file.includes(word));
+  assert.equal(citationReview('Estimate 89 [2]',rows).numbers.length,0);
+});

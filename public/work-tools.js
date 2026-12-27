@@ -164,7 +164,8 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         else result.append(add('small',r.parallelUsed?t('النتائج تشمل بحث الويب عبر Parallel.','Includes web results from Parallel.'):t('النتائج تشمل بحث الويب.','Includes web search results.')));
         result.append(add('small',t('يعتمد التحليل على المقتطفات المعروضة. افتح المصدر لقراءة النص الكامل.','Analysis uses the excerpts below. Open a source to read the full text.')));
         let fetching=false,submitting=false;
-        const fetchers=[];
+        const fetchers=[],readers=[];
+        let batch=false;
         const initial=diverseSelection(r.items,period.value==='all');
         const origins={native:t('بحث OpenClaw','OpenClaw search'),brave:'Brave',parallel:'Parallel',wiki:'Wikipedia',crossref:'Crossref',datacite:'DataCite',pmc:'Europe PMC'};
         if(r.failed?.length)result.append(add('small',t('تعذّر إكمال بعض الاستعلامات لدى ','Some queries could not finish at ')+r.failed.map(id=>origins[id]).filter(Boolean).join(' · ')));
@@ -182,8 +183,8 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
             const state=add('small');
             state.setAttribute('role','status');
             let part=0;
-            const choose=async offset=>{
-              if(fetching||submitting||rev!==serial)return;
+            const choose=async (offset,group=false)=>{
+              if(fetching||submitting||batch&&!group||rev!==serial||!current())return;
               fetching=true;update();
               state.textContent=offset?t('جارٍ اختيار المقتطف…','Selecting passage…'):t('جاري قراءة الصفحة في مساحة العمل…','Reading the page in your workspace…');
               try{
@@ -202,6 +203,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
                   t('تعذّرت قراءة الصفحة. المقتطف السابق لم يتغير.','Could not fetch the page. The previous excerpt is unchanged.');
               }finally{fetching=false;if(rev===serial)update()}
             };
+            readers[index]=()=>choose(0,true);
             const fetcher=button(t('قراءة الصفحة','Fetch page'),()=>choose(0));
             const previous=button(t('المقتطف السابق','Previous passage'),()=>choose(-1));
             const next=button(t('المقتطف التالي','Next passage'),()=>choose(1));
@@ -217,10 +219,32 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         const hosts=indices=>new Set(indices.map(i=>new URL(r.items[i].url).hostname.replace(/^www\.(?=[^.]+\.)/,''))).size;
         if(deep.checked){
           const setPicks=picks=>{
-            if(fetching||submitting||rev!==serial)return;
+            if(batch||fetching||submitting||rev!==serial)return;
             boxes.forEach((b,i)=>{b.checked=picks.has(i)});update();
           };
-          controls.append(row(
+          const progress=add('small');
+          progress.setAttribute('role','status');
+          const read=button(t('اقرأ الصفحات المحددة (حتى ٤)','Read selected pages (up to 4)'),async()=>{
+            if(batch||fetching||submitting||rev!==serial)return;
+            const targets=selected().filter(i=>!r.items[i].fetched).slice(0,4);
+            if(!targets.length){progress.textContent=t('لا توجد صفحات محددة جديدة.','No new selected pages.');return}
+            batch=true;update();
+            let done=0,failed=0;
+            try{
+              // Each response advances one server-owned preview revision.
+              for(const i of targets){
+                if(rev!==serial||!current())return;
+                progress.textContent=t('قراءة المصدر ','Reading source ')+(done+1)+' / '+targets.length;
+                await readers[i]();
+                done++;
+                if(!r.items[i].fetched)failed++;
+              }
+              progress.textContent=t('صفحات مقروءة ','Pages read ')+(done-failed)+
+                (failed?t(' · أبقينا المقتطف السابق لعدد ',' · Previous excerpt retained for ')+failed:'');
+            }finally{batch=false;if(rev===serial&&current())update()}
+          });
+          fetchers.push(read);
+          controls.append(read,progress,row(
             button(t('نوّع التواريخ والنطاقات','Balance dates and domains'),()=>setPicks(diverseSelection(r.items,true))),
             button(t('إلغاء اختيارات المصادر','Clear source selection'),()=>setPicks(new Set()))));
         }
@@ -245,7 +269,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         report.oninput=pages.oninput=pdf.onchange=clearPrice;
         const compare=runButton(controls,async()=>{
           const picks=selected();
-          if(rev!==serial||hosts(picks)<2||fetching||submitting)return;
+          if(rev!==serial||hosts(picks)<2||fetching||batch||submitting)return;
           const title=brief(),stamp=revision;
           let paper;
           if(deep.checked&&pdf.files[0]){
@@ -272,8 +296,9 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           clearPrice();
           const picks=selected(),n=hosts(picks);
           const bytes=evidence(picks.map(i=>r.items[i])).bytes;
-          compare.disabled=fetching||submitting||n<2||picks.length>12||bytes>24000;
-          for(const b of fetchers)b.disabled=fetching||submitting;
+          compare.disabled=batch||fetching||submitting||n<2||picks.length>12||bytes>24000;
+          for(const b of fetchers)b.disabled=batch||fetching||submitting;
+          for(const b of boxes)b.disabled=batch||fetching||submitting;
           count.textContent=t('المصادر المختارة '+picks.length+' · النطاقات '+n,'Selected sources '+picks.length+' · Domains '+n);
           if(fetching)count.textContent+=t(' · جاري قراءة الصفحة…',' · Reading page…');
           if(bytes>24000)count.textContent+=' · '+smaller(bytes);

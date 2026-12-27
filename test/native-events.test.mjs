@@ -131,9 +131,10 @@ test('browser controls cover ordinary requests, page approval, pending actions a
 test('open task refreshes the timeline in either language on progress alone and clears on owner change',async t=>{
   const {agentRuns}=await import('../public/agent-runs.js');
   class Element extends EventTarget{
-    constructor(tag){super();this.tag=tag;this.children=[];this.classList={add(){}}}
+    constructor(tag){super();this.tag=tag;this.children=[];this.classList={add(){}};this.dataset={}}
     setAttribute(key,value){this[key]=value}
     append(...children){this.children.push(...children)}
+    prepend(...children){this.children.unshift(...children)}
     replaceChildren(...children){this.children=children}
     showModal(){this.open=true}
     close(){this.open=false;this.dispatchEvent(new Event('close'))}
@@ -142,7 +143,7 @@ test('open task refreshes the timeline in either language on progress alone and 
     querySelector(selector){return [...this.tree()].find(e=>'.'+e.className===selector)}
   }
   const body=new Element('body');
-  const doc=Object.assign(new EventTarget(),{body,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),getElementById:()=>({hidden:true})});
+  const doc=Object.assign(new EventTarget(),{body,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),getElementById:()=>null});
   globalThis.document=doc;globalThis.window=new EventTarget();
   t.after(()=>{delete globalThis.document;delete globalThis.window});
   let owner='alice',lang='en';
@@ -195,9 +196,13 @@ test('native OpenClaw open is prompt-free for a requested public URL, keeping fi
   assert.equal(policy.pending('alice','a'),null);
   assert.deepEqual(await model({action:'decision',call,ticket}),{allow:true});
   const turn=await model({action:'select',bindBrowser:true});
-  const finish={action:'finishOpen',call:turn.call,url,ticket};
+  const finish={action:'finishOpen',call:turn.call,url,ticket,tabOpened:true};
   assert.deepEqual(await model(finish),{allow:true});
   await assert.rejects(model(finish),/forbidden/);
+  const opens=policy.activity('alice','a').filter(e=>e.kind==='browser-tab-open');
+  assert.equal(opens.length,1);
+  assert.deepEqual(Object.keys(opens[0]),['kind','created']);
+  assert.deepEqual(policy.activity('bob','a'),[]);
   const next=await model({action:'select',bindBrowser:true});
   await model({action:'result',call:next.call,browser:true,detail:detail.replace('example.com','other.org')});
   assert.ok(policy.pending('alice','a'));

@@ -241,6 +241,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       }finally{file.disabled=false;if(ticket!==serial)note.textContent=''}
     };
   }
+  editor.classList.add('artifact-editor');
   panel.append(list,editor,sharing,links);
   const recall=memory?field(panel,t('ابحث بالمعنى في معلوماتي','Find a saved memory by meaning'),'','search',200):null;
   let noteRequest=0;
@@ -311,6 +312,8 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const hint=add('small');editor.append(hint);
     const body=field(editor,templates?t('تعليمات قابلة لإعادة الاستخدام','Reusable instructions'):t('المحتوى','Content'),x.body||'','area',memory?380:templates?1500:64000);
     body.dir='auto';if(studio)body.rows=11;
+    const outputFormat=templates&&!x.guide&&!x.pair?field(editor,t('صيغة النتيجة','Output format'),x.format||'auto',
+      [['auto',t('تلقائي','Auto')],['txt',t('مستند','Document')],['csv',t('جدول Excel','Excel table')],['site',t('موقع','Website')]]):null;
     const enabled=add('input');enabled.type='checkbox';enabled.checked=!!x.enabled;
     if(memory){
       name.autocomplete=body.autocomplete='off';name.spellcheck=body.spellcheck=false;
@@ -337,12 +340,66 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     syncSite();describe();show();
     let seq=0,saving=false;
     const draftShare=add('div');
+    const history=add('div','','suite-panel');
+    function historyButton(){
+      if(!studio||!x.id)return;
+      const expected=x.revision;
+      history.replaceChildren(button(t('سجل النسخ','Version history')+' · v'+expected,async()=>{
+        const record=await api('versions',{kind,id:x.id});
+        if(rev!==serial||x.revision!==expected)return;
+        if(expected!==record.revision)throw Error('stale');
+        history.querySelector('.artifact-revisions')?.remove();
+        const list=add('section','','suite-panel artifact-revisions'),view=add('div','','suite-panel');
+        list.append(add('h4',t('آخر ٢٥ نسخة سابقة','Up to 25 previous revisions')));
+        if(!record.items.length)list.append(add('small',t('هنا هتلاقي النسخ بعد حفظ التعديلات.','Earlier revisions appear here after your next save.')));
+        else{
+          const select=field(list,t('نسخة سابقة','Earlier revision'),'',[
+            ['',t('اختار نسخة للمعاينة','Choose a revision to preview')],
+            ...record.items.map(r=>[r.revision,'v'+r.revision+' · '+r.name+' · '+dt(r.updated)])]);
+          select.onchange=async()=>{
+            view.replaceChildren();
+            if(!select.value)return;
+            const target=Number(select.value);
+            try{
+              const file=await api('version',{kind,id:x.id,target});
+              if(rev!==serial||x.revision!==expected||target!==Number(select.value))return;
+              const preview=add('div','','lord-preview');
+              try{preview.append(previewNode(file.body,file.category,t))}catch{preview.textContent=file.body}
+              const original=add('details');
+              original.append(add('summary',t('النص الكامل','Full source')),add('pre',file.body,'lord-preview'));
+              view.replaceChildren(add('strong',file.name+' · '+file.category+' · v'+target),preview,original,
+                button(t('استرجاع كنسخة جديدة','Restore as new revision'),async()=>{
+                  if(saving||rev!==serial||x.revision!==expected||!replace())return;
+                  const count=seq;
+                  saving=true;
+                  try{
+                    const fresh=await api('restore',{kind,id:x.id,target,revision:expected});
+                    await saved();
+                    if(rev!==serial)return;
+                    if(count!==seq){
+                      x.revision=fresh.revision;
+                      historyButton();
+                      status.textContent=t('تم الاسترجاع مع الاحتفاظ بتعديلاتك غير المحفوظة.','Restored on the server. Your unsaved edits are still in the editor.');
+                      return;
+                    }
+                    edit(fresh);
+                    status.textContent=t('تم الاسترجاع كنسخة ','Restored as revision ')+fresh.revision;
+                  }finally{saving=false}
+                },'primary'));
+            }catch{if(current()&&rev===serial)status.textContent=t('تعذّر فتح النسخة','Could not load this revision')}
+          };
+        }
+        list.append(view);
+        history.append(list);
+        list.append(button(t('إخفاء السجل','Hide history'),()=>historyButton()));
+      }));
+    }
     function reviewRevision(){
       if(!studio||!x.id||dirty)return;
       draftShare.replaceChildren(shareBlock(x.id,x.body,x.revision));
     }
     editor.oninput=event=>{
-      if(![name,category,body,enabled].includes(event.target))return;
+      if(![name,category,body,enabled,outputFormat].includes(event.target))return;
       dirty=true;seq++;draftShare.replaceChildren();show();
     };
     async function save(){
@@ -351,7 +408,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       if(saving)return;
       saving=true;
       let r;
-      try{r=await api('save',{id:x.id,revision:x.revision,kind,source,name:name.value,body:body.value,category:category.value,enabled:enabled.checked})}
+      try{r=await api('save',{id:x.id,revision:x.revision,kind,source,name:name.value,body:body.value,category:category.value,enabled:enabled.checked,...(outputFormat?{format:outputFormat.value}:{})})}
       catch(e){
         if(!memory||e.message!=='unsafe_memory')throw e;
         if(current()&&rev===serial)status.textContent=t('احذف أي كلمات سر أو مفاتيح وصول أو رموز تحكم قبل الحفظ.','Remove credentials and special control characters before saving.');
@@ -361,7 +418,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       x.id=r.id;x.revision=r.revision;editor.dataset.id=x.id;dirty=seq!==count;
       if(!dirty)x.body=body.value.trim();
       status.textContent=t('اتحفظت النسخة','Saved revision')+' '+r.revision;
-      reviewRevision();await saved();return rev===serial&&!dirty;
+      reviewRevision();historyButton();await saved();return rev===serial&&!dirty;
     }
     controls.append(button(t('حفظ','Save'),save,'primary'));
     if(studio)controls.append(button(t('حفظ وتنزيل','Save & download'),async()=>{
@@ -369,23 +426,81 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       const a=add('a');a.href='/api/lord/file?'+new URLSearchParams({id:x.id,revision:x.revision});
       a.download='Lord-AI.'+(category.value==='site'?'zip':category.value);a.click();
     }));
-    if(templates){
+    if(templates&&x.pair){
+      const resolve=templateInputs({editor,body,hint,add,field,tr:t});
+      editor.append(add('small',t('مقارنة محلية دون إرسال الملفات للمودل. التعليمات عنوان للتقرير. أعمدة المقارنة','Local comparison without sending files to a model. Instructions label the report. Matching columns')+' · '+x.pair.key+' / '+x.pair.amount));
+      const left=field(editor,t('ملف CSV السابق','Baseline CSV'),'','file');
+      const right=field(editor,t('ملف CSV الجديد','New CSV'),'','file');
+      left.accept=right.accept='.csv';
+      let previous,id;
+      controls.append(button(t('تشغيل يدوي','Run manually'),async()=>{
+        const title=resolve();
+        if(!title)return;
+        if(!left.files.length||!right.files.length)return (!left.files.length?left:right).focus();
+        const files=[left.files[0],right.files[0]];
+        if(files.some(f=>!f.name.toLowerCase().endsWith('.csv'))){
+          status.textContent=t('اختار ملفين بصيغة CSV.','Choose two CSV files.');return;
+        }
+        const [a,b]=await Promise.all(files.map(f=>documentFile(f)));
+        if(!current()||rev!==serial||left.files[0]!==files[0]||right.files[0]!==files[1])return;
+        const stamp=JSON.stringify([title,a,b]);
+        if(stamp!==previous){id=crypto.randomUUID();previous=stamp}
+        await send(await request('/api/agent/reconcile',{title,requestId:id,left:a,right:b,key:x.pair.key,amount:x.pair.amount}));
+      }));
+    }else if(templates){
       let previous,id;
       const resolve=templateInputs({editor,body,hint,add,field,tr:t,guide:x.guide});
+      editor.append(add('small',t('الملفات والموافقات تخص كل تشغيل وحده. لا تحفظ بيانات الدخول في القالب.','Files and approvals apply to one run only. Keep credentials out of saved instructions.')));
+      const pick=field(editor,t('ملف جديد لهذا التشغيل','New file for this run'),'','file');
+      pick.accept='.txt,.md,.csv,.pdf,.docx,.xlsx';
+      let input=null,reading=false,attempt=0,invalid=false;
+      const note=add('small');note.setAttribute('role','status');
+      const clear=button(t('إزالة الملف','Remove file'),()=>{
+        ++attempt;input=null;invalid=false;reading=false;pick.value='';note.textContent='';clear.hidden=true;
+      });
+      clear.hidden=true;
+      editor.append(row(note,clear));
+      pick.onchange=async()=>{
+        const file=pick.files?.[0],ticket=++attempt;
+        input=null;invalid=false;clear.hidden=!file;
+        reading=!!file;
+        if(!file){note.textContent='';return}
+        note.textContent=t('جارٍ استخراج النص…','Reading text…');
+        try{
+          const data=await documentFile(file);
+          if(ticket!==attempt||!current()||rev!==serial)return;
+          input=data;
+          note.textContent=t('هيتضمّن التشغيل نص الملف ده فقط · ','This run will include the new file text · ')+input.name;
+        }catch{
+          if(ticket===attempt){
+            invalid=true;note.textContent=t('تعذر قراءة الملف. اختار ملفًا آخر أو احذفه.','Could not read this file. Replace or remove it.');
+          }
+        }finally{if(ticket===attempt)reading=false}
+      };
       if(!x.guide?.unavailable&&(!x.guide||d.engine.access.executeSkills))controls.append(button(t('تشغيل يدوي','Run manually'),async()=>{
         if(!current()||rev!==serial)return;
         const title=resolve();
         if(!title)return;
-        if(title!==previous){id=crypto.randomUUID();previous=title}
-        const result=x.guide?await request('/api/skill-library',{action:'run',title,request:id,id:x.guide.id}):
-          await request('/api/work',{title,requestId:id,mode:'agent',run:true});
+        if(reading||invalid){pick.focus();return}
+        const stamp=JSON.stringify([title,input,outputFormat?.value]);
+        if(stamp!==previous){id=crypto.randomUUID();previous=stamp}
+        const result=x.guide?await request('/api/skill-library',{action:'run',title,request:id,id:x.guide.id,...(input?{extract:input.content}:{})}):
+          await request('/api/work',{title,requestId:id,mode:'agent',run:true,format:outputFormat.value,...(input?{file:input}:{})});
         await send(result);
       }));
     }
     editor.append(controls);
     if(studio){
-      editor.append(preview,draftShare);
-      reviewRevision();
+      const canvas=add('div','','artifact-canvas'),code=add('div','','suite-panel');
+      const output=add('section','','artifact-preview');
+      output.append(add('strong',t('معاينة مباشرة','Live preview')),preview);
+      const label=body.parentNode,fields=label.previousElementSibling?.previousElementSibling;
+      if(fields?.classList.contains('studio-fields'))code.append(fields,label.previousElementSibling);
+      code.append(label);
+      canvas.append(code,output);
+      controls.before(canvas);
+      editor.append(history,draftShare);
+      reviewRevision();historyButton();
     }
   }
   await saved();
@@ -411,9 +526,14 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const item=await api('result',{id,...(templates?{template:true}:{})});
     if(order!==serial)return;
     const title=item.title.slice(0,100);
-    if(templates){edit({name:title,body:item.title.slice(0,1500),guide:item.guide},id);return}
+    if(templates){
+      edit({name:title,body:item.title.slice(0,1500).toWellFormed(),guide:item.guide,pair:item.pair,format:item.format},id);
+      if(item.title.length>1500)status.textContent=t('راجع تعليمات القالب. الحد الأقصى ١٥٠٠ حرف.','Review the shortened instructions. Templates support up to 1,500 characters.');
+      editor.scrollIntoView({block:'nearest'});return;
+    }
     edit({name:title,...studioDraft(item.draft??item.result,item.format)});
     sharing.replaceChildren(shareBlock(id,item.result));
+    editor.scrollIntoView({block:'nearest'});
   }
   function shareBlock(id,preview,revision){
     const block=add('details','','work-source'),draft=revision!==undefined;

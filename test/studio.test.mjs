@@ -79,3 +79,47 @@ test('GitHub callback is single use and session bound, vault never returns crede
   await links.action('a','session',{action:'disconnect'});
   await assert.rejects(links.action('a','session',{action:'repos'}),/forbidden/);
 });
+
+import {workspace} from '../lib/lord-workspace.mjs';
+test('Project Brain pins only owned drafts, excludes stale versions and derives live project progress once per new request',t=>{
+  const {desk,db}=setup(t);
+  const library=workspace(db,{canUse:()=>true,desk});
+  const draft={kind:'draft',action:'save',name:'report',category:'txt',body:'March revenue'};
+  const pin=library.action('a',draft);
+  const p={action:'project',name:'Migration',memory:'Summary',brain:{goals:'Ship',progress:'Testing',services:'Drive',open:'Fix CSS',preferences:'Arabic',files:'plan',decisions:'OVH',fixes:'utf8',recall:true,drafts:[pin]}};
+  assert.throws(()=>desk.write('b',p),/stale/);
+  assert.throws(()=>desk.write('a',{...p,brain:{services:'password=bad'}}),/unsafe_memory/);
+  const project=desk.write('a',p).id;
+  const second=desk.write('a',{...p,name:'Other',brain:{goals:'Elsewhere',recall:true}}).id;
+  const launch={action:'start',role:'coding',title:'Continue',project,request:'req1'};
+  const submit=(args)=>desk.write('a',{...launch,...args});
+  const first=submit({});
+  const context=id=>JSON.parse(JSON.parse(db.prepare('SELECT context FROM agent_options WHERE job=?').get(id).context).attachment.content);
+  const a=context(first.id);
+  assert.equal(a.notes.goals,'Ship');assert.equal(a.linkedFiles[0].excerpt,'March revenue');
+  assert.equal(a.lastCompleted,undefined);
+  assert.equal(first.id,submit({}).id);
+  db.prepare("UPDATE work SET result='Build finished' WHERE id=?").run(first.id);
+  db.prepare("UPDATE agent_jobs SET state='complete' WHERE id=?").run(first.id);
+  assert.equal(first.id,submit({}).id);
+  library.action('a',{...draft,...pin,body:'April unapproved'});
+  const other=submit({project:second,request:'other'});
+  assert.equal(context(other.id).notes.goals,'Elsewhere');
+  assert.equal(context(other.id).lastCompleted,undefined);
+  const next=submit({request:'req2'});
+  const b=context(next.id);
+  assert.equal(b.lastCompleted[0].excerpt,'Build finished');
+  assert.equal(b.pending,undefined);
+  assert.equal(b.linkedFiles,undefined);
+  const p1=desk.list('a').projects.find(x=>x.id===project);
+  assert.equal(p1.brain.fixes,'utf8');
+  const preview={action:'brainPreview',id:project,updated:p1.updated};
+  assert.equal(JSON.parse(desk.write('a',preview).content).pending[0].brief,'Continue');
+  assert.throws(()=>desk.write('b',preview),/not_found/);
+  assert.throws(()=>desk.write('a',{...p1,action:'project',memory:'"'.repeat(5500),
+    brain:Object.fromEntries(['decisions','goals','fixes','files','preferences','open','services','progress'].map(k=>[k,'想'.repeat(650)]))}),/too_large/);
+  desk.write('a',{...p1,action:'project',brain:null,memory:''});
+  assert.equal(desk.list('a').projects.find(x=>x.id===project).brain,undefined);
+  assert.throws(()=>desk.write('a',{...p1,action:'project'}),/stale/);
+  assert.equal(desk.list('b').projects.length,0);
+});

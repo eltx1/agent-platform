@@ -164,3 +164,39 @@ test('reserve from stable metered first turns, preserve owner, route, freshness,
   budget.settle('ok','a',{prompt_tokens:3690,completion_tokens:2},()=>{});
   assert.equal(budget.balance('a','Starter',now).remaining,1308);
 });
+
+import {instructionsSchema,saveInstructions} from '../lib/chat-extras.mjs';
+test('the agent uses current account preferences without enabling tools or leaking style into repository work',async t=>{
+  const f=fixture(t);
+  f.db.exec("CREATE TABLE users(id TEXT PRIMARY KEY);INSERT INTO users VALUES('a')");
+  instructionsSchema(f.db);
+  saveInstructions(f.db,'a',{tone:'direct',detail:'auto',body:'Prefer metric',version:0});
+  const style=await f.select('Answer without tools');
+  assert.equal(style.browserEnabled,false);
+  assert.match(style.presentation,/Prefer metric/);
+  assert.ok(f.holds.at(-1)>120);
+  f.db.prepare('UPDATE task_controls SET plan=?').run(JSON.stringify({repository:'owner/project',source:'github'}));
+  assert.equal((await f.select('Read repository')).presentation,undefined);
+});
+
+test('separate signed runtimes charge the right job and retire immediately on completion',async t=>{
+  const f=fixture(t),scratch=randomUUID(),owner=keyOf(scratch);
+  const {laneSchema}=await import('../lib/parallel-jobs.mjs');
+  laneSchema(f.db);
+  f.db.exec(`INSERT INTO agent_jobs VALUES('other','a','running');
+    INSERT INTO ai_tasks VALUES('other','a');
+    INSERT INTO work VALUES('other','Write a short poem');
+    INSERT INTO task_controls VALUES('other',2,NULL)`);
+  f.db.prepare("INSERT INTO task_lanes VALUES('other','a',?)").run(scratch);
+  const first=await f.select('Example');
+  const extra=await f.select('Example',{owner});
+  assert.equal(extra.browserEnabled,false);
+  assert.equal(extra.jobId,'other');assert.equal(first.jobId,'job');
+  const result={action:'result',call:extra.call,usage:{total_tokens:29}};
+  await assert.rejects(f.signed(result),/forbidden/);
+  await f.signed({...result,owner});
+  await f.signed({...result,call:first.call});
+  assert.deepEqual(f.bills,['other/'+extra.call,'job/'+first.call]);
+  f.db.exec("UPDATE agent_jobs SET state='complete' WHERE id='other'");
+  await assert.rejects(f.select('Example',{owner}),/forbidden/);
+});

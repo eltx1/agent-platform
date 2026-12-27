@@ -1,0 +1,96 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {taskCenter,taskExecutions} from '../lib/task-center.mjs';
+import {spokenIntent} from '../public/task-space.js';
+
+function sandbox(t){
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE work(id TEXT PRIMARY KEY,user,mode,title);
+    CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state,updated);
+    CREATE TABLE task_reviews(id TEXT PRIMARY KEY,job,owner,kind,created,expires,state,detail);
+    INSERT INTO work VALUES('one','a','agent','Build report'),('two','a','agent','Export table'),
+      ('other','b','agent','Not ours'),('chat','a','chat','Not a task'),('draft','a','agent','دراسة');
+    ALTER TABLE work ADD COLUMN created DEFAULT 1;
+    INSERT INTO agent_jobs VALUES('one','a','complete',111),('two','a','running',222),('other','b','complete',123);
+    INSERT INTO task_reviews VALUES('r1','two','a','tool',150,300,'pending','SECRET'),('r2','other','b','tool',200,300,'pending','SECRET');`);
+  return db;
+}
+test('task center filters and cursors stay owner-scoped with one row per job',t=>{
+  const db=sandbox(t),list=taskCenter(db,()=>250);
+  assert.deepEqual(list('a').items.map(j=>j.id),['two','one','draft']);
+  assert.equal(list('a',{term:'REPORT'}).items.length,1);
+  assert.equal(list('a',{term:'%'}).items.length,0);
+  assert.equal(list('a',{term:'دراسة'}).items[0].id,'draft');
+  assert.equal(list('a',{before:'other'}).items.length,0);
+  assert.equal(list('a',{view:'complete'}).items[0].id,'one');
+  assert.equal(list('a',{view:'active'}).items[0].id,'two');
+  assert.equal(list('a',{view:'draft'}).items[0].id,'draft');
+  assert.throws(()=>list('a',{view:'__proto__'}),/invalid/);
+  assert.throws(()=>list('a',{term:'x'.repeat(129)}),/invalid/);
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<44)
+    INSERT INTO work SELECT 'job'||i,'a','agent','report',1 FROM n`);
+  const ids=[];
+  let before=null;
+  do{
+    const r=list('a',{before});
+    ids.push(...r.items.map(j=>j.id));before=r.next;
+  }while(before);
+  assert.equal(ids.length,47);assert.equal(new Set(ids).size,47);
+});
+test('notifications never include review contents, and stale reads do not hide new interventions',t=>{
+  const db=sandbox(t),list=taskCenter(db,()=>250);
+  const unread=()=>list('a',{view:'badge'}).unread;
+  const page=list('a',{view:'alerts'}),review=page.items[0];
+  assert.deepEqual(page.items.map(j=>j.id),['two','one']);
+  assert.doesNotMatch(JSON.stringify(page),/SECRET|other/);
+  const read={view:'seen',notice:review.notice,id:review.id};
+  assert.equal(unread(),2);
+  assert.equal(list('b',read).read,false);
+  assert.equal(list('a',read).read,true);
+  assert.equal(unread(),1);
+  db.exec("UPDATE task_reviews SET id='new' WHERE job='two'");
+  assert.equal(list('a',read).read,false);assert.equal(unread(),2);
+  db.exec("UPDATE task_reviews SET expires=249");
+  assert.equal(unread(),1);
+  db.exec("UPDATE agent_jobs SET state='paused',updated=255 WHERE id='two'");
+  assert.equal(list('a',{view:'paused'}).items[0].id,'two');
+  assert.equal(unread(),2);
+});
+test('task terminal projects command status only, refuses stale or foreign events and never leaks output',t=>{
+  const db=sandbox(t),log=taskExecutions(db);
+  const start=(owner='a',updated=222)=>log.start({id:'two',owner,updated});
+  start('b')('done');start('a',111)('done');
+  assert.deepEqual(log.list('a','two'),[]);
+  const end=start();
+  assert.equal(log.list('a','two')[0].state,'running');
+  assert.deepEqual(log.list('b','two'),[]);
+  end('secret-token');end('done');
+  assert.equal(log.list('a','two')[0].state,'unconfirmed');
+  assert.doesNotMatch(JSON.stringify(log.list('a','two')),/secret/);
+  start()('done');start();
+  db.exec("UPDATE agent_jobs SET updated=251 WHERE id='two'");
+  assert.deepEqual(log.list('a','two').map(x=>x.state),['unconfirmed','done','unconfirmed']);
+});
+test('voice only answers a status or usage question locally, all other speech is a draft',()=>{
+  assert.equal(spokenIntent('وصلتي لفين؟'),'status');assert.equal(spokenIntent('Status?'),'status');
+  assert.equal(spokenIntent('استهلكت كام؟'),'usage');assert.equal(spokenIntent('Tokens'),'usage');
+  assert.equal(spokenIntent('Stop the task'),'direction');assert.equal(spokenIntent('احذف الملف'),'direction');
+});
+
+test('Python diagnostics persist only allowlisted categories and submitted counts',t=>{
+  const db=sandbox(t),log=taskExecutions(db);
+  const submit=(state,detail)=>log.start({id:'two',owner:'a',updated:222})(state,detail);
+  submit('error',{assertions:14,output:'Token: SECRET\nAssertionError: SECRET\n'});
+  submit('error',{assertions:5000,output:'PrivateName: SECRET'});
+  submit('error',{markerMissing:true,output:'ValueError: SECRET'});
+  submit('done',{assertions:3,output:'SyntaxError: SECRET'});
+  submit('timeout',{output:'TypeError: SECRET'});
+  const events=log.list('a','two');
+  assert.deepEqual(events.map(e=>e.diagnostic),['AssertionError','execution-error','missing-marker','completion-marker',null]);
+  assert.deepEqual(events.map(e=>e.assertions),[14,null,null,3,null]);
+  assert.ok(events.every(e=>e.language==='Python 3'));
+  assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM task_command_summary').all()),/SECRET|PrivateName|ValueError|SyntaxError|TypeError/);
+  assert.deepEqual(log.list('b','two'),[]);
+});

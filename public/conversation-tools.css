@@ -1,0 +1,38 @@
+dialog.conversation-tools {
+  color:var(--ink);background:var(--card);width:min(94vw,610px);max-width:none;max-height:90dvh;
+  margin:auto;padding:0 20px 16px;box-sizing:border-box;border:1px solid var(--line);border-radius:22px;
+  box-shadow:0 20px 90px #0e192c33;overflow:auto;overscroll-behavior:contain
+}
+dialog.conversation-tools::backdrop{background:#131e3f66;backdrop-filter:blur(3px)}
+dialog.conversation-tools>header{display:flex;justify-content:space-between;align-items:center;gap:8px;
+  background:var(--card);color:inherit;position:sticky;top:0;padding:12px 0;min-height:0;border:none;z-index:2}
+.conversation-tools h2{font-size:1.2rem;margin:0}
+.conversation-fields{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.conversation-fields small,.conversation-status{font-size:.86rem;color:var(--muted);line-height:1.55}
+.conversation-status:not(:empty){margin-top:12px}
+.conversation-fields label{display:grid;gap:5px;min-width:0}
+.conversation-fields :is(textarea,select){
+  width:100%;min-width:0;max-width:100%;min-height:44px;padding:9px 11px;resize:vertical;
+  font:inherit;font-size:1rem;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px
+}
+.conversation-fields :is(textarea,select):focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.conversation-fields .primary{min-height:46px;background:var(--teal);color:var(--card);border-color:transparent}
+.conversation-fields .primary:hover{filter:brightness(.93)}
+.conversation-fields label{font-weight:600;font-size:.9rem}
+.conversation-fields label :is(textarea,select){font-weight:400}
+.conversation-fields label:has(select)+label:has(textarea){margin-top:-3px}
+.conversation-fields button:disabled{cursor:progress}
+.conversation-temporary{max-height:34dvh;overflow:auto;overflow-wrap:anywhere}
+.conversation-temporary:empty{display:none}
+.conversation-temporary>div{padding:10px 12px}
+.conversation-temporary>div:nth-child(odd){border-radius:14px;background:var(--mist)}
+.conversation-temporary p{margin:5px 0;white-space:pre-wrap}
+#desk #threadRail .conversation-menu {display:grid;gap:4px}
+#desk #threadRail .conversation-menu button{color:var(--teal);min-height:38px;font-size:.85rem;white-space:normal}
+#desk .bubble .turn-tools{display:flex;flex-wrap:wrap;gap:4px;margin-top:9px}
+#desk .bubble .turn-tools button{font-size:.8rem;padding:7px 9px;min-height:36px}
+@media(max-width:650px){
+ #desk #threadRail .conversation-menu{display:flex;flex-wrap:wrap;flex-basis:100%}
+ #desk #threadRail:not(.expanded) .conversation-menu{display:none}
+ #desk #threadRail .conversation-menu button{flex:1 1 84px;text-align:center;padding-inline:5px}
+}

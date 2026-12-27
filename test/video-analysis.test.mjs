@@ -106,6 +106,46 @@ test('speech strictly uses a local clip track, respects unsupported platforms an
   ctrl.abort();
   await assert.rejects(running,/transcription/);
   assert.deepEqual(events.slice(-3),['abort','stopped','close']);
+  // Control the drain period without depending on wall-clock timing.
+  t.mock.timers.enable({apis:['setTimeout']});
+  let ended,stopCalls=0;
+  Source.prototype.start=function(at){assert.equal(at,.2);ended=()=>this.onended()};
+  Speech.prototype.stop=function(){stopCalls++;this.onend()};
+  const begin=async signal=>{
+    const result=transcribeTrack(buffer,'en-US',signal||new AbortController().signal);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(active.interimResults,true);
+    return {result};
+  };
+  const say=(...lines)=>active.onresult({results:lines.map(([transcript,isFinal])=>({0:{transcript},isFinal}))});
+  const flushed=await begin();
+  say(['one',false]);ended();
+  t.mock.timers.tick(1100);
+  assert.equal(stopCalls,0);
+  say(['one two three',true]);t.mock.timers.tick(100);
+  assert.equal(stopCalls,1);
+  assert.equal(await flushed.result,'one two three');
+
+  const provisional=await begin();
+  say(['one',true],['two',false]);
+  say(['one',true],['two three',false]);
+  ended();t.mock.timers.tick(1200);
+  await assert.rejects(provisional.result,{message:'provisional',draft:'one two three'});
+
+  const silent=await begin();
+  ended();t.mock.timers.tick(1200);
+  await assert.rejects(silent.result,/no-speech/);
+  const early=await begin();
+  active.onend();
+  await assert.rejects(early.result,/early-end/);
+  const blocked=await begin();
+  say(['never show this',false]);active.onerror({error:'not-allowed'});
+  await assert.rejects(blocked.result,e=>e.message==='not-allowed'&&!e.draft);
+  const cancelled=new AbortController(),draining=await begin(cancelled.signal);
+  say(['cancelled',false]);ended();cancelled.abort();
+  await assert.rejects(draining.result,e=>e.message==='transcription'&&!e.draft);
+  t.mock.timers.tick(17000);
+  assert.equal(stopCalls,3);
   const pending=new AbortController();
   Speech.available=()=>new Promise(()=>{});
   events.length=0;

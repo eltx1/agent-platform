@@ -42,6 +42,17 @@ export async function combineSources(files){
 }
 export const saveFile=(blob,name)=>{
   if(!blob)throw Error('file');
+  if(window.LordFileSave){
+    const ar=document.documentElement.lang==='ar';
+    const failed=()=>alert(ar?'تعذر حفظ الملف محليًا. حد أندرويد ١٦ ميجابايت.':'Local export failed. Android limit is 16 MB.');
+    if(blob.size>16*1024*1024)return failed();
+    blob.arrayBuffer().then(data=>window.LordFileSave.postMessage(data)).catch(failed);
+    return;
+  }
+  if(/AgentPlatformAndroid\//.test(navigator.userAgent)){
+    alert(document.documentElement.lang==='ar'?'للحفظ المحلي استخدم المتصفح أو إصدار التطبيق الداعم للحفظ.':'Use a browser or a compatible app version to save local files.');
+    return;
+  }
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);

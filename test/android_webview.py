@@ -27,6 +27,10 @@ class WebViewProxy(http.server.BaseHTTPRequestHandler):
         headers["Host"] = "localhost:8443"
         if self.path == "/api/state" and self.server.member:
             headers["Cookie"] = self.server.member
+        if self.path == "/export-ready" and self.server.member:
+            self.send_response(204 if self.server.export.wait(100) else 408)
+            self.end_headers()
+            return
         if self.path == "/voice-receipt" and self.server.member:
             self.server.spoken.set()
             self.send_response(204)
@@ -51,6 +55,11 @@ class WebViewProxy(http.server.BaseHTTPRequestHandler):
     await dev.perform('speak','en-US','running');
     dev.stop();
     await fetch('/voice-receipt');
+    if ((await fetch('/export-ready')).ok) {
+        const {saveFile,mergeTables}=await import('/app-lab.js');
+        const table=mergeTables(['A,B\\n1,2','B,A\\n4,3']);
+        saveFile(new Blob(['\\ufeff',table.text],{type:'text/csv'}),'Lord-merged.csv');
+    }
 })().catch(e=>console.error('Voice probe failed',e.message));
 """
         self.send_response(response.status)
@@ -133,6 +142,7 @@ def verify(folder, screenshot):
     with http.server.ThreadingHTTPServer(("127.0.0.1", 8443), WebViewProxy) as server:
         server.member = None
         server.spoken = threading.Event()
+        server.export = threading.Event()
         server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         server.current = threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -185,6 +195,34 @@ def verify(folder, screenshot):
             assert received("playback") >= 2048
             print("Verified capture and playback frames", received("capture"), received("playback"))
             print("PASS WebView voice, virtual mic frames, fixture transcript, Android spoken response and playback callback")
+            server.export.set()
+            # Disposable emulator only. Accept the Android picker for a fresh
+            # fixture export with no access to an existing user document.
+            for _ in range(15):
+                try:
+                    adb("shell", "uiautomator", "dump", "/sdcard/lord-export.xml")
+                    tree = ET.fromstring(adb("exec-out", "cat", "/sdcard/lord-export.xml"))
+                    controls = [n for n in tree.iter("node") if n.get("package", "").endswith(".documentsui")]
+                    if not any("Lord-merged" in n.get("text", "") for n in controls):
+                        time.sleep(1)
+                        continue
+                    save = next(n for n in controls if n.get("enabled") == "true" and
+                                (n.get("resource-id", "").endswith(":id/button1") or n.get("text", "").lower() == "save"))
+                    x1, y1, x2, y2 = map(int, re.findall(r"\d+", save.get("bounds")))
+                    adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                    break
+                except (StopIteration, subprocess.CalledProcessError, ET.ParseError):
+                    time.sleep(1)
+            else:
+                raise RuntimeError("Local export did not open the Android file picker")
+            for _ in range(16):
+                exported = adb("exec-out", "cat", "/sdcard/Download/Lord-merged.csv")
+                if exported == b'\xef\xbb\xbf"A","B"\r\n"1","2"\r\n"3","4"':
+                    break
+                time.sleep(.5)
+            else:
+                raise RuntimeError("Saved CSV bytes did not match local merge")
+            print("PASS Android saved local Lord Excel CSV through the system picker")
         finally:
             server.shutdown()
 

@@ -86,6 +86,14 @@ public final class WorkspaceActivity extends Activity {
                     if (mainFrame && sameOrigin(source) && workspace() && view == web && view.hasWindowFocus()
                         && message.getType() == WebMessageCompat.TYPE_STRING) google.message(message.getData(), reply);
                 });
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) {
+                WebViewCompat.addWebMessageListener(web, "LordFileSave",
+                    Collections.singleton("https://" + origin.getEncodedAuthority()),
+                    (view, message, source, mainFrame, reply) -> {
+                        if (mainFrame && sameOrigin(source) && workspace() && !social() && view == web && view.hasWindowFocus()
+                            && message.getType() == WebMessageCompat.TYPE_ARRAY_BUFFER) files.local(message.getArrayBuffer());
+                    });
+            }
             WebViewCompat.addWebMessageListener(web, "LordSpeech",
                 Collections.singleton("https://" + origin.getEncodedAuthority()),
                 (view, message, source, mainFrame, reply) -> {

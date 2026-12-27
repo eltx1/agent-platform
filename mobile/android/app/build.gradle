@@ -65,8 +65,8 @@ android {
         applicationId lordPackage
         minSdk 26
         targetSdk 36
-        versionCode 9
-        versionName '1.1.5'
+        versionCode 10
+        versionName '1.1.6'
         resValue 'string', 'workspace_origin', uri.toASCIIString()
     }
     // No real ad traffic in debug builds. A build without a GAM app ID

@@ -16,6 +16,7 @@ final class VoiceSession: NSObject, WKScriptMessageHandlerWithReply, AVSpeechSyn
     private var utterance: AVSpeechUtterance?
     private var reply: ((Any?, String?) -> Void)?
     private var turn = UUID()
+    private var callID: String?
 
     init(_ origin: URL) {
         self.origin = origin
@@ -33,15 +34,22 @@ final class VoiceSession: NSObject, WKScriptMessageHandlerWithReply, AVSpeechSyn
               url.path == "/" || url.path.isEmpty, (url.port ?? 443) == (origin.port ?? 443),
               source.protocol == "https", source.host.lowercased() == origin.host?.lowercased(),
               (source.port == 0 ? 443 : source.port) == (origin.port ?? 443),
-              let input = message.body as? [String:String], let action = input["action"] else {
+              let input = message.body as? [String:String], let action = input["action"],
+              let id = input["id"], !id.isEmpty, id.count <= 60 else {
             replyHandler(nil, "Unavailable")
             return
         }
+        if action == "stop" {
+            if callID == id { stop() }
+            replyHandler(["event":"stopped"], nil)
+            return
+        }
         stop()
-        if action == "stop" { replyHandler(["event":"stopped"], nil); return }
         guard UIApplication.shared.applicationState == .active else { replyHandler(nil,"Inactive"); return }
         reply = replyHandler
-        let language = input["lang"] == "ar-EG" ? "ar-EG" : "en-US"
+        callID = id
+        guard let language = input["lang"], ["ar-EG","ar-SA","ar-AE","ar-JO","en-US","en-GB"].contains(language)
+            else { finish("unavailable"); return }
         let token = turn
         if action == "listen" {
             SFSpeechRecognizer.requestAuthorization { [weak self] permission in
@@ -58,8 +66,10 @@ final class VoiceSession: NSObject, WKScriptMessageHandlerWithReply, AVSpeechSyn
             }
         } else if action == "speak", let text = input["text"], !text.isEmpty, text.count <= 500 {
             let phrase = AVSpeechUtterance(string: text)
-            phrase.voice = AVSpeechSynthesisVoice(language: language) ??
-                AVSpeechSynthesisVoice(language: language == "ar-EG" ? "ar-SA" : "en-US")
+            guard let voice = AVSpeechSynthesisVoice(language: language) ??
+                AVSpeechSynthesisVoice(language: language.hasPrefix("ar-") ? "ar-SA" : "en-US")
+                else { finish("unavailable"); return }
+            phrase.voice = voice
             utterance = phrase
             speaker.speak(phrase)
         } else { finish("error") }
@@ -116,6 +126,7 @@ final class VoiceSession: NSObject, WKScriptMessageHandlerWithReply, AVSpeechSyn
         turn = UUID()
         let callback = reply
         reply = nil
+        callID = nil
         timeout?.invalidate()
         timeout = nil
         if let engine {

@@ -125,3 +125,32 @@ test('review gate holds a draft, persists owner-only evidence and never repeats 
   assert.throws(()=>jobs.artifact('a',id));
   assert.equal(calls.mock.callCount(),1);
 });
+
+import {recentCosts,strategy} from '../lib/effort.mjs';
+import {effortRange,taskShape} from '../public/agent-intent.js';
+test('effort is a closed choice bound to the owner, draft, idempotency key and all charged calls',t=>{
+  const {db,jobs}=fixture(t,{online:true});
+  const req={requestId:'test-01',effort:'deep',run:true};
+  const {id}=jobs.draft('a','short',null,req);
+  assert.equal(jobs.detail('a',id).effort,'deep');
+  assert.equal(jobs.draft('a','short',null,req).id,id);
+  assert.throws(()=>jobs.draft('a','short',null,{...req,effort:'fast'}),/request_conflict/);
+  assert.throws(()=>jobs.draft('a','short',null,{effort:'admin'}),/invalid/);
+  db.exec("CREATE TABLE token_calls(id TEXT PRIMARY KEY,owner,billable,status,charged);UPDATE agent_jobs SET state='complete'");
+  for(const [suffix,user,n] of [['1','a',3050],['2','a',4200],['3','b',99999]])
+    db.prepare("INSERT INTO token_calls VALUES(?,?,1,'actual',?)").run(id+'/'+suffix,user,n);
+  assert.deepEqual(recentCosts(db,'b'),[]);
+  assert.equal(recentCosts(db,'a')[0].tokens,7250);
+});
+test('estimates account for mode, workload, selected file and task-level history',()=>{
+  assert.equal(strategy('fast').team,false);
+  assert.equal(strategy('balanced').audit,false);
+  assert.equal(strategy('deep').audit,true);
+  assert.equal(strategy('max').strong,true);
+  assert.equal(taskShape('اقرأ الصفحة https://example.org/','txt',false),'web');
+  assert.ok(effortRange('multi','max',100).high>effortRange('multi','fast',100).high);
+  assert.ok(effortRange('file','balanced',24000).high>effortRange('file','balanced',120).high);
+  const a=Array.from({length:6},()=>({shape:'multi',effort:'max',tokens:105419}));
+  assert.equal(effortRange('short','max',0,a).samples,0);
+  assert.ok(effortRange('multi','max',100,a).high>90000);
+});

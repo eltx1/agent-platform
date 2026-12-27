@@ -182,6 +182,46 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    wrap.append(table);
    return wrap;
  }
+ if(d.modelPerformance){
+   const price=new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:9});
+   const panel=section(tr('أداء الموديلات · آخر ١٤ يوم','Model performance · last 14 days'),true);
+   panel.append(el('small',tr('من الاستخدام الفعلي. التقييم مرتبط بالنوع والقناة. الشرطتان تعنيان غياب القياس.','Live receipts by task and channel. A dash means missing evidence.')));
+   const wrap=el('div',null,'cost-scroll'),table=el('table');
+   const line=(values,tag='td')=>{
+     const row=el('tr');
+     for(const value of values)row.append(el(tag,value));
+     table.append(row);
+   };
+   line([tr('المودل','Model'),tr('القناة','Channel'),tr('المهمة','Task'),tr('الطلبات','Calls'),tr('أول رد','First token'),
+     tr('توكن/ث','Tokens/s'),tr('الأدوات','Tools'),tr('الإتمام','Completed'),tr('قبل الإصلاح','First pass'),
+     tr('توكن','Tokens'),tr('تكلفة النجاح','USD / success'),tr('الفشل','Failures'),tr('تحويلات واردة','Fallback hops'),
+     tr('تقليص السياق','Context saved'),tr('خصم بالنقاط','Penalty')],'th');
+   const fraction=(x,n)=>n?x+'/'+n+' ('+Math.round(100*x/n)+'%)':'—';
+   for(const r of d.modelPerformance){
+     line([r.model,r.channel,r.kind,r.calls,r.firstMs==null?'—':r.firstMs+' ms',r.tps?.toFixed(1)??'—',
+       fraction(r.ok,r.ok+r.bad),fraction(r.completed,r.tasks),fraction(r.accurate,r.checked),
+       r.metered?r.tokens.toLocaleString():'—',r.cost==null?'—':price.format(r.cost)+' · n='+r.priced,
+       r.failures,r.fallbacks,r.saved.toLocaleString()+' B',r.penalty?'−'+r.penalty:'—']);
+   }
+   if(d.modelPerformance.length){wrap.append(table);panel.append(wrap)}
+   else panel.append(el('p',tr('بانتظار أول إيصال موثوق.','Awaiting the first attributed receipt.')));
+   panel.append(el('small',tr('وسيط أول توكن للبث فقط. التكلفة للمهام المكتملة المسعرة وتشمل المراجعة. نتيجة الفريق للقائد. التحويلات قبل وصول الطلب للمودل.','Median first token for streams only. Cost includes reviews on fully priced successes. Team outcomes belong to the lead. Hops precede the serving model.')));
+ }
+ if(d.catalogAudit?.benchmarks?.length){
+   const panel=section(tr('اختبارات الموديلات الدورية','Scheduled model benchmarks'));
+   const wrap=el('div',null,'cost-scroll'),table=el('table');
+   const kinds=['simple','reasoning','coding','browser','document','json','review','summary','light'];
+   const line=(values,tag='td')=>{const r=el('tr');for(const v of values)r.append(el(tag,v));table.append(r)};
+   line([tr('المودل','Model'),tr('المجموعة','Pool'),...(tr('عربي','en')==='en'?kinds:['بسيط','استدلال','برمجة','تصفح','مستند','JSON','مراجعة','تلخيص','خفيف'])],'th');
+   for(const m of d.catalogAudit.benchmarks){
+     line([m.model,[m.chat?'Chat':'',m.agent?'Agent':''].filter(Boolean).join(' + '),...kinds.map(k=>{
+       const [score,n,retry]=m.grades[k]??[];
+       return (n?score+'% ×'+n:'—')+(retry?' ↻':'');
+     })]);
+   }
+   wrap.append(table);
+   panel.append(el('small',tr('متوسط اختبارات قصيرة خلال ١٥ يومًا × عدد العينات. ↻ إعادة محاولة. غياب القياس لا يعني رسوبًا.','Short probes over 15 days × sample count. ↻ Retry pending. Missing evidence is not a failing grade.')),wrap);
+ }
  if(d.catalogAudit){
    const a=d.catalogAudit, box=section(tr('فحص الكومبوهات','Catalog audit'));
    box.append(el('p',new Date(a.at).toISOString()+' · Chat '+a.chat+' · Agent '+a.agent),

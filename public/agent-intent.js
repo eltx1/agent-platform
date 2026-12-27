@@ -82,3 +82,29 @@ export function resolveAgentFormat(prompt, requested = 'auto', extended = true, 
       !words.some(w=>about.test(w)||/^(?:summarize|لخص|اكتب|اكتبلي|write|explain|translate|ترجم|ازاي|كيف|how)$/u.test(w))) return previousFormat;
   return 'txt';
 }
+
+// The draft never leaves the device to compute the range. History contains
+// only this owner's metered job totals, grouped by shape and execution mode.
+export const efforts=['fast','balanced','deep','max'];
+export function taskShape(text,format,file){
+  if(format==='csv'||format==='site')return format;
+  if(file)return 'file';
+  if(/https?:|افتح|تصفح|اقرأ الصفحة|\b(browse|visit|open site)\b/i.test(text))return 'web';
+  if(text.length>64&&/[;؛،,\n]|\band\b| و/iu.test(text)&&/compare|research|marketing|calculate|software|budget|ابحث|قارن|تسويق|احسب|برمج|ميزانية/iu.test(text))return 'multi';
+  return text.length>=180||/\b(code|python|test|json|research|analy[sz]e|implement|compare)\b|برمج|كود|تحليل|ابحث|حلل|قارن|اختبر|[;؛\n]/i.test(text)?'analysis':'short';
+}
+export function effortRange(shape,effort,bytes,history=[]){
+  const [low,high]=({short:[900,5600],web:[200,13000],csv:[2600,15000],site:[5000,26000],
+    file:[3200,18000],analysis:[3900,22500],multi:[7200,42000]})[shape];
+  const extra=Math.ceil(bytes/3);
+  const team=shape==='multi'&&['max','balanced'].includes(effort);
+  const depth=['deep','max'].includes(effort);
+  const min=low+extra+(depth&&shape==='short'?1700:0);
+  const max=(team&&effort==='max'?70000:shape==='multi'&&!team?24500:high)+
+    (depth?6500:0)+extra*(team?6:shape==='short'&&!depth?1:3);
+  const samples=history.filter(x=>x.shape===shape&&x.effort===effort&&x.tokens>0).map(x=>x.tokens).sort((a,b)=>a-b);
+  const n=samples.length;
+  const floor=n>=5?Math.max(extra,Math.min(min,samples[Math.floor(n*.2)])):min;
+  const ceil=n>=5?Math.max(floor+100,Math.round(max*.35+samples[Math.ceil(n*.9)-1]*.65),extra*2):max;
+  return {low:Math.floor(floor/100)*100,high:Math.ceil(ceil/100)*100,samples:n};
+}

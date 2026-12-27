@@ -1,4 +1,4 @@
-import {resolveAgentFormat} from './agent-intent.js';
+import {resolveAgentFormat,effortRange,taskShape} from './agent-intent.js';
 import {documentFile} from './documents.js';
 import {readCsv} from './agent-csv.js';
 
@@ -30,7 +30,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
   function clear(){
     revision++;files=[];previous=null;pending=null;slot=null;loading=false;failedFile=null;priorDraft=null;
     $('agentFile').multiple=true;$('agentFile').accept='.csv,.md,.txt,.pdf,.docx,.xlsx,.jpg,.jpeg,.webp,.png';
-    $('agentFile').value='';$('agentFormat').value='auto';
+    $('agentFile').value='';$('agentFormat').value='auto';$('taskEffort').value='balanced';
     $('agentIncludeSource').checked=$('agentIncludeFile').checked=false;
     $('keyColumn').replaceChildren();$('amountColumn').replaceChildren();
     $('agentError').hidden=true;$('agentError').textContent='';
@@ -67,6 +67,22 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     if(!view.agent||view.tool)return;
     const requested=$('agentFormat').value;
     const auto=resolveAgentFormat(prompt,'auto',state().agentExtended,previous?.format);
+    const effort=$('taskEffort').value,history=state().effortHistory??[];
+    const desc={fast:tr('تنفيذ فردي مختصر','Concise · solo'),balanced:tr('فريق عند الحاجة','Adaptive team'),
+      deep:tr('تحليل وتدقيق فردي','Solo + review'),max:tr('فريق عند الحاجة وتدقيق أعمق','Adaptive team + deeper checks')};
+    const range=$('effortRange');
+    const bytes=new TextEncoder().encode(prompt+(files[0]?.content??'')).length;
+    const prior=previous||view.source&&($('agentIncludeSource').checked||$('agentIncludeFile').checked);
+    const shape=taskShape(prompt,requested==='auto'?auto:requested,!!(files[0]||prior));
+    const r=effortRange(shape,effort,bytes+(prior?12000:0),history);
+    const remaining=state().user?.membership?.tokens;
+    const warn=remaining?.enabled&&r.high>remaining.remaining;
+    const fmt=n=>new Intl.NumberFormat(lang()).format(n);
+    range.classList.toggle('over',!!warn);
+    range.textContent=!prompt.trim()&&!files.length?desc[effort]:
+      tr('تقدير ','Est. ')+fmt(r.low)+'–'+fmt(r.high)+tr(' توكن',' tokens')+(r.samples>=5?tr(' · من سجلك',' · history'):'')+
+      (warn?tr(' · قد يتجاوز رصيدك',' · may exceed balance'):'');
+    range.title=desc[effort]+tr(' · تقدير تقريبي. المحاسبة على الاستخدام الفعلي.',' · Approximation. Actual usage is metered.');
     const labels={txt:tr('مستند','Document'),csv:tr('جدول','Spreadsheet'),site:tr('صفحة ويب','Web page')};
     const label=labels[requested==='auto'?auto:requested];
     $('autoFormat').textContent=tr('تلقائي','Auto')+(prompt.trim()?' · '+labels[auto]:'');
@@ -233,11 +249,14 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
   $('secondFile').onclick=()=>choose(1);
   $('agentFile').onchange=event=>addFiles([...event.target.files],slot);
   $('removeReference').onclick=()=>{previous=null;revision++;loading=false;render(view);$('prompt').focus();};
+  $('taskEffort').onchange=updateIntent;
+  $('agentIncludeSource').onchange=updateIntent;
+  $('agentIncludeFile').onchange=updateIntent;
   $('agentFormat').onchange=updateIntent;
   $('prompt').addEventListener('input',updateIntent);
   const form=$('workForm');
   form.addEventListener('change',event=>{
-    if(!loading&&['agentFormat','agentIncludeSource','agentIncludeFile','keyColumn','amountColumn'].includes(event.target.id))revision++;
+    if(!loading&&['taskEffort','agentFormat','agentIncludeSource','agentIncludeFile','keyColumn','amountColumn'].includes(event.target.id))revision++;
   });
   form.addEventListener('dragover',event=>{
     if(view.agent&&view.tool!=='compare'&&event.dataTransfer.types.includes('Files'))event.preventDefault();
@@ -260,6 +279,8 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     const {agentReady,agentExtended,user}=state();
     const extended=main&&agentExtended;
     $('desk').classList.toggle('tool-mode',!!(agent&&tool));
+    $('effortBar').hidden=!(main&&agentReady&&state().privateBrowserLive);
+    $('taskEffort').setAttribute('aria-label',tr('مستوى التنفيذ','Execution mode'));
     $('agentRunOptions').hidden=!extended;
     $('agentContextOptions').hidden=!(extended&&source);
     $('agentFileOption').hidden=!sourceFile;
@@ -327,6 +348,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
       {mode:'agent',title,run,sourceEntry:view.source,previous:previous?.id,
         includeSource:Boolean(view.source&&$('agentIncludeSource').checked),
         includeAttachment:Boolean(view.source&&view.sourceFile&&$('agentIncludeFile').checked),
+        ...(!$('effortBar').hidden&&$('taskEffort').value!=='balanced'?{effort:$('taskEffort').value}:{}),
         format:$('agentFormat').value,file:files[0]};
     const signature=JSON.stringify(data);
     if(pending?.signature!==signature)pending={signature,id:crypto.randomUUID()};

@@ -5,7 +5,7 @@ import {mkdtempSync,writeFileSync,chmodSync,rmSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID,randomBytes} from 'node:crypto';
-import {configFor} from '../infra/tenant/live/network.mjs';
+import {configFor,previousBootConfig} from '../infra/tenant/live/network.mjs';
 import {installTalk,readyForDispatch} from '../infra/tenant/gateway.mjs';
 import assert from 'node:assert/strict';
 import {sandbox,launchEnv,reopenSite} from '../infra/tenant/docker.mjs';
@@ -28,10 +28,7 @@ try{
   // Reconstruct the previous disposable config to compare the two launches
   // on this host, with equal CPU, memory and environment.
   const previous=structuredClone(cfg);
-  delete previous.plugins.entries.browser;
-  Object.assign(previous.agents.defaults.contextPruning,{keepLastAssistants:3,softTrimRatio:0.35,hardClearRatio:0.65,
-    softTrim:{maxChars:3200,headChars:1800,tailChars:1200},
-    hardClear:{enabled:true,placeholder:'[Earlier tool output archived. Consult the source again if necessary.]'}});
+  previousBootConfig(previous);
   writeFileSync(dir+'/baseline.json',JSON.stringify(previous));
   writeFileSync(dir+'/candidate.json',JSON.stringify(cfg));
   chmodSync(dir,0o755);

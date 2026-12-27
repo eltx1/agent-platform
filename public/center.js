@@ -512,7 +512,8 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
                 metric(tr('أقل ذاكرة متاحة بعد التجهيز','Least RAM after starts'),d.minMiB+' MiB')));
               if(d.boots.length)diagnostic.append(el('small',tr('أزمنة الإقلاع بالثواني','Boot times in seconds')+' · '+d.boots.map(ms=>(ms/1000).toFixed(2)).join(' / ')));
             }
-            const active=['starting','testing','cleanup'].includes(d.state);
+            const c=d.comparison;
+            const active=['starting','testing','cleanup'].includes(d.state)||c?.state==='starting';
             const action=button(tr('اختبر السعة الآن','Run capacity test'),async()=>{
               await request('/api/admin/capacity-test',{});
               await sync();
@@ -523,6 +524,32 @@ export function center({request,refreshUsage,state,lang,reload,auth,report,notif
               tr('متاح مرة أخرى بعد ','Available after ')+new Date(d.next).toLocaleTimeString(lang()):
               tr('انتظر خلو طابور المهام وإغلاق المتصفحات الخاصة وتوافر موارد كافية.','Wait for an idle queue, closed private browsers and sufficient resources.')));
             summary.append(diagnostic);
+            if(c){
+              const cold=section(tr('مقارنة إقلاع OpenClaw','Compare OpenClaw cold starts'));
+              cold.append(el('p',tr('٤ بيئات أساسية مؤقتة بالتتابع. الإعداد السابق ثم الحالي ثم الحالي ثم السابق. يتوقف القياس عند الجاهزية دون ملفات الحساب أو طلبات موديل. قد يستغرق عدة دقائق.',
+                'Four fresh primary gateways in order of previous, current, current, previous. Stops at readiness with no account files or model requests. Allow several minutes.')));
+              if(c.started)cold.append(el('small',new Date(c.started).toLocaleString(lang())));
+              if(c.state==='passed'){
+                const [a,b,c2,d2]=c.boots,before=(a+d2)/2,after=(b+c2)/2;
+                const seconds=ms=>(ms/1000).toFixed(2)+' '+tr('ث','s');
+                cold.append(group('admin-metrics',metric(tr('متوسط السابق','Previous mean'),seconds(before)),
+                  metric(tr('متوسط الحالي','Current mean'),seconds(after)),
+                  metric(tr('فرق الوقت','Change'),(after>before?'+':'')+seconds(after-before))),
+                  el('small',tr('عينتان لكل إعداد. زمن ظهور أول رد يعتمد أيضًا على الموديل والحمل.',
+                    'Two samples per configuration. Time to first text also depends on model and load.')));
+              }else if(c.state!=='idle'){
+                cold.append(el('strong',tr(...states[c.state])+' · '+c.boots.length+' / 4',c.state==='failed'?'attention':''));
+              }
+              if(c.boots.length)cold.append(el('small',tr('القياسات بالثواني','Measurements in seconds')+' · '+c.boots.map(n=>(n/1000).toFixed(2)).join(' / ')));
+              const compare=button(tr('قارن زمن الإقلاع','Compare startup times'),async()=>{
+                await request('/api/admin/capacity-test',{compareBoots:true});
+                await sync();
+              });
+              compare.disabled=action.disabled;
+              cold.append(compare,el('small',tr('يتشارك الاختباران فترة انتظار ٥ دقائق. لا يغيّر الاختبار إعدادات المستخدمين.',
+                'Both checks share a five-minute cooldown. User settings are unchanged.')));
+              summary.append(cold);
+            }
           }
         }
         if(version===undefined){

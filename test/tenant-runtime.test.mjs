@@ -307,7 +307,7 @@ test('extra idle time requires two real turns, measured headroom and recent use'
   advance(120000);await p.sweep();assert.equal(p.capacity().agents,0);
   await p.drain();
 });
-import {capacityScope,capacityTest} from '../infra/tenant/pool.mjs';
+import {capacityScope,capacityTest,previousBoot,currentBoot,isDiagnostic} from '../infra/tenant/pool.mjs';
 const settled=()=>new Promise(resolve=>setImmediate(resolve));
 test('capacity diagnostic uses only disposable peers and measures actual turn overlap, bounded by room',async()=>{
   const {p,driver,log}=setup({max:4});
@@ -367,4 +367,59 @@ test('full test succeeds only after overlapping checks and both successful stops
   for(let i=0;i<5;i++)await settled();
   assert.equal(check.snapshot().state,'passed');assert.equal(check.snapshot().overlapMs,7);
   assert.equal(p.capacity().agents,0);
+});
+
+test('primary comparison balances launch order and isolates four identities without sending turns',async()=>{
+  const {driver,p,log}=setup({max:1});
+  let elapsed=500,now=10000,turns=0;
+  const scopes=[],ids=new Set();
+  driver.memoryStatus=()=>({canStartAgent:true,shared:true,availableMiB:5100});
+  driver.stop=k=>{elapsed+=55;log.push(['stop',k])};
+  driver.start=(k,mode,scope)=>{
+    assert.equal(mode,'agent');
+    assert.ok(isDiagnostic(scope));
+    assert.ok(Object.isFrozen(scope)&&scope.scratch);
+    assert.equal(isDiagnostic(JSON.parse(JSON.stringify(scope))),false);
+    scopes.push(scope);ids.add(k);elapsed+=scope===previousBoot?180:150;
+    return {complete:()=>turns++};
+  };
+  const check=capacityTest(p,()=>now,()=>elapsed);
+  assert.equal(check.compare(),true);
+  assert.equal(check.start(2),false);assert.equal(check.compare(),false);
+  await settled();
+  const d=check.snapshot();
+  assert.equal(d.state,'idle');assert.equal(d.comparison.state,'passed');
+  assert.deepEqual(d.comparison.boots,[180,150,150,180]);
+  assert.equal(scopes[0],previousBoot);assert.equal(scopes[1],currentBoot);
+  assert.equal(scopes[2],currentBoot);assert.equal(scopes[3],previousBoot);
+  assert.equal(ids.size,4);assert.equal(turns,0);assert.equal(log.length,4);
+  assert.equal(p.capacity().agents,0);
+  d.comparison.boots.length=0;
+  assert.equal(check.snapshot().comparison.boots.length,4);
+  assert.equal(check.compare(),false);assert.equal(check.start(2),false);
+  now+=300001;driver.cpuPressure=()=>true;assert.equal(check.compare(),false);
+  driver.cpuPressure=()=>false;
+  driver.stop=()=>{throw Error('cleanup rejected')};
+  assert.equal(check.compare(),true);await settled();
+  assert.equal(check.snapshot().comparison.state,'failed');
+  driver.stop=()=>{};await p.drain();
+});
+test('startup probe never evicts warm accounts and defers subsequent boots under pressure',async()=>{
+  const {driver,p}=setup({max:1});
+  let room=true;
+  driver.memoryStatus=()=>({canStartAgent:room,shared:true,availableMiB:4000});
+  await p.warm('existing',[]);
+  const check=capacityTest(p);
+  assert.equal(check.compare(),true);await settled();
+  assert.equal(p.status('existing').mode,'agent');
+  assert.equal(check.snapshot().comparison.state,'failed');
+  await p.drain();
+  const other=setup({max:1});
+  other.driver.memoryStatus=driver.memoryStatus;
+  other.driver.start=()=>{room=false;return {}};
+  const probe=capacityTest(other.p);
+  assert.equal(probe.compare(),true);await settled();
+  assert.equal(probe.snapshot().comparison.boots.length,1);
+  assert.equal(probe.snapshot().comparison.state,'limited');
+  assert.equal(other.p.capacity().agents,0);
 });

@@ -6,7 +6,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {statSync,realpathSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {pool,capacityScope} from './pool.mjs';
+import {pool,isDiagnostic} from './pool.mjs';
 import {pilotMounts,checkPeers} from './pilot/guard.mjs';
 import {waitForGateway} from './gateway.mjs';
 import {networkManager} from './live/network.mjs';
@@ -320,7 +320,7 @@ export async function dockerPool(){
         if(link?.dialog)target.dialog=link.dialog;
         ready=true;
         return target;
-      }finally{if(live&&hosts!==capacityScope)timing.report(ready);}
+      }finally{if(live&&!isDiagnostic(hosts))timing.report(ready);}
     }
   };
   const runtime=live?pool(withMemoryReservations(driver),{max:null,usedPlainIdle:600000,returningIdle:1200000}):pool(driver);

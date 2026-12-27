@@ -4,7 +4,7 @@ import {readFileSync,writeFileSync,chmodSync,mkdirSync,statSync,realpathSync,rmS
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {registerLordSearch,registerLordWeb,registerLordX} from '../native-insights.mjs';
-import {capacityScope} from '../pool.mjs';
+import {isDiagnostic,previousBoot,currentBoot} from '../pool.mjs';
 import {installTalk} from '../gateway.mjs';
 import {isIPv4} from 'node:net';
 import {randomBytes} from 'node:crypto';
@@ -234,6 +234,14 @@ export function dialogLease(path){
     }
   };
 }
+// The pre-125 generated fields, for the isolated no-turn control only.
+// The same reference recipe is exercised by the container test.
+export function previousBootConfig(previous){
+  delete previous.plugins.entries.browser;
+  Object.assign(previous.agents.defaults.contextPruning,{keepLastAssistants:3,softTrimRatio:0.35,hardClearRatio:0.65,
+    softTrim:{maxChars:3200,headChars:1800,tailChars:1200},
+    hardClear:{enabled:true,placeholder:'[Earlier tool output archived. Consult the source again if necessary.]'}});
+}
 export function networkManager(docker,root,image){
   const links=join(root,'links');
   mkdirSync(links,{recursive:true,mode:0o700});
@@ -277,7 +285,11 @@ export function networkManager(docker,root,image){
       ensure(realpathSync(path)===path&&statSync(path).isSocket());
       return mount(path,'/run/'+name+'.sock');
     };
-    const diagnostic=hosts===capacityScope;
+    const diagnostic=isDiagnostic(hosts);
+    const previous=hosts===previousBoot;
+    // Exercise the primary browser, memory, dialog and speech configuration
+    // in a fresh container. No volume, relay, egress or caller-supplied grant.
+    if(previous||hosts===currentBoot){ensure(agent);hosts=[]}
     const scratch=hosts?.scratch===true;
     if(scratch){
       const scoped=Object.hasOwn(hosts,'chat');
@@ -328,6 +340,7 @@ export function networkManager(docker,root,image){
         cfg.tools.allow=['session_status'];
       }
       if(search===true||search==='web')stageSearchProvider(file('search'),search===true);
+      if(previous)previousBootConfig(cfg);
       write('config.json',cfg);
     }
     await docker(['network','create','--internal','--driver','bridge','--label',tag+'='+k,

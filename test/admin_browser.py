@@ -131,6 +131,32 @@ with sync_playwright() as p:
     expect(limit).to_have_value('1')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path='artifacts/admin-operations.png', full_page=True)
+    # Check both measurements on a narrow screen, including the shared lock.
+    submitted=[]
+    def compare_boots(route):
+        submitted.append(route.request.post_data_json)
+        route.fulfill(json={'ok':True})
+    def comparison_status(route):
+        data=route.fetch().json()
+        data['schedule']['status']='ready'
+        data['runtime']={'shared':True,'agents':0,'starting':0,'availableMiB':5800,'privateSessions':0,
+            'canStartAgent':True,'canStartPrivate':True,'diagnostic':{'state':'idle','boots':[],'next':0,
+            'comparison':{'state':'starting' if submitted else 'passed','started':data['now'],
+            'boots':[18000] if submitted else [20000,15900,16100,20000]}}}
+        route.fulfill(json=data)
+    page.route('**/api/admin/operations',comparison_status)
+    page.route('**/api/admin/capacity-test',compare_boots)
+    section.get_by_role('button', name='Refresh', exact=True).click()
+    expect(section.get_by_text('16.00 s',exact=True)).to_be_visible()
+    expect(section.get_by_text('-4.00 s',exact=True)).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    comparison = section.get_by_role('button',name='Compare startup times')
+    comparison.click()
+    expect(comparison).to_be_disabled()
+    expect(section.get_by_role('button',name='Run capacity test')).to_be_disabled()
+    assert submitted==[{'compareBoots':True}]
+    page.unroute('**/api/admin/operations',comparison_status)
+    page.unroute('**/api/admin/capacity-test',compare_boots)
     section.get_by_role('button', name='Alerts', exact=True).click()
     threshold = section.get_by_label('Queue wait (seconds)')
     expect(threshold).to_be_visible()

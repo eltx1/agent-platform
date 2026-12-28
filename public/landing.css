@@ -217,3 +217,7 @@ html[lang=ar] .demo-step {letter-spacing:normal}
 @media(prefers-reduced-motion:no-preference) {
   .guest :is(.launch,#previewScroll,.use-example,.demo-options button) {transition:background-color .16s ease,color .16s ease,border-color .16s ease}
 }
+
+.studio-examples{display:flex;gap:10px 22px;justify-content:center;flex-wrap:wrap;margin:1.35rem auto}
+.studio-examples a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;font-weight:650;color:inherit;text-underline-offset:.3em}
+.studio-examples a:hover,.studio-examples a:focus-visible{background:color-mix(in srgb,currentColor 8%,transparent);border-radius:12px}

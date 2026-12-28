@@ -17,6 +17,9 @@ import {githubWorkspace} from './lib/github-workspace.mjs';
 import {githubSetup} from './lib/github-setup.mjs';
 import {googleSetup} from './lib/google-setup.mjs';
 import {customAgents} from './lib/custom-agents.mjs';
+import {arabicVoice} from './lib/arabic-voice.mjs';
+import {enableArabic} from './lib/transform.mjs';
+import {studioExample} from './lib/studio-examples.mjs';
 import {appHTML} from './public/interactive-app.js';
 import {appPreview} from './lib/app-preview.mjs';
 import {workSources} from './lib/work-sources.mjs';
@@ -103,6 +106,9 @@ const origin = new URL(process.env.APP_ORIGIN || 'http://127.0.0.1:4173').origin
 const publisher = publisherOrigin(origin);
 const secure = origin.startsWith('https:');
 const canReadReceipt=receiptAccess(origin,releaseReceiptPublicKey);
+if(process.env.LORD_ARABIC_VOICE==='1'||(origin==='https://lordai.net'&&process.env.LORD_ARABIC_VOICE!=='0'&&!process.env.NODE_TEST_CONTEXT)){
+  enableArabic(arabicVoice(resolve(dirname(dbPath),'speech-assets')));
+}
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
 for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
@@ -117,6 +123,7 @@ for(const file of ['aurora.css','surfaces.css','visual.css','visual.js','login-p
 // legacy blog. Never let a browser carry a result capability to that host.
 staticFiles.set('/api/shared-result',['result.html','text/html']);
 staticFiles.set('/result',['result.html','text/html']);
+staticFiles.set('/google-session.js',['google-session.js','text/javascript']);
 staticFiles.set('/studio-preview.js',['studio-preview.js','text/javascript']);
 staticFiles.set('/result.js',['result.js','text/javascript']);
 staticFiles.set('/research-evidence.js',['research-evidence.js','text/javascript']);
@@ -242,6 +249,7 @@ const requestPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 const adOrigin=process.env.AD_FRAME_ORIGIN?new URL(process.env.AD_FRAME_ORIGIN).origin:null;
 if(adOrigin && (!adOrigin.startsWith('https://')||adOrigin===origin))throw Error('Use a separate HTTPS origin for ad frames');
 const {clientId:googleClientId,firebase:googleFirebase}=googleConfiguration(origin);
+const googleSessionClient=secure&&process.env.LORD_GOOGLE_SESSION!=='0'?googleClientId:'';
 const googleLogin=googleSignIn(db,googleClientId,fetch,(process.env.GOOGLE_NATIVE_CLIENT_IDS||'').split(',').map(id=>id.trim()),googleFirebase?.projectId);
 const signupPolicy=registrationPolicy(db,Boolean(googleClientId));
 const product=platform(db,turnCap,adOrigin,{live:routing.live,active:true});
@@ -646,6 +654,10 @@ async function serveChat(req,res,user,data,temporary=false){
   try{return await turn}finally{inFlightChats.delete(turn)}
 }
 async function api(req,res,path) {
+  if((req.method==='GET'||req.method==='HEAD')&&path.startsWith('/api/examples/')){
+    if(await studioExample(req,res,path))return;
+    throw fail(404,'not_found');
+  }
   if(req.method==='POST'&&path==='/_local/media-generation')return creative.relay(req,res);
   if(req.method==='POST'&&path==='/api/ops/evaluation'&&origin==='https://lordai.net'){
     const reply=evalLink.accept(await readBody(req,65536));
@@ -769,7 +781,7 @@ async function api(req,res,path) {
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),applications:workAccounts.appStatus(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    return json(res,200,{...tools,engine,googleSessionClient,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),applications:workAccounts.appStatus(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -1381,19 +1393,20 @@ async function api(req,res,path) {
 const server=http.createServer(async(req,res)=>{
   res.once('finish',()=>{if(res.statusCode>=500)alerts.failure()});
   res.setHeader('X-Content-Type-Options','nosniff');
-  const gis=googleClientId&&!googleFirebase?'https://accounts.google.com/gsi/':'';
-  if(googleFirebase)res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
+  const gis=googleClientId&&(!googleFirebase||googleSessionClient)?'https://accounts.google.com/gsi/':'';
+  if(googleFirebase||gis)res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
   res.setHeader('Referrer-Policy',googleClientId?'strict-origin-when-cross-origin':'no-referrer');
   const frames=[origin+'/api/code-cell',origin+'/api/studio-app',publisher&&publisher+'/publisher-slot.html',adOrigin,gis,googleFirebase&&'https://'+googleFirebase.authDomain].filter(Boolean).join(' ')||"'none'";
   // Some mobile browsers do not map an HTTPS 'self' directive to WSS.
   const viewer=browser.enabled?' wss://'+new URL(origin).host+'/api/browser/view':'';
-  const authNetwork=googleFirebase?' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com':'';
+  const authNetwork=(googleFirebase?' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com':'')+
+    (googleSessionClient?' https://gmail.googleapis.com/gmail/v1/users/me/ https://www.googleapis.com/drive/v3/ https://www.googleapis.com/calendar/v3/ https://analyticsdata.googleapis.com/v1beta/ https://admanager.googleapis.com/v1/':'');
   const policy=[
     "default-src 'self'", "connect-src 'self' "+(videos.uploadOrigin||'')+' '+gis+viewer+authNetwork,
     "media-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "frame-src "+frames
   ];
-  if(googleFirebase)policy.push("script-src 'self' https://www.gstatic.com/firebasejs/13.5.1/ https://apis.google.com");
-  if(gis)policy.push("script-src 'self' "+gis+'client',"style-src 'self' "+gis+'style');
+  if(googleFirebase||gis)policy.push("script-src 'self'"+(googleFirebase?' https://www.gstatic.com/firebasejs/13.5.1/ https://apis.google.com':'')+(gis?' '+gis+'client':''));
+  if(gis)policy.push("style-src 'self' "+gis+'style');
   res.setHeader('Content-Security-Policy',policy.join('; '));
   try {
     const path=new URL(req.url,'http://localhost').pathname;

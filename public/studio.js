@@ -26,6 +26,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
  const trigger=document.getElementById('openStudio');
  const modal=add('dialog','','suite-dialog'),status=add('p','','muted'),content=add('section','','suite-panel');
  modal.setAttribute('aria-labelledby','tools-heading');document.body.append(modal);
+ let accessSession;
  let owner='',serial=0,tab='start',selected='',draft='',role='coding',timer,continuation;
  function button(label,fn,cls=''){
    const b=add('button',label,cls);b.type='button';
@@ -200,6 +201,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
  }
  async function open(section='start',focus='',seed){
    if(!user()||owner!==user().handle)return;
+   accessSession?.abort();accessSession=undefined;
    const token=++serial;tab=section;
    const d=await request('/api/studio');
    if(serial!==token||owner!==user()?.handle)return;
@@ -479,6 +481,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      }
    }
    if(tab==='links'){
+     accessSession=new AbortController();d.connectionSignal=accessSession.signal;
      work.connections((id,text)=>{
        if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}
      });
@@ -707,6 +710,6 @@ for col in names:
    if(tab==='reviews'&&d.reviews.some(r=>r.kind==='tool'&&r.state==='pending'))timer=setTimeout(()=>{if(modal.open)open('reviews').catch(report)},12000);
  }
  trigger.onclick=()=>open().catch(report);
- modal.onclose=()=>{serial++;clearTimeout(timer);content.replaceChildren()};
+ modal.onclose=()=>{accessSession?.abort();serial++;clearTimeout(timer);content.replaceChildren()};
  return {open,sync};
 }

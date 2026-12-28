@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {appIntent,fromBrief,readApp,appHTML} from '../public/interactive-app.js';
 import {studioDraft,studioBrief} from '../public/studio-preview.js';
-import {asDeck,asWeb,asSheet,convert} from '../public/transform.js';
+import {asDeck,asWeb,asSheet,convert,csvShape} from '../public/transform.js';
 import {readCsv} from '../public/agent-csv.js';
 import {workspace} from '../lib/lord-workspace.mjs';
 import {transformFile,transformSupport} from '../lib/transform.mjs';
@@ -156,4 +156,15 @@ test('audio checks language, availability and size, and emits a finalized WAV wh
     assert.equal(wave.readUInt32LE(4)+8,wave.length);
     assert.ok(wave.length>500);
   }
+});
+
+test('plain CSV shows a column choice without treating whole prose or malformed rows as a table',()=>{
+  const data='البند,القيمة,الوحدة\nالإيراد,800,جنيه\nصافي الربح,٢٤٠,جنيه';
+  assert.deepEqual(csvShape(data),{columns:3,rows:3,numeric:true});
+  assert.deepEqual(readCsv(asSheet(data,true,true))[2],['صافي الربح','٢٤٠','جنيه']);
+  assert.equal(readCsv(asSheet(data,false,false))[2][1],'الإيراد,800,جنيه');
+  assert.equal(csvShape('Hello, there\nThank you, friend').numeric,false);
+  assert.equal(csvShape('x,y\n1,2\nnotes'),null);
+  assert.equal(csvShape('x,y\n"unclosed,0'),null);
+  assert.equal(csvShape('"x","y"\n"1","2"'),null);
 });

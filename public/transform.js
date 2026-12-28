@@ -54,10 +54,22 @@ function sourceText(value,format,ar){
 }
 
 // A full table is kept as a table. Mixed prose always survives conversion.
-export function asSheet(value,ar){
+export function csvShape(value){
+  if(!value||value.length>64000||!value.includes(',')||!value.includes('\n'))return null;
+  try{
+    // Explicit tables and Markdown already have an unambiguous converter.
+    if(studioDraft(value).category!=='docx')return null;
+    const rows=readCsv(value);
+    if(rows.some(r=>r.some(c=>c.length>32767)))return null;
+    return {columns:rows[0].length,rows:rows.length,
+      numeric:rows.slice(1).every(r=>r.some(c=>/^[-+]?[0-9٠-٩]+(?:[.٫][0-9٠-٩]+)?%?$/.test(c.trim())))};
+  }catch{return null}
+}
+export function asSheet(value,ar,csv=false){
   check(value);
   const draft=studioDraft(value);
   if(draft.category==='xlsx')return draft.body;
+  if(csv&&csvShape(value))return value;
   const lines=value.split(/\r?\n/);
   return quote([ar?['السطر','النص']:['Line','Text'],...lines.map((s,i)=>[i+1,s])]);
 }
@@ -204,14 +216,14 @@ async function asGraphic(value,title,ar){
   return encoded(canvas,'image/png');
 }
 
-export async function convert({value,title,format,ar,request,signal}){
+export async function convert({value,title,format,ar,request,signal,csv=false}){
   check(value);check(title,90);
   if(format==='html')return new Blob([asWeb(value,title,ar)],{type:'text/html;charset=utf-8'});
   if(format==='pdf')return asPDF(value,title,ar);
   if(format==='png')return asGraphic(value,title,ar);
   if(!Object.hasOwn(media,format))throw Error('invalid');
   if(format==='wav')check(value,1800);
-  const body=format==='pptx'?asDeck(value,title):format==='xlsx'?asSheet(value,ar):value;
+  const body=format==='pptx'?asDeck(value,title):format==='xlsx'?asSheet(value,ar,csv):value;
   check(body);
   const language=/\p{Script=Arabic}/u.test(value)?'ar':'en';
   const {base64}=await request('/api/lord',{action:'transform',format,body,...(format==='wav'?{language}:{})},signal);
@@ -248,7 +260,19 @@ export function transformButton({value,title,format,ar,request,current=()=>true}
     const origin=launcher.closest('dialog');
     const active=()=>dialog.open&&current()&&launcher.isConnected&&(!origin||origin.open);
     const recording=node('button',t('تسجيل صوتي · WAV','Voice recording · WAV'));
+    const csvOption=node('label'),csv=node('input'),shape=node('span');
+    csv.type='checkbox';csvOption.className='sheet-detection';csvOption.append(csv,shape);
+    let lastTable;
     const refresh=()=>{
+      if(lastTable!==editor.value){
+        lastTable=editor.value;
+        const match=nativeApp()?null:csvShape(lastTable);
+        csvOption.hidden=!match;
+        csv.checked=!!match?.numeric;
+        shape.textContent=match?t('تقسيم CSV في Excel إلى '+match.columns+' أعمدة و'+match.rows+' صفوف مع العناوين',
+          'Split CSV in Excel into '+match.columns+' columns and '+match.rows+' rows including headers'):'';
+      }
+      csv.disabled=busy;
       const size=editor.value.length;
       counter.textContent=size.toLocaleString(ar?'ar-EG':'en-US')+' / 64,000';
       const ready=supported.includes(/\p{Script=Arabic}/u.test(editor.value)?'ar':'en');
@@ -267,7 +291,7 @@ export function transformButton({value,title,format,ar,request,current=()=>true}
         if(!active()||busy)return;
         busy=true;refresh();status.textContent=t('جارٍ التجهيز…','Preparing…');
         try{
-          const blob=await convert({value:editor.value,title:name.value.trim()||'Lord AI',format:target,ar,request,signal:controller.signal});
+          const blob=await convert({value:editor.value,title:name.value.trim()||'Lord AI',format:target,ar,request,signal:controller.signal,csv:!csvOption.hidden&&csv.checked});
           if(!active())return;
           if(!await saveBlob(blob,'Lord-AI.'+target,active)){status.textContent='';return}
           if(!active())return;
@@ -281,7 +305,7 @@ export function transformButton({value,title,format,ar,request,current=()=>true}
       };
       choices.append(button);
     }
-    dialog.append(header,nameLabel,editLabel,counter,details,choices,audio,status);
+    dialog.append(header,nameLabel,editLabel,counter,details,csvOption,choices,audio,status);
     cancel.onclick=()=>dialog.close();
     editor.oninput=()=>{status.textContent='';refresh()};
     const watch=new MutationObserver(()=>{if(!active())dialog.close()});

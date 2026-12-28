@@ -140,6 +140,8 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 button(t("مراجعة في محرر Python","Review in Python editor")).click()
                 expect(dialog.get_by_label("Python 3",exact=True)).to_have_value("assert 2+3==5")
                 assert len(sent)==1 and sent[0]["action"]=="acp"
+                assert "assert" in sent[0]["title"] and "Python" in sent[0]["title"]
+                assert "input_text" not in sent[0]["title"] and "untrusted" not in sent[0]["title"]
                 assert sent[0]["source"]==cells[0]["code"] and "PRIVATE_ROW" not in str(sent) and "private-output" not in str(sent)
                 assert len(cells)==1
                 button(t("تشغيل معزول","Run isolated")).click()

@@ -50,6 +50,13 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
             page.set_default_timeout(6500)
             unexpected = []
             page.on("pageerror", lambda error: unexpected.append(str(error)))
+            page.add_init_script("""
+              const normalTimer=window.setTimeout.bind(window);
+              window.setTimeout=(fn,delay,...args)=>{
+                if(delay===120000 && window.holdConsent)window.expireConsent=fn;
+                return normalTimer(fn,delay,...args);
+              };
+            """)
             def handler(route):
                 r = route.request
                 url = urlparse(r.url)
@@ -74,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                       export async function signInWithPopup(auth,provider){
                         if(auth.name!=='lord-read'||auth.busy||provider.params.prompt!=='select_account'||
                           provider.params.include_granted_scopes!=='false'||!provider.scope.endsWith('.readonly'))throw Error('consent');
+                        if(window.holdConsent)await new Promise(resolve=>{window.finishConsent=resolve});
                         auth.busy=true;
                         return {credential:{accessToken:'fixture-grant'}};
                       }
@@ -87,7 +95,9 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         initTokenClient(opts){
                           if(opts.include_granted_scopes!==false||opts.client_id!=='test-client')throw Error('consent');
                           return {requestAccessToken(){
-                            opts.callback({scope:opts.scope,access_token:'fixture-grant',expires_in:3500})
+                            const finish=()=>opts.callback({scope:opts.scope,access_token:'fixture-grant',expires_in:3500});
+                            if(window.holdConsent)window.finishConsent=finish;
+                            else finish();
                           }};
                         }
                       }}};
@@ -99,6 +109,8 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         return route.fulfill(status=204,headers=headers)
                     if r.headers.get('authorization')!='Bearer fixture-grant':
                         unexpected.append('wrong authorization header')
+                    if 'disabled-fixture' in url.query:
+                        return route.fulfill(status=403,headers=headers,json={'error':{'details':[{'reason':'SERVICE_DISABLED'}],'message':'private error'}})
                     data = {'items':[{'summary':'Appointment'}]}
                     if url.path.endswith('messages'):
                         data={'messages':[{'id':'abc'}]}
@@ -107,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                     elif url.path.endswith('/files'):
                         data={'files':[{'name':'Notes','id':'file_a'}]}
                     elif url.path.endswith('/file_a'):
-                        data={'mimeType':'application/vnd.google-apps.document'}
+                        data={'mimeType':'application/vnd.google-apps.'+('spreadsheet' if provider=='sheets' else 'document')}
                     elif url.path.endswith('/export'):
                         return route.fulfill(body='Example text',headers=headers)
                     elif url.path.endswith('/networks'):
@@ -125,16 +137,40 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
             expect(page.locator("#desk")).to_be_visible()
             page.locator("#openStudio").click()
             page.get_by_role('button',name='Connections',exact=True).click()
-            for provider, mark in [('gmail','Ready'),('drive','Example text'),('docs','Example text'),('calendar','Appointment'),('analytics','20261227'),('admanager','Publisher')]:
+            for provider, mark in [('gmail','Ready'),('drive','Example text'),('docs','Example text'),('sheets','Example text'),('calendar','Appointment'),('analytics','20261227'),('admanager','Publisher')]:
                 card = page.locator('[data-connection="'+provider+'"]')
                 card.locator('summary').click()
                 grant=card.get_by_text('Temporary Google access',exact=True)
                 expect(card.locator('[role=status]')).to_be_empty()
+                if provider=='gmail':
+                    page.evaluate('window.holdConsent=true')
+                    for step in ('timeout','cancel'):
+                        grant.click()
+                        page.wait_for_function('typeof window.finishConsent==="function"')
+                        stop=card.get_by_text('Stop waiting for Google',exact=True)
+                        expect(stop).to_be_visible()
+                        if step=='timeout':
+                            page.evaluate('window.expireConsent()')
+                            expect(card.locator('[role=status]')).to_contain_text('timed out')
+                        else:
+                            stop.click()
+                        expect(grant).to_be_visible()
+                        expect(grant).to_be_enabled()
+                        page.evaluate('async()=>{window.finishConsent(); delete window.finishConsent; await new Promise(r=>setTimeout(r,0))}')
+                        expect(card.get_by_text('Read and preview',exact=True)).to_be_hidden()
+                        expect(stop).to_be_hidden()
+                    page.evaluate('window.holdConsent=false')
+                    grant.click()
+                    card.get_by_label('Search mail').fill('disabled-fixture')
+                    card.get_by_text('Read and preview',exact=True).click()
+                    expect(card.locator('[role=status]')).to_contain_text('API is disabled')
+                    expect(card).not_to_contain_text('private error')
+                    expect(grant).to_be_enabled()
                 grant.click()
                 if provider=='analytics':
                     card.get_by_label('GA4 property ID').fill('1234')
                 card.get_by_text('Read and preview',exact=True).click()
-                if provider in ['gmail','drive','docs']:
+                if provider in ['gmail','drive','docs','sheets']:
                     card.get_by_text('Brief' if provider=='gmail' else 'Notes',exact=True).click()
                 expect(card.locator('pre')).to_contain_text(mark)
                 card.get_by_text('End access',exact=True).click()

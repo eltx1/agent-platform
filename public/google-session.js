@@ -11,6 +11,31 @@ const params=o=>new URLSearchParams(o).toString();
 const fail=kind=>{throw Error(kind)};
 const text=x=>typeof x==='string'?x.slice(0,500):'';
 const oauth=()=>globalThis.google?.accounts?.oauth2;
+// Only expose known error categories, never a provider message, ID or URL.
+export async function googleReadFailure(response){
+  const {status,body}=response;
+  if(status!==403||!body){
+    await body?.cancel();
+    return status===401?'expired':status===403?'denied':status===429?'quota':'external';
+  }
+  const reader=body.getReader(), decoder=new TextDecoder();
+  try{
+    let raw='',size=0;
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done)break;
+      if((size+=value.length)>16384)return 'denied';
+      raw+=decoder.decode(value,{stream:true});
+    }
+    const error=JSON.parse(raw+decoder.decode())?.error;
+    const reasons=[error?.details,error?.errors].flat().map(entry=>entry?.reason);
+    if(reasons.includes('SERVICE_DISABLED')||reasons.includes('accessNotConfigured'))return 'disabled';
+    if(reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT')||reasons.includes('insufficientPermissions'))return 'scope';
+    if(reasons.some(r=>['RATE_LIMIT_EXCEEDED','rateLimitExceeded','userRateLimitExceeded'].includes(r)))return 'quota';
+  }catch{/* Invalid or truncated responses are unclassified. */}
+  finally{await reader.cancel().catch(()=>{})}
+  return 'denied';
+}
 let loading,firebaseClient;
 function prepareFirebase(config){
   // Same project and registered OAuth handler as sign-in. A separate in-memory
@@ -118,7 +143,7 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   let bearer='',timer,epoch=0,controller;
   const clear=()=>{
     epoch++;clearTimeout(timer);controller?.abort();bearer='';
-    result.replaceChildren();preview.replaceChildren();tools.hidden=true;grant.hidden=false;
+    result.replaceChildren();preview.replaceChildren();tools.hidden=true;grant.hidden=false;cancel.hidden=true;
     info.textContent='';
     if(q)q.value='';
   };
@@ -139,7 +164,7 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       const r=await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',
         headers:{Authorization:'Bearer '+bearer,...(data?{'Content-Type':'application/json'}:{})},
         ...(data?{method:'POST',body:JSON.stringify(data)}:{})});
-      if(!r.ok){await r.body?.cancel();fail(r.status===401?'expired':r.status===403?'denied':'external')}
+      if(!r.ok)fail(await googleReadFailure(r));
       let raw='',size=0;
       const decoder=new TextDecoder();
       const reader=r.body.getReader();
@@ -172,15 +197,20 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       }else info.textContent=t('تم الاتصال ولا توجد نتائج.','Connected. No results.');
     }catch(e){
       if(!fresh())return;
-      if(e.message==='expired')clear();
-      info.textContent=e.message==='denied'?t('رفضت Google القراءة. راجع الإذن وتفعيل واجهة الخدمة في المشروع.','Google denied access. Check consent and API activation in the project.'):
+      if(['expired','scope','disabled'].includes(e.message))clear();
+      info.textContent=e.message==='disabled'?t('واجهة الخدمة غير مفعّلة في مشروع Google. اطلب من مسؤول لورد تفعيلها.','Google reports the API is disabled in this project. Ask the Lord administrator to enable it.'):
+        e.message==='scope'?t('إذن القراءة غير كافٍ. أعد الربط وراجع صلاحية القراءة.','Read permission is missing. Reconnect and review the requested access.'):
+        e.message==='quota'?t('وصلت إلى حد طلبات Google. حاول لاحقًا.','Google rate limit reached. Try again later.'):
+        e.message==='denied'?t('رفضت Google القراءة. راجع الإذن وتفعيل واجهة الخدمة في المشروع.','Google denied access. Check consent and API activation in the project.'):
         e.message==='property'?t('اكتب رقم موقع GA4.','Enter the numeric property ID.'):
         e.message==='large'?t('حجم الرد أكبر من ٢ مليون بايت.','Response exceeds two million bytes.'):
         t('تعذّرت القراءة. راجع الإذن أو أعد الاتصال.','Cannot read. Check access or reconnect.');
     }
   }
+  const cancel=button(t('إلغاء انتظار Google','Stop waiting for Google'),clear);
+  cancel.hidden=true;
   const grant=button(t('ربط مؤقت مع Google','Temporary Google access'),()=>{
-    if(!active()||bearer)return;
+    if(!active()||bearer||grant.hidden)return;
     if(firebase?!sdkClient:!oauth()?.initTokenClient)return load();
     clear();
     const version=epoch;
@@ -188,13 +218,18 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       if(version!==epoch||!active())return;
       clear();info.textContent=t('لم يكتمل الإذن. تحقق من حساب Google وإعدادات التطبيق.','Access was not granted. Check your Google account and application settings.');
     };
-    grant.hidden=true;timer=setTimeout(stop,120000);
+    grant.hidden=true;cancel.hidden=false;
+    timer=setTimeout(()=>{
+      if(version!==epoch||!active())return;
+      clear();
+      info.textContent=t('انتهى وقت انتظار Google. أغلق النافذة القديمة وأعد المحاولة.','Google approval timed out. Close the old popup and try again.');
+    },120000);
     info.textContent=t('راجع الإذن في نافذة Google.','Review access in Google’s window.');
     const granted=(token,seconds)=>{
       if(version!==epoch||!active())return;
       if(typeof token!=='string'||!token||!Number.isFinite(seconds)||seconds<=10)return stop();
       clearTimeout(timer);
-      bearer=token;tools.hidden=false;
+      bearer=token;tools.hidden=false;cancel.hidden=true;
       info.textContent=t('اكتمل التفويض. اختر ما تريد معاينته.','Authorized. Choose what to preview.');
       timer=setTimeout(clear,Math.min(300000,(seconds-5)*1000));
     };
@@ -202,7 +237,10 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       if(firebase){
         // Firebase returns a provider token without a scope list. Google enforces
         // the grant on the selected service. Only a successful API read proves it.
-        return firebaseGrant(sdkClient,scope).then(token=>granted(token,305),stop);
+        // Never tie the Studio button lock to an abandoned popup. The epoch
+        // rejects late grants after a timeout, cancellation or card close.
+        void firebaseGrant(sdkClient,scope).then(token=>granted(token,305),stop);
+        return;
       }
       const client=oauth().initTokenClient({client_id:d.googleSessionClient,scope,include_granted_scopes:false,prompt:'select_account',
         error_callback:stop,callback:r=>{
@@ -226,7 +264,7 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   tools.append(button(t('قراءة ومعاينة','Read and preview'),()=>read()),button(t('إنهاء الجلسة','End access'),clear));
   tools.hidden=true;
   box.append(add('small',t('قراءة لمدة ٥ دقائق أو حتى إغلاق البطاقة. رمز الوصول يظل في المتصفح. تُراجع النص قبل نقله للمهمة. الربط الدائم يحتاج إعداد المسؤول.',
-    'Read for up to 5 minutes or until this card closes. The token stays in your browser. Review text before drafting. Persistent linking requires operator setup.')),grant,info,tools,result,preview);
+    'Read for up to 5 minutes or until this card closes. The token stays in your browser. Review text before drafting. Persistent linking requires operator setup.')),grant,cancel,info,tools,result,preview);
   if(firebase)box.prepend(add('small',t('التفويض عبر Firebase الخاص بلورد. تختار حساب Google وتراجع إذن القراءة. يظل حساب لورد الحالي كما هو.',
     'Use Lord’s Firebase sign-in to choose a Google account and review read access. Your current Lord account stays signed in.')));
   card.addEventListener('toggle',()=>{if(!card.open)clear();else void load()});

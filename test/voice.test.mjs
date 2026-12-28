@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {canDictate,phraseScore,playbackHint,speechDevice,speechKey,stopTalking,voiceChoices} from '../public/voice.js';
+import {canDictate,phraseScore,playbackHint,serverSpeaker,speechDevice,speechKey,stopTalking,voiceChoices} from '../public/voice.js';
 import {spokenIntent} from '../public/task-space.js';
 
 test('speech controls handle accent spellings without acting on embedded instructions',()=>{
@@ -155,4 +155,38 @@ test('stopping cancels delayed browser playback and missing voices provide local
     load();
   }
   assert.equal(spoken.length,0);
+});
+
+test('opt-in Arabic playback is scoped to its owner, interrupts, and discards late WAV bytes',async t=>{
+  const previous=globalThis.window;
+  t.after(()=>{globalThis.window=previous});
+  let played=0,closed=0,stopped=0,src,live=true;
+  globalThis.window={AudioContext:class{
+    state='running';
+    async resume(){}
+    async close(){closed++}
+    async decodeAudioData(b){assert.equal(b.byteLength,4);return {}}
+    createBufferSource(){return src={start(){played++},stop(){stopped++},connect(){},disconnect(){}}}
+  }};
+  const calls=[];
+  let finish;
+  const request=async(path,data,signal)=>{
+    assert.equal(path,'/api/lord');
+    assert.equal(data.expectedHandle,'tester');
+    assert.equal(data.body.length,1800);
+    assert.equal(data.language,'ar');
+    calls.push(signal);
+    if(calls.length===3)await new Promise(r=>{finish=r});
+    return {base64:'UklGRg=='};
+  };
+  const speaker=serverSpeaker(request,()=>live,'tester');
+  const say=()=>speaker.play('صوت'.repeat(700));
+  const tick=()=>new Promise(r=>setImmediate(r));
+  const first=say();await tick();src.onended();await first;
+  const second=say();await tick();speaker.stop();await assert.rejects(second,/stopped/);
+  assert.equal(stopped,1);
+  const last=say();await tick();live=false;speaker.close();speaker.close();finish();
+  await assert.rejects(last,/stopped/);
+  assert.equal(played,2);assert.equal(closed,1);assert.ok(calls[2].aborted);
+  await assert.rejects(say(),/stopped/);
 });

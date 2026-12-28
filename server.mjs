@@ -1114,6 +1114,7 @@ async function api(req,res,path) {
     return json(res,200,await assistants.action(user,data,()=>principal(req)?.id===user.id));
   }
   if(path==='/api/lord'){
+    if(data.expectedHandle!==undefined&&data.expectedHandle!==user.handle)throw fail(401,'login');
     limit('lord:'+user.id,90,60000);
     if(data.action==='transform'&&data.format==='wav')limit('record:'+user.id,5,60000);
     return json(res,200,await personal.action(user.id,data,()=>principal(req)?.id===user.id));

@@ -385,12 +385,65 @@ async function monitorPlayback(s,live,submit){
   }catch{release();throw Error('monitor')}
 }
 
+// Explicit opt-in. Unlock audio on the initial user gesture. Send only the
+// displayed sample or a bounded, completed assistant reply to the same origin.
+export function serverSpeaker(request,live,expectedHandle){
+  const ctx=new window.AudioContext();
+  const ready=ctx.resume().then(()=>ctx.state==='running',()=>false);
+  let current,closed=false;
+  function stop(){
+    const was=current;
+    current=null;
+    was?.abort();
+  }
+  async function play(value){
+    if(closed||!live())throw Error('stopped');
+    stop();
+    const ctrl=current=new AbortController();
+    const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(24000)]);
+    const valid=()=>!closed&&current===ctrl&&!ctrl.signal.aborted&&live();
+    const body=value.replace(/[`*_#>]/g,'').trim().slice(0,1800).toWellFormed();
+    if(!body)return;
+    try{
+      if(!await ready||ctx.state!=='running')throw Error('tts_blocked');
+      if(!valid())throw Error('stopped');
+      const {base64}=await request('/api/lord',{action:'transform',format:'wav',language:'ar',body,expectedHandle},signal);
+      if(!valid())throw Error('stopped');
+      if(typeof base64!=='string'||base64.length>16777216)throw Error('tts_error');
+      const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+      const buffer=await ctx.decodeAudioData(bytes.buffer);
+      if(!valid())throw Error('stopped');
+      await new Promise((resolve,reject)=>{
+        const source=ctx.createBufferSource();
+        source.buffer=buffer;source.connect(ctx.destination);
+        const ended=()=>{
+          ctrl.signal.removeEventListener('abort',abort);
+          source.onended=null;source.disconnect();
+        };
+        const abort=()=>{
+          ended();try{source.stop()}catch{}
+          reject(Error('stopped'));
+        };
+        ctrl.signal.addEventListener('abort',abort,{once:true});
+        source.onended=()=>{ended();resolve()};
+        try{source.start()}catch(e){ended();reject(e)}
+      });
+    }catch(e){
+      if(!valid())throw Error('stopped');
+      if(e.message==='tts_blocked')throw e;
+      throw Error('tts_server');
+    }finally{if(current===ctrl)current=null}
+  }
+  return {play,stop,close(){if(closed)return;closed=true;stop();ctx.close().catch(()=>{})}};
+}
+
 export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   const $=id=>document.getElementById(id);
   const dialog=$('voiceDialog'),status=$('voiceStatus'),user=$('heardText'),text=$('spokenText');
   const start=$('startVoice'),pause=$('pauseVoice'),end=$('endVoice'),skip=$('skipVoice'),locale=$('voiceLocale');
   const tr=(ar,en)=>lang()==='ar'?ar:en;
-  const device=speechDevice();
+  const device=speechDevice(),serverVoice=$('serverVoice'),serverOption=$('serverVoiceOption');
+  const useServer=()=>!serverOption.hidden&&serverVoice.checked;
   const check=$('checkVoice'),option=$('bargeOption'),barge=$('bargeVoice');
   const review=$('voiceReview'),draft=$('voiceDraft'),edit=$('voiceEdit'),send=$('voiceSend'),retry=$('voiceRetry'),local=$('voiceLocal');
   const test=$('voiceTest'),sample=$('testPhrase'),result=$('sampleResult'),mic=$('sampleMic'),speaker=$('sampleSpeaker');
@@ -428,6 +481,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     const s=session;
     session=null;
     s.recording?.abort();
+    s.speaker?.close();serverVoice.disabled=false;
     local.hidden=!canDictate();
     if(s.recording){
       $('voicePreview').hidden=$('voiceInfo').hidden=false;
@@ -450,6 +504,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     text.textContent=user.textContent=status.textContent=result.textContent=edit.value='';
   }
   const errors={
+    tts_server:()=>tr('تعذر تشغيل صوت الخادم. جرب بعد دقيقة أو ألغِ اختيار صوت لورد.','Server playback failed. Try again in a minute or uncheck Lord voice.'),
     talk_offline:()=>tr('تعذر الاتصال بالصوت المباشر. افحص الاتصال قبل البدء.','Live voice is unavailable. Check the connection before starting.'),
     talk_busy:()=>tr('مساحة العمل مشغولة أو المكالمة انتهت. جرّب بعد لحظات.','The workspace is busy or the call ended. Try again shortly.'),
     monitor:()=>tr('تعذّر تشغيل المقاطعة الصوتية. ألغِ الاختيار واستخدم زر المقاطعة.','Voice interruption is unavailable. Uncheck it to use the Interrupt button.'),
@@ -488,7 +543,9 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     const listening=action==='listen';
     show('testing',listening?tr('اقرأ الجملة المعروضة…','Read the sentence below…'):tr('بنجرّب السماعة…','Testing playback…'));
     try{
-      const heard=await device.perform(action,locale.value,listening?'':sample.textContent,v=>{if(live())user.textContent=v});
+      serverVoice.disabled=true;
+      if(!listening&&useServer())s.speaker=serverSpeaker(request,live,s.account);
+      const heard=s.speaker?await s.speaker.play(sample.textContent):await device.perform(action,locale.value,listening?'':sample.textContent,v=>{if(live())user.textContent=v});
       if(!live())return;
       if(listening){
         if(!heard?.trim())throw Error('silence');
@@ -531,6 +588,8 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   speaker.onclick=()=>probe('speak');
   function languageChange(){
     const language=locale.value.slice(0,2);
+    serverOption.hidden=language!=='ar'||!window.AudioContext||!AbortSignal.any;
+    if(serverOption.hidden)serverVoice.checked=false;
     review.checked=preferences.get(language)??language==='ar';
     consent();prepareSample();
     user.textContent=text.textContent='';
@@ -546,7 +605,8 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     check.hidden=!liveTalk();
     check.textContent=tr('فحص الاتصال','Check connection');
     check.title=tr('بدون ميكروفون أو استهلاك توكنز','No microphone or tokens needed');
-    preferences.clear();barge.checked=false;
+    preferences.clear();barge.checked=serverVoice.checked=false;
+    serverOption.querySelector('span').textContent=tr('صوت لورد العربي من الخادم. يقرأ جملة الاختبار أو أول ١٨٠٠ حرف بعد اكتمال الرد.','Lord Arabic voice on the server. Reads the test phrase or the first 1,800 characters after each reply.');
     option.querySelector('span').textContent=tr('اسمح بإرسال مقاطع صوت قصيرة أثناء الرد للمقاطعة بصوتي. لورد لا يحفظ الصوت.','Send short audio clips during replies to interrupt by voice. Lord does not save the audio.');
     $('voicePreview').querySelector('span').textContent=tr('راجع كلامي قبل الإرسال','Review my words before sending');
     edit.setAttribute('aria-label',tr('عدّل الرسالة','Edit voice message'));
@@ -567,7 +627,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   }
   check.onclick=async()=>{
     if(session||!liveTalk()||document.hidden||!dialog.open||!owner())return;
-    test.open=false;test.hidden=review.disabled=true;
+    test.open=false;test.hidden=review.disabled=serverVoice.disabled=true;
     const started=performance.now();
     const s=session={id:crypto.randomUUID(),lang:locale.value};
     start.hidden=check.hidden=locale.disabled=barge.disabled=true;
@@ -593,7 +653,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   }
   function interrupt(s,byVoice=false){
     if(!s||s!==session||s.interrupt||!s.playing)return;
-    s.interrupt=true;s.gate?.(false);device.stop();
+    s.interrupt=true;s.gate?.(false);s.speaker?.stop();device.stop();
     if(s.connected&&!byVoice)s.cancel=control(s,'interrupt').catch(e=>lost(s,e));
     if(s.connected)s.next=listen(s);
     else show('thinking',tr('أوقفت القراءة. بنكمّل حفظ الرد…','Playback stopped. Finishing this turn…'));
@@ -611,6 +671,8 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     start.hidden=check.hidden=true;pause.hidden=false;barge.disabled=locale.disabled=true;
     let silence=0;
     try{
+      serverVoice.disabled=true;
+      if(useServer())s.speaker=serverSpeaker(request,live,s.account);
       if(s.id){
         const opening=connect(s);
         const monitor=!s.review&&!option.hidden&&barge.checked?monitorPlayback(s,live,async(audio,turn)=>{
@@ -653,11 +715,13 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         let pending='',spoken=Promise.resolve(),audioError,answer='';
         s.interrupt=false;s.cancel=null;
         function enqueue(final=false){
+          if(s.speaker&&!final)return;
           while(pending&&!s.interrupt){
             const boundary=/[.!?؟。\n](?:\s|$)/u.exec(pending);
             if(!final&&!boundary&&pending.length<150)break;
             let at=boundary?boundary.index+1:pending.length;
-            if(at>180){
+            if(s.speaker)at=pending.length;
+            else if(at>180){
               const gap=pending.lastIndexOf(' ',180);
               at=gap>=100?gap:180;
               if(/[\uD800-\uDBFF]/.test(pending[at-1]))at--;
@@ -669,7 +733,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
               if(!live()||s.interrupt||audioError)return;
               show('speaking',tr('بردّ عليك…','Speaking…'));
               s.playing=true;s.gate?.(true);
-              try{await device.perform('speak',s.lang,phrase)}
+              try{if(s.speaker)await s.speaker.play(phrase);else await device.perform('speak',s.lang,phrase)}
               catch(e){if(!s.interrupt)audioError=e}
               finally{s.playing=false;s.gate?.(false)}
             });

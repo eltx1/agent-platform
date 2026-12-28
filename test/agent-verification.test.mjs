@@ -111,6 +111,7 @@ test('two admin-selected routes, no tool grants, billed once each under the same
     const body=JSON.parse(options.body);
     routes.push(body.model);
     assert.equal(body.tools,undefined);
+    if(body.model==='chat'&&refused==='timeout')throw new DOMException('timed out','TimeoutError');
     if(body.model==='chat'&&refused)return new Response(null,{status:refused});
     return Response.json({choices:[{message:{content:JSON.stringify(routes.length===1?plan:pass('42'))},finish_reason:'stop'}],
       usage:{prompt_tokens:40,completion_tokens:20}});
@@ -122,10 +123,10 @@ test('two admin-selected routes, no tool grants, billed once each under the same
   assert.equal(product.budget.receipt('a','job').tokenUsage.tokens,120);
   assert.equal(db.prepare('SELECT count(*) n FROM ai_ledger').get().n,2);
   const resumed={...input,saved:{plan}};
-  for(const status of [503,422,403,429]){
+  for(const status of [503,422,403,429,'timeout']){
     refused=status;
     const retry=await run(resumed);
-    assert.equal(retry.report.passed,[503,422].includes(status));
+    assert.equal(retry.report.passed,[503,422,'timeout'].includes(status));
     assert.deepEqual(routes.splice(2),retry.report.passed?['chat','agent']:['chat']);
     assert.equal(product.budget.balance('a','Starter').held,0);
   }
@@ -335,5 +336,17 @@ test('the same single review retry also covers a malformed audit of a repaired r
     assert.equal(v.report.passed,!malformedFirst);
     if(malformedFirst)assert.equal(v.report.reason,'audit_format');
     else assert.equal(v.result,'{"score":14}');
+  }
+});
+
+test('Python verification and author tool use are separate evidence, with no implied receipt',async()=>{
+  for(const toolFree of [false,true]){
+    const raw='```python\ndef f(n): return n+1\n```';
+    const out=await verifyResult({...base,title:'Write f(n) without calling external tools',raw,toolFree,
+      cell:async()=>({state:'done'}),ask:scripted({...plan,python:true,tests:'assert f(2) == 3'},pass('return n+1'))});
+    assert.equal(out.report.passed,true);
+    assert.equal(out.report.evidence.python,'done');
+    assert.equal(out.report.evidence.agentNoTools,toolFree||undefined);
+    assert.equal(out.report.evidence.noTools,undefined);
   }
 });

@@ -1,3 +1,4 @@
+import {googleSession,sessionOption} from './google-session.js';
 import {pairing} from './agent-pairing.js';
 
 const catalog=[
@@ -48,8 +49,9 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
     }
     register(id,card);
     const enabled=rights.connections===true;
+    const temporary=enabled&&!state?.linked&&!state?.configured&&sessionOption(d,id);
     const status=state?.linked?t('تفويض محفوظ','Saved access'):!enabled?t('خارج الباقة','Plan restricted'):
-      state?.configured?t('ربط الحساب','Connect'):t('يحتاج إعداد','Setup required');
+      state?.configured?t('ربط الحساب','Connect'):temporary?t('قراءة مؤقتة','Temporary read'):t('يحتاج إعداد','Setup required');
     card.append(add('summary',name+' · '+status),box);
     box.append(add('small',purpose[id]));
     const notice=add('small');notice.setAttribute('role','status');
@@ -70,6 +72,10 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
     if(state?.linked)box.append(control(t('فصل الحساب محليًا','Disconnect locally'),async()=>{
       await call({action:'disconnect'});await open('links');
     }));
+    if(temporary){
+      googleSession({d,id,box,card,current,compose,field,button,add,t});
+      return;
+    }
     if(!state?.configured||!enabled){
       box.append(add('small',!enabled?t('القراءة غير متاحة لباقة الحساب.','Reading is disabled on this plan.'):
         t('يلزم إعداد الخدمة على الخادم أولًا.','This service needs operator setup first.')),notice);return;

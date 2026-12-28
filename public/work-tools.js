@@ -1,3 +1,4 @@
+import {googleSession,sessionOption} from './google-session.js';
 import {transformButton} from './transform.js';
 import {connectionDirectory} from './app-connections.js';
 import {evidence,diverseSelection} from './research-evidence.js';
@@ -532,7 +533,8 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
       const account=d.accounts?.[provider];
       if(!account)continue;
       const card=add('details','','work-source'),box=panel(),results=panel(),preview=panel();
-      card.append(add('summary',name+' · '+(account.linked?t('متصل','Connected'):account.configured?t('ربط الحساب','Connect'):provider==='github'?t('المستودعات العامة','Public repositories'):t('يحتاج إعداد','Setup required'))),box);
+      const temporary=rights[provider]&&!account.configured&&!account.linked&&sessionOption(d,kind||provider);
+      card.append(add('summary',name+' · '+(account.linked?t('متصل','Connected'):account.configured?t('ربط الحساب','Connect'):temporary?t('قراءة مؤقتة','Temporary read'):provider==='github'?t('المستودعات العامة','Public repositories'):t('يحتاج إعداد','Setup required'))),box);
       directory.register(kind||provider,card);
       if(kind)box.append(add('small',kind==='sheets'?t('من حساب Drive نفسه. المعاينة بصيغة CSV للورقة الأولى فقط.','Shared Drive connection. Preview the first sheet as CSV.'):t('من حساب Drive نفسه. المعاينة نصية بدون التنسيق.','Shared Drive connection. Plain text preview without formatting.')));
       const call=data=>api({...data,provider,...(kind?{kind}:{})});
@@ -541,6 +543,10 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         await call({action:'disconnect'});await open('links');
       }));
       if(!rights[provider]){box.append(add('small',t('الربط غير متاح في الباقة الحالية.','This connection is disabled for your plan.')));continue}
+      if(temporary){
+        googleSession({d,id:kind||provider,box,card,current,compose,field,button,add,t});
+        continue;
+      }
       if(account.linked&&account.configured){
         const indicator=add('small');indicator.setAttribute('role','status');
         const verify=button(t('اختبر الاتصال','Check connection'),async()=>{

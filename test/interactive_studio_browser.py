@@ -124,6 +124,16 @@ def exercise(browser, origin, temp):
             assert b"10.05" in content and b"<img" not in content
             if ext == "xlsx":
                 assert b"<v>-10.05</v>" in content and b"<v>30.25</v>" in content
+    dialog.locator("textarea").fill("البند,القيمة,الوحدة\nبيع,800,جنيه\nصافي الربح,240,جنيه")
+    columns = dialog.get_by_role("checkbox", name="Split CSV in Excel into 3 columns and 3 rows including headers")
+    expect(columns).to_be_checked()
+    for table in [True,False]:
+        columns.set_checked(table)
+        with page.expect_download() as download:
+            dialog.locator('[data-format="xlsx"]').click()
+        with ZipFile(download.value.path()) as package:
+            content = package.read("xl/worksheets/sheet1.xml")
+            assert (b"<v>240</v>" in content) is table
     dialog.locator("textarea").fill("العائد ٣٠ جنيه\nمصروفات ١٠ جنيه\nصافي الربح ٢٠ جنيه")
     for ext, signature in [("html", b"<!doctype html>"), ("pdf", b"%PDF-1.4"), ("png", b"\x89PNG")]:
         with page.expect_download() as download:

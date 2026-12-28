@@ -140,3 +140,6 @@ body.lord-public{background:#faf9f6;color:#201f1c}
 .transform-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr));gap:8px}
 .transform-dialog button{font:inherit;min-height:42px;border:1px solid var(--line);border-radius:10px;padding:.6em;cursor:pointer;background:var(--card,#fff);color:inherit}
 .transform-dialog button:hover,.transform-dialog button:focus-visible{color:var(--teal);border-color:currentColor}
+
+.transform-dialog .sheet-detection{display:flex;align-items:center;gap:10px;font-size:.92rem;cursor:pointer}
+.transform-dialog .sheet-detection input{width:18px;height:18px;margin:0;flex-shrink:0;accent-color:var(--teal)}

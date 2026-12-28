@@ -67,3 +67,8 @@ Live verification still needs a configured staging origin, a real test Google ac
 - [Verify an ID token on the server](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
 - [Google Identity Services JavaScript configuration](https://developers.google.com/identity/gsi/web/reference/js-reference)
 - [OAuth policies for embedded user agents](https://developers.google.com/identity/protocols/oauth2/policies)
+
+
+## Connecting a service from an existing workspace
+
+The optional [temporary connection](app-connections.md) is initiated on the selected service card. In Firebase mode `lord-read` and `lord-login` are separate in-memory Auth instances. Granting a data scope never invokes Lord account linking. The sign-in client alone cannot supply a durable Gmail or Drive refresh token. Use the administrator setup for saved connections. Test that the member handle is unchanged, sign-in still works and a preview loads before reporting a usable integration.

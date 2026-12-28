@@ -1,6 +1,7 @@
 """Real HTTPS app, disposable accounts, local-only GIS and Google API fixtures."""
 import os
 import socket
+import sys
 import sqlite3
 import subprocess
 import tempfile
@@ -9,6 +10,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import expect, sync_playwright
 
+firebase='--firebase' in sys.argv
+if not firebase:
+    subprocess.run([sys.executable, __file__, '--firebase'],check=True)
 with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -28,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
     """)
     db = str(Path(folder) / "temp.sqlite")
     env = dict(PATH=os.environ['PATH'], DB_PATH=db, APP_ORIGIN=origin, PORT=str(port),
-               GOOGLE_CLIENT_ID="test-client", AGENT_WORKER_MODE="external")
+               GOOGLE_CLIENT_ID="" if firebase else "test-client", LORD_FIREBASE_GOOGLE='1' if firebase else '0',
+               AGENT_WORKER_MODE="external")
     server = subprocess.Popen(["node", "--import", str(preload), "server.mjs"], env=env)
     try:
         for _ in range(100):
@@ -52,7 +57,31 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                     if 'fixture-grant' in str((r.headers, r.url, r.post_data)):
                         unexpected.append('token crossed into application')
                     return route.continue_()
-                if url.hostname == 'accounts.google.com':
+
+                if firebase and url.hostname == 'www.gstatic.com':
+                    app = "export const initializeApp=(config,name)=>({name});"
+                    auth = """
+                      export const inMemoryPersistence={},browserPopupRedirectResolver={};
+                      export function initializeAuth(app,options){
+                        if(options.persistence!==inMemoryPersistence)throw Error('persistence');
+                        return {name:app.name};
+                      }
+                      export class GoogleAuthProvider{
+                        addScope(scope){if(this.scope)throw Error('multiple scopes');this.scope=scope}
+                        setCustomParameters(params){this.params=params}
+                        static credentialFromResult(result){return result.credential}
+                      }
+                      export async function signInWithPopup(auth,provider){
+                        if(auth.name!=='lord-read'||auth.busy||provider.params.prompt!=='select_account'||
+                          provider.params.include_granted_scopes!=='false'||!provider.scope.endsWith('.readonly'))throw Error('consent');
+                        auth.busy=true;
+                        return {credential:{accessToken:'fixture-grant'}};
+                      }
+                      export async function signOut(auth){auth.busy=false}
+                    """
+                    return route.fulfill(content_type="text/javascript",headers={'Access-Control-Allow-Origin':'*'},
+                                         body=app if url.path.endswith('/firebase-app.js') else auth)
+                if not firebase and url.hostname == 'accounts.google.com':
                     return route.fulfill(content_type='text/javascript', body="""
                       window.google={accounts:{id:{initialize(){},renderButton(){}},oauth2:{
                         initTokenClient(opts){
@@ -96,7 +125,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
             expect(page.locator("#desk")).to_be_visible()
             page.locator("#openStudio").click()
             page.get_by_role('button',name='Connections',exact=True).click()
-            for provider, mark in [('gmail','Ready'),('docs','Example text'),('calendar','Appointment'),('analytics','20261227'),('admanager','Publisher')]:
+            for provider, mark in [('gmail','Ready'),('drive','Example text'),('docs','Example text'),('calendar','Appointment'),('analytics','20261227'),('admanager','Publisher')]:
                 card = page.locator('[data-connection="'+provider+'"]')
                 card.locator('summary').click()
                 grant=card.get_by_text('Temporary Google access',exact=True)
@@ -105,7 +134,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                 if provider=='analytics':
                     card.get_by_label('GA4 property ID').fill('1234')
                 card.get_by_text('Read and preview',exact=True).click()
-                if provider in ['gmail','docs']:
+                if provider in ['gmail','drive','docs']:
                     card.get_by_text('Brief' if provider=='gmail' else 'Notes',exact=True).click()
                 expect(card.locator('pre')).to_contain_text(mark)
                 card.get_by_text('End access',exact=True).click()
@@ -114,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
             assert not unexpected, unexpected
             with sqlite3.connect(db) as conn:
                 assert conn.execute("SELECT count(*) FROM work_accounts").fetchone()[0]==0
-            print('PASS temporary Google auth, consent isolation, API previews, session cleanup')
+            print('Firebase' if firebase else 'Direct','PASS temporary Google auth, consent isolation, API previews, session cleanup')
             browser.close()
     finally:
         server.terminate()

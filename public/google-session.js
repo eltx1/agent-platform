@@ -11,7 +11,30 @@ const params=o=>new URLSearchParams(o).toString();
 const fail=kind=>{throw Error(kind)};
 const text=x=>typeof x==='string'?x.slice(0,500):'';
 const oauth=()=>globalThis.google?.accounts?.oauth2;
-let loading;
+let loading,firebaseClient;
+function prepareFirebase(config){
+  // Same project and registered OAuth handler as sign-in. A separate in-memory
+  // Auth instance keeps provider consent independent of the Lord login flow.
+  return firebaseClient??=Promise.all([
+    import('https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js')
+  ]).then(([app,sdk])=>{
+    const auth=sdk.initializeAuth(app.initializeApp(config,'lord-read'),{
+      persistence:sdk.inMemoryPersistence,popupRedirectResolver:sdk.browserPopupRedirectResolver
+    });
+    return {auth,sdk};
+  }).catch(error=>{firebaseClient=null;throw error});
+}
+async function firebaseGrant({auth,sdk},scope){
+  const provider=new sdk.GoogleAuthProvider();
+  provider.addScope(scope);
+  provider.setCustomParameters({prompt:'select_account',include_granted_scopes:'false'});
+  auth.languageCode=document.documentElement.lang||'en';
+  const result=await sdk.signInWithPopup(auth,provider);
+  try{return sdk.GoogleAuthProvider.credentialFromResult(result)?.accessToken}
+  finally{await sdk.signOut(auth)}
+}
+
 function prepare(){
   if(oauth()?.initTokenClient)return Promise.resolve();
   return loading??=new Promise((resolve,reject)=>{
@@ -87,6 +110,8 @@ export async function googleRead(id,query,selected,get){
 
 export function googleSession({d,id,box,card,current,compose,field,button,add,t}){
   const scope=base+'auth/'+scopes[id];
+  const firebase=d.googleSessionFirebase;
+  let sdkClient;
   const info=add('small'),result=add('div','','suite-panel'),preview=add('div','','suite-panel');
   info.setAttribute('role','status');
   const active=()=>current()&&box.isConnected&&card.open&&!d.connectionSignal?.aborted;
@@ -156,7 +181,7 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   }
   const grant=button(t('ربط مؤقت مع Google','Temporary Google access'),()=>{
     if(!active()||bearer)return;
-    if(!oauth()?.initTokenClient)return load();
+    if(firebase?!sdkClient:!oauth()?.initTokenClient)return load();
     clear();
     const version=epoch;
     const stop=()=>{
@@ -165,15 +190,24 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
     };
     grant.hidden=true;timer=setTimeout(stop,120000);
     info.textContent=t('راجع الإذن في نافذة Google.','Review access in Google’s window.');
+    const granted=(token,seconds)=>{
+      if(version!==epoch||!active())return;
+      if(typeof token!=='string'||!token||!Number.isFinite(seconds)||seconds<=10)return stop();
+      clearTimeout(timer);
+      bearer=token;tools.hidden=false;
+      info.textContent=t('اكتمل التفويض. اختر ما تريد معاينته.','Authorized. Choose what to preview.');
+      timer=setTimeout(clear,Math.min(300000,(seconds-5)*1000));
+    };
     try{
+      if(firebase){
+        // Firebase returns a provider token without a scope list. Google enforces
+        // the grant on the selected service. Only a successful API read proves it.
+        return firebaseGrant(sdkClient,scope).then(token=>granted(token,305),stop);
+      }
       const client=oauth().initTokenClient({client_id:d.googleSessionClient,scope,include_granted_scopes:false,prompt:'select_account',
         error_callback:stop,callback:r=>{
-          if(version!==epoch||!active())return;
-          if(r.error||!r.access_token||r.scope?.trim()!==scope||!(Number(r.expires_in)>10))return stop();
-          clearTimeout(timer);
-          bearer=r.access_token;tools.hidden=false;
-          info.textContent=t('وافقت على القراءة. اختر ما تريد عرضه.','Read permission granted. Choose what to preview.');
-          timer=setTimeout(clear,Math.min(300000,(Number(r.expires_in)-5)*1000));
+          if(r.error||r.scope?.trim()!==scope)return stop();
+          granted(r.access_token,Number(r.expires_in));
         }});
       client.requestAccessToken();
     }catch{stop()}
@@ -181,7 +215,11 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   const load=async()=>{
     grant.disabled=true;
     info.textContent=t('تجهيز Google…','Loading Google…');
-    try{await prepare();if(active()&&!bearer)info.textContent=''}
+    try{
+      if(firebase)sdkClient=await prepareFirebase(firebase);
+      else await prepare();
+      if(active()&&!bearer)info.textContent='';
+    }
     catch{if(active())info.textContent=t('تعذر تحميل Google. افتح الربط في المتصفح.','Google could not load. Open connections in a browser.')}
     finally{grant.disabled=false}
   };
@@ -189,6 +227,8 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   tools.hidden=true;
   box.append(add('small',t('قراءة لمدة ٥ دقائق أو حتى إغلاق البطاقة. رمز الوصول يظل في المتصفح. تُراجع النص قبل نقله للمهمة. الربط الدائم يحتاج إعداد المسؤول.',
     'Read for up to 5 minutes or until this card closes. The token stays in your browser. Review text before drafting. Persistent linking requires operator setup.')),grant,info,tools,result,preview);
+  if(firebase)box.prepend(add('small',t('التفويض عبر Firebase الخاص بلورد. تختار حساب Google وتراجع إذن القراءة. يظل حساب لورد الحالي كما هو.',
+    'Use Lord’s Firebase sign-in to choose a Google account and review read access. Your current Lord account stays signed in.')));
   card.addEventListener('toggle',()=>{if(!card.open)clear();else void load()});
   d.connectionSignal?.addEventListener('abort',clear,{once:true});
 }

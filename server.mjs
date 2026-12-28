@@ -781,7 +781,7 @@ async function api(req,res,path) {
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,googleSessionClient,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),applications:workAccounts.appStatus(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    return json(res,200,{...tools,engine,googleSessionClient,googleSessionFirebase:googleSessionClient?googleFirebase:undefined,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),applications:workAccounts.appStatus(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -1394,7 +1394,7 @@ async function api(req,res,path) {
 const server=http.createServer(async(req,res)=>{
   res.once('finish',()=>{if(res.statusCode>=500)alerts.failure()});
   res.setHeader('X-Content-Type-Options','nosniff');
-  const gis=googleClientId&&(!googleFirebase||googleSessionClient)?'https://accounts.google.com/gsi/':'';
+  const gis=googleClientId&&!googleFirebase?'https://accounts.google.com/gsi/':'';
   if(googleFirebase||gis)res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
   res.setHeader('Referrer-Policy',googleClientId?'strict-origin-when-cross-origin':'no-referrer');
   const frames=[origin+'/api/code-cell',origin+'/api/studio-app',publisher&&publisher+'/publisher-slot.html',adOrigin,gis,googleFirebase&&'https://'+googleFirebase.authDomain].filter(Boolean).join(' ')||"'none'";

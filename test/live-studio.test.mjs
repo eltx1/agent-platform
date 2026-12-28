@@ -6,7 +6,22 @@ import {join} from 'node:path';
 import {enableArabic} from '../lib/transform.mjs';
 import {studioExample} from '../lib/studio-examples.mjs';
 import {arabicVoice,installVoice} from '../lib/arabic-voice.mjs';
-import {googleRead} from '../public/google-session.js';
+import {googleRead,googleReadFailure} from '../public/google-session.js';
+
+test('temporary Google failures expose only bounded service or scope categories',async()=>{
+  const reason=async (r,key='details')=>googleReadFailure(Response.json({error:{[key]:[{reason:r}],message:'private'}},{status:403}));
+  assert.equal(await reason('SERVICE_DISABLED'),'disabled');
+  assert.equal(await reason('accessNotConfigured','errors'),'disabled');
+  assert.equal(await reason('ACCESS_TOKEN_SCOPE_INSUFFICIENT'),'scope');
+  assert.equal(await reason('insufficientPermissions','errors'),'scope');
+  assert.equal(await reason('unknown'),'denied');
+  assert.equal(await reason('userRateLimitExceeded','errors'),'quota');
+  for(const [status,expected] of [[401,'expired'],[429,'quota'],[503,'external'],[403,'denied']]){
+    assert.equal(await googleReadFailure(new Response('private',{status})),expected);
+  }
+  const oversized=Response.json({error:{details:[{reason:'SERVICE_DISABLED'}],message:'x'.repeat(17000)}},{status:403});
+  assert.equal(await googleReadFailure(oversized),'denied');
+});
 
 async function sample(name,method='GET',range){
   const response={writeHead(status,headers){Object.assign(this,{status,headers})},end(b){this.body=b}};

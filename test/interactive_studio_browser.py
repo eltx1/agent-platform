@@ -1,5 +1,6 @@
 """Exercise real Studio drafts, opaque previews, standalone HTML and exports in Chromium."""
 import os
+import re
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -377,6 +378,132 @@ def exercise(browser, origin, temp):
     print("OK — Studio mobile apps, multi-page shop, isolation, data, revision restore, offline HTML, conversions, research, chat and agent workflows")
 
 
+def app_projects(browser, origin, temp):
+    page = browser.new_page(viewport={"width": 375, "height": 812}, locale="en-US", accept_downloads=True)
+    page.set_default_timeout(12000)
+    errors, calls = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("request", lambda req: calls.append(req.post_data_json) if req.url == origin + '/api/work' else None)
+    page.goto(origin + "/#signup")
+    page.locator("#handle").fill("projects_user")
+    page.locator("#password").fill("synthetic-password")
+    page.locator("#authGo").click()
+    expect(page.locator("#desk")).to_be_visible()
+    if page.locator("html").get_attribute("lang") == "ar":
+        page.locator("#lang").click()
+    page.locator("#agentMode").click()
+    prompt = page.locator("#prompt")
+    target = page.locator("#appChoiceSelect")
+    prompt.fill("How can I build an iOS app?")
+    expect(target).to_be_hidden()
+    prompt.fill("عايز تطبيق آيفون لمصاريف المحل والمهام")
+    expect(target).to_be_visible()
+    expect(target).to_have_value("auto")
+    expect(target.locator("option:checked")).to_contain_text("iPhone")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.locator("#localApp").click()
+    editor = page.locator(".artifact-editor")
+    frame = page.frame_locator(".artifact-preview .studio-app")
+    platform = editor.get_by_label("Export platform")
+    expect(platform).to_have_value("ios")
+    expect(frame.locator("nav button")).to_have_count(2)
+    frame.get_by_label("البيان", exact=True).fill("PRIVATE ROW")
+    frame.get_by_label("المبلغ", exact=True).fill("20")
+    frame.get_by_role("button", name="إضافة", exact=True).click()
+    expect(editor.locator("textarea").first).to_have_value(re.compile("PRIVATE ROW"))
+    for instruction in ["ضيف صفحة عملاء", "خليه داكن"]:
+        editor.get_by_label("Quick change").fill(instruction)
+        editor.get_by_role("button", name="Apply change").click()
+        expect(editor.locator(".studio-quick-edit small")).to_have_text("Draft updated.")
+    expect(frame.locator("body")).to_have_class("night")
+    expect(frame.locator("nav button")).to_have_count(3)
+    expect(editor.get_by_label("Current page")).to_have_value("2")
+    expect(frame.locator("#page-2")).to_be_visible()
+    editor.get_by_label("Current page").select_option("0")
+    expect(frame.locator("article")).to_contain_text("PRIVATE ROW")
+    platform.select_option("all")
+    with page.expect_download() as file:
+        editor.get_by_role("button", name="Save & download project").click()
+    assert not calls
+    assert file.value.suggested_filename == 'Lord-AI-all.zip'
+    with ZipFile(file.value.path()) as bundle:
+        for name in ["ios/Design.json", "android/app/src/main/assets/index.html", "web/index.html", "desktop/index.html"]:
+            data = bundle.read(name)
+            assert b'PRIVATE ROW' not in data
+        assert len(json.loads(bundle.read('ios/Design.json'))['pages']) == 3
+        index = Path(temp, "project.html")
+        index.write_bytes(bundle.read("web/index.html"))
+    offline = browser.new_page()
+    offline.goto(index.as_uri())
+    expect(offline.locator("nav button")).to_have_count(3)
+    offline.get_by_label("البيان", exact=True).fill("Local")
+    offline.get_by_label("المبلغ", exact=True).fill("71")
+    offline.get_by_role("button", name="إضافة", exact=True).click()
+    expect(offline.locator("article")).to_have_count(1)
+    offline.reload()
+    expect(offline.locator("article")).to_contain_text("Local")
+    offline.close()
+    request = page.context.request
+    assert request.get(file.value.url.replace("project=all", "project=ios")).status == 400
+    native = request.get(file.value.url.split("&project=")[0], headers={"User-Agent": "AgentPlatformAndroid/2"})
+    assert native.headers["content-disposition"] == 'attachment; filename="Lord-AI.zip"'
+    assert native.body()[:2] == b"PK"
+    editor.get_by_role("button", name="Save & open app").click()
+    page.wait_for_url("**/api/lord/apps/*/")
+    address = page.url
+    main = page.frame_locator("main iframe")
+    expect(main.locator("article")).to_contain_text("PRIVATE ROW")
+    manifest = request.get(address + "app.webmanifest")
+    assert manifest.json()["start_url"] == address[len(origin):]
+    assert "no-store" in manifest.headers["cache-control"]
+    assert "PRIVATE ROW" not in manifest.text()
+    main.get_by_label("البيان", exact=True).fill("Extra")
+    main.get_by_label("المبلغ", exact=True).fill("80")
+    main.get_by_role("button", name="إضافة", exact=True).click()
+    page.get_by_role("button", name="حفظ").click()
+    expect(page.locator("#message")).to_have_text("تم الحفظ في لورد")
+    page.reload()
+    expect(main.locator("article")).to_have_count(2)
+    assert request.get(file.value.url).status == 409
+    other = browser.new_page()
+    other.goto(origin + "/#signup")
+    other.locator("#handle").fill("other_member")
+    other.locator("#password").fill("synthetic-password")
+    other.locator("#authGo").click()
+    expect(other.locator("#desk")).to_be_visible()
+    for link in [address, address + "app.webmanifest", file.value.url]:
+        assert other.context.request.get(link).status == 404
+    other.close()
+    page.goto(origin + '/')
+    page.locator('#agentMode').click()
+    prompt.fill('Build a task app for Android')
+    target.select_option('regular')
+    expect(page.locator('#localApp')).to_be_hidden()
+    with page.expect_response(lambda response: response.url == origin + '/api/work') as draft:
+        page.locator('#saveTask').click()
+    assert draft.value.ok and calls[-1]['title'] == 'Build a task app for Android' and not calls[-1]['run']
+    expect(prompt).to_have_value('')
+    prompt.fill('Build a task app for Android')
+    target.select_option('desktop')
+    with page.expect_response(lambda response: response.url == origin + '/api/work') as draft:
+        page.locator('#saveTask').click()
+    assert draft.value.ok and 'target=desktop.' in calls[-1]['title'] and not calls[-1]['run']
+    expect(prompt).to_have_value('')
+    calls.clear()
+    prompt.fill('Build a task app for Android')
+    target.select_option('ios')
+    page.locator('#submit').click()
+    runs = page.locator('dialog.agent-runs')
+    expect(runs.locator('.run-app h4')).to_have_text('Release list', timeout=20000)
+    assert len(calls) == 1 and calls[0]['format'] == 'txt'
+    assert 'target=ios.' in calls[0]['title'] and 'PRIVATE ROW' not in calls[0]['title']
+    runs.get_by_role("button", name="Open app", exact=True).click()
+    expect(platform).to_have_value("ios")
+    assert not errors, errors
+    page.close()
+    print("OK — Agent app intents, private launch, four project exports, row privacy and offline changes")
+
+
 with tempfile.TemporaryDirectory(prefix="studio-check-") as temp:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -403,6 +530,7 @@ with tempfile.TemporaryDirectory(prefix="studio-check-") as temp:
         worker = subprocess.Popen(["node", "lib/agent-worker.mjs"], env=env)
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.getenv("CHROME_BIN", "/usr/bin/chromium"), args=["--no-sandbox"])
+            app_projects(browser, origin, temp)
             exercise(browser, origin, temp)
             browser.close()
     finally:

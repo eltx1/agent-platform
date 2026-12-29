@@ -1,4 +1,5 @@
-import {readApp,previewApp,appBook,appPages,newPage,multiBrief} from './interactive-app.js';
+import {readApp,previewApp,appBook,appPages,newPage} from './interactive-app.js';
+import {appInstruction,targetOptions} from './studio-targets.js';
 import {readCsv} from './agent-csv.js';
 
 // Model output stays data. Only a private, validated app can request the
@@ -175,18 +176,17 @@ export function inlinePreview(value,ar){
 
 // Reuse the normal agent admission path. The current file, chat history and
 // project notes are never attached to a new Studio brief.
-export function studioBrief(category,value,t){
+export function studioBrief(category,value,t,target='auto',preset='auto'){
+  if(typeof value!=='string'||value.length>1500)invalid();
   const instructions={
-    app:multiBrief(value)?
-      'Return only JSON for Lord Studio. {"title":"App","language":"ar","theme":"mint","home":"Page 1","app":"tasks","columns":["Task"],"rows":[],"pages":[{"title":"Page 2","app":"register","columns":["Name"],"rows":[]}]}. ar/en, mint/night/sunset. Add 1-5 pages, no nesting. Empty rows. tasks 1 label, register 1-6. ledger needs unit and ["البيان","المبلغ"]. calculator needs 2 labels, unit and operation=sum/product/difference/ratio. No extra keys or code.':
-      'Return only JSON for Lord Studio. Schema {"app":"register","title":"Title","language":"ar","theme":"mint","columns":["Name","Status"],"rows":[]}. Use ar/en, mint/night/sunset, title <=100, 1-6 labels <=36 chars. Empty rows. For tasks use app=tasks and one label. For finance use app=ledger, unit (e.g. EGP), columns ["البيان","المبلغ"] or ["Description","Amount"]. Type is automatic. For calculator use two labels, unit and operation=sum/product/difference/ratio. No scripts or extra keys.',
+    app:category==='app'?appInstruction(value,target,preset):'',
     docx:t('اكتب مستندًا جاهزًا للتحرير بعناوين Markdown وفقرات موجزة.','Write an editable document with Markdown headings and concise paragraphs.'),
     xlsx:t('أنشئ جدولًا بعناوين أعمدة واضحة وصفوف بيانات.','Create a table with explicit column headings and data rows.'),
     pptx:t('أنشئ عرضًا من ١ إلى ٤٠ شريحة. ابدأ الرد بسطر ```slides وأنهِه بسطر ```. افصل الشرائح بسطر --- . أول سطر عنوان حتى ٩٥ حرفًا. حد كل شريحة ١٤ سطرًا و٩٠٠ حرف.','Return 1 to 40 slides. Start the response with a line containing ```slides and end with a line containing ```. Separate slides using --- on its own line. Start each slide with a title of at most 95 characters. Maximum 14 lines and 900 characters per slide.'),
     site:t('أنشئ صفحة هبوط تعريفية واحدة.','Create one informational landing page.'),
     txt:t('اكتب النص النهائي فقط.','Write only the final plain text.')
   };
-  if(!Object.hasOwn(instructions,category)||typeof value!=='string'||value.length>1500)invalid();
+  if(!Object.hasOwn(instructions,category))invalid();
   return {format:category==='site'?'site':category==='xlsx'?'csv':'txt',title:value.trim()+'\n\n'+instructions[category]};
 }
 
@@ -196,7 +196,7 @@ export function siteFields({body,category,add,button,field,row,t}){
   const panel=add('div','','suite-panel studio-fields');
   const visual=button(t('تحرير حقول الصفحة','Edit page fields'),()=>sync());
   body.parentNode.before(panel,visual);
-  function sync(){
+  function sync(start=0){
     panel.replaceChildren();delete body.dataset.previewPage;
     panel.hidden=true;body.parentNode.hidden=false;visual.hidden=category.value!=='site';
     if(!['site','app'].includes(category.value))return;
@@ -212,7 +212,8 @@ export function siteFields({body,category,add,button,field,row,t}){
       }
     });
     const pages=app?appPages(model):[];
-    let index=0;
+    let index=Number.isInteger(start)&&start>=0&&start<pages.length?start:0;
+    if(index)body.dataset.previewPage=String(index);
     // Row edits arrive separately over the preview's own channel. Pull them
     // before changing the order so they move with their original page.
     function syncRows(){
@@ -234,6 +235,8 @@ export function siteFields({body,category,add,button,field,row,t}){
     const settings=row(),sections=add('div','','suite-panel');
     panel.append(settings);
     if(app){
+      const platform=field(settings,t('منصة التصدير','Export platform'),model.target||'web',targetOptions(t).slice(1));
+      platform.onchange=()=>{model.target=platform.value;changed()};
       bind(settings,t('ألوان التطبيق','App colors'),model,'theme',[['mint',t('نعناعي','Mint')],['sunset',t('غروب','Sunset')],['night',t('ليلي','Night')]]);
       bind(settings,t('لغة التطبيق','App language'),model,'language',[['ar','العربية'],['en','English']]);
       bind(panel,t('عنوان التطبيق','App heading'),model,'title','text',100);

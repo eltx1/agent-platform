@@ -1,5 +1,6 @@
 import {transformButton} from './transform.js';
 import {studioDraft} from './studio-preview.js';
+import {appTargetFromTask} from './studio-targets.js';
 import {citationReview,reportText,sourceLabel} from './research-evidence.js';
 import {taskSpace} from './task-space.js';
 import {reportAnswer} from './report-answer.js';
@@ -575,6 +576,12 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       assets.append(transformButton({value,format:job.format,ar,request,current:()=>dialog.open&&session===owner()}));
       if(editResult&&resultApp(job)){
         assets.prepend(button(tr('فتح التطبيق','Open app'),()=>{dialog.close();return editResult(job.id)},'primary'));
+      }else if(editResult&&job.format==='txt'&&job.title?.includes('\n\nReturn only JSON for Lord Studio. ')){
+        const appBrief=job.title.split('\n\nReturn only JSON for Lord Studio. ')[0];
+        assets.prepend(button(tr('جرّب قالبًا محليًا من وصفك','Try a local template from your brief'),()=>{
+          if(owner()!==session)return;
+          dialog.close();return editResult({appBrief,target:appTargetFromTask(job.title)||'auto'});
+        }));
       }
     }
     if(editResult&&!job.summary)assets.append(button(lang()==='ar'?'تحرير أو مشاركة':'Edit or share',()=>{dialog.close();return editResult(job.id)}));
@@ -631,7 +638,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     if(prior)return user;
     const lines=job.title.split(/\r\n?|\n/);
     if(job.title.length>220||lines.length>4){
-      const appendix=lines.at(-1)?.startsWith('Return only JSON for Lord Studio. Schema ')&&lines.at(-2)==='';
+      const appendix=lines.at(-1)?.startsWith('Return only JSON for Lord Studio. ')&&lines.at(-2)==='';
       const brief=appendix?lines.slice(0,-2):lines;
       const excerpt=Array.from(brief.slice(0,4).join('\n')).slice(0,205).join('')+'…';
       let expanded=Boolean(content.querySelector('.run-expand[aria-expanded=true]'));

@@ -37,6 +37,13 @@ function sheet(value){
   if(columns>16384||columns*rows.length>64000||rows.some(row=>row.some(cell=>cell.length>32767)))invalid();
   return rows;
 }
+// Convert emphasis only in a recognized Markdown table. Preserve code spans,
+// escaped markers, power operators, padded identifiers and all literal CSV data.
+function tableText(value){
+  if(!value.includes('**')||value.includes('\\*'))return value;
+  return value.replace(/\x60[^\x60]*\x60|(?<![\p{L}\p{N}_*])\*\*(?!\s)([^*\x60]+?)(?<!\s)\*\*(?![\p{L}\p{N}_*])/gu,
+    (match,strong)=>strong??match);
+}
 function markdownTable(value){
   const lines=value.trim().split(/\r?\n/);
   if(lines.length<3||lines.length>301||!lines.every(s=>/^\|.+\|$/.test(s.trim()))||value.includes('\\|'))return;
@@ -44,7 +51,7 @@ function markdownTable(value){
   const width=rows[0].length;
   if(width<2||width>20||rows.some(r=>r.length!==width)||rows[0].some(x=>!x)||!rows[1].every(x=>/^:?-{3,}:?$/.test(x)))return;
   rows.splice(1,1);
-  return rows;
+  return rows.map(row=>row.map(tableText));
 }
 // Only recognize a complete, unambiguous artifact. Never strip the surrounding
 // prose or silently cut a partial table out of a longer answer.

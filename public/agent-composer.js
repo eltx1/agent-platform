@@ -71,9 +71,11 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     const prompt=$('prompt').value;
     const matchRequest=/(?:مطابق[ةه]|راجع|قارن|طابق|مقارن[ةه]|فروق|فرق).{0,32}(?:كشفين|الكشفين|الملفين|ملفين|تقريرين|التقريرين)|(?:compare|reconcile|match).{0,32}(?:files|reports|statements|csvs)/iu.test(prompt);
     $('offerReconcile').hidden=!(view.agent&&!view.tool&&!previous&&!view.source&&matchRequest&&(!files.length||/\.csv$/i.test(files[0]?.name)));
-    const isApp=appMode(prompt),select=$('appChoiceSelect');
-    $('appChoice').hidden=!isApp;
-    if(!isApp)select.value='auto';
+    const offerApp=appMode(prompt),select=$('appChoiceSelect');
+    const isApp=offerApp&&select.value!=='regular';
+    $('appChoice').hidden=!offerApp;
+    $('localApp').hidden=!isApp;
+    if(!offerApp)select.value='auto';
     else{
       const choices=targetOptions(tr),suggested=targetFor(prompt);
       select.options[0].textContent=choices[0][1]+' · '+choices.find(([type])=>type===suggested)[1];
@@ -296,6 +298,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     const {agent,tool,source,sourceFile}=view;
     const picker=$('appChoiceSelect'),platform=picker.value;
     picker.replaceChildren(...targetOptions(tr).map(([value,name])=>new Option(name,value)));
+    picker.add(new Option(tr('طلب عادي للإيجنت','Regular agent task'),'regular'));
     picker.value=platform||'auto';
     $('appChoiceLabel').textContent=tr('نوع التطبيق (اختياري)','App platform (optional)');
     $('localApp').textContent=tr('معاينة محلية بلا توكنات','Local preview · no tokens');
@@ -376,7 +379,8 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
         format:$('agentFormat').value,file:files[0]};
     // Send exactly one standard text job through the existing OpenClaw path.
     // A manual format, attachment, specialist tool or follow-up wins.
-    if(!pair&&run&&appMode(title))Object.assign(data,studioBrief('app',title,tr,$('appChoiceSelect').value));
+    const platform=$('appChoiceSelect').value;
+    if(!pair&&platform!=='regular'&&appMode(title))Object.assign(data,studioBrief('app',title,tr,platform));
     const signature=JSON.stringify(data);
     if(pending?.signature!==signature)pending={signature,id:crypto.randomUUID()};
     return {path:pair?'/api/agent/reconcile':'/api/work',data:{...data,requestId:pending.id},revision};

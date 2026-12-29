@@ -176,10 +176,10 @@ export function inlinePreview(value,ar){
 
 // Reuse the normal agent admission path. The current file, chat history and
 // project notes are never attached to a new Studio brief.
-export function studioBrief(category,value,t,target='auto'){
+export function studioBrief(category,value,t,target='auto',preset='auto'){
   if(typeof value!=='string'||value.length>1500)invalid();
   const instructions={
-    app:category==='app'?appInstruction(value,target):'',
+    app:category==='app'?appInstruction(value,target,preset):'',
     docx:t('اكتب مستندًا جاهزًا للتحرير بعناوين Markdown وفقرات موجزة.','Write an editable document with Markdown headings and concise paragraphs.'),
     xlsx:t('أنشئ جدولًا بعناوين أعمدة واضحة وصفوف بيانات.','Create a table with explicit column headings and data rows.'),
     pptx:t('أنشئ عرضًا من ١ إلى ٤٠ شريحة. ابدأ الرد بسطر ```slides وأنهِه بسطر ```. افصل الشرائح بسطر --- . أول سطر عنوان حتى ٩٥ حرفًا. حد كل شريحة ١٤ سطرًا و٩٠٠ حرف.','Return 1 to 40 slides. Start the response with a line containing ```slides and end with a line containing ```. Separate slides using --- on its own line. Start each slide with a title of at most 95 characters. Maximum 14 lines and 900 characters per slide.'),

@@ -477,6 +477,20 @@ def app_projects(browser, origin, temp):
     page.goto(origin + '/')
     page.locator('#agentMode').click()
     prompt.fill('Build a task app for Android')
+    target.select_option('regular')
+    expect(page.locator('#localApp')).to_be_hidden()
+    with page.expect_response(lambda response: response.url == origin + '/api/work') as draft:
+        page.locator('#saveTask').click()
+    assert draft.value.ok and calls[-1]['title'] == 'Build a task app for Android' and not calls[-1]['run']
+    expect(prompt).to_have_value('')
+    prompt.fill('Build a task app for Android')
+    target.select_option('desktop')
+    with page.expect_response(lambda response: response.url == origin + '/api/work') as draft:
+        page.locator('#saveTask').click()
+    assert draft.value.ok and 'target=desktop.' in calls[-1]['title'] and not calls[-1]['run']
+    expect(prompt).to_have_value('')
+    calls.clear()
+    prompt.fill('Build a task app for Android')
     target.select_option('ios')
     page.locator('#submit').click()
     runs = page.locator('dialog.agent-runs')

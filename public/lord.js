@@ -187,7 +187,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     async function generate(value,target){
       if(!value.value.trim())return value.focus();
       if(!replace())return;
-      const payload=studioBrief('app',value.value,t,target),stamp=JSON.stringify(payload);
+      const payload=studioBrief('app',value.value,t,target,preset.value),stamp=JSON.stringify(payload);
       if(lastTask!==stamp){lastTask=stamp;taskKey=crypto.randomUUID()}
       await send(await request('/api/work',{...payload,requestId:taskKey,mode:'agent',run:true}));
     }

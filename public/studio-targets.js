@@ -30,16 +30,23 @@ export function targetFor(value,selected='auto'){
 // request for another format. Studio can still be chosen manually.
 export function appRequest(text){
   if(typeof text!=='string'||!text.trim()||text.length>1500)return false;
-  const s=positive(text);
+  const s=positive(text).trim();
+  // A job application, assets for an existing app and account support are
+  // requests for the regular agent, even when a platform is mentioned.
+  if(/^(?:هل |اقدر |ينفع |ممكن اعرف |(?:do|does|did|can|could|should|would|must) (?:i|we|he|she|they|it)\b|(?:is|are|what|when|where|which|who)\b)/.test(s)||
+    /\b(?:job|visa|college|grant|loan|scholarship|school|rental|employment) application\b|\bapplication (?:form|letter|essay|status)\b|(?:\b(?:logos?|ads?|advertisement|icons?|landing page|mockup|banner|campaign|copywriting|video|script|account|post|email|illustration|images?)\b.*\b(?:app|application)\b)|\bapp (?:icon|logo|description|store listing|screenshot|name|review|account)\b/.test(s)||
+    /(?:لوجو|شعار|ايقون|بنر|اعلان|حملة|صورة|صوره|فيديو|بوست|وصف|اسم|حساب|بروفايل|منشور|تصميم واجهة).*(?:تطبيق|ابلكيشن)|(?:على|علي|في|من|داخل)\s+(?:ال)?(?:تطبيق|ابلكيشن)(?:\s|$)/.test(s))return false;
   if(/\b(?:explain|why|how|ideas?|plan|tutorial|compare|don't|dont|avoid|never|not|code|api|debug|test|audit|review|existing|repository|backend|react|python|website|csv|excel|report|word|pdf|slides|game|json|login|payments?|multiplayer|ecommerce|marketplace|database|authentication|tutorials?|social network)\b|https?:|(?:ازاي|اشرح|مقارن|افكار|خطه |خطة |دليل |تقرير|بلاش|متعملش|ماتعملش|مش عاي|مش عاو|مراجعة|مراجعه|كود|لعبة|لعبه|اكسل|بايثون|موقع |اصلح|الحالي|تسجيل دخول|قاعدة بيانات|متجر الكتروني|دفع الكتروني|شبكة اجتماعية|العاب|دردش)|(?:^|\s)(?:كيف|لا)\s/.test(s))return false;
   return /(?:اعمل|صمم|ابني|ابنى|انش[ايء]|برمج|عايز|عاوز|محتاج|جهز|اريد|تعمل|تبني|\b(?:build|make|create|design|generate|want|need)\b)/.test(s)&&
     /(?:تطبيق|ابلكيشن|حاسب[ةه]|لوح[ةه] (?:ل|تحكم|متابع)|برنامج (?:ل|حساب|ادار)|\b(?:app|application|calculator|tracker|dashboard|pwa)\b)/.test(s);
 }
 
-export function appInstruction(value,selected='auto'){
+export function appInstruction(value,selected='auto',preset='auto'){
+  if(!['auto','tasks','ledger','multi','calculator','register'].includes(preset))throw Error('app');
+  const template=preset==='auto'?'':preset==='multi'?' Use multiple pages.':' Use app='+preset+'.';
   const target=selected==='auto'?inferTarget(value):targetFor(value,selected);
   const choice=target?'target='+target:'Pick target web(default)/ios/android/desktop/mobile/all';
-  return 'Return only JSON for Lord Studio. '+choice+'. {"title":"App","language":"ar","theme":"mint","target":"'+(target||'web')+'","app":"tasks","columns":["Task"],"rows":[]}. ar/en, mint/night/sunset. For more tools add "home":"First","pages":[{app,title,columns,rows}] (1-5, no nesting). No data. tasks 1 label, register 1-6, ledger unit + ["البيان","المبلغ"], calculator 2 labels + unit + operation sum/product/difference/ratio. No code.';
+  return 'Return only JSON for Lord Studio. '+choice+'.'+template+' {"title":"App","language":"ar","theme":"mint","target":"'+(target||'web')+'","app":"tasks","columns":["Task"],"rows":[]}. ar/en, mint/night/sunset. For more tools add "home":"First","pages":[{app,title,columns,rows}] (1-5, no nesting). No data. tasks 1 label, register 1-6, ledger unit + ["البيان","المبلغ"], calculator 2 labels + unit + operation sum/product/difference/ratio. No code.';
 }
 
 export function appTargetFromTask(title){

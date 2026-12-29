@@ -23,9 +23,14 @@ test('Auto understands app creation and platforms without commandeering a normal
     assert.equal(appTargetFromTask(payload.title)||'web',expected);
   }
   for(const s of ['How do I create a task app?','Write tests for my app','Build an API for an existing app',
-    'Explain how to make an app','عاوز تقرير عن تطبيق أندرويد','مش عايز تطبيق','Compare desktop apps','اصلح كود تطبيق الهاتف']){
+    'Explain how to make an app','عاوز تقرير عن تطبيق أندرويد','مش عايز تطبيق','Compare desktop apps','اصلح كود تطبيق الهاتف',
+    'I need a job application letter','Do I need an app?','Design a logo for my Android app','Make an app icon',
+    'اعمل لي اعلان لتطبيق ايفون','هل أقدر أعمل تطبيق أندرويد؟','محتاج اعمل حساب في تطبيق فيسبوك']){
     assert.equal(appRequest(s),false,s);
   }
+  assert.match(studioBrief('app','Build an app',en,'ios','ledger').title,/target=ios\. Use app=ledger\./);
+  assert.match(studioBrief('app','Build an app',en,'auto','multi').title,/Use multiple pages\./);
+  assert.ok(studioBrief('app','x'.repeat(1500),en,'auto','calculator').title.length<=2000);
   assert.equal(inferTarget('Mobile tracking'),null);
   assert.equal(appTargetFromTask(studioBrief('app','Build an iPhone tracker',en,'android').title),'android');
   assert.throws(()=>appInstruction('x','../bad'));

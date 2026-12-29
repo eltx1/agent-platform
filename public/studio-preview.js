@@ -1,4 +1,4 @@
-import {readApp,previewApp} from './interactive-app.js';
+import {readApp,previewApp,appBook,appPages,newPage,multiBrief} from './interactive-app.js';
 import {readCsv} from './agent-csv.js';
 
 // Model output stays data. Only a private, validated app can request the
@@ -72,11 +72,11 @@ export function studioDraft(value,format){
         const spec=readApp(candidate);
         // Models sometimes name the two inputs after the totals. Type already
         // selects income/expense. Keep saved labels and custom wording intact.
-        if(spec.app==='ledger'&&format!=='app'){
-          const labels=spec.columns.map(v=>v.normalize('NFKD').replace(/[\p{M}ـ]/gu,'').trim());
+        for(const page of [spec,...(spec.pages||[])])if(page.app==='ledger'&&format!=='app'){
+          const labels=page.columns.map(v=>v.normalize('NFKD').replace(/[\p{M}ـ]/gu,'').trim());
           const total=/^(?:(?:ال)?(?:ارباح|ربح|خصوم|مصروفات|مصاريف|ايراد(?:ات)?|دخل|نفقات|مصروف|تكاليف|مبيعات)|income|revenues?|profits?|expenses?|costs?|sales)$/iu;
           if(labels.every(v=>total.test(v))||labels[0]===labels[1])
-            spec.columns=spec.language==='ar'?['البيان','المبلغ']:['Description','Amount'];
+            page.columns=spec.language==='ar'?['البيان','المبلغ']:['Description','Amount'];
         }
         return {category:'app',body:JSON.stringify(spec)};
       }catch{}
@@ -170,7 +170,9 @@ export function inlinePreview(value,ar){
 // project notes are never attached to a new Studio brief.
 export function studioBrief(category,value,t){
   const instructions={
-    app:'Return only JSON for Lord Studio. Schema {"app":"register","title":"Title","language":"ar","theme":"mint","columns":["Name","Status"],"rows":[]}. Use ar/en, mint/night/sunset, title <=100, 1-6 labels <=36 chars. Empty rows. For tasks use app=tasks and one label. For finance use app=ledger, unit (e.g. EGP), columns ["البيان","المبلغ"] or ["Description","Amount"]. Type is automatic. For calculator use two labels, unit and operation=sum/product/difference/ratio. No scripts or extra keys.',
+    app:multiBrief(value)?
+      'Return only JSON for Lord Studio. {"title":"App","language":"ar","theme":"mint","home":"Page 1","app":"tasks","columns":["Task"],"rows":[],"pages":[{"title":"Page 2","app":"register","columns":["Name"],"rows":[]}]}. ar/en, mint/night/sunset. Add 1-5 pages, no nesting. Empty rows. tasks 1 label, register 1-6. ledger needs unit and ["البيان","المبلغ"]. calculator needs 2 labels, unit and operation=sum/product/difference/ratio. No extra keys or code.':
+      'Return only JSON for Lord Studio. Schema {"app":"register","title":"Title","language":"ar","theme":"mint","columns":["Name","Status"],"rows":[]}. Use ar/en, mint/night/sunset, title <=100, 1-6 labels <=36 chars. Empty rows. For tasks use app=tasks and one label. For finance use app=ledger, unit (e.g. EGP), columns ["البيان","المبلغ"] or ["Description","Amount"]. Type is automatic. For calculator use two labels, unit and operation=sum/product/difference/ratio. No scripts or extra keys.',
     docx:t('اكتب مستندًا جاهزًا للتحرير بعناوين Markdown وفقرات موجزة.','Write an editable document with Markdown headings and concise paragraphs.'),
     xlsx:t('أنشئ جدولًا بعناوين أعمدة واضحة وصفوف بيانات.','Create a table with explicit column headings and data rows.'),
     pptx:t('أنشئ عرضًا من ١ إلى ٤٠ شريحة. ابدأ الرد بسطر ```slides وأنهِه بسطر ```. افصل الشرائح بسطر --- . أول سطر عنوان حتى ٩٥ حرفًا. حد كل شريحة ١٤ سطرًا و٩٠٠ حرف.','Return 1 to 40 slides. Start the response with a line containing ```slides and end with a line containing ```. Separate slides using --- on its own line. Start each slide with a title of at most 95 characters. Maximum 14 lines and 900 characters per slide.'),
@@ -188,7 +190,7 @@ export function siteFields({body,category,add,button,field,row,t}){
   const visual=button(t('تحرير حقول الصفحة','Edit page fields'),()=>sync());
   body.parentNode.before(panel,visual);
   function sync(){
-    panel.replaceChildren();
+    panel.replaceChildren();delete body.dataset.previewPage;
     panel.hidden=true;body.parentNode.hidden=false;visual.hidden=category.value!=='site';
     if(!['site','app'].includes(category.value))return;
     const app=category.value==='app';
@@ -202,10 +204,18 @@ export function siteFields({body,category,add,button,field,row,t}){
         body.focus();
       }
     });
-    function changed(){
-      // Row edits arrive separately over the preview's own channel.
-      if(app)model.rows=JSON.parse(body.value).rows;
-      body.value=JSON.stringify(model,null,app?0:2);
+    const pages=app?appPages(model):[];
+    let index=0;
+    // Row edits arrive separately over the preview's own channel. Pull them
+    // before changing the order so they move with their original page.
+    function syncRows(){
+      const saved=appPages(JSON.parse(body.value));
+      pages.forEach((page,i)=>page.rows=saved[i].rows);
+    }
+    function changed(structure=false){
+      if(app&&!structure)syncRows();
+      if(app)body.dataset.previewPage=String(index);
+      body.value=JSON.stringify(app?appBook(model,pages):model,null,app?0:2);
       body.dispatchEvent(new Event('input',{bubbles:true}));
     }
     function bind(parent,label,item,key,type,max){
@@ -220,11 +230,55 @@ export function siteFields({body,category,add,button,field,row,t}){
       bind(settings,t('ألوان التطبيق','App colors'),model,'theme',[['mint',t('نعناعي','Mint')],['sunset',t('غروب','Sunset')],['night',t('ليلي','Night')]]);
       bind(settings,t('لغة التطبيق','App language'),model,'language',[['ar','العربية'],['en','English']]);
       bind(panel,t('عنوان التطبيق','App heading'),model,'title','text',100);
-      model.columns.forEach((_,i)=>bind(panel,t('اسم الحقل ','Field label ')+(i+1),model.columns,i,'text',36));
-      if(model.unit)bind(panel,t('وحدة العرض','Display unit'),model,'unit','text',12);
-      if(model.operation)bind(panel,t('العملية','Operation'),model,'operation',[
-        ['sum',t('جمع','Addition')],['difference',t('طرح','Subtraction')],['product',t('ضرب','Multiplication')],['ratio',t('نسبة مئوية','Percentage')]]);
-      panel.append(toggle);return;
+      panel.append(sections,toggle);
+      function renderPage(){
+        sections.replaceChildren();
+        const page=pages[index];
+        function structure(fn){
+          syncRows();fn();changed(true);renderPage();
+        }
+        if(pages.length>1){
+          const select=field(sections,t('الصفحة الحالية','Current page'),String(index),
+            pages.map((p,i)=>[String(i),(i+1)+' · '+p.title]));
+          select.onchange=()=>{
+            index=Number(select.value);body.dataset.previewPage=String(index);
+            renderPage();body.dispatchEvent(new Event('previewpage'));
+          };
+          const title=bind(sections,t('اسم الصفحة','Page name'),page,'title','text',100);
+          title.addEventListener('input',()=>select.options[index].textContent=(index+1)+' · '+title.value);
+          const actions=row();
+          function move(delta){
+            structure(()=>{
+              pages.splice(index,1);index+=delta;pages.splice(index,0,page);
+            });
+          }
+          if(index>0)actions.append(button(t('تقديم الصفحة','Move earlier'),()=>move(-1)));
+          if(index<pages.length-1)actions.append(button(t('تأخير الصفحة','Move later'),()=>move(1)));
+          actions.append(button(t('حذف الصفحة','Remove page'),()=>{
+            if(!confirm(t('حذف الصفحة وكل صفوفها من المسودة؟','Remove this page and all of its rows from the draft?')))return;
+            structure(()=>{
+              pages.splice(index,1);index=Math.min(index,pages.length-1);
+            });
+          }));
+          sections.append(actions);
+        }
+        page.columns.forEach((_,i)=>bind(sections,t('اسم الحقل ','Field label ')+(i+1),page.columns,i,'text',36));
+        if(page.unit)bind(sections,t('وحدة العرض','Display unit'),page,'unit','text',12);
+        if(page.operation)bind(sections,t('العملية','Operation'),page,'operation',[
+          ['sum',t('جمع','Addition')],['difference',t('طرح','Subtraction')],['product',t('ضرب','Multiplication')],['ratio',t('نسبة مئوية','Percentage')]]);
+        if(pages.length<6){
+          const create=row(),type=field(create,t('نوع الصفحة الجديدة','New page type'),'tasks',[
+            ['tasks',t('مهام','Tasks')],['ledger',t('أرباح ومصاريف','Profit dashboard')],
+            ['customers',t('العملاء','Customers')],['inventory',t('المخزون','Inventory')],
+            ['register',t('سجل','Register')],['calculator',t('حاسبة','Calculator')]]);
+          create.append(button(t('إضافة صفحة','Add page'),()=>structure(()=>{
+            if(pages.length===1)pages[0].title=model.title;
+            pages.push(newPage(type.value,model.language));index=pages.length-1;
+          })));
+          sections.append(create);
+        }
+      }
+      renderPage();return;
     }
     bind(settings,t('ألوان الموقع','Page colors'),model,'theme',[['ink',t('كحلي','Ink')],['citrus',t('أخضر','Citrus')],['clay',t('طيني','Clay')]]);
     bind(settings,t('لغة الموقع','Page language'),model,'language',[['ar','العربية'],['en','English']]);

@@ -6,6 +6,10 @@ export const workspaceRoute=hash=>hash===''||hash==='#agent';
 // the old ready badge or suppress a subsequent preparation on that basis.
 export function changesWorkspace(path,data){
   if(path==='/api/browser')return ['private','pause','resume','stop','erase','handoff'].includes(data?.action);
+  if(path==='/api/custom-agents')return data?.action==='run'&&['web_search','web_fetch'].includes(data.tool);
+  // A public URL may be added after focus started a plain preparation.
+  if(path==='/api/studio'&&data?.action==='start'||path==='/api/work'&&data?.mode==='agent'&&data.run)
+    return /https:\/\//i.test(data.title);
   if(path!=='/api/work-tools')return false;
   return ['research','enrich'].includes(data?.action)||
     data?.action==='lookup'&&['web','fetch','x'].includes(data.mode);

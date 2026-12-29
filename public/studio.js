@@ -228,7 +228,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    if(tab==='assistants'){
      const {assistantPanel}=await import('./custom-agents.js');
      if(!current())return;
-     await assistantPanel({root:content,field,button,add,row,request,launch,open,current,tr,status,d});
+     await assistantPanel({prepareTask,root:content,field,button,add,row,request,launch,open,current,tr,status,d});
      if(!current())return;
    }
    if(tab==='explore')work.explore(seed);
@@ -249,13 +249,13 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    if(tab==='workflows'){
      const {workflowPanel}=await import('./workflows.js');
      if(!current())return;
-     workflowPanel({root:content,field,button,add,row,request,launch,open,current,tr,status,
+     workflowPanel({prepareTask,root:content,field,button,add,row,request,launch,open,current,tr,status,
        enabled:d.workflowReady===true&&access.resume===true});
    }
    if(tab==='workspace'){
      const {workspacePanel}=await import('./engine-panel.js');
      if(!current())return;
-     workspacePanel({launch,runSkill:work.skill,root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
+     workspacePanel({prepareTask,launch,runSkill:work.skill,root:content,request,tr,active:current,open,engine:d.engine||{access,enabled:false},show:id=>{role=id;return open('start')},
        compose:(id,text)=>{if(current()&&(!draft.trim()||confirm(tr('استبدال مسودة المهمة؟','Replace the task draft?')))){role=id;draft=text;return open('start')}}});
      if(d.build){
        const panel=add('details','','work-source');
@@ -294,6 +294,9 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      handoff.hidden=!continuation;
      project.onchange=()=>{selected=project.value;continuation=null;handoff.hidden=true;adjust()};adjust();content.append(track,handoff);
      const title=field(content,tr('وصف المهمة','Task instructions'),draft,'area');
+     if(prepareTask)title.addEventListener('focus',event=>{
+       if(current()&&!/https:\/\//i.test(title.value))prepareTask(event);
+     });
      title.oninput=()=>draft=title.value;
      if(d.engine?.enabled&&access.browser)content.append(add('small',tr(
        'للتصفح أضف روابط HTTPS المباشرة إلى وصف المهمة. تُفتح روابط القراءة العامة المطلوبة مباشرة. نطلب تأكيدًا للخطوات الحساسة. أدخل كلمات السر في جلسة التحكم الخاص فقط.',
@@ -684,6 +687,13 @@ for col in names:
      acp.append(add('summary',tr('تحسين الكود واختباره مع ACP','Improve and test with ACP')),
        add('small',tr('يُرسل الكود والتعليمات فقط بشكل افتراضي. ملف البيانات مستبعد. قد يحتوي الناتج على بيانات خاصة. يستخدم الإرسال رصيد الإيجنت.','Only the code and instructions are sent by default. The data file is excluded. Output can contain private data. Sending uses your agent allowance.')));
      const goal=field(acp,tr('طلب البرمجة','Coding request'),tr('راجع الكود وأصلحه وقدّم اختبارات للحالات الحدية.','Review and fix this code and include edge case tests.'),'area',1050);
+     // Python alone uses a disposable runner. Only prepare the private agent
+     // once the user opens its separate coding panel.
+     const prepareCoding=event=>{
+       if(current()&&acp.open&&!acp.hidden&&!running)prepareTask?.(event);
+     };
+     acp.addEventListener('toggle',prepareCoding);
+     acp.addEventListener('focusin',prepareCoding);
      let stamp,ticket;
      acp.append(includeLine,button(tr('إرسال الكود إلى ACP','Send code to ACP'),async()=>{
        if(!current()||running||acp.hidden)return;

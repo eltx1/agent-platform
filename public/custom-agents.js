@@ -2,7 +2,7 @@ import {documentFile} from './documents.js';
 
 // Keep editable extracts in this panel only. No browser storage or shared
 // agent preferences. Each invocation creates a fresh owner-bound task.
-export async function assistantPanel({root,field,button,add,row,request,launch,open,current,tr:t,status,d}){
+export async function assistantPanel({prepareTask,root,field,button,add,row,request,launch,open,current,tr:t,status,d}){
   const templates=[
     [t('إدارة الشركة','Company operations'),t('تنظيم العمل ومتابعة القرارات','Operations and decision tracking'),
       t('ابدأ بأهم قرار. رتّب المهام حسب الأولوية، وحدد المسؤول والموعد لو مذكورين. وضّح الناقص.','Lead with the decision. Rank next actions and identify owners and due dates where known. Call out missing details.')],
@@ -178,6 +178,9 @@ export async function assistantPanel({root,field,button,add,row,request,launch,o
       note.textContent=t('الأداة هتستلم بس الرابط أو كلمات البحث اللي كتبتها هنا. النتيجة هتدخل مع ملفاتك في تحليل المهمة.','Only this URL or query goes to the tool. Its result joins your files for analysis.');
     };
     tool.onchange();
+    if(prepareTask&&d.engine?.work&&d.agentExtended)prompt.addEventListener('focus',event=>{
+      if(live()&&!tool.value)prepareTask(event);
+    });
     let last,receipt;
     const run=act(t('تشغيل المهمة','Run task'),async()=>{
       if(!prompt.value.trim()){prompt.focus();throw Error('invalid')}

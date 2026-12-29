@@ -7,7 +7,20 @@ class TalkFrames extends AudioWorkletProcessor {
     this.frame=new Int16Array(4800);
     if(options?.processorOptions?.videoStereo)this.right=new Int16Array(4800);
     this.index=0;
-    this.port.onmessage=e=>{this.active=e.data===true;this.index=0};
+    this.port.onmessage=e=>{
+      // Keep partial video blocks during media buffering. Paused microphone
+      // input, by contrast, is always discarded and can never be flushed.
+      if(this.right&&e.data==='wait'){this.active=false;return}
+      if(this.right&&e.data==='finish'){
+        this.active=false;
+        const last=[this.frame.slice(0,this.index).buffer,this.right.slice(0,this.index).buffer];
+        this.port.postMessage({last},last);
+        this.index=0;
+        return;
+      }
+      this.active=e.data===true;
+      if(!this.right||!this.active)this.index=0;
+    };
   }
   process(inputs){
     const samples=inputs[0]?.[0];

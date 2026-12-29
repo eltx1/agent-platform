@@ -13,6 +13,32 @@ function check(signal){
   if(signal?.aborted)throw new DOMException('Cancelled','AbortError');
 }
 
+// A stereo recording may change phase at an edit. Decide on each 20 ms
+// of source PCM, before applying gain. If the two tracks would cancel, use
+// one consistent side across consecutive frames. A 2 ms ramp avoids clicks
+// when switching to or from the ordinary mix.
+export function mixSpeechChannels(left,right){
+  const frame=rate/50,ramp=rate/500;
+  let previous;
+  for(let start=0;start<left.length;start+=frame){
+    const end=Math.min(start+frame,left.length);
+    let a=0,b=0,mix=0;
+    for(let i=start;i<end;i++){
+      a+=left[i]**2;b+=right[i]**2;mix+=(left[i]+right[i])**2;
+    }
+    let target=.5;
+    if(mix<.2*(a+b)){
+      target=previous===0||previous===1?previous:a>=b?1:0;
+    }
+    previous??=target;
+    for(let i=start;i<end;i++){
+      const weight=previous+(target-previous)*Math.min(1,(i-start+1)/ramp);
+      left[i]=left[i]*weight+right[i]*(1-weight);
+    }
+    previous=target;
+  }
+}
+
 async function pcm(input,signal){
   if(input instanceof Blob){
     // Only short microphone recordings use this path. Video is decoded in
@@ -39,16 +65,7 @@ async function pcm(input,signal){
   }
   check(signal);
   const data=input.getChannelData(0).slice(0,count);
-  if(input.numberOfChannels===2){
-    const right=input.getChannelData(1);
-    let leftPower=0,rightPower=0,both=0;
-    for(let i=0;i<count;i++){
-      leftPower+=data[i]**2;rightPower+=right[i]**2;both+=(data[i]+right[i])**2;
-    }
-    if(both<.2*(leftPower+rightPower)){
-      if(rightPower>leftPower)data.set(right.subarray(0,count));
-    }else for(let i=0;i<count;i++)data[i]=(data[i]+right[i])*.5;
-  }
+  if(input.numberOfChannels===2)mixSpeechChannels(data,input.getChannelData(1));
   let peak=0,power=0;
   for(const sample of data){peak=Math.max(peak,Math.abs(sample));power+=sample*sample}
   if(!Number.isFinite(power))throw Error('audio');

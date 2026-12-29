@@ -6,7 +6,23 @@ import {join} from 'node:path';
 import {enableArabic} from '../lib/transform.mjs';
 import {studioExample} from '../lib/studio-examples.mjs';
 import {arabicVoice,installVoice} from '../lib/arabic-voice.mjs';
-import {googleRead,googleReadFailure} from '../public/google-session.js';
+import {googleRead,googleReadFailure,verifyGoogleRead} from '../public/google-session.js';
+
+test('sign-in alone cannot pass service verification, no names, messages or addresses are requested',async()=>{
+  for(const provider of ['drive','docs','sheets','gmail']){
+    const mail=provider==='gmail';
+    const endpoint=mail?'https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=messagesTotal':'https://www.googleapis.com/drive/v3/about?fields=kind';
+    for(const bad of [{},{messagesTotal:-1},{kind:'other'},{messagesTotal:'23'},null]){
+      await assert.rejects(verifyGoogleRead(provider,async()=>bad),/invalid/);
+    }
+    assert.equal(await verifyGoogleRead(provider,async url=>{
+      assert.equal(url,endpoint);
+      return mail?{messagesTotal:0}:{kind:'drive#about'};
+    }),undefined);
+    await assert.rejects(verifyGoogleRead(provider,async()=>{throw Error('scope')}),/scope/);
+  }
+  await assert.rejects(verifyGoogleRead('calendar',()=>assert.fail()),/provider/);
+});
 
 test('temporary Google failures expose only bounded service or scope categories',async()=>{
   const reason=async (r,key='details')=>googleReadFailure(Response.json({error:{[key]:[{reason:r}],message:'private'}},{status:403}));

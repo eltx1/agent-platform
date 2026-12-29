@@ -8,6 +8,7 @@ and reference text outside Git. Each 16 kHz mono PCM16 WAV or little-endian
 the worker on raw PCM before the application's optional microphone gain.
 
     python3 test/transcription_worker.py --assets /tmp/speech-assets --language ar /tmp/EGYSpeak/00*.wav
+    python3 test/transcription_worker.py --assets /tmp/speech-assets --language ar --model both /tmp/EGYSpeak/00*.wav
     python3 test/transcription_worker.py --assets /tmp/speech-assets --language ar --model small /tmp/samples/Elders_*.wav
     python3 test/transcription_worker.py --assets /tmp/speech-assets --language en /tmp/librivox/sense*.wav
 
@@ -41,7 +42,7 @@ def assets(directory, model):
     files = {"/" + name: (ROOT / "public" / name, "text/javascript")
              for name in ["transcription-worker.js", "voice.js"]}
     for name, meta in manifest.items():
-        if name.endswith(".bin") and not name.startswith(model + "-"):
+        if model != "both" and name.endswith(".bin") and not name.startswith(model + "-"):
             continue
         path = directory / name
         with path.open("rb") as stream:
@@ -124,7 +125,7 @@ RUN = """async ([pcm, target, language, quality]) => {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets", required=True, type=Path)
-    parser.add_argument("--model", choices=("base", "small"), default="base")
+    parser.add_argument("--model", choices=("base", "small", "both"), default="base")
     parser.add_argument("--language", choices=("ar", "en", "fr", "de", "es"), required=True)
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
@@ -135,17 +136,25 @@ def main():
         page = browser.new_page()
         origin = f"http://127.0.0.1:{server.server_port}"
         page.goto(origin)
-        words = errors = empty = seconds = 0
+        models = ["base", "small"] if args.model == "both" else [args.model]
+        scores = {model: [] for model in models}
         for path in args.files:
-            row = page.evaluate(RUN, [*recording(path), args.language, args.model])
-            words += row["words"]
-            errors += row["errors"]
-            empty += row["empty"]
-            seconds += row["seconds"]
+            audio, target = recording(path)
+            for model in models:
+                scores[model].append(page.evaluate(RUN, [audio, target, args.language, model]))
         browser.close()
         server.shutdown()
-    print(f"{args.model} {args.language}, {len(args.files)} clips, {seconds:.2f}s, "
-          f"{empty} empty, WER {errors}/{words} ({100 * errors / words:.1f}%)")
+    for model, rows in scores.items():
+        words = sum(row["words"] for row in rows)
+        errors = sum(row["errors"] for row in rows)
+        empty = sum(row["empty"] for row in rows)
+        seconds = sum(row["seconds"] for row in rows)
+        print(f"{model} {args.language}, {len(rows)} clips, {seconds:.2f}s, "
+              f"{empty} empty, WER {errors}/{words} ({100 * errors / words:.1f}%)")
+    if args.model == "both":
+        changes = [b["errors"] - a["errors"] for a, b in zip(scores["base"], scores["small"], strict=True)]
+        print(f"Small vs Base by clip, fewer errors {sum(d < 0 for d in changes)}, "
+              f"equal {changes.count(0)}, more errors {sum(d > 0 for d in changes)}")
 
 
 if __name__ == "__main__":

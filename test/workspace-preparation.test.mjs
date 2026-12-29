@@ -12,6 +12,13 @@ test('discard stale readiness for a changed grant without discarding it on inspe
   assert.equal(changesWorkspace('/api/browser',{action:'status'}),false);
   assert.equal(changesWorkspace('/api/work-tools',{action:'lookup',mode:'xcheck'}),false);
   assert.equal(changesWorkspace('/api/work-tools',{action:'run',team:['research']}),false);
+  for(const tool of ['web_search','web_fetch'])assert.equal(changesWorkspace('/api/custom-agents',{action:'run',tool}),true);
+  assert.equal(changesWorkspace('/api/custom-agents',{action:'run',tool:null}),false);
+  assert.equal(changesWorkspace('/api/custom-agents',{action:'read',tool:'web_fetch'}),false);
+  assert.equal(changesWorkspace('/api/studio',{action:'start',title:'Review HTTPS://example.org/'}),true);
+  assert.equal(changesWorkspace('/api/studio',{action:'start',title:'General writing'}),false);
+  assert.equal(changesWorkspace('/api/work',{mode:'agent',run:true,title:'Read https://example.org/'}),true);
+  assert.equal(changesWorkspace('/api/work',{mode:'agent',run:false,title:'Read https://example.org/'}),false);
   assert.equal(changesWorkspace('/api/state'),false);
 });
 test('early budget advice is restricted to metered agent tasks and never blocks local comparisons or chat',()=>{

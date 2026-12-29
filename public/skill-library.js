@@ -76,6 +76,10 @@ function launcher(opts,parent,actions,item){
   const form=box(parent,item?t('تشغيل المهارة','Run skill'):t('مهمة برمجية','Coding task'));
   const title=field(form,t('تعليمات المهمة','Task instructions'),1500);
   const source=item||!opts.engine.acpSource?null:field(form,t('مقتطف كود اختياري بدون أسرار، حتى ٢٠ ألف بايت','Optional code without secrets, up to 20,000 bytes'),20000);
+  if(opts.prepareTask){
+    title.addEventListener('focus',opts.prepareTask);
+    source?.addEventListener('focus',opts.prepareTask);
+  }
   if(source)source.spellcheck=false;
   else if(!item)form.append(el('small',t('أضف الكود داخل التعليمات.','Include code inside the instructions.')));
   if(!item&&opts.engine.python)form.append(button(t('أضف طلب اختبارات Python','Request Python tests'),()=>{

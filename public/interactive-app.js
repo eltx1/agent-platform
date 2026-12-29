@@ -6,30 +6,50 @@ export function readApp(value){
   const spec=JSON.parse(value);
   const clean=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n&&
     !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(s)&&!/[\ud800-\udfff]/u.test(s);
-  if(!spec||typeof spec!=='object'||Array.isArray(spec)||
-     Object.keys(spec).some(k=>!['app','title','language','theme','columns','rows','unit','operation'].includes(k)))invalid();
-  const {app,title,language,theme,columns,rows,unit,operation}=spec;
-  if(!['ledger','tasks','register','calculator'].includes(app)||!clean(title,100)||
-     !['ar','en'].includes(language)||!['mint','sunset','night'].includes(theme)||
-     !Array.isArray(columns)||!columns.length||columns.length>6||columns.some(c=>!clean(c,36))||
-     !Array.isArray(rows)||rows.length>200)invalid();
-  if((app==='ledger'||app==='calculator')?!clean(unit,12):unit!==undefined)invalid();
-  if(app==='calculator'){
-    if(!['sum','product','difference','ratio'].includes(operation)||columns.length!==2||rows.length)invalid();
-  }else if(operation!==undefined)invalid();
-  if((app==='tasks'&&columns.length!==1)||(app==='ledger'&&columns.length!==2))invalid();
-  for(const row of rows){
-    if(!Array.isArray(row))invalid();
-    if(app==='ledger'){
-      if(row.length!==3||!clean(row[0],90)||!['in','out'].includes(row[1])||
-         !Number.isSafeInteger(row[2])||row[2]<1||row[2]>999999999999)invalid();
-    }else if(app==='tasks'){
-      if(row.length!==2||!clean(row[0],90)||typeof row[1]!=='boolean')invalid();
-    }else if(row.length!==columns.length||row.some(cell=>!clean(cell,90)))invalid();
+  const keys=['app','title','columns','rows','unit','operation'];
+  const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
+  if(!object(spec)||!['ar','en'].includes(spec.language)||!['mint','sunset','night'].includes(spec.theme))invalid();
+  if(spec.pages===undefined){
+    if(spec.home!==undefined)invalid();
+  }else if(!Array.isArray(spec.pages)||!spec.pages.length||spec.pages.length>5||!clean(spec.home,100))invalid();
+  // A flat list. Extra pages cannot embed children or override the common theme.
+  for(const page of [spec,...(spec.pages||[])]){
+    const allowed=page===spec?[...keys,'language','theme','home','pages']:keys;
+    if(!object(page)||Object.keys(page).some(k=>!allowed.includes(k)))invalid();
+    const {app,title,columns,rows,unit,operation}=page;
+    if(!['ledger','tasks','register','calculator'].includes(app)||!clean(title,100)||
+       !Array.isArray(columns)||!columns.length||columns.length>6||columns.some(c=>!clean(c,36))||
+       !Array.isArray(rows)||rows.length>200)invalid();
+    if((app==='ledger'||app==='calculator')?!clean(unit,12):unit!==undefined)invalid();
+    if(app==='calculator'){
+      if(!['sum','product','difference','ratio'].includes(operation)||columns.length!==2||rows.length)invalid();
+    }else if(operation!==undefined)invalid();
+    if((app==='tasks'&&columns.length!==1)||(app==='ledger'&&columns.length!==2))invalid();
+    for(const row of rows){
+      if(!Array.isArray(row))invalid();
+      if(app==='ledger'){
+        if(row.length!==3||!clean(row[0],90)||!['in','out'].includes(row[1])||
+           !Number.isSafeInteger(row[2])||row[2]<1||row[2]>999999999999)invalid();
+      }else if(app==='tasks'){
+        if(row.length!==2||!clean(row[0],90)||typeof row[1]!=='boolean')invalid();
+      }else if(row.length!==columns.length||row.some(cell=>!clean(cell,90)))invalid();
+    }
   }
   return spec;
 }
 
+// Preserve the original wire format for one page, including all old drafts.
+// In the visual editor each view is the same flat type, so reordering also
+// moves the rows, headers, unit and operation of the former first page.
+export function appPages({language,theme,home,title,pages,...first}){
+  return [{...first,title:home||title},...(pages||[])];
+}
+export function appBook({language,theme,title},[first,...rest]){
+  return {...first,language,theme,title,...(rest.length?{home:first.title,pages:rest}:{})};
+}
+export function multiBrief(text){
+  return /(?:متعدد[ةه]?\s*(?:ال)?(?:صفحات|شاشات|تبويبات)|صفحتين|شاشتين|صفحات|تبويبات|multi[\s-]?(?:page|view|tab)|\b(?:pages|tabs|screens)\b)/iu.test(text);
+}
 export function appIntent(text){
   return typeof text==='string'&&/(?:لوح[هة]|حاسب[هة]|تطبيق|متعقب|سجل|\b(?:app|dashboard|calculator|tracker)\b)/i.test(text)&&
     /(?:اعمل|اعملي|اعمللي|أعمل|صمم|ابني|ابنى|أنش|انش|عايز|محتاج|جهز|build|make|create|design)/i.test(text);
@@ -39,11 +59,27 @@ export function fromBrief(value,t,preset='auto'){
   const text=value.trim().replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,' ');
   const ar=/[\u0600-\u06ff]/.test(text)||!text&&t(true,false);
   const tr=(a,b)=>ar?a:b;
+  const theme=/داكن|غامق|ليلي|أسود|اسود|dark|night/i.test(text)?'night':/برتقالي|داف[ئي]|orange|warm/i.test(text)?'sunset':'mint';
+  if(preset==='multi'||preset==='auto'&&multiBrief(text)){
+    const choices=[
+      ['ledger',/مصاريف|مصروف|إيراد|ايراد|ربح|رباح|ميزاني|دخل|نفقات|مبيعات|profit|income|revenue|budget|expenses?|sales|ledger/i],
+      ['customers',/عملاء|عميل|customers?|clients?/i],
+      ['inventory',/مخزون|منتج|inventory|stock/i],
+      ['tasks',/مهام|واجب|متابع|مذاكر|\b(?:tasks?|checklist|todo|study)\b/i],
+      ['calculator',/حاسب[هة]|ضرب|نسب|calculat|multiply|ratio|percentage/i],
+      ['register',/حقول|أعمدة|اعمدة|columns|fields|سجل(?!\s+(?:ال)?(?:عملاء|مخزون))|(?<!customer )(?<!inventory )register/i]
+    ];
+    const selected=choices.filter(([,pattern])=>pattern.test(text)).map(([kind])=>kind);
+    if(!selected.length)selected.push('ledger','tasks','register');
+    if(selected.length===1)selected.push(selected[0]==='tasks'?'register':'tasks');
+    const title=text.match(/(?:باسم|بعنوان|called|named)\s+["«“]?([^"»”\n،,]{1,100})/iu)?.[1]?.trim()||tr('لوحة العمل','Workspace');
+    const settings={title,theme,language:ar?'ar':'en'};
+    return readApp(JSON.stringify(appBook(settings,selected.map(type=>newPage(type,settings.language,text)))));
+  }
   const app=preset!=='auto'?preset:
     /مصاريف|مصروف|إيراد|ايراد|ربح|رباح|ميزاني|دخل|نفقات|profit|income|revenue|budget|expenses?/i.test(text)?'ledger':
     /مهام|واجب|متابع|مذاكر|\b(?:tasks?|checklist|todo|study)\b/i.test(text)?'tasks':
     /حاسب|ضرب|نسب|حساب|calculat|multiply|ratio|percentage/i.test(text)?'calculator':'register';
-  const theme=/داكن|غامق|ليلي|أسود|اسود|dark|night/i.test(text)?'night':/برتقالي|داف[ئي]|orange|warm/i.test(text)?'sunset':'mint';
   const names={ledger:tr('الأرباح والمصاريف','Profits & expenses'),tasks:tr('قائمة المهام','Task list'),
     calculator:tr('حاسبة','Calculator'),register:tr('السجل','Register')};
   const title=text.match(/(?:باسم|بعنوان|called|named)\s+["«“]?([^"»”\n،,]{1,100})/iu)?.[1]?.trim()||
@@ -69,10 +105,20 @@ export function fromBrief(value,t,preset='auto'){
   return readApp(JSON.stringify(spec));
 }
 
+export function newPage(type,language,context=''){
+  const t=(ar,en)=>language==='ar'?ar:en;
+  const kind=['customers','inventory'].includes(type)?'register':type;
+  const names={customers:t('العملاء','Customers'),inventory:t('المخزون','Inventory'),register:t('السجل','Register'),
+    ledger:t('الأرباح والمصاريف','Profits & expenses'),tasks:t('المهام','Tasks'),calculator:t('حاسبة','Calculator')};
+  const hint=type==='register'?context.match(/(?:حقول|أعمدة|اعمدة|fields|columns).*/i)?.[0]||'':kind==='register'?names[type]:context;
+  const [page]=appPages(fromBrief(t('صفحة ','Page ')+hint,t,kind));
+  return {...page,title:names[type]};
+}
+
 // Self-contained by design. Called only inside the sandbox or in an exported file.
 // All variables derived from a model or a user are rendered via textContent.
-function runApp(spec,changed,validate){
-  const {language,title,theme,app,columns,unit,operation,rows}=spec;
+function runApp(spec,changed,validate,start=0){
+  const {language,title,theme}=spec;
   const ar=language==='ar',t=(a,b)=>ar?a:b;
   const format=(x,places=2)=>x.toLocaleString(ar?'ar-EG':'en-US',{minimumFractionDigits:places,maximumFractionDigits:places});
   document.documentElement.lang=language;document.documentElement.dir=ar?'rtl':'ltr';
@@ -86,8 +132,65 @@ function runApp(spec,changed,validate){
   const action=(name,fn)=>{
     const b=node('button',name);b.type='button';b.onclick=fn;return b;
   };
+  const main=node('main');
+  document.body.replaceChildren(node('small','LORD  /  STUDIO'),node('h1',title),main);
+  let updateSummary;
+  function commitPage(page,next){
+    const previous=page.rows;
+    page.rows=next;
+    try{validate(JSON.stringify(spec))}
+    catch{page.rows=previous;return false}
+    changed(spec);updateSummary?.();
+    return true;
+  }
+  if(!spec.pages)return runPage(spec,main,commitPage,node,action,t,format);
+  const nav=node('nav'),pages=[spec,...spec.pages],views=[];
+  nav.setAttribute('aria-label',t('صفحات التطبيق','App pages'));
+  const overview=node('details'),stats=node('div',undefined,'overview');
+  overview.append(node('summary',t('ملخص كل الصفحات','All pages at a glance')),stats);
+  main.before(nav,overview);
+  updateSummary=()=>{
+    const cards=[];
+    for(const [i,page] of pages.entries()){
+      const card=node('div');
+      let value;
+      if(page.app==='ledger'){
+        const net=page.rows.reduce((n,[,kind,amount])=>n+(kind==='in'?amount:-amount),0);
+        value=t('صافي الربح ','Net profit ')+format(net/100)+' '+page.unit;
+      }else if(page.app==='tasks'){
+        value=t('المهام المكتملة ','Tasks complete ')+format(page.rows.filter(r=>r[1]).length,0)+t(' من ',' of ')+format(page.rows.length,0);
+      }else if(page.app==='calculator'){
+        value=page.columns[0]+{sum:' + ',difference:' − ',product:' × ',ratio:' ÷ '}[page.operation]+page.columns[1]+(page.operation==='ratio'?' × 100':'');
+      }else value=t('عدد الصفوف ','Rows ')+format(page.rows.length,0);
+      card.append(node('small',i?page.title:spec.home),node('bdi',value));cards.push(card);
+    }
+    stats.replaceChildren(...cards);
+  };
+  updateSummary();
+  function activate(index){
+    for(const [i,item] of views.entries()){
+      if(i===index){
+        item.button.setAttribute('aria-current','page');
+        if(!item.panel.hasChildNodes())runPage(pages[i],item.panel,commitPage,node,action,t,format);
+      }else item.button.removeAttribute('aria-current');
+      item.panel.hidden=i!==index;
+    }
+  }
+  for(const [i,page] of pages.entries()){
+    const label=i?page.title:spec.home;
+    const button=action(label,()=>activate(i)),panel=node('div');
+    panel.setAttribute('role','region');panel.setAttribute('aria-label',label);
+    panel.id='page-'+i;button.setAttribute('aria-controls',panel.id);
+    button.dir='auto';nav.append(button);main.append(panel);views.push({button,panel});
+  }
+  activate(Number.isInteger(start)&&start>=0&&start<pages.length?start:0);
+}
+
+function runPage(page,mount,commitPage,node,action,t,format){
+  const {app,columns,unit,operation}=page;
+  let rows=page.rows;
   const controls=node('section'),summary=node('div',undefined,'stats'),list=node('div'),note=node('p','');
-  document.body.replaceChildren(node('small','LORD  /  STUDIO'),node('h1',title),summary,controls,note,list);
+  mount.append(summary,controls,note,list);
   summary.setAttribute('aria-live','polite');note.setAttribute('role','status');
   const field=(name,numeric=false)=>{
     const label=node('label',name),input=node('input');label.append(input);controls.append(label);
@@ -120,10 +223,25 @@ function runApp(spec,changed,validate){
     const label=node('label',t('النوع','Type'));kind.setAttribute('aria-label',label.textContent);label.append(kind);controls.append(label);
     kind.add(new Option(t('إيراد','Income'),'in'));kind.add(new Option(t('مصروف','Expense'),'out'));
   }
-  function commit(next){
-    try{validate(JSON.stringify({...spec,rows:next}))}
-    catch{note.textContent=t('راجع الحقول وحجم السجل. الحد ٢٠٠ صف.','Check the fields and size. Maximum 200 rows.');return false}
-    rows.splice(0,rows.length,...next);note.textContent='';changed(spec);draw();return true;
+  function commit(next,redraw=true){
+    if(!commitPage(page,next)){
+      note.textContent=t('راجع الحقول وحجم التطبيق. الحد ٢٠٠ صف في الصفحة.','Check the fields and app size. Maximum 200 rows per page.');return false;
+    }
+    rows=page.rows;note.textContent='';if(redraw)draw();return true;
+  }
+  let editing=-1;
+  const submit=action(t('إضافة','Add'),add),cancel=action(t('إلغاء','Cancel'),reset);
+  cancel.hidden=true;
+  function reset(){
+    editing=-1;submit.textContent=t('إضافة','Add');cancel.hidden=true;
+    inputs.forEach(x=>x.value='');note.textContent='';draw();inputs[0].focus();
+  }
+  function edit(i){
+    editing=i;submit.textContent=t('حفظ التعديل','Save edit');cancel.hidden=false;
+    const row=rows[i];
+    inputs.forEach((x,j)=>x.value=ledger&&j===1?(row[2]/100).toFixed(2):row[j]);
+    if(ledger)kind.value=row[1];
+    note.textContent='';draw();inputs[0].focus();
   }
   function add(){
     const values=inputs.map(f=>f.value.trim());
@@ -138,10 +256,11 @@ function runApp(spec,changed,validate){
         note.textContent=t('اكتب مبلغًا موجبًا بمنزلتين عشريتين كحد أقصى.','Use a positive amount with up to two decimal places.');return inputs[1].focus();
       }
       row=[values[0],kind.value,cents];
-    }else if(tasks)row=[values[0],false];
-    if(commit([...rows,row])){inputs.forEach(x=>x.value='');inputs[0].focus()}
+    }else if(tasks)row=[values[0],editing>=0&&rows[editing][1]];
+    const next=editing<0?[...rows,row]:rows.map((r,i)=>i===editing?row:r);
+    if(commit(next,false)){find.value='';reset()}
   }
-  controls.append(action(t('إضافة','Add'),add));
+  controls.append(submit,cancel);
   controls.onkeydown=e=>{if(e.key==='Enter'&&inputs.includes(e.target)&&!e.isComposing)add()};
   const find=node('input');find.type='search';find.placeholder=t('فلترة السجل…','Filter rows…');
   find.setAttribute('aria-label',find.placeholder);find.oninput=draw;list.before(find);
@@ -170,7 +289,12 @@ function runApp(spec,changed,validate){
         label.append(check,node(check.checked?'s':'span',row[0]));item.append(label);
       }else if(ledger)item.append(node('bdi',row[0]),node('bdi',(row[1]==='in'?'+':'−')+format(row[2]/100)+' '+unit));
       else row.forEach((v,i)=>{const box=node('div');box.append(node('small',columns[i]),node('bdi',v));item.append(box)});
+      const change=action('✎',()=>edit(i));
+      change.setAttribute('aria-label',t('تعديل ','Edit ')+row[0]);
       const remove=action('×',()=>commit(rows.filter((_,j)=>i!==j)));
+      change.disabled=remove.disabled=editing!==-1;
+      if(editing===i)item.className='editing';
+      item.append(change);
       remove.setAttribute('aria-label',t('حذف ','Delete ')+row[0]);item.append(remove);list.append(item);
     }
     if(!count)list.append(node('p',t('لا توجد نتائج','No matches')));
@@ -186,12 +310,24 @@ small{display:block;font-weight:700;font-size:.75rem;letter-spacing:.04em}h1{fon
 section,.stats,article{display:flex;flex-wrap:wrap;align-items:end;gap:.6rem}section{margin:1.2em 0}
 section label,article div{flex:1 1 130px;min-width:0}label{display:block;font-weight:600;font-size:.9em}
 input:not([type=checkbox]),select,button{display:block;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:inherit;padding:.65em;font:inherit;width:100%;min-width:0}
-button{cursor:pointer;background:var(--accent);color:white;border-color:transparent;width:auto;min-width:44px;font-weight:700}
+button{cursor:pointer;overflow-wrap:anywhere;background:var(--accent);color:white;border-color:transparent;width:auto;min-width:44px;font-weight:700}
 .stats>div{background:var(--surface);padding:.8em;border-radius:14px;flex:1 1 124px;align-self:stretch}
 .stats bdi{display:block;font-weight:750;font-size:1.18em}.stats .total,.stats .loss{background:var(--accent);color:white}.stats .loss{background:#933550}
 article{align-items:center;border-bottom:1px solid var(--line);padding:.65em 0}article bdi,article label{flex:1 1 88px;display:block}
+article.editing{background:var(--surface);border-inline-start:4px solid var(--accent);padding-inline:.5rem}
+button[disabled]{opacity:.5;cursor:default}
+button[hidden],input[type=search][hidden]{display:none}
 article button{background:transparent;color:inherit;border-color:var(--line);padding:.4em;font-size:1.2em}
 progress{width:100%;accent-color:var(--accent)}input[type=checkbox]{width:1.2em;height:1.2em;margin-inline-end:.8em}
+details{margin-bottom:1rem}summary{cursor:pointer;font-weight:600}
+.overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:.55rem;margin-top:.6rem}
+.overview>div{background:var(--surface);border:1px solid var(--line);padding:.7rem;border-radius:12px}
+.overview small{margin-bottom:.25rem}
+nav{display:flex;gap:.4rem;flex-wrap:wrap;margin:0 0 1.25rem;padding-block-end:1rem;border-bottom:1px solid var(--line)}
+nav button{font-size:.93em;padding:.55em .9em;max-width:100%;min-height:44px}
+nav button:not([aria-current]){background:var(--surface);border-color:var(--line);color:inherit}
+nav button[aria-current]{box-shadow:inset 0 -4px 0 #ffffff52}
+button:focus-visible{outline:3px solid currentColor;outline-offset:3px;outline-color:var(--fg)}
 p:empty{display:none}
 `;
 export function appHTML(body,nonce){
@@ -203,10 +339,11 @@ export function appHTML(body,nonce){
     const port=e.ports[0];
     port.onmessage=message=>{
       port.onmessage=null;
-      runApp(readApp(message.data),spec=>port.postMessage(JSON.stringify(spec)),readApp);
+      const {body,page}=typeof message.data==='string'?{body:message.data}:message.data;
+      runApp(readApp(body),spec=>port.postMessage(JSON.stringify(spec)),readApp,page);
     };
     port.postMessage('ready');
-  },{once:true});`:"runApp(readApp(document.getElementById('data').textContent),()=>{},readApp);";
+  },{once:true});`:"runApp(readApp(JSON.stringify(JSON.parse(document.getElementById('data').textContent))),()=>{},readApp);";
   const key=nonce||crypto.randomUUID().replaceAll('-','');
   const token=' nonce="'+key+'"';
   const policy=nonce?'':`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${key}'; style-src 'nonce-${key}'; form-action 'none'; base-uri 'none'">`;
@@ -214,11 +351,21 @@ export function appHTML(body,nonce){
 <script type="application/json" id="data">${data}</script><script${token}>'use strict';
 ${readApp}
 ${runApp}
+${runPage}
 ${source}
 </script></body></html>`;
 }
 
-export function previewApp(body,update){
+// Re-validate each changed row against its original page. The preview
+// is never allowed to change a label, an operation or the page order.
+export function adoptRows(spec,value){
+  const data=appPages(readApp(value)),pages=appPages(spec);
+  if(data.length!==pages.length)throw Error('app');
+  const next=appBook(spec,pages.map((page,i)=>({...page,rows:data[i].rows})));
+  return JSON.stringify(readApp(JSON.stringify(next)));
+}
+
+export function previewApp(body,update,page=0){
   const spec=readApp(body),frame=document.createElement('iframe');
   frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';
   frame.title=spec.title;frame.className='studio-app';frame.src='/api/studio-app';
@@ -230,14 +377,12 @@ export function previewApp(body,update){
       if(!frame.isConnected){port1.close();return}
       if(!ready){
         if(event.data!=='ready'){port1.close();return}
-        ready=true;port1.postMessage(body);
+        ready=true;port1.postMessage({body,page});
         if(!update)port1.close();
         return;
       }
       try{
-        const data=readApp(event.data);
-        // A running preview can only submit changes to its own row data.
-        update(JSON.stringify(readApp(JSON.stringify({...spec,rows:data.rows}))));
+        update(adoptRows(spec,event.data));
       }catch{}
     };
     frame.contentWindow.postMessage('init','*',[port2]);

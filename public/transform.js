@@ -43,11 +43,23 @@ function sourceText(value,format,ar){
     }catch{return value}
   }
   if(draft.category==='app'){
-    const {title,app,columns,rows,unit,operation}=readApp(draft.body);
+    const spec=readApp(draft.body);
+    const table=({app,columns,rows,unit,operation})=>{
+      if(app==='ledger')return [[columns[0],columns[1]+' ('+unit+')'],...rows.map(([label,type,cents])=>[label,((type==='in'?1:-1)*cents/100).toFixed(2)])];
+      if(app==='tasks')return [[...columns,ar?'اكتملت':'Done'],...rows.map(([label,done])=>[label,done?1:0])];
+      if(app==='calculator')return [[...columns,operation,unit]];
+      return [columns,...rows];
+    };
+    const {title,columns,rows,unit,operation}=spec;
+    if(spec.pages){
+      const all=[spec,...spec.pages].flatMap((page,i)=>table(page).map(row=>[i?page.title:spec.home,...row]));
+      const width=Math.max(...all.map(row=>row.length));
+      const head=[ar?'الصفحة':'Page',...Array.from({length:width-1},(_,i)=>(ar?'الحقل ':'Field ')+(i+1))];
+      return quote([head,...all.map(row=>[...row,...Array(width-row.length).fill('')])]);
+    }
     if(!rows.length)return ['# '+title,columns.join(' · '),operation,unit].filter(Boolean).join('\n');
-    if(app==='ledger')return quote([[columns[0],columns[1]+' ('+unit+')'],...rows.map(([label,type,cents])=>[label,((type==='in'?1:-1)*cents/100).toFixed(2)])]);
-    if(app==='tasks')return quote([[...columns,ar?'اكتملت':'Done'],...rows.map(([label,done])=>[label,done?1:0])]);
-    return columns.length>1?quote([columns,...rows]):[columns[0],...rows.flat()].join('\n');
+    const data=table(spec);
+    return data[0].length>1?quote(data):data.flat().join('\n');
   }
   if(format==='csv'||format==='xlsx')try{return quote(readCsv(value))}catch{}
   return draft.category==='pptx'?draft.body:value;
@@ -115,19 +127,46 @@ export function asDeck(value,title){
 export function asWeb(value,title,ar){
   check(value);
   const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-  const draft=studioDraft(value);
-  const content=draft.category==='xlsx'?'<table>'+readCsv(draft.body).map((row,i)=>{
+  const table=csv=>'<div class="scroll"><table>'+readCsv(csv).map((row,i)=>{
     const cell=i?'td':'th';
     return '<tr>'+row.map(s=>'<'+cell+' dir="auto">'+esc(s)+'</'+cell+'>').join('')+'</tr>';
-  }).join('')+'</table>':value.split(/\r?\n/).map(s=>{
-    const match=s.match(/^#{1,6}\s+(.+)$/),tag=match?'h2':'p';
-    return '<'+tag+' dir="auto">'+esc(match?.[1]??s)+'</'+tag+'>';
-  }).join('\n');
+  }).join('')+'</table></div>';
+  const draft=studioDraft(value);
+  const toc=[],blocks=[];
+  if(draft.category==='xlsx')blocks.push(table(draft.body));
+  else{
+    // Parse a small inert subset. Never interpolate untrusted URLs, raw HTML or attributes.
+    const lines=value.split(/\r?\n/);
+    for(let i=0;i<lines.length;){
+      const s=lines[i++],heading=s.match(/^(#{1,6})\s+(.+)$/);
+      if(heading){
+        const id='section-'+(toc.length+1),label=esc(heading[2]),level=Math.min(6,heading[1].length+1);
+        toc.push('<li><a href="#'+id+'" dir="auto">'+label+'</a></li>');
+        blocks.push('<h'+level+' id="'+id+'" dir="auto">'+label+'</h'+level+'>');
+      }else if(/^\x60{3}[^\x60]*$/.test(s)){
+        let end=i;
+        while(end<lines.length&&!/^\x60{3}\s*$/.test(lines[end]))end++;
+        const body=end===lines.length?lines.slice(i-1):lines.slice(i,end);
+        blocks.push('<pre dir="ltr"><code>'+esc(body.join('\n'))+'</code></pre>');
+        i=end+1;
+      }else if(/^\s*[-*•]\s+/.test(s)){
+        const group=[s];
+        while(i<lines.length&&/^\s*[-*•]\s+/.test(lines[i]))group.push(lines[i++]);
+        blocks.push('<ul>'+group.map(row=>'<li dir="auto">'+esc(row.replace(/^\s*[-*•]\s+/,''))+'</li>').join('')+'</ul>');
+      }else if(s.trim().startsWith('|')){
+        const group=[s];
+        while(i<lines.length&&lines[i].trim().startsWith('|'))group.push(lines[i++]);
+        const detected=studioDraft(group.join('\n'));
+        blocks.push(detected.category==='xlsx'?table(detected.body):'<p dir="auto">'+esc(group.join('\n'))+'</p>');
+      }else blocks.push('<p dir="auto">'+esc(s)+'</p>');
+    }
+  }
+  const nav=toc.length>1?'<nav><strong>'+(ar?'المحتويات':'Contents')+'</strong><ol>'+toc.join('')+'</ol></nav>':'';
   return `<!doctype html><html lang="${ar?'ar':'en'}" dir="${ar?'rtl':'ltr'}"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><style>body{margin:0 auto;padding:6vw;max-width:50rem;color:#182d40;background:#f5f8fa;font:1.15rem/1.7 system-ui,sans-serif;overflow-wrap:anywhere}small,h2{color:#00605e}h1,h2{line-height:1.3}article{padding:5%;background:white;border-radius:16px;overflow:auto}p,td{white-space:pre-wrap}table{border-collapse:collapse;width:100%}th,td{padding:.5em;text-align:start;border-bottom:1px solid #cbd7e0}th{background:#e6f2ee}</style>
-<main><small>LORD / STUDIO</small><h1 dir="auto">${esc(title)}</h1><article>${content}</article></main></html>`;
+<title>${esc(title)}</title><style>body{margin:0 auto;padding:5vw;max-width:50rem;color:#182d40;background:#f5f8fa;font:1.12rem/1.7 system-ui,sans-serif;overflow-wrap:anywhere}small,h2,h3,a{color:#00605e}h1,h2,h3{line-height:1.35;break-after:avoid}article,nav{padding:5%;background:white;border-radius:16px;margin-bottom:1rem}nav{background:#e5f3ef;padding:1rem 5%}nav ol{padding-inline-start:1.5rem}.scroll,pre{overflow:auto;max-width:100%}pre{background:#162d40;color:#f7fafc;padding:1em;border-radius:.5em;box-sizing:border-box}p,td{white-space:pre-wrap}table{border-collapse:collapse;width:100%}th,td{padding:.5em;text-align:start;border-bottom:1px solid #cbd7e0;min-width:5rem}th{background:#e6f2ee}tr{break-inside:avoid}:target{background:#fff4bf}@media print{body,article{padding:0;background:white}pre{white-space:pre-wrap}.scroll{overflow:visible}th,td{min-width:0}}</style>
+<main><small>LORD / STUDIO</small><h1 dir="auto">${esc(title)}</h1>${nav}<article>${blocks.join('\n')}</article></main></html>`;
 }
 
 function wrap(ctx,line,width){
@@ -169,12 +208,20 @@ async function asPDF(value,title,ar){
     if(!line.trim())lines.push({s:'',heading:false});
     if(lines.length>680)tooLong();
   }
-  const count=Math.ceil(lines.length/34);
+  const sheets=[];
+  for(let start=0;start<lines.length;){
+    let end=Math.min(lines.length,start+34);
+    if(end<lines.length&&lines[end-1].heading&&!lines[end].heading)end--;
+    sheets.push(lines.slice(start,end));
+    if(sheets.length>20)tooLong();
+    start=end;
+  }
+  const count=sheets.length;
   for(let i=0;i<count;i++){
     ctx.fillStyle='#fff';ctx.fillRect(0,0,1240,1754);
     ctx.fillStyle='#066860';ctx.fillRect(90,70,1060,7);
     ctx.font='bold 35px sans-serif';print(ctx,title,90,145,1060,ar);
-    for(const [index,{s,heading}] of lines.slice(i*34,i*34+34).entries()){
+    for(const [index,{s,heading}] of sheets[i].entries()){
       ctx.fillStyle=heading?'#00645f':'#132b42';ctx.font=heading?'bold 33px sans-serif':'27px sans-serif';
       print(ctx,s,90,220+index*42,1060,ar);
     }
@@ -189,19 +236,23 @@ async function asPDF(value,title,ar){
 async function asGraphic(value,title,ar){
   const canvas=node('canvas');canvas.width=1080;canvas.height=1350;
   const ctx=canvas.getContext('2d',{alpha:false});
-  ctx.fillStyle='#0d2638';ctx.fillRect(0,0,1080,1350);
-  ctx.fillStyle='#6ce3c6';ctx.font='bold 24px sans-serif';print(ctx,'LORD   /   STUDIO',64,75,948,false);
-  ctx.fillStyle='#fff';ctx.font='bold 52px sans-serif';
+  const points=value.split(/\r?\n/).filter(s=>s.trim()).map(s=>s.replace(/^\s*(?:[-*•]|#{1,6})\s+/,''));
+  if(points.length>24||value.length>8000)tooLong();
+  ctx.font='bold 52px sans-serif';
   const headings=wrap(ctx,title,944);
   if(headings.length>3)tooLong();
-  headings.forEach((s,i)=>print(ctx,s,64,155+i*67,944,ar));
-  const points=value.split(/\r?\n/).filter(s=>s.trim()).map(s=>s.replace(/^\s*(?:[-*•]|#{1,6})\s+/,''));
-  if(points.length>6)tooLong();
   ctx.font='36px sans-serif';
   const blocks=points.map(s=>wrap(ctx,s,765));
   const start=150+67*headings.length;
-  const extra=(1290-start-blocks.reduce((n,rows)=>n+rows.length*51+62,0))/blocks.length;
-  if(extra<0)tooLong();
+  const used=blocks.reduce((n,rows)=>n+rows.length*51+62,0);
+  const height=Math.max(1350,start+used+60+blocks.length*12);
+  if(height>5400)tooLong();
+  canvas.height=height;
+  const extra=(height-60-start-used)/blocks.length;
+  ctx.fillStyle='#0d2638';ctx.fillRect(0,0,1080,height);
+  ctx.fillStyle='#6ce3c6';ctx.font='bold 24px sans-serif';print(ctx,'LORD   /   STUDIO',64,75,948,false);
+  ctx.fillStyle='#fff';ctx.font='bold 52px sans-serif';
+  headings.forEach((s,i)=>print(ctx,s,64,155+i*67,944,ar));
   let y=start;
   for(const [i,lines] of blocks.entries()){
     const height=lines.length*51+44+Math.min(extra,100);
@@ -254,7 +305,7 @@ export function transformButton({value,title,format,ar,request,current=()=>true}
     nameLabel.append(name);editLabel.append(editor);
     const status=node('p',''),counter=node('small'),audio=node('small');
     status.setAttribute('role','status');
-    const details=node('small',t('PDF مصوّر حتى ٢٠ صفحة. الإنفوجرافيك حتى ٦ نقاط قصيرة، كل نقطة في سطر. تُنشأ ملفات Office والصوت على خادم لورد، والباقي على جهازك. لا تتغير النتيجة الأصلية.','Image PDF up to 20 pages. Use up to six short lines for the infographic. Office and audio exports run on the Lord server. Other formats run on this device. The original result stays unchanged.'));
+    const details=node('small',t('PDF مصوّر حتى ٢٠ صفحة. الإنفوجرافيك حتى ٢٤ نقطة حسب طول النص، كل نقطة في سطر. تُنشأ ملفات Office والصوت على خادم لورد، والباقي على جهازك. لا تتغير النتيجة الأصلية.','Image PDF up to 20 pages. Infographics fit up to 24 points depending on text length. Office and audio exports run on the Lord server. Other formats run on this device. The original result stays unchanged.'));
     const controller=new AbortController();
     let supported=[],busy=false;
     const origin=launcher.closest('dialog');

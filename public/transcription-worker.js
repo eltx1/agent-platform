@@ -157,6 +157,42 @@ export function speechRanges(samples, lang) {
   return result;
 }
 
+// A single successful decode can still omit a whole sentence. Surface
+// substantial audio between cues for review, without judging it as speech
+// or manufacturing words. Ignore modest timing jitter at either edge and
+// isolated clicks. Keep the source sample clock and remove DC per frame.
+export function uncoveredAudio(samples, segments) {
+  const frame = RATE / 50, margin = 10 * frame, gaps = [];
+  const inspect = (start, end) => {
+    if (end - start < 30 * frame) return;
+    let first, last, active = 0;
+    const finish = () => {
+      if (active >= 30) gaps.push({ start: first / RATE, end: last / RATE });
+      active = 0;
+    };
+    for (let i = start; i + frame <= end; i += frame) {
+      let sum = 0, squares = 0;
+      for (let j = i; j < i + frame; j++) {
+        sum += samples[j];
+        squares += samples[j] ** 2;
+      }
+      if (squares / frame - (sum / frame) ** 2 > 0.006 ** 2) {
+        if (!active) first = i;
+        last = i + frame;
+        active++;
+      } else if (active && i - last >= 12 * frame) finish();
+    }
+    finish();
+  };
+  let cursor = 0;
+  for (const cue of [...segments].sort((a, b) => a.start - b.start)) {
+    inspect(cursor, Math.round(cue.start * RATE) - margin);
+    cursor = Math.max(cursor, Math.round(cue.end * RATE) + margin);
+  }
+  inspect(cursor, samples.length);
+  return gaps;
+}
+
 export async function transcribe(data, post) {
   const { samples, language, quality = 'base' } = data ?? {};
   const lang = typeof language === 'string' ? language.toLowerCase().split('-')[0] : '';
@@ -186,6 +222,9 @@ export async function transcribe(data, post) {
         if (!result.ok || result.isAborted) return fail('engine');
         const decoded = speechResult(result.segments, part.length / RATE);
         if (decoded.error) gaps.push({ start: from / RATE, end: to / RATE });
+        else for (const gap of uncoveredAudio(part, decoded.segments)) {
+          gaps.push({ start: from / RATE + gap.start, end: Math.min(to / RATE, from / RATE + gap.end) });
+        }
         for (const cue of decoded.segments || []) {
           segments.push({ start: from / RATE + cue.start, end: from / RATE + cue.end, text: cue.text });
         }

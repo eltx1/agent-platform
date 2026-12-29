@@ -108,7 +108,7 @@ export function localDictation({locale,tr,signal,active}){
     actions.append(record,finish,convert,partial,cancel);
     panel.append(title,note,enhanced,status,audio,actions);
     document.body.append(panel);
-    let stream,recorder,stopTimer,started,url,clip,closed=false,engine;
+    let stream,recorder,stopTimer,started,url,clip,closed=false,engine,missing='';
     const monitor=setInterval(()=>{
       if(!valid())return abort();
       if(!finish.hidden){
@@ -133,7 +133,7 @@ export function localDictation({locale,tr,signal,active}){
         audio.pause();audio.removeAttribute('src');audio.load();
         URL.revokeObjectURL(url);url=null;
       }
-      partial.onclick=null;partial.hidden=true;
+      partial.onclick=null;partial.hidden=true;missing='';
       clip=null;audio.hidden=finish.hidden=convert.hidden=true;
     }
     function close(value){
@@ -165,6 +165,9 @@ export function localDictation({locale,tr,signal,active}){
       if(Number.isFinite(more)&&(navigator.deviceMemory==null||navigator.deviceMemory>=8)){
         enhanced.append(quality,node('span',tr('نموذج أكبر · حوالي '+more+' ميجابايت. يفضّل على كمبيوتر بذاكرة ٨ جيجابايت أو أكتر. ممكن ياخد وقت أطول.',
           'Larger model · about '+more+' MB. Best on a computer with 8 GB RAM or more. May take longer.')));
+        if(locale==='ar-EG')enhanced.append(node('small',tr(
+          'للعامية المصرية، جرّب النموذج الأكبر لو جهازك مناسب وراجع النتيجة.',
+          'For Egyptian Arabic, try the larger model on a capable device and review the result.')));
         enhanced.hidden=false;
       }
       status.textContent=tr('الميكروفون مغلق','Microphone off');
@@ -221,7 +224,9 @@ export function localDictation({locale,tr,signal,active}){
     convert.onclick=async()=>{
       if(!valid())return abort();
       if(!clip||convert.hidden)return;
-      record.hidden=convert.hidden=audio.hidden=quality.disabled=true;audio.pause();
+      // Keep the partial draft recoverable if a different model fails.
+      const previous=partial.hidden?'':missing;
+      partial.hidden=record.hidden=convert.hidden=audio.hidden=quality.disabled=true;audio.pause();
       status.textContent=tr('بنحضّر النموذج على جهازك…','Preparing the local model…');
       try{
         const answer=await engine.recognizeSpeech(clip,locale,controller.signal,progress=>{
@@ -235,6 +240,11 @@ export function localDictation({locale,tr,signal,active}){
           const ranges=answer.gaps.map(g=>g.start.toFixed(1)+'–'+g.end.toFixed(1)+'s').join(' · ');
           status.textContent=tr('فيه أجزاء مظهرش ليها نص. اسمع التسجيل عند ','Some audio has no transcript. Check the recording at ')+ranges;
           partial.hidden=audio.hidden=record.hidden=false;
+          if(!enhanced.hidden){
+            quality.disabled=convert.hidden=false;
+            status.textContent+=' '+tr('تقدر تغيّر النموذج وتعيد التحويل بنفس التسجيل.','You can change model and retry with this recording.');
+          }
+          missing=status.textContent;
           partial.onclick=()=>valid()?close(answer.text.trim()):abort();
           return;
         }
@@ -242,6 +252,7 @@ export function localDictation({locale,tr,signal,active}){
       }catch(e){
         if(!valid()||e.name==='AbortError')return abort();
         status.textContent=messages[e.message]||messages.engine;
+        if(previous){partial.hidden=false;status.textContent+=' '+previous}
         record.hidden=convert.hidden=audio.hidden=quality.disabled=false;
       }
     };

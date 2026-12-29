@@ -8,6 +8,24 @@ The [client preparation rules](../public/workspace-preparation.js) share a ready
 
 After a transient deferral the client may retry preparation once with jitter. The delay is roughly 2.5–4.5 seconds while composing and 8–12 seconds for speculative preparation. Recheck visibility, owner, scope and work already underway. Preparation never submits a paid model request. For latency testing measure time from user action to first visible text separately from readiness, provider completion and result verification. Use the [idle-host comparison](operations.md#testing-concurrent-gateways) for matched startup profiles.
 
+Studio starts the same private preparation when a member expands the Python editor's ACP panel or focuses an eligible coding, skill, workflow, specialist or tool-free assistant brief. The task history also prepares on follow-up focus. Running isolated Python, editing assistant files and selecting an external search tool do not trigger this hint. A specialist or follow-up draft with an HTTPS link skips it. Data Saver and a known zero balance suppress these dialog hints. The ordinary hint sends the mode, null thread and random preparation ID. This hint carries no code, drafts, files, external queries or output. A deferred dialog request can retry only while its associated control is active and visible. The reviewed research flow keeps its separate ticket checks.
+
+The broker checks the actual grant set again at dispatch. It can join a matching startup or retire an incompatible speculative launch. Opening the ACP panel does not start an ACP process or session. Those still start on submission, so panel dwell time can hide some gateway startup while ACP initialization can still contribute to latency.
+
+## Reading a completed task
+
+The member view separates the most recent attempt into non-overlapping intervals. Queue ends when a worker claims the task. Preparation runs from claim to broker dispatch. Before model admission runs from dispatch to the first accepted relay policy request. This includes any remaining workspace startup, agent setup and waits before that request. Execution then runs until the broker result, including any additional model or tool turns. Checks run from the result to the end of verification. Missing admissions leave a single broker round trip. Recovery from a saved reply may have no dispatch measurement.
+
+When one admission matches one settled agent call for this owner and attempt, the second line shows model request duration and any first output reading at the relay. Both begin at upstream dispatch and fall within execution. A buffered reply can have almost identical first and complete times. Neither measures when text appeared on the member's screen. Multi-call and ambiguous attempts omit this line. The admin report keeps cumulative queue-to-admission timing and adds the separate dispatch-to-admission interval.
+
+Run the local fixture checks with Node 24 and Playwright. The browser tests use synthetic transports, so they verify request order and privacy without estimating production savings.
+
+```sh
+node --test test/agent-runs.test.mjs test/lord-workspace.test.mjs test/router-timing.test.mjs test/workspace-preparation.test.mjs
+python3 test/lobster_browser.py
+python3 test/custom_agents_browser.py
+```
+
 ## Where time goes
 
 1. The broker can join compatible speculative work. A live workspace can serve the same grants without relaunch. On changed grants the broker retires the tenant and its forwarding peer while holding the owner lock. The browser has a bounded profile flush and Docker gives the process a graceful stop window. The two independent, label-filtered inventory calls for the network and peer now overlap. Removal still happens in order.

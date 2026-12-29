@@ -1,6 +1,6 @@
 // The server owns both the cursor and the exact previous result. The client
 // supplies a revision and optional guidance for the next text-only stage.
-export function workflowPanel({root,field,button,add,row,request,launch,open,current,tr:t,status,enabled}){
+export function workflowPanel({prepareTask,root,field,button,add,row,request,launch,open,current,tr:t,status,enabled}){
   const recipes={
     editorial:[t('كتابة مستند','Write a document'),t('المخطط','Outline'),t('المسودة','Draft'),t('التحرير النهائي','Final edit')],
     launch:[t('حملة تسويق','Marketing campaign'),t('الجمهور والهدف','Audience & objective'),t('المواد والتجربة','Assets & test'),t('مراجعة الحملة','Campaign review')],
@@ -67,6 +67,7 @@ export function workflowPanel({root,field,button,add,row,request,launch,open,cur
       root.append(add('small',t('راجع النتيجة كاملة. الموافقة تُرسلها للمرحلة التالية وتستهلك من رصيدك.','Review the full result. Approval shares it with the next step and uses your allowance.')));
       const note=field(root,t('توجيه اختياري للمرحلة التالية','Optional guidance for the next step'),'','area',340);
       note.rows=2;note.dir='auto';
+      if(prepareTask)note.addEventListener('focus',prepareTask);
       const go=button(t('موافقة وبدء ','Approve and start ')+names[f.stage+2],
         async()=>{
           const value=note.value.trim();
@@ -106,6 +107,7 @@ export function workflowPanel({root,field,button,add,row,request,launch,open,cur
       recipe.onchange();form.append(preview);
       const brief=field(form,t('الهدف والمعلومات المتاحة','Goal and available information'),'','area',1300);
       brief.dir='auto';
+      if(prepareTask)brief.addEventListener('focus',prepareTask);
       form.append(add('small',t('مسار نصي فقط. كل مرحلة مهمة مستقلة تستهلك من رصيدك. يمكنك العودة من هذا التبويب.','Text only. Each step is a separate task that uses your allowance. Return here to continue.')));
       form.append(button(t('بدء المرحلة الأولى','Start first step'),async()=>{
         if(!brief.value.trim())return brief.focus();

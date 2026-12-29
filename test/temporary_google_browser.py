@@ -53,10 +53,11 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
             page.add_init_script("""
               const normalTimer=window.setTimeout.bind(window);
               window.setTimeout=(fn,delay,...args)=>{
-                if(delay===120000 && window.holdConsent)window.expireConsent=fn;
+                if(delay===300000 && window.holdConsent)window.expireConsent=fn;
                 return normalTimer(fn,delay,...args);
               };
             """)
+            probes=[]
             def handler(route):
                 r = route.request
                 url = urlparse(r.url)
@@ -109,6 +110,11 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         return route.fulfill(status=204,headers=headers)
                     if r.headers.get('authorization')!='Bearer fixture-grant':
                         unexpected.append('wrong authorization header')
+                    if url.path.endswith(('/profile','/about')):
+                        probes.append((url.path,url.query))
+                        if len(probes)==1:
+                            return route.fulfill(status=403,headers=headers,json={'error':{'details':[{'reason':'ACCESS_TOKEN_SCOPE_INSUFFICIENT'}]}})
+                        return route.fulfill(headers=headers,json=({'messagesTotal':0} if url.path.endswith('/profile') else {'kind':'drive#about'}))
                     if 'disabled-fixture' in url.query:
                         return route.fulfill(status=403,headers=headers,json={'error':{'details':[{'reason':'SERVICE_DISABLED'}],'message':'private error'}})
                     data = {'items':[{'summary':'Appointment'}]}
@@ -160,6 +166,11 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         expect(card.get_by_text('Read and preview',exact=True)).to_be_hidden()
                         expect(stop).to_be_hidden()
                     page.evaluate('window.holdConsent=false')
+                    assert not probes
+                    grant.click()
+                    expect(card.locator('[role=status]')).to_contain_text('Read permission is missing')
+                    expect(card.get_by_text('Read and preview',exact=True)).to_be_hidden()
+                    expect(grant).to_be_enabled()
                     grant.click()
                     card.get_by_label('Search mail').fill('disabled-fixture')
                     card.get_by_text('Read and preview',exact=True).click()
@@ -167,6 +178,10 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                     expect(card).not_to_contain_text('private error')
                     expect(grant).to_be_enabled()
                 grant.click()
+                if provider in ['gmail','drive','docs','sheets']:
+                    expect(card.locator('[role=status]')).to_contain_text('Read access verified')
+                else:
+                    expect(card.locator('[role=status]')).to_contain_text('Read to verify')
                 if provider=='analytics':
                     card.get_by_label('GA4 property ID').fill('1234')
                 card.get_by_text('Read and preview',exact=True).click()
@@ -177,6 +192,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                 expect(grant).to_be_visible()
                 expect(card.locator("pre")).to_have_count(0)
             assert not unexpected, unexpected
+            assert probes==[('/gmail/v1/users/me/profile','fields=messagesTotal')]*3+[('/drive/v3/about','fields=kind')]*3,probes
             with sqlite3.connect(db) as conn:
                 assert conn.execute("SELECT count(*) FROM work_accounts").fetchone()[0]==0
             print('Firebase' if firebase else 'Direct','PASS temporary Google auth, consent isolation, API previews, session cleanup')

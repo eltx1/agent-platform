@@ -4,6 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {setImmediate as nextTick} from 'node:timers/promises';
 import {agentJobs} from '../lib/agent-jobs.mjs';
 import {conversations} from '../lib/conversations.mjs';
+import {stageTimings,completedTiming} from '../lib/stage-timings.mjs';
+import {attemptDurations} from '../public/agent-runs.js';
 
 function fixture(t,{online=false,legacy=false,verify=null,routing}={}){
   const db=new DatabaseSync(':memory:');
@@ -32,6 +34,61 @@ function fixture(t,{online=false,legacy=false,verify=null,routing}={}){
   const chats=conversations(db);
   return {db,jobs:agentJobs(db,product,{verify,routing}),usage,chats};
 }
+
+test('the completed attempt excludes previous runs and splits dispatch, admission, execution and checks once',()=>{
+  const events=[{state:'queued',created:10},{state:'queued',created:1000}];
+  const phases={attempt:1150,sent:1200,returned:43580,reviewed:53340};
+  const activity=[{kind:'agent-request',created:1100},{kind:'page-analysis',created:39120},
+    {kind:'agent-request',created:45100}];
+  const measured=attemptDurations({events,phases,activity});
+  assert.deepEqual(measured,{queue:150,dispatch:50,beforeModel:37920,execution:4460,broker:null,checks:9760});
+  assert.equal(Object.values(measured).reduce((n,v)=>n+(v??0),0),53340-1000);
+  // Never guess the first admission from truncated logs or override an
+  // explicit missing reading. A resume without dispatch has no broker time.
+  for(const admitted of [null,1199,43581]){
+    const result=attemptDurations({events,phases:{...phases,admitted},activity});
+    assert.equal(result.broker,42380);
+    assert.equal(result.execution,null);
+  }
+  assert.equal(attemptDurations({events,phases,activity:Array(80).fill(activity[1])}).broker,42380);
+  assert.deepEqual(attemptDurations({events,phases:{attempt:1150,reviewed:53340},activity}),
+    {queue:150,dispatch:null,beforeModel:null,execution:null,broker:null,checks:null});
+});
+
+test('owned result exposes only unambiguous signed relay durations and keeps the first admission past log truncation',t=>{
+  const {db,jobs}=fixture(t);
+  const {id}=jobs.draft('a','Measure completed run');
+  db.prepare("INSERT INTO agent_jobs VALUES(?,'a','complete',10,200)").run(id);
+  db.prepare("INSERT INTO agent_phases VALUES(?,20,30,140,190)").run(id);
+  db.exec(`CREATE TABLE agent_activity(job TEXT,seq INTEGER PRIMARY KEY,created INTEGER,kind TEXT);
+    CREATE TABLE token_calls(id TEXT PRIMARY KEY,owner TEXT,channel TEXT,created INTEGER,status TEXT);
+    CREATE TABLE ai_ledger(work TEXT PRIMARY KEY,owner TEXT,channel TEXT,created INTEGER);`);
+  const stages=stageTimings(db);
+  const note=(at,kind='agent-request')=>db.prepare('INSERT INTO agent_activity(job,created,kind) VALUES(?,?,?)').run(id,at,kind);
+  const record=(name,owner,at,paidAt)=>{
+    const key=id+'/'+name;
+    db.prepare("INSERT INTO token_calls VALUES(?,?,'agent',?,'actual')").run(key,owner,at);
+    db.prepare("INSERT INTO ai_ledger VALUES(?,?,'agent',?)").run(key,owner,paidAt);
+    stages.relay(key,{queueMs:1,policyMs:2,headerMs:4,firstMs:8,completeMs:30,toolBytes:11,
+      combo:true,version:'1.2.3',nanoUSD:999});
+  };
+  note(15);note(50,'page-analysis');
+  for(let i=0;i<90;i++)note(110,'agent-response');
+  note(151);
+  record('other','b',51,93);record('review','a',150,189);
+  const base={attempt:20,sent:30,returned:140,reviewed:190,admitted:50};
+  const phases=()=>({...jobs.detail('a',id).phases});
+  assert.deepEqual(phases(),base);
+  assert.deepEqual(completedTiming(db,'b',id,base),{admitted:null});
+  assert.throws(()=>jobs.detail('b',id),{status:404});
+  record('main','a',51,100);
+  assert.deepEqual(phases(),{...base,relay:{firstMs:8,completeMs:30}});
+  db.prepare("UPDATE token_calls SET status='estimated' WHERE id=?").run(id+'/main');
+  assert.deepEqual(phases(),base);
+  db.prepare("UPDATE token_calls SET status='actual' WHERE id=?").run(id+'/main');
+  note(119);
+  assert.deepEqual(phases(),base);
+});
 
 test('owner-only history paginates across equal timestamps and older drafts',t=>{
   const {db,jobs}=fixture(t);

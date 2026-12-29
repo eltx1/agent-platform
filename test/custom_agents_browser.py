@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory(prefix="assistant-ui-") as temp:
           privateSessions:0,starting:0,availableMiB:32768,canStartAgent:true,canStartPrivate:true,
           draining:false,shared:true});
         const d=JSON.parse(opts.body);
+        if(pathname==='/warm'&&d.workspaceId&&d.dialog===false&&d.scope===null&&Object.keys(d).length===3)
+          return Response.json({ready:true});
         if(pathname==='/native'&&d.action==='research.web'&&d.query==='public only'&&!opts.body.includes('PRIVATE'))
           return Response.json({items:[{url:'https://example.org/',title:'Sample',date:'2026',text:'Web evidence'}]});
         if(pathname==='/run'&&d.extra.assistant&&d.context.reply==='Assistant fixture complete'
@@ -64,7 +66,9 @@ with tempfile.TemporaryDirectory(prefix="assistant-ui-") as temp:
 
                 page = browser.new_page(ignore_https_errors=True, service_workers="block", viewport={"width": 370, "height": 822}, locale=t("ar-EG", "en-US"))
                 page.set_default_timeout(6000)
-                errors = []
+                errors, preparations = [], []
+                page.add_init_script("Object.defineProperty(navigator,'connection',{value:{saveData:true}})")
+                page.on("request",lambda r: preparations.append(r.post_data_json) if r.url.endswith("/api/prepare-workspace") else None)
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(origin + "/#signup")
                 page.locator("#handle").fill("assistant_ui_" + lang)
@@ -109,14 +113,31 @@ with tempfile.TemporaryDirectory(prefix="assistant-ui-") as temp:
                 expect(area.locator("pre")).to_have_count(1)
                 select = area.locator("select")
                 expect(select.locator("option")).to_have_count(2)
+                page.evaluate("navigator.connection.saveData=false")
+                select.select_option("web_search")
+                task = area.get_by_label(t("المهمة", "Task"), exact=True)
+                task.fill("Explain the trend")
+                assert not preparations
+                select.focus()
+                select.select_option("")
+                with page.expect_response("**/api/prepare-workspace") as warmed:
+                    task.focus()
+                assert warmed.value.json()=={"ready":True}
+                assert len(preparations)==1 and set(preparations[0])=={"mode","thread","prepareId"}
+                assert preparations[0]["mode"]=="agent" and preparations[0]["thread"] is None
                 select.select_option("web_search")
                 area.get_by_label(t("الاستعلام الخارجي", "External query")).fill("public only")
-                area.get_by_label(t("المهمة", "Task"), exact=True).fill("Explain the trend")
+                task.focus()
+                assert len(preparations)==1
                 check_width()
                 button("تشغيل المهمة", "Run task").click()
                 expect(page.get_by_text("Assistant fixture complete", exact=True).first).to_be_visible(timeout=12000)
                 reply = page.locator(".run-reply textarea")
-                reply.fill("Explain the details")
+                with page.expect_response("**/api/prepare-workspace") as follow:
+                    reply.fill("Explain the details")
+                assert follow.value.json()=={"ready":True}
+                assert len(preparations)==2 and preparations[0]["prepareId"]!=preparations[1]["prepareId"]
+                assert set(preparations[1])=={"mode","thread","prepareId"}
                 page.locator(".run-reply .run-send").click()
                 expect(page.get_by_text("Private follow-up complete", exact=True).first).to_be_visible(timeout=12000)
                 page.reload()

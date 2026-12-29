@@ -489,8 +489,8 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
         }else next={...spec,...edit};
         const value=JSON.stringify(next);
         try{readApp(value)}catch{feedback.textContent=t('راجع الاسم أو حجم الملف.','Check the name or draft size.');return}
-        body.value=value;syncSite();
-        if(edit.page)body.dataset.previewPage=String(next.pages.length);
+        body.value=value;
+        syncSite(edit.page?next.pages.length:Number(body.dataset.previewPage||0));
         body.dispatchEvent(new Event('input',{bubbles:true}));
         feedback.textContent=t('تم تعديل المسودة.','Draft updated.');change.value='';
       });

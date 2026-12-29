@@ -196,7 +196,7 @@ export function siteFields({body,category,add,button,field,row,t}){
   const panel=add('div','','suite-panel studio-fields');
   const visual=button(t('تحرير حقول الصفحة','Edit page fields'),()=>sync());
   body.parentNode.before(panel,visual);
-  function sync(){
+  function sync(start=0){
     panel.replaceChildren();delete body.dataset.previewPage;
     panel.hidden=true;body.parentNode.hidden=false;visual.hidden=category.value!=='site';
     if(!['site','app'].includes(category.value))return;
@@ -212,7 +212,8 @@ export function siteFields({body,category,add,button,field,row,t}){
       }
     });
     const pages=app?appPages(model):[];
-    let index=0;
+    let index=Number.isInteger(start)&&start>=0&&start<pages.length?start:0;
+    if(index)body.dataset.previewPage=String(index);
     // Row edits arrive separately over the preview's own channel. Pull them
     // before changing the order so they move with their original page.
     function syncRows(){

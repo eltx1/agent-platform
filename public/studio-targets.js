@@ -6,8 +6,11 @@ export function targetOptions(t){
     ['desktop',t('كمبيوتر','Desktop')],['all',t('كل المنصات','All platforms')]];
 }
 const plain=s=>s.normalize('NFKD').replace(/[\p{M}ـ]/gu,'').toLowerCase();
+function positive(value){
+  return plain(value).replace(/(?:\b(?:no|not|without|except)\s+|(?:مش|بدون|بلاش|غير)\s+)(?:for |لل|ال)?(?:android|ios|iphone|ipad|web|desktop|windows|linux|macos|اندرويد|ايفون|ايباد|ويب|كمبيوتر)/gu,' ');
+}
 export function inferTarget(value){
-  const s=plain(value).replace(/(?:\b(?:no|not|without|except)\s+|(?:مش|بدون|بلاش|غير)\s+)(?:for |لل|ال)?(?:android|ios|iphone|ipad|web|desktop|اندرويد|ايفون|ايباد|ويب|كمبيوتر)/gu,' ');
+  const s=positive(value);
   if(/كل (?:ال)?(?:اجهزه|اجهزة|منصات)|جميع المنصات|\ball platforms\b/.test(s))return 'all';
   const ios=/ايفو?ن|ايباد|\b(?:iphone|ipad|ipados|ios|swiftui|xcode)\b/.test(s);
   const android=/اندرويد|اندرو يد|\b(?:android|apk|aab|kotlin)\b/.test(s);
@@ -27,9 +30,9 @@ export function targetFor(value,selected='auto'){
 // request for another format. Studio can still be chosen manually.
 export function appRequest(text){
   if(typeof text!=='string'||!text.trim()||text.length>1500)return false;
-  const s=plain(text);
-  if(/\b(?:explain|why|how|ideas?|plan|tutorial|compare|don't|dont|avoid|never|not|code|api|debug|test|audit|review|existing|repository|backend|react|python|website|csv|excel|report|word|pdf|slides|game|json)\b|https?:|(?:ازاي|اشرح|مقارن|افكار|خطه |خطة |دليل |تقرير|بلاش|متعملش|ماتعملش|مش عاي|مش عاو|مراجعة|مراجعه|كود|لعبة|لعبه|اكسل|بايثون|موقع |اصلح|الحالي|تسجيل دخول|قاعدة بيانات)|(?:^|\s)(?:كيف|لا)\s/.test(s))return false;
-  return /(?:اعمل|اعملي|صمم|ابني|ابنى|انش[اي]|برمج|عايز|عاوز|محتاج|جهز|اريد|تعمل|تبني|\b(?:build|make|create|design|generate|want|need)\b)/.test(s)&&
+  const s=positive(text);
+  if(/\b(?:explain|why|how|ideas?|plan|tutorial|compare|don't|dont|avoid|never|not|code|api|debug|test|audit|review|existing|repository|backend|react|python|website|csv|excel|report|word|pdf|slides|game|json|login|payments?|multiplayer|ecommerce|marketplace|database|authentication|tutorials?|social network)\b|https?:|(?:ازاي|اشرح|مقارن|افكار|خطه |خطة |دليل |تقرير|بلاش|متعملش|ماتعملش|مش عاي|مش عاو|مراجعة|مراجعه|كود|لعبة|لعبه|اكسل|بايثون|موقع |اصلح|الحالي|تسجيل دخول|قاعدة بيانات|متجر الكتروني|دفع الكتروني|شبكة اجتماعية|العاب|دردش)|(?:^|\s)(?:كيف|لا)\s/.test(s))return false;
+  return /(?:اعمل|صمم|ابني|ابنى|انش[ايء]|برمج|عايز|عاوز|محتاج|جهز|اريد|تعمل|تبني|\b(?:build|make|create|design|generate|want|need)\b)/.test(s)&&
     /(?:تطبيق|ابلكيشن|حاسب[ةه]|لوح[ةه] (?:ل|تحكم|متابع)|برنامج (?:ل|حساب|ادار)|\b(?:app|application|calculator|tracker|dashboard|pwa)\b)/.test(s);
 }
 

@@ -11,6 +11,13 @@ const params=o=>new URLSearchParams(o).toString();
 const fail=kind=>{throw Error(kind)};
 const text=x=>typeof x==='string'?x.slice(0,500):'';
 const oauth=()=>globalThis.google?.accounts?.oauth2;
+const identityScopes=new Set(['openid','email','profile',base+'auth/userinfo.email',base+'auth/userinfo.profile']);
+// Reject a second service or a write grant even if the expected read grant is present.
+export function googleGrantStatus(raw,expected){
+  const list=typeof raw==='string'&&raw.length<=4096?raw.trim().split(/\s+/).filter(Boolean):[];
+  if(list.some(item=>item!==expected&&!identityScopes.has(item)))return 'unexpected';
+  return list.includes(expected)?'ok':'missing';
+}
 // Sign-in alone can succeed when every optional read permission was declined.
 // Project a single non-content field, validate it and discard it immediately.
 export async function verifyGoogleRead(id,get){
@@ -61,10 +68,10 @@ function prepareFirebase(config){
     return {auth,sdk};
   }).catch(error=>{firebaseClient=null;throw error});
 }
-async function firebaseGrant({auth,sdk},scope){
+async function firebaseGrant({auth,sdk},scope,prompt){
   const provider=new sdk.GoogleAuthProvider();
   provider.addScope(scope);
-  provider.setCustomParameters({prompt:'select_account',include_granted_scopes:'false'});
+  provider.setCustomParameters({prompt,include_granted_scopes:'false'});
   auth.languageCode=document.documentElement.lang||'en';
   const result=await sdk.signInWithPopup(auth,provider);
   try{return sdk.GoogleAuthProvider.credentialFromResult(result)?.accessToken}
@@ -151,12 +158,21 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   const info=add('small'),result=add('div','','suite-panel'),preview=add('div','','suite-panel');
   info.setAttribute('role','status');
   const active=()=>current()&&box.isConnected&&card.open&&!d.connectionSignal?.aborted;
-  let bearer='',timer,epoch=0,controller;
+  let bearer='',timer,epoch=0,controller,retryConsent=false;
+  const grantLabel=t('ربط مؤقت مع Google','Temporary Google access');
   const clear=()=>{
     epoch++;clearTimeout(timer);controller?.abort();bearer='';
+    retryConsent=false;grant.textContent=grantLabel;
     result.replaceChildren();preview.replaceChildren();tools.hidden=true;grant.hidden=false;cancel.hidden=true;
     info.textContent='';
     if(q)q.value='';
+  };
+  const missingPermission=()=>{
+    clear();
+    retryConsent=true;
+    grant.textContent=t('مراجعة إذن القراءة مع Google','Review read permission with Google');
+    info.textContent=t('إذن القراءة ناقص. يمكنك إعادة فتح شاشة Google ومراجعة خيار القراءة قبل المتابعة، أو إغلاق البطاقة.',
+      'Read permission is missing. You can reopen Google to review the read checkbox before continuing, or close this card.');
   };
   const tools=add('div');
   const label=id==='analytics'?t('رقم موقع GA4','GA4 property ID'):id==='gmail'?t('بحث البريد','Search mail'):
@@ -215,9 +231,9 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       }else info.textContent=t('تم الاتصال ولا توجد نتائج.','Connected. No results.');
     }catch(e){
       if(!fresh())return;
-      if(verify||['expired','scope','disabled'].includes(e.message))clear();
+      if(e.message==='scope')return missingPermission();
+      if(verify||['expired','disabled'].includes(e.message))clear();
       info.textContent=e.message==='disabled'?t('واجهة الخدمة غير مفعّلة في مشروع Google. اطلب من مسؤول لورد تفعيلها.','Google reports the API is disabled in this project. Ask the Lord administrator to enable it.'):
-        e.message==='scope'?t('إذن القراءة ناقص. أعد الربط وراجع خيار القراءة في شاشة الأذونات.','Read permission is missing. Reconnect and review the read checkbox on the permissions screen.'):
         e.message==='quota'?t('وصلت إلى حد طلبات Google. حاول لاحقًا.','Google rate limit reached. Try again later.'):
         e.message==='denied'?t('رفضت Google القراءة. راجع الإذن وتفعيل واجهة الخدمة في المشروع.','Google denied access. Check consent and API activation in the project.'):
         e.message==='property'?t('اكتب رقم موقع GA4.','Enter the numeric property ID.'):
@@ -227,9 +243,10 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   }
   const cancel=button(t('إلغاء انتظار Google','Stop waiting for Google'),clear);
   cancel.hidden=true;
-  const grant=button(t('ربط مؤقت مع Google','Temporary Google access'),()=>{
+  const grant=button(grantLabel,()=>{
     if(!active()||bearer||grant.hidden)return;
     if(firebase?!sdkClient:!oauth()?.initTokenClient)return load();
+    const prompt=retryConsent?'select_account consent':'select_account';
     clear();
     const version=epoch;
     const stop=()=>{
@@ -259,12 +276,16 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
         // the grant on the selected service. Only a successful API read proves it.
         // Never tie the Studio button lock to an abandoned popup. The epoch
         // rejects late grants after a timeout, cancellation or card close.
-        void firebaseGrant(sdkClient,scope).then(token=>granted(token,305),stop);
+        void firebaseGrant(sdkClient,scope,prompt).then(token=>granted(token,305),stop);
         return;
       }
-      const client=oauth().initTokenClient({client_id:d.googleSessionClient,scope,include_granted_scopes:false,prompt:'select_account',
+      const client=oauth().initTokenClient({client_id:d.googleSessionClient,scope,include_granted_scopes:false,prompt,
         error_callback:stop,callback:r=>{
-          if(r.error||r.scope?.trim()!==scope)return stop();
+          if(version!==epoch||!active())return;
+          if(r?.error||!r?.access_token)return stop();
+          const status=googleGrantStatus(r.scope,scope);
+          if(status==='missing')return missingPermission();
+          if(status!=='ok')return stop();
           granted(r.access_token,Number(r.expires_in));
         }});
       client.requestAccessToken();

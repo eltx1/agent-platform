@@ -80,7 +80,8 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         static credentialFromResult(result){return result.credential}
                       }
                       export async function signInWithPopup(auth,provider){
-                        if(auth.name!=='lord-read'||auth.busy||provider.params.prompt!=='select_account'||
+                        window.lastPrompt=provider.params.prompt;
+                        if(auth.name!=='lord-read'||auth.busy||
                           provider.params.include_granted_scopes!=='false'||!provider.scope.endsWith('.readonly'))throw Error('consent');
                         if(window.holdConsent)await new Promise(resolve=>{window.finishConsent=resolve});
                         auth.busy=true;
@@ -96,7 +97,8 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         initTokenClient(opts){
                           if(opts.include_granted_scopes!==false||opts.client_id!=='test-client')throw Error('consent');
                           return {requestAccessToken(){
-                            const finish=()=>opts.callback({scope:opts.scope,access_token:'fixture-grant',expires_in:3500});
+                            window.lastPrompt=opts.prompt;
+                            const finish=()=>opts.callback({scope:window.testGrant||('openid '+opts.scope+' email'),access_token:'fixture-grant',expires_in:3500});
                             if(window.holdConsent)window.finishConsent=finish;
                             else finish();
                           }};
@@ -112,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         unexpected.append('wrong authorization header')
                     if url.path.endswith(('/profile','/about')):
                         probes.append((url.path,url.query))
-                        if len(probes)==1:
+                        if sum(path==url.path for path,_ in probes)==1:
                             return route.fulfill(status=403,headers=headers,json={'error':{'details':[{'reason':'ACCESS_TOKEN_SCOPE_INSUFFICIENT'}]}})
                         return route.fulfill(headers=headers,json=({'messagesTotal':0} if url.path.endswith('/profile') else {'kind':'drive#about'}))
                     if 'disabled-fixture' in url.query:
@@ -167,17 +169,33 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                         expect(stop).to_be_hidden()
                     page.evaluate('window.holdConsent=false')
                     assert not probes
+                if provider in ('gmail','drive'):
+                    if provider=='drive' and not firebase:
+                        count=len(probes)
+                        page.evaluate("window.testGrant='openid email'")
+                        grant.click()
+                        expect(card.locator('[role=status]')).to_contain_text('Read permission is missing')
+                        assert len(probes)==count
+                        page.evaluate("window.testGrant='https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive'")
+                        card.get_by_text('Review read permission with Google',exact=True).click()
+                        expect(card.locator('[role=status]')).to_contain_text('Access was not granted')
+                        assert len(probes)==count
+                        page.evaluate('delete window.testGrant')
                     grant.click()
                     expect(card.locator('[role=status]')).to_contain_text('Read permission is missing')
+                    assert page.evaluate('window.lastPrompt')=='select_account'
                     expect(card.get_by_text('Read and preview',exact=True)).to_be_hidden()
-                    expect(grant).to_be_enabled()
-                    grant.click()
+                    card.get_by_text('Review read permission with Google',exact=True).click()
+                    expect(card.locator('[role=status]')).to_contain_text('Read access verified')
+                    assert page.evaluate('window.lastPrompt')=='select_account consent'
+                if provider=='gmail':
                     card.get_by_label('Search mail').fill('disabled-fixture')
                     card.get_by_text('Read and preview',exact=True).click()
                     expect(card.locator('[role=status]')).to_contain_text('API is disabled')
                     expect(card).not_to_contain_text('private error')
                     expect(grant).to_be_enabled()
-                grant.click()
+                if provider!='drive':
+                    grant.click()
                 if provider in ['gmail','drive','docs','sheets']:
                     expect(card.locator('[role=status]')).to_contain_text('Read access verified')
                 else:
@@ -192,7 +210,7 @@ with tempfile.TemporaryDirectory(prefix="google-session-") as folder:
                 expect(grant).to_be_visible()
                 expect(card.locator("pre")).to_have_count(0)
             assert not unexpected, unexpected
-            assert probes==[('/gmail/v1/users/me/profile','fields=messagesTotal')]*3+[('/drive/v3/about','fields=kind')]*3,probes
+            assert probes==[('/gmail/v1/users/me/profile','fields=messagesTotal')]*3+[('/drive/v3/about','fields=kind')]*4,probes
             with sqlite3.connect(db) as conn:
                 assert conn.execute("SELECT count(*) FROM work_accounts").fetchone()[0]==0
             print('Firebase' if firebase else 'Direct','PASS temporary Google auth, consent isolation, API previews, session cleanup')

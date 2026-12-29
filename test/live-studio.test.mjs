@@ -6,7 +6,20 @@ import {join} from 'node:path';
 import {enableArabic} from '../lib/transform.mjs';
 import {studioExample} from '../lib/studio-examples.mjs';
 import {arabicVoice,installVoice} from '../lib/arabic-voice.mjs';
-import {googleRead,googleReadFailure,verifyGoogleRead} from '../public/google-session.js';
+import {googleGrantStatus,googleRead,googleReadFailure,verifyGoogleRead} from '../public/google-session.js';
+
+test('browser grants admit identity fields with exactly the requested service and refuse broader permissions',()=>{
+  const expected='https://www.googleapis.com/auth/drive.readonly';
+  for(const value of [null,undefined,{},'', 'email openid','profile','s'.repeat(5000)]){
+    assert.equal(googleGrantStatus(value,expected),'missing');
+  }
+  for(const value of [expected,'  '+expected+' openid email profile  ', 'https://www.googleapis.com/auth/userinfo.email '+expected]){
+    assert.equal(googleGrantStatus(value,expected),'ok');
+  }
+  for(const extra of ['drive','drive.file','gmail.readonly','gmail.compose','calendar.readonly','malformed']){
+    assert.equal(googleGrantStatus(expected+' https://www.googleapis.com/auth/'+extra,expected),'unexpected');
+  }
+});
 
 test('sign-in alone cannot pass service verification, no names, messages or addresses are requested',async()=>{
   for(const provider of ['drive','docs','sheets','gmail']){

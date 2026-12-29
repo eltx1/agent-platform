@@ -11,6 +11,24 @@ const params=o=>new URLSearchParams(o).toString();
 const fail=kind=>{throw Error(kind)};
 const text=x=>typeof x==='string'?x.slice(0,500):'';
 const oauth=()=>globalThis.google?.accounts?.oauth2;
+const identityScopes=new Set(['openid','email','profile',base+'auth/userinfo.email',base+'auth/userinfo.profile']);
+// Reject a second service or a write grant even if the expected read grant is present.
+export function googleGrantStatus(raw,expected){
+  const list=typeof raw==='string'&&raw.length<=4096?raw.trim().split(/\s+/).filter(Boolean):[];
+  if(list.some(item=>item!==expected&&!identityScopes.has(item)))return 'unexpected';
+  return list.includes(expected)?'ok':'missing';
+}
+// Sign-in alone can succeed when every optional read permission was declined.
+// Project a single non-content field, validate it and discard it immediately.
+export async function verifyGoogleRead(id,get){
+  if(id==='gmail'){
+    const profile=await get('https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=messagesTotal');
+    if(!Number.isSafeInteger(profile?.messagesTotal)||profile.messagesTotal<0)fail('invalid');
+  }else if(['drive','docs','sheets'].includes(id)){
+    const about=await get(base+'drive/v3/about?fields=kind');
+    if(about?.kind!=='drive#about')fail('invalid');
+  }else fail('provider');
+}
 // Only expose known error categories, never a provider message, ID or URL.
 export async function googleReadFailure(response){
   const {status,body}=response;
@@ -50,10 +68,10 @@ function prepareFirebase(config){
     return {auth,sdk};
   }).catch(error=>{firebaseClient=null;throw error});
 }
-async function firebaseGrant({auth,sdk},scope){
+async function firebaseGrant({auth,sdk},scope,prompt){
   const provider=new sdk.GoogleAuthProvider();
   provider.addScope(scope);
-  provider.setCustomParameters({prompt:'select_account',include_granted_scopes:'false'});
+  provider.setCustomParameters({prompt,include_granted_scopes:'false'});
   auth.languageCode=document.documentElement.lang||'en';
   const result=await sdk.signInWithPopup(auth,provider);
   try{return sdk.GoogleAuthProvider.credentialFromResult(result)?.accessToken}
@@ -140,12 +158,21 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   const info=add('small'),result=add('div','','suite-panel'),preview=add('div','','suite-panel');
   info.setAttribute('role','status');
   const active=()=>current()&&box.isConnected&&card.open&&!d.connectionSignal?.aborted;
-  let bearer='',timer,epoch=0,controller;
+  let bearer='',timer,epoch=0,controller,retryConsent=false;
+  const grantLabel=t('ربط مؤقت مع Google','Temporary Google access');
   const clear=()=>{
     epoch++;clearTimeout(timer);controller?.abort();bearer='';
+    retryConsent=false;grant.textContent=grantLabel;
     result.replaceChildren();preview.replaceChildren();tools.hidden=true;grant.hidden=false;cancel.hidden=true;
     info.textContent='';
     if(q)q.value='';
+  };
+  const missingPermission=()=>{
+    clear();
+    retryConsent=true;
+    grant.textContent=t('مراجعة إذن القراءة مع Google','Review read permission with Google');
+    info.textContent=t('إذن القراءة ناقص. يمكنك إعادة فتح شاشة Google ومراجعة خيار القراءة قبل المتابعة، أو إغلاق البطاقة.',
+      'Read permission is missing. You can reopen Google to review the read checkbox before continuing, or close this card.');
   };
   const tools=add('div');
   const label=id==='analytics'?t('رقم موقع GA4','GA4 property ID'):id==='gmail'?t('بحث البريد','Search mail'):
@@ -153,7 +180,7 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   const q=label?field(tools,label,'','text',180):null;
   if(q){q.autocomplete='off';q.oninput=()=>{epoch++;controller?.abort();result.replaceChildren();preview.replaceChildren();info.textContent=''}}
 
-  async function read(selected){
+  async function read(selected,verify=false){
     const version=++epoch;
     const fresh=()=>version===epoch&&active()&&bearer;
     if(!fresh())return;
@@ -179,8 +206,15 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       return plain?raw:JSON.parse(raw);
     };
     preview.replaceChildren();if(!selected)result.replaceChildren();
-    info.textContent=t('جارٍ القراءة…','Reading…');
+    info.textContent=verify?t('جارٍ التحقق من إذن القراءة…','Checking read permission…'):t('جارٍ القراءة…','Reading…');
     try{
+      if(verify){
+        await verifyGoogleRead(id,get);
+        if(!fresh())return;
+        tools.hidden=false;cancel.hidden=true;
+        info.textContent=t('تأكدنا من صلاحية القراءة. اختر ما تريد معاينته.','Read access verified. Choose what to preview.');
+        return;
+      }
       const data=await googleRead(id,q?.value.trim()||'',selected,get);
       if(!fresh())return;
       info.textContent='';
@@ -197,9 +231,9 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       }else info.textContent=t('تم الاتصال ولا توجد نتائج.','Connected. No results.');
     }catch(e){
       if(!fresh())return;
-      if(['expired','scope','disabled'].includes(e.message))clear();
+      if(e.message==='scope')return missingPermission();
+      if(verify||['expired','disabled'].includes(e.message))clear();
       info.textContent=e.message==='disabled'?t('واجهة الخدمة غير مفعّلة في مشروع Google. اطلب من مسؤول لورد تفعيلها.','Google reports the API is disabled in this project. Ask the Lord administrator to enable it.'):
-        e.message==='scope'?t('إذن القراءة غير كافٍ. أعد الربط وراجع صلاحية القراءة.','Read permission is missing. Reconnect and review the requested access.'):
         e.message==='quota'?t('وصلت إلى حد طلبات Google. حاول لاحقًا.','Google rate limit reached. Try again later.'):
         e.message==='denied'?t('رفضت Google القراءة. راجع الإذن وتفعيل واجهة الخدمة في المشروع.','Google denied access. Check consent and API activation in the project.'):
         e.message==='property'?t('اكتب رقم موقع GA4.','Enter the numeric property ID.'):
@@ -209,9 +243,10 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   }
   const cancel=button(t('إلغاء انتظار Google','Stop waiting for Google'),clear);
   cancel.hidden=true;
-  const grant=button(t('ربط مؤقت مع Google','Temporary Google access'),()=>{
+  const grant=button(grantLabel,()=>{
     if(!active()||bearer||grant.hidden)return;
     if(firebase?!sdkClient:!oauth()?.initTokenClient)return load();
+    const prompt=retryConsent?'select_account consent':'select_account';
     clear();
     const version=epoch;
     const stop=()=>{
@@ -223,15 +258,17 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
       if(version!==epoch||!active())return;
       clear();
       info.textContent=t('انتهى وقت انتظار Google. أغلق النافذة القديمة وأعد المحاولة.','Google approval timed out. Close the old popup and try again.');
-    },120000);
+    },300000);
     info.textContent=t('راجع الإذن في نافذة Google.','Review access in Google’s window.');
     const granted=(token,seconds)=>{
       if(version!==epoch||!active())return;
       if(typeof token!=='string'||!token||!Number.isFinite(seconds)||seconds<=10)return stop();
       clearTimeout(timer);
-      bearer=token;tools.hidden=false;cancel.hidden=true;
-      info.textContent=t('اكتمل التفويض. اختر ما تريد معاينته.','Authorized. Choose what to preview.');
+      bearer=token;
       timer=setTimeout(clear,Math.min(300000,(seconds-5)*1000));
+      if(['drive','gmail','docs','sheets'].includes(id))return void read(null,true);
+      tools.hidden=false;cancel.hidden=true;
+      info.textContent=t('تم اختيار الحساب. جرّب القراءة للتحقق من الصلاحية.','Account selected. Read to verify access.');
     };
     try{
       if(firebase){
@@ -239,12 +276,16 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
         // the grant on the selected service. Only a successful API read proves it.
         // Never tie the Studio button lock to an abandoned popup. The epoch
         // rejects late grants after a timeout, cancellation or card close.
-        void firebaseGrant(sdkClient,scope).then(token=>granted(token,305),stop);
+        void firebaseGrant(sdkClient,scope,prompt).then(token=>granted(token,305),stop);
         return;
       }
-      const client=oauth().initTokenClient({client_id:d.googleSessionClient,scope,include_granted_scopes:false,prompt:'select_account',
+      const client=oauth().initTokenClient({client_id:d.googleSessionClient,scope,include_granted_scopes:false,prompt,
         error_callback:stop,callback:r=>{
-          if(r.error||r.scope?.trim()!==scope)return stop();
+          if(version!==epoch||!active())return;
+          if(r?.error||!r?.access_token)return stop();
+          const status=googleGrantStatus(r.scope,scope);
+          if(status==='missing')return missingPermission();
+          if(status!=='ok')return stop();
           granted(r.access_token,Number(r.expires_in));
         }});
       client.requestAccessToken();
@@ -263,6 +304,15 @@ export function googleSession({d,id,box,card,current,compose,field,button,add,t}
   };
   tools.append(button(t('قراءة ومعاينة','Read and preview'),()=>read()),button(t('إنهاء الجلسة','End access'),clear));
   tools.hidden=true;
+  const mailbox=id==='gmail',files=['drive','docs','sheets'].includes(id);
+  if(mailbox||files){
+    box.append(add('small',mailbox?
+      t('الإذن يتيح قراءة بريد Gmail، دون إرسال أو تعديل. نتحقق من الاتصال بطلب عدد الرسائل فقط ولا نحتفظ به.','Read access covers Gmail messages. No sending or editing. To check access we request only the message count and discard it.'):
+      t('الإذن يتيح قراءة وتنزيل ملفات Drive دون تعديلها. نتحقق من الاتصال بطلب نوع المورد فقط، دون أسماء الملفات.','Access covers reading and downloading Drive files, without editing. We check only the resource type, without retrieving file names.')));
+    box.append(add('small',t('يمكنك التراجع في أي وقت. إنهاء الجلسة هنا لا يسحب موافقة Google من حسابك.','You can cancel at any time. Ending this session does not revoke consent in your Google account.')));
+    const manage=add('a',t('مراجعة التطبيقات المرتبطة بحساب Google','Review connected apps at Google'));
+    manage.href='https://myaccount.google.com/connections';manage.target='_blank';manage.rel='noopener noreferrer';box.append(manage);
+  }
   box.append(add('small',t('قراءة لمدة ٥ دقائق أو حتى إغلاق البطاقة. رمز الوصول يظل في المتصفح. تُراجع النص قبل نقله للمهمة. الربط الدائم يحتاج إعداد المسؤول.',
     'Read for up to 5 minutes or until this card closes. The token stays in your browser. Review text before drafting. Persistent linking requires operator setup.')),grant,cancel,info,tools,result,preview);
   if(firebase)box.prepend(add('small',t('التفويض عبر Firebase الخاص بلورد. تختار حساب Google وتراجع إذن القراءة. يظل حساب لورد الحالي كما هو.',

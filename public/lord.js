@@ -177,7 +177,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     const brief=field(builder,t('وصف التطبيق','App brief'),'','area',1500);
     brief.placeholder=t('اعملي لوحة لحساب الأرباح والمصاريف بالجنيه','Build a profit and expense dashboard in USD');
     const preset=field(builder,t('قالب التطبيق','App template'),'auto',[
-      ['auto',t('من الوصف','Match brief')],['ledger',t('لوحة الأرباح والمصاريف','Profit dashboard')],
+      ['auto',t('من الوصف','Match brief')],['multi',t('تطبيق متعدد الصفحات','Multi-page app')],['ledger',t('لوحة الأرباح والمصاريف','Profit dashboard')],
       ['tasks',t('قائمة مهام','Task list')],['calculator',t('حاسبة','Calculator')],['register',t('سجل ببيانات مخصصة','Custom register')]]);
     builder.append(button(t('إنشاء ومعاينة','Build & preview'),()=>build(brief.value,preset.value),'primary'));
     panel.append(builder);
@@ -345,7 +345,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
             if(!current()||rev!==serial||category.value!=='app'||frame.parentNode!==preview)return;
             body.value=value;dirty=true;seq++;draftShare.replaceChildren();
             status.textContent=t('تغيّرت البيانات. احفظ النسخة للاحتفاظ بها.','Data changed. Save this version to keep it.');
-          });
+          },Number(body.dataset.previewPage||0));
           preview.append(frame);
         }else preview.append(previewNode(body.value,category.value,t));
         return true;
@@ -354,6 +354,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
         return false;
       }
     }
+    body.addEventListener('previewpage',show);
     category.onchange=()=>{if(!body.value&&category.value==='site')body.value=site;if(!body.value&&category.value==='app')body.value=JSON.stringify(fromBrief('',t,'ledger'));syncSite();describe();show()};
     syncSite();describe();show();
     let seq=0,saving=false;

@@ -83,3 +83,20 @@ test('empty windows, low confidence speech and decoding loops do not become dial
   ]) assert.deepEqual(speechResult(raw, 2), { type: 'error', error: 'no-speech' });
   assert.equal(speechResult([{ ...segment, text: 'لا لا', noSpeechProb: 0.7, avgLogprob: -0.4 }], 2).text, 'لا لا');
 });
+
+test('audio omitted inside a successful decode is timed without relabelling pauses or overlapping cues', async()=>{
+  const {uncoveredAudio}=await import('../public/transcription-worker.js');
+  const samples=new Float32Array(16000*9);
+  // A pause with a DC offset and a brief click is not a warning.
+  samples.fill(.09);
+  samples[3*16000]=.95;
+  const cues=[{start:7.8,end:8.8},{start:.8,end:1.3},{start:.9,end:1.7}];
+  assert.deepEqual(uncoveredAudio(samples,cues),[]);
+  for(const [start,end] of [[.8,1.87],[2,3.32],[5,5.3],[6,6.4],[7.6,9]]){
+    for(let i=start*16000;i<end*16000;i+=2)samples[i]=-.09;
+  }
+  assert.deepEqual(uncoveredAudio(samples,cues),[{start:2,end:3.32}]);
+  assert.deepEqual(uncoveredAudio(samples,[{start:0,end:9}]),[]);
+  // Whole-file omissions before the first cue and after the last are kept.
+  assert.deepEqual(uncoveredAudio(samples,[{start:1.4,end:7.9}]),[{start:8.1,end:9}]);
+});

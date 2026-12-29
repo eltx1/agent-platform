@@ -611,36 +611,50 @@ function prepareConversation(){
  chatWarmup.plan(()=>mode==='chat'&&owner===state.user?.handle&&thread===currentThread&&
    !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),()=>prepareWorkspace(),'chat',thread);
 }
+// Keep only a weak association between a task control and its current
+// preparation. Dialog retries must never follow focus to unrelated forms.
+const taskComposers=new WeakMap();
+function mayPrepareTask(){
+ return state.agentReady&&!navigator.connection?.saveData&&state.user?.membership?.tokens?.remaining!==0;
+}
 function prepareTask(event,researchTicket){
  const target=event.currentTarget;
- if(!target?.isConnected||!target.closest('dialog[open]')||!state.agentReady)return;
- if(researchTicket&&(navigator.connection?.saveData||state.user?.membership?.tokens?.remaining===0))return;
- return prepareWorkspace(false,'agent',researchTicket);
+ if(!target?.isConnected||!target.closest('dialog[open]')||!mayPrepareTask())return;
+ return prepareWorkspace(false,'agent',researchTicket,researchTicket?null:target);
 }
-async function prepareWorkspace(retried=false,intent=mode,researchTicket){
+async function prepareWorkspace(retried=false,intent=mode,researchTicket,taskTarget){
  chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
  const thread=intent==='chat'?currentThread:null,owner=state.user.handle;
  if(sharesPreparation(preparation,owner,intent,thread)){
    preparation.mode=intent;
+   if(taskTarget)taskComposers.set(taskTarget,preparation.prepareId);
    preparationView();
    preparation.wake?.();
    return;
  }
  const prepareId=crypto.randomUUID();
  const x=preparation={owner,mode:intent,thread,prepareId,until:Date.now()+150000};
+ if(taskTarget)taskComposers.set(taskTarget,prepareId);
  preparationView();
  setTimeout(()=>{if(preparation===x){preparation=null;preparationView()}},150000);
  let result;
  try{result=await request('/api/prepare-workspace',{mode:intent,thread,prepareId,...(researchTicket?{researchTicket}:{})})}catch{}
  x.ready=result?.ready===true;x.skip=!x.ready;
  if(preparation===x)preparationView();
+ function focusedTask(){
+   const active=document.activeElement;
+   if(x.mode!=='agent'||researchTicket||!mayPrepareTask()||!active?.closest('dialog[open]')||
+      active.closest('[hidden],details:not([open])'))return false;
+   for(let n=active;n;n=n.parentElement)if(taskComposers.get(n)===prepareId)return true;
+   return false;
+ }
  x.wake=retryPreparation(result,{retried,
-   composing:document.activeElement===$('prompt')&&Boolean($('prompt').value.trim()),
-   eligible:()=>preparation===x&&x.mode===mode&&owner===state.user?.handle&&
-     (mode==='agent'||thread===currentThread)&&x.until>Date.now()&&mayPrepareWorkspace()&&document.activeElement===$('prompt')&&
-     !document.querySelector('dialog[open]'),
-   run:()=>{preparation=null;prepareWorkspace(true)}
+   composing:focusedTask()||document.activeElement===$('prompt')&&Boolean($('prompt').value.trim()),
+   eligible:()=>preparation===x&&owner===state.user?.handle&&x.until>Date.now()&&mayPrepareWorkspace()&&
+     (focusedTask()||x.mode===mode&&(mode==='agent'||thread===currentThread)&&
+      document.activeElement===$('prompt')&&!document.querySelector('dialog[open]')),
+   run:()=>{preparation=null;prepareWorkspace(true,x.mode)}
  });
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());

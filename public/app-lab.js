@@ -1,6 +1,6 @@
 // Local transformations never send file contents to a model. The composer
 // receives an explicit, reviewable attachment when the owner asks for one.
-import {analyzeSound,compareFrame,delta} from './video-analysis.js';
+import {analyzeSound,compareFrame,delta,settledPresentation} from './video-analysis.js';
 import {readCsv} from './agent-csv.js';
 import {documentFile} from './documents.js';
 export function attachment(name,content){
@@ -85,21 +85,6 @@ export function poster({headline,caption,brand,square,theme}){
   return c;
 }
 
-// A seek target can be rounded to a different frame by the decoder.
-// VideoFrame gives the presentation timestamp of the paused image (the
-// same media time as a video frame callback), plus its display duration.
-function presentation(video){
-  if(!globalThis.VideoFrame)return null;
-  let frame;
-  try{
-    frame=new VideoFrame(video);
-    const start=frame.timestamp/1e6,span=frame.duration/1e6;
-    if(Number.isFinite(start)&&start>=0&&start<=video.duration)
-      return {start,end:span>0&&Number.isFinite(span)?start+span:null};
-  }catch{}finally{frame?.close()}
-  return null;
-}
-
 function transitionWindow(left,right){
   // Plain pixel probes in deterministic callers represent exact times.
   if(!('presentation' in left)&&!('presentation' in right))return [left.at,right.at];
@@ -127,6 +112,10 @@ export async function refineCuts(samples,probe,signal){
       signal.throwIfAborted();
       if(!result)break;
       const middle=result.px?{...result,at}:{px:result,at};
+      // A stale image after a rapid backwards seek cannot narrow the
+      // interval, even if its colour happens to match one side.
+      const pts=middle.presentation;
+      if(pts&&(pts.start<left.presentation?.start||pts.start>right.presentation?.start))break;
       const {px}=middle;
       const a=delta(compareFrame(px,left.px)),b=delta(compareFrame(px,right.px));
       if(Math.max(a,b)<15||Math.min(a,b)>.65*Math.max(a,b))break;
@@ -168,6 +157,7 @@ export async function timeline(file,signal){
     for(let i=0;i<count;i++){
       const at=v.duration*i/count;
       if(i)await until('seeked',()=>v.currentTime=at);
+      const pts=await settledPresentation(v,signal);
       g.drawImage(v,0,0,c.width,c.height);
       const px=g.getImageData(0,0,c.width,c.height).data;
       const metrics=compareFrame(px,prev);
@@ -179,8 +169,8 @@ export async function timeline(file,signal){
       thumb.height=Math.max(1,Math.round(v.videoHeight*scale));
       thumb.getContext('2d').drawImage(v,0,0,thumb.width,thumb.height);
       const time=+at.toFixed(2);
-      samples.push({at,px,time,presentation:presentation(v),...metrics});
-      frames.push({time,...metrics,thumb});
+      samples.push({at,px,time,presentation:pts,...metrics});
+      frames.push({time,...metrics,thumb,presentation:pts});
     }
     // Additional seeks are optional. Keep slow decoders on the coarse path.
     const deadline=performance.now()+1800;
@@ -189,12 +179,13 @@ export async function timeline(file,signal){
       if(remaining<=0)return;
       try{
         await until('seeked',()=>v.currentTime=at,remaining);
+        const pts=await settledPresentation(v,signal);
         g.drawImage(v,0,0,c.width,c.height);
-        return {px:g.getImageData(0,0,c.width,c.height).data,presentation:presentation(v)};
+        return {px:g.getImageData(0,0,c.width,c.height).data,presentation:pts};
       }catch{signal.throwIfAborted()}
     },signal);
     const {audio,buffer}=await analyzeSound(file,v.duration,signal);
-    const details={width:v.videoWidth,height:v.videoHeight,duration:+v.duration.toFixed(2),audio,candidateCutWindows,samples:frames.map(({thumb,...row})=>row)};
+    const details={width:v.videoWidth,height:v.videoHeight,duration:+v.duration.toFixed(2),audio,candidateCutWindows,samples:frames.map(({thumb,presentation,...row})=>row)};
     return {details,frames,buffer};
   }finally{v.removeAttribute('src');v.load();URL.revokeObjectURL(url)}
 }

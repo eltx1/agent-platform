@@ -34,7 +34,21 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                                         locale="ar-EG" if lang == "ar" else "en-US")
                 def t(ar, en):
                     return ar if lang == "ar" else en
-                errors, requests = [], []
+                errors, requests, prepares = [], [], []
+                page.add_init_script("Object.defineProperty(navigator,'connection',{value:{saveData:true}})")
+                def ready_state(route):
+                    response=route.fetch()
+                    data=response.json()
+                    if data.get("user"):
+                        data.update(agentReady=True,privateBrowserLive=True)
+                    route.fulfill(response=response,json=data)
+                def prepare(route):
+                    prepares.append(route.request.post_data_json)
+                    if lang=="en" and len(prepares)==1:
+                        return route.fulfill(json={"ready":False,"retry":True})
+                    route.fulfill(json={"ready":True})
+                page.route("**/api/state",ready_state)
+                page.route("**/api/prepare-workspace",prepare)
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(origin + "/#signup")
                 page.locator("#handle").fill("workflow_" + lang)
@@ -92,7 +106,10 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 assert page.locator(".suite-dialog[open]").evaluate("e => e.scrollWidth <= e.clientWidth")
                 cells, sent = [], []
                 answer={"id":"ACP-test","title":"Review","mode":"agent","created":1,
-                        "state":"complete","format":"txt","events":[],"result":"Review\n```python\nassert 2+3==5\n```"}
+                        "state":"complete","format":"txt","events":[{"state":"queued","created":1000}],
+                        "phases":{"attempt":1150,"sent":1200,"admitted":39120,"returned":43580,"reviewed":53340,
+                                  "relay":{"firstMs":1100,"completeMs":3200}},
+                        "result":"Review\n```python\nassert 2+3==5\n```"}
                 def cell(route):
                     cells.append(route.request.post_data_json)
                     route.fulfill(json={"state":"done","output":"private-output"})
@@ -111,6 +128,9 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 page.route("**/api/lord",result)
                 page.route("**/api/code/python",cell)
                 page.route("**/api/skill-library",send_code)
+                # Data Saver suppresses the initial arrival and workflow focus.
+                assert not prepares
+                page.evaluate("navigator.connection.saveData=false")
                 button("Lord Computer").click()
                 button(t("فتح محرر Python","Open Python editor")).click()
                 dialog=page.locator(".suite-dialog[open]")
@@ -132,11 +152,24 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 page.once("dialog",lambda d:d.accept())
                 button(t("حفظ الناتج في Lord Studio","Save output to Lord Studio")).click()
                 expect(dialog).to_contain_text(t("تم حفظ الناتج في Lord Studio","Output saved to Lord Studio"))
-                dialog.get_by_text(t("تحسين الكود واختباره مع ACP","Improve and test with ACP"),exact=True).click()
+                assert not prepares
+                with page.expect_response("**/api/prepare-workspace"):
+                    dialog.get_by_text(t("تحسين الكود واختباره مع ACP","Improve and test with ACP"),exact=True).click()
+                goal=dialog.get_by_label(t("طلب البرمجة","Coding request"))
+                if lang=="en":
+                    with page.expect_response("**/api/prepare-workspace",timeout=7000):
+                        goal.focus()
+                else:
+                    goal.focus()
+                assert len(prepares)==(2 if lang=="en" else 1)
+                assert len({p["prepareId"] for p in prepares})==len(prepares)
+                assert all(set(p)=={"mode","thread","prepareId"} and p["mode"]=="agent" and p["thread"] is None for p in prepares)
                 expect(dialog.get_by_label(t("ضمّن ناتج التشغيل","Include the displayed output"))).not_to_be_checked()
                 assert not sent
                 assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
                 button(t("إرسال الكود إلى ACP","Send code to ACP")).click()
+                expect(page.get_by_text(t("قبل قبول طلب النموذج 37.92 s","Before model admission 37.92 s"))).to_be_visible()
+                expect(page.get_by_text(t("طلب النموذج ضمن التنفيذ 3.20 s","Model request within execution 3.20 s"))).to_be_visible()
                 button(t("مراجعة في محرر Python","Review in Python editor")).click()
                 expect(dialog.get_by_label("Python 3",exact=True)).to_have_value("assert 2+3==5")
                 assert len(sent)==1 and sent[0]["action"]=="acp"
@@ -150,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 assert not errors, errors
                 page.close()
             browser.close()
-        print("PASS Arabic & English mobile workflow guidance, private CSV input and ACP handoff")
+        print("PASS Arabic & English mobile workflow guidance, private CSV, ACP preparation, handoff and timing")
     finally:
         web.terminate()
         web.wait(timeout=15)

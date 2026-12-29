@@ -146,6 +146,24 @@ def check_local_voice(browser, origin):
     expect(modal).to_have_count(0)
     expect(task.locator(".space-conversation input")).to_have_value("Draft to review")
     assert page.evaluate("[qa.starts,qa.stops]")==[5,5]
+    # Retry a partial result without starting another recording. A failed
+    # model download must keep the previous transcript and its time ranges.
+    task.locator(".space-conversation input").fill("")
+    page.evaluate("qa.memory=8")
+    task.get_by_role("button",name="On-device dictation").click()
+    start.click()
+    stop.click()
+    convert.click()
+    expect(modal.get_by_role("status")).to_contain_text("1.5–3.0s")
+    quality.check()
+    page.evaluate("qa.fail=true")
+    convert.click()
+    expect(modal.get_by_role("status")).to_contain_text("Check your connection")
+    expect(modal.get_by_role("status")).to_contain_text("1.5–3.0s")
+    modal.get_by_role("button", name="Review partial draft").click()
+    expect(task.locator(".space-conversation input")).to_have_value("Draft to review")
+    assert page.evaluate("qa.transcribed.slice(-2)")==[["en-US","base"],["en-US","small"]]
+    assert page.evaluate("[qa.starts,qa.stops]")==[6,6]
     assert not errors, errors
     assert not posts, posts
     page.close()

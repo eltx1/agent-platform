@@ -75,6 +75,22 @@ const milestones={
   expired:['انتهت مهلة الموافقة','Approval window closed']
 };
 
+// The last attempt can resume from a saved response without dispatching.
+// Expose only measured, non-overlapping intervals for this attempt.
+export function attemptDurations({phases,events=[],activity=[]}){
+  const {attempt,sent,returned,reviewed}=phases;
+  const queued=events.filter(e=>e.state==='queued'&&e.created<=attempt).at(-1)?.created;
+  const elapsed=(a,b)=>Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=0&&b>=a?b-a:null;
+  // During deployment an older server may only have a short activity log.
+  const start=Object.hasOwn(phases,'admitted')?phases.admitted:activity?.length<80?
+    activity.find(e=>e.created>=sent&&e.created<=returned&&['agent-request','page-analysis'].includes(e.kind))?.created:null;
+  const roundTrip=elapsed(sent,returned),before=elapsed(sent,start),after=elapsed(start,returned);
+  const split=roundTrip!=null&&before!=null&&after!=null;
+  return {queue:elapsed(queued,attempt),dispatch:elapsed(attempt,sent),
+    beforeModel:split?before:null,execution:split?after:null,broker:split?null:roundTrip,
+    checks:elapsed(returned,reviewed)};
+}
+
 function element(tag,text,cls){
   const node=document.createElement(tag);
   if(text!==undefined)node.textContent=text;
@@ -488,9 +504,9 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     const app=resultApp(job);
     if(app){
       const card=element('div',undefined,'run-site run-app');
-      const kind={ledger:tr('لوحة مالية','Profit dashboard'),calculator:tr('حاسبة','Calculator'),
+      const kind=app.pages?tr('تطبيق متعدد الصفحات','Multi-page app'):{ledger:tr('لوحة مالية','Profit dashboard'),calculator:tr('حاسبة','Calculator'),
         tasks:tr('قائمة مهام','Task list'),register:tr('سجل مخصص','Custom register')}[app.app];
-      const name=element('h4',app.title),info=element('p',[...app.columns,app.unit].filter(Boolean).join(' · '));
+      const name=element('h4',app.title),info=element('p',(app.pages?[app.home,...app.pages.map(p=>p.title)]:[...app.columns,app.unit]).filter(Boolean).join(' · '));
       name.dir=info.dir='auto';
       const source=element('details');
       source.append(element('summary',tr('تعريف التطبيق الأصلي','Original app definition')),element('pre',job.result,'run-document'));
@@ -696,6 +712,9 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     input.placeholder=t('reply');input.setAttribute('aria-label',t('reply'));
     input.setAttribute('aria-describedby',note.id);
     const selectedJob=()=>dialog.open&&user===session&&owner()===user&&selected===job.id;
+    if(prepareTask)input.addEventListener('focus',event=>{
+      if(selectedJob()&&!draft.busy&&canReply(detail)&&!/https:\/\//i.test(input.value))prepareTask(event);
+    });
     const expand=button('',async()=>{
       if(!selectedJob()||draft.busy||!canReply(detail))return;
       if(await followUp(job,input.value)===false)return;
@@ -1036,13 +1055,18 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     else if(job.state!=='complete')author.append(badge(job.state));
     answer.append(author,element('p',undefined,'run-live-step'));
     if(job.phases&&job.state==='complete'){
-      const {attempt,sent,returned,reviewed}=job.phases;
-      const queued=job.events.filter(e=>e.state==='queued'&&e.created<=attempt).at(-1)?.created;
-      const start=job.activity?.find(e=>e.created>=attempt&&['agent-request','page-analysis'].includes(e.kind))?.created;
-      const metric=(label,a,b)=>a!=null&&b!=null&&b>=a?label+' '+((b-a)/1000).toFixed(2)+' s':null;
-      const metrics=[metric(tr('الطابور','Queue'),queued,attempt),metric(tr('لحد أول طلب للمودل','To model'),queued,start),
-        metric(tr('التنفيذ','Execution'),start,returned),metric(tr('الفحص','Checks'),returned,reviewed)].filter(Boolean);
+      const {queue,dispatch,beforeModel,execution,broker,checks}=attemptDurations(job);
+      const metric=(label,ms)=>Number.isSafeInteger(ms)&&ms>=0?label+' '+(ms/1000).toFixed(2)+' s':null;
+      const metrics=[metric(tr('الطابور','Queue'),queue),metric(tr('تجهيز الطلب','Preparation'),dispatch),
+        metric(tr('قبل قبول طلب النموذج','Before model admission'),beforeModel),metric(tr('التنفيذ','Execution'),execution),
+        metric(tr('وقت الوسيط','Broker round trip'),broker),metric(tr('الفحص','Checks'),checks)].filter(Boolean);
       if(metrics.length)answer.append(element('small',metrics.join(' · '),'usage-note'));
+      const relay=job.phases.relay;
+      if(relay&&execution!=null&&relay.completeMs<=execution){
+        const model=[metric(tr('طلب النموذج ضمن التنفيذ','Model request within execution'),relay.completeMs),
+          metric(tr('أول ناتج عند الوسيط','First output at relay'),relay.firstMs)].filter(Boolean);
+        if(model.length)answer.append(element('small',model.join(' · '),'usage-note'));
+      }
     }
     if(job.estimate&&job.effort){
       const mode=job.effort[0].toUpperCase()+job.effort.slice(1);

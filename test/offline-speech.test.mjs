@@ -106,5 +106,38 @@ test('video worklet keeps both stereo channels while inactive and live Talk stay
       assert.equal(new Int16Array(packet[0])[0],8192);
       assert.equal(new Int16Array(packet[1])[0],-8192);
     }else assert.equal(new Int16Array(packet)[0],8192);
+    const tail=[[new Float32Array(160).fill(.125),new Float32Array(160).fill(-.125)]];
+    node.process(tail);
+    node.port.onmessage({data:'wait'});
+    node.process(frames);
+    node.port.onmessage({data:true});
+    node.process(tail);
+    node.port.onmessage({data:'finish'});
+    if(options.processorOptions){
+      const pair=writes.shift().last;
+      assert.equal(new Int16Array(pair[0]).length,320);
+      assert.equal(new Int16Array(pair[0])[0],4096);
+      assert.equal(new Int16Array(pair[1])[319],-4096);
+    }
+    assert.equal(writes.length,0);
   }
+});
+
+test('stereo cancellation confined to one scene does not erase that scene',async()=>{
+  const {mixSpeechChannels}=await import('../public/offline-speech.js');
+  const left=new Float32Array(16000).fill(.25);
+  const right=new Float32Array(16000).fill(.125);
+  right.fill(-.25,3200,6400);
+  right.fill(-.25,6400,9600);
+  left.fill(.24,6400,9600);
+  const copy=right.slice();
+  mixSpeechChannels(left,right);
+  assert.equal(left[0],.1875);
+  assert.equal(left[3500],.25);
+  assert.ok(left[6600]>.23);
+  assert.equal(left.at(-1),.1875);
+  assert.deepEqual(right,copy);
+  const all=new Float32Array(500).fill(.2);
+  mixSpeechChannels(all,new Float32Array(500).fill(-.25));
+  assert.equal(all.at(-1),-.25);
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {audioProfile,analyzeSound,compareFrame,keyframes,trackRecognizer,transcribeTrack,timedCaptions,speechDraft,speechCues,speechExcerpt} from '../public/video-analysis.js';
+import {audioProfile,analyzeSound,compareFrame,keyframes,trackRecognizer,transcribeTrack,timedCaptions,speechDraft,speechCues,speechExcerpt,frameDialogue,frameCueLinks,settledPresentation} from '../public/video-analysis.js';
 import {sampleVideo} from '../public/video-sample.js';
 import {refineCuts} from '../public/app-lab.js';
 
@@ -99,6 +99,19 @@ test('audio limits and cancellation skip decoding, sample is a small local WebM'
     assert.equal(called,false);
   }
   await assert.rejects(analyzeSound(clip,1,AbortSignal.abort()),{name:'AbortError'});
+});
+
+test('a mismatched clock cannot shift dialogue into the wrong video scene',async t=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'OfflineAudioContext');
+  t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'OfflineAudioContext',descriptor);else delete globalThis.OfflineAudioContext});
+  const buffer={duration:2,length:32000,sampleRate:16000,numberOfChannels:1,getChannelData:()=>new Float32Array(32000)};
+  globalThis.OfflineAudioContext=class{async decodeAudioData(){return buffer}};
+  const signal=new AbortController().signal;
+  const short=await analyzeSound(sampleVideo(),2.7,signal);
+  assert.equal(short.audio.clock,'audio-track');assert.equal(short.buffer,undefined);
+  const good=await analyzeSound(sampleVideo(),2.02,signal);
+  assert.equal(good.buffer,buffer);
+  await assert.rejects(speechExcerpt(null,good.buffer,0,2.3,signal),/audio/);
 });
 
 test('no fallback to browsers that can ignore the audio-track argument',async()=>{
@@ -255,6 +268,29 @@ test('on-device drafts shift cue times to the original video and preserve words 
   assert.throws(()=>speechDraft(full,0,121),/limit/);
 });
 
+test('reviewed dialogue maps to decoded frame times, including Arabic cue digits, overlaps and seek mismatches',()=>{
+  const cues=speechCues('[٠٫٥–١٫٨ث] سعره ٢٥\n[۱٫۲–۲ث] كلمة\n[~1–2s] estimate\n[2-3s] next',3);
+  assert.deepEqual(cues,[
+    {start:.5,end:1.8,text:'سعره ٢٥'},
+    {start:1.2,end:2,text:'كلمة'},
+    {start:2,end:3,text:'next'}
+  ]);
+  const frame={time:1.8,presentation:{start:1.65,end:1.79}};
+  assert.deepEqual(frameDialogue(frame,cues),{at:1.65,estimated:false,active:cues.slice(0,2)});
+  assert.deepEqual(frameDialogue({time:1.8},cues),{at:1.8,estimated:true,active:[cues[1]]});
+  assert.deepEqual(frameDialogue({time:2,presentation:{start:1.99,end:2.1}},cues),
+    {at:2,estimated:false,active:[cues[2]]});
+  const links=frameCueLinks([frame,{time:2.5}],cues);
+  assert.deepEqual(links[0],{sampleSecond:1.8,atSecond:1.65,estimated:false,cueRangesSeconds:[[.5,1.8],[1.2,2]]});
+  assert.deepEqual(links[1].cueRangesSeconds,[[2,3]]);
+  assert.deepEqual(frameCueLinks([frame],[]),[]);
+  const many=frameCueLinks(Array(5).fill(frame),Array(8).fill(cues[0]));
+  assert.equal(many.length,3);
+  assert.equal(many[0].cueRangesSeconds.length,4);
+  assert.equal(many[0].additionalRanges,4);
+  assert.ok(!JSON.stringify(many).includes('سعره'));
+});
+
 test('audio excerpt reads only the requested samples and cancels before touching the media',async t=>{
   const descriptor=Object.getOwnPropertyDescriptor(globalThis,'AudioBuffer');
   t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'AudioBuffer',descriptor);else delete globalThis.AudioBuffer});
@@ -278,4 +314,23 @@ test('audio excerpt reads only the requested samples and cancels before touching
   await assert.rejects(speechExcerpt(file,null,0,12,AbortSignal.abort()),{name:'AbortError'});
   for(const [a,b] of [[-1,4],[0,0],[5,4],[0,121],[NaN,1]])
     await assert.rejects(speechExcerpt(file,null,a,b,signal),/limit/);
+});
+
+test('rapid reverse seeks wait briefly for a fresh timestamp and close all stale frames',async t=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'VideoFrame');
+  t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'VideoFrame',descriptor);else delete globalThis.VideoFrame});
+  const timestamps=[4,1.5,4,4,4];
+  let closed=0;
+  globalThis.VideoFrame=class{
+    timestamp=timestamps.shift()*1e6;
+    duration=166667;
+    close(){closed++}
+  };
+  const signal=new AbortController().signal;
+  const video={duration:4.5,currentTime:1.57};
+  assert.deepEqual(await settledPresentation(video,signal),{start:1.5,end:1.666667});
+  assert.equal(closed,2);
+  assert.equal(await settledPresentation(video,signal),null);
+  assert.equal(closed,5);
+  await assert.rejects(settledPresentation(video,AbortSignal.abort()),{name:'AbortError'});
 });

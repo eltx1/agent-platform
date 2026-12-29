@@ -66,7 +66,12 @@ export async function analyzeSound(file,duration,signal){
     const buffer=await context.decodeAudioData(raw);
     signal.throwIfAborted();
     if(buffer.duration>121||buffer.numberOfChannels>8||!buffer.length)throw Error('audio');
-    return {audio:audioProfile(buffer),buffer};
+    // Some container decoders drop a leading audio offset or trim the tail.
+    // Keep these measurements explicitly relative to the decoded track, but
+    // use the media playhead for extraction when the clocks disagree.
+    const audio=audioProfile(buffer);
+    if(Math.abs(buffer.duration-duration)>.05)return {audio:{...audio,clock:'audio-track'}};
+    return {audio,buffer};
   }catch{
     signal.throwIfAborted();
     return {audio:{state:'unavailable'}};
@@ -234,13 +239,76 @@ export function speechDraft(result,from,to){
   return {content,timed};
 }
 
+// A seek target can be rounded to a different frame by the decoder.
+// VideoFrame gives the presentation timestamp of the paused image (the
+// same media time as a video frame callback), plus its display duration.
+function presentation(video){
+  if(!globalThis.VideoFrame)return null;
+  let frame;
+  try{
+    frame=new VideoFrame(video);
+    const start=frame.timestamp/1e6,span=frame.duration/1e6;
+    if(Number.isFinite(start)&&start>=0&&start<=video.duration)
+      return {start,end:span>0&&Number.isFinite(span)?start+span:null};
+  }catch{}finally{frame?.close()}
+  return null;
+}
+
+// Chromium can report "seeked" before VideoFrame has switched away from
+// the last image. Never attach its old PTS to the newly requested sample.
+// One frame of rounding in either direction is normal at low frame rates.
+function nearPlayhead(pts,at){
+  const tolerance=pts.end===null ? .5 : Math.max(.05,pts.end-pts.start+.005);
+  return Math.abs(pts.start-at)<=tolerance;
+}
+export async function settledPresentation(video,signal){
+  for(let retry=0;retry<=2;retry++){
+    signal.throwIfAborted();
+    const pts=presentation(video);
+    if(!pts||nearPlayhead(pts,video.currentTime))return pts;
+    if(retry<2)await new Promise(resolve=>setTimeout(resolve,16));
+  }
+  return null;
+}
+
 export function speechCues(text,duration){
   const cues=[];
   for(const line of text.split('\n')){
-    const m=/^\[(\d{1,4}(?:\.\d{1,3})?)[–-](\d{1,4}(?:\.\d{1,3})?)s\]\s+(.+)$/.exec(line.trim());
-    if(m&&+m[1]<+m[2]&&+m[2]<=duration+.05)cues.push({start:+m[1],end:+m[2],text:m[3]});
+    const parts=/^\[([^\]]{1,40})\]\s+(.+)$/.exec(line.trim());
+    if(!parts)continue;
+    // Convert digits in the timestamp only. Never rewrite the actual words.
+    const stamp=parts[1].replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))
+      .replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[٫,]/g,'.');
+    const m=/^(\d{1,4}(?:\.\d{1,3})?)\s*[–-]\s*(\d{1,4}(?:\.\d{1,3})?)\s*[sث]$/.exec(stamp);
+    if(m&&+m[1]<+m[2]&&+m[1]<duration&&+m[2]<=duration+.05)
+      cues.push({start:+m[1],end:+m[2],text:parts[2]});
   }
   return cues;
+}
+
+// Caption intervals are half open. A decoder may seek to a different image
+// than requested, especially at low frame rates. Retain the original seek for
+// navigation but compare dialogue with the displayed frame in that case.
+export function frameDialogue(frame,cues){
+  const pts=frame.presentation;
+  const exact=Number.isFinite(pts?.start)&&pts.start>=0;
+  const within=exact&&frame.time>=pts.start&&Number.isFinite(pts.end)&&frame.time<pts.end;
+  const at=exact&&!within?pts.start:frame.time;
+  const active=cues.filter(c=>at>=c.start&&at<c.end);
+  return {at,estimated:!exact,active};
+}
+
+// Link only approved cue ranges, not another copy of the dialogue or draft.
+// Keep potentially overlapping speakers separate. Avoid expanding the bounded
+// timeline attachment for pathological caption files.
+export function frameCueLinks(frames,cues){
+  if(!cues.length)return [];
+  return frames.slice(0,3).map(frame=>{
+    const {at,estimated,active}=frameDialogue(frame,cues);
+    return {sampleSecond:frame.time,atSecond:at,estimated,
+      cueRangesSeconds:active.slice(0,4).map(c=>[c.start,c.end]),
+      ...(active.length>4?{additionalRanges:active.length-4}:{})};
+  });
 }
 
 // Prefer the already-decoded track, otherwise play only a bounded local
@@ -251,7 +319,7 @@ export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
   if(!Number.isFinite(from)||!Number.isFinite(to)||from<0||to-from<.299||to-from>120.001)throw Error('limit');
   if(buffer){
     const start=Math.round(from*buffer.sampleRate),end=Math.min(buffer.length,Math.round(to*buffer.sampleRate));
-    if(end<=start)throw Error('audio');
+    if(end<=start||to-(buffer.length/buffer.sampleRate)>.05)throw Error('audio');
     if(start===0&&end===buffer.length)return buffer;
     const part=new AudioBuffer({length:end-start,numberOfChannels:buffer.numberOfChannels,sampleRate:buffer.sampleRate});
     for(let i=0;i<buffer.numberOfChannels;i++)part.copyToChannel(buffer.getChannelData(i).subarray(start,end),i);
@@ -289,8 +357,10 @@ export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
       const fail=()=>reject(Error('audio'));
       audio.onerror=node.onprocessorerror=fail;
       node.port.onmessage=e=>{
-        if(!Array.isArray(e.data)||e.data.length!==2)return fail();
-        const pcm=new Int16Array(e.data[0]),other=new Int16Array(e.data[1]);
+        const last=e.data?.last,packet=last||e.data;
+        if(!Array.isArray(packet)||packet.length!==2)return fail();
+        const pcm=new Int16Array(packet[0]),other=new Int16Array(packet[1]);
+        if(pcm.length!==other.length)return fail();
         const n=Math.min(pcm.length,max-count);
         for(let i=0;i<n;i++){
           samples[count]=pcm[i]/32768;
@@ -298,9 +368,14 @@ export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
         }
         progress(Math.round(100*count/max));
         if(count>=max)resolve();
+        else if(last){
+          // Never silently turn a dropped chunk into 300 ms of invented
+          // silence. Allow only normal frame and container rounding.
+          if(count<max-rate*.05)fail();else resolve();
+        }
       };
-      // The worklet posts in 300 ms blocks. Allow its final block to drain.
-      audio.onended=()=>{clearTimeout(timeout);timeout=setTimeout(()=>count>=max-rate*.35?resolve():fail(),450)};
+      audio.onwaiting=()=>node.port.postMessage('wait');
+      audio.onended=()=>node.port.postMessage('finish');
       audio.onplaying=()=>node.port.postMessage(true);
       audio.play().catch(fail);
     });
@@ -310,7 +385,7 @@ export async function speechExcerpt(file,buffer,from,to,signal,progress=()=>{}){
     return part;
   }finally{
     clearTimeout(timeout);signal.removeEventListener('abort',cancel);
-    audio.onerror=audio.onplaying=audio.onended=audio.onloadedmetadata=audio.onseeked=null;
+    audio.onerror=audio.onplaying=audio.onwaiting=audio.onended=audio.onloadedmetadata=audio.onseeked=null;
     audio.pause();audio.removeAttribute('src');audio.load();
     if(node){node.port.close();node.disconnect()}
     source?.disconnect();URL.revokeObjectURL(url);await ctx.close().catch(()=>{});
@@ -351,7 +426,12 @@ function localModelPanel({file,buffer,player,duration,lang,transcript,t,el,butto
         enhanced=el('input');enhanced.type='checkbox';
         quality.append(enhanced,t('استخدم نموذج Small متعدد اللغات، حوالي '+api.speechEnhancedMB+' ميجابايت إجمالًا. يحتاج ذاكرة أكبر ويناسب الكمبيوتر القوي.',
           'Use the multilingual Small model, about '+api.speechEnhancedMB+' MB total. Needs more memory, recommended for capable desktops.'));
-        fields.insertBefore(quality,here);
+        const dialect=el('small',t(
+          'للعامية المصرية، جرّب نموذج Small لو جهازك مناسب وراجع النتيجة.',
+          'For Egyptian Arabic, try Small on a capable device and review the result.'));
+        const updateDialect=()=>{dialect.hidden=lang.value!=='ar-EG'};
+        lang.addEventListener('change',updateDialect);updateDialect();
+        fields.insertBefore(quality,here);fields.insertBefore(dialect,here);
       }
       fields.hidden=false;
     }catch{
@@ -458,11 +538,20 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
       (audio.peakSecond===null?'':t(' عند ',' at ')+audio.peakSecond+'s');
     const quiet=audio.quietSeconds.slice(0,6).map(([a,b])=>a+'–'+b+'s');
     group.append(el('p',levels,'video-levels'));
+    if(audio.clock==='audio-track')group.append(el('small',t(
+      'مدة الصوت مختلفة عن مدة الفيديو. قياسات الصوت تخص المسار المفكوك. التفريغ الموقّت بيتبع توقيت تشغيل الفيديو.',
+      'Audio and video durations differ. Levels use the decoded audio clock. Timed transcription follows media playback.')));
     if(quiet.length)group.append(el('p',t('فترات هادئة للمراجعة ','Quiet intervals to review ')+quiet.join(' · ')));
   }else group.append(el('p',audio.state==='size-limit'
      ?t('تحليل الصوت يدعم حتى دقيقتين و٣٢ ميجابايت.','Audio analysis supports up to 2 minutes and 32 MB.')
      :t('تعذّر فك مسار صوتي. أضف النص يدويًا إن وجد.','No decodable audio track. Add captions manually if needed.')));
   const choices=[];
+  let cues=[];
+  function alignThumbnail(item){
+    const {active,estimated}=frameDialogue(item.frame,cues);
+    item.line.hidden=!active.length;
+    item.line.textContent=active.length?(estimated?'≈ ':'')+active.map(c=>c.text).join(' · ').slice(0,100):'';
+  }
   function tile(f,checked,manual=false){
     const fig=el('figure'),label=el('label'),box=el('input');
     box.type='checkbox';box.checked=checked;
@@ -475,7 +564,8 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
     jump.setAttribute('aria-label',t('انتقل للثانية ','Seek to second ')+f.time);
     jump.append(f.thumb);
     fig.append(jump,el('figcaption'));fig.lastChild.append(label);strip.append(fig);
-    const item={box,frame:f};
+    const line=el('small');line.dir='auto';fig.lastChild.append(line);
+    const item={box,frame:f,line};alignThumbnail(item);
     choices.push(item);
     box.onchange=()=>{
       // Deselection releases an extra canvas. At most three can be live.
@@ -500,7 +590,8 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
     const thumb=el('canvas');
     thumb.width=frames[0].thumb.width;thumb.height=frames[0].thumb.height;
     thumb.getContext('2d').drawImage(player,0,0,thumb.width,thumb.height);
-    const figure=tile({time,thumb},true,true);
+    const pts=presentation(player);
+    const figure=tile({time,thumb,presentation:pts&&nearPlayhead(pts,time)?pts:null},true,true);
     update();
     figure.scrollIntoView({block:'nearest',inline:'nearest'});
   });
@@ -521,7 +612,7 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
   const captions=el('input'),captionStatus=el('p');
   captions.type='file';captions.accept='.srt,.vtt';importLabel.append(captions);
   captionStatus.setAttribute('role','status');
-  let pending=false,recognition,offlineJob,importing=false,visualFrameSeconds;
+  let pending=false,recognition,offlineJob,importing=false,visualFrames;
   const updateCaptions=()=>{captions.disabled=importing||!!recognition||!!offlineJob||!!transcript.value.trim()};
   transcript.addEventListener('input',()=>{captionStatus.textContent='';updateCaptions()});
   captions.onchange=async()=>{
@@ -563,7 +654,7 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
       const reply=await vision(title,file,current);
       if(!current())return;
       if(reply.length>notes.maxLength)throw Error('long');
-      visualFrameSeconds=chosen.map(f=>f.time);notes.value=reply;
+      visualFrames=chosen.map(({time,presentation})=>({time,presentation}));notes.value=reply;
       scanStatus.textContent=t('راجع الوصف وعدّله قبل تجهيز المهمة.','Check the descriptions before staging the task.');
       scan.hidden=true;
       notes.focus();
@@ -587,12 +678,36 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
       offlineJob=task;native.inert=transcript.readOnly=!!task;updateCaptions();
     }});
   const cuePanel=el('details'),cueText=el('p');
-  let cues=[];
+  const renderCue=at=>{
+    const text=cues.filter(c=>at>=c.start&&at<c.end).map(c=>c.text).join(' ');
+    if(text!==cueText.textContent)cueText.textContent=text;
+  };
+  // timeupdate alone can step over an entire short subtitle. Follow the media
+  // clock while playing, then honor the chosen playhead for paused edits.
+  let frameCallback;
+  const cancelFrames=()=>{
+    if(frameCallback!=null)player.cancelVideoFrameCallback(frameCallback);
+    frameCallback=undefined;
+  };
+  const followFrame=()=>{
+    if(!current()||!cues.length||player.paused||frameCallback!=null||
+      !player.requestVideoFrameCallback||!player.cancelVideoFrameCallback)return;
+    frameCallback=player.requestVideoFrameCallback((_,metadata)=>{
+      frameCallback=undefined;
+      if(!current()||player.paused)return;
+      renderCue(metadata.mediaTime);
+      followFrame();
+    });
+  };
   cuePanel.hidden=true;
   transcript.addEventListener('input',()=>{
     cues=speechCues(transcript.value,details.duration);
-    cueText.textContent='';cuePanel.hidden=!cues.length;
+    choices.forEach(alignThumbnail);
+    renderCue(player.currentTime);cuePanel.hidden=!cues.length;
+    if(cues.length)followFrame();else cancelFrames();
     cuePanel.replaceChildren(el('summary',t('راجع الحوار مع الفيديو','Check dialogue against the video')));
+    if(cues.length)cuePanel.append(el('small',t('تحت كل لقطة بنعرض الكلام اللي توقيته بيشملها. علامة ≈ معناها إن توقيت الصورة تقديري.',
+      'Thumbnails show dialogue active at that frame. ≈ indicates an estimated frame time.')));
     for(const cue of cues.slice(0,40)){
       const jump=button(cue.start+'s · '+cue.text.slice(0,84),()=>{
         if(!current())return;
@@ -602,9 +717,11 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
     }
     if(cues.length>40)cuePanel.append(el('small',t('أول ٤٠ توقيتًا.','First 40 cues shown.')));
   });
-  player.addEventListener('timeupdate',()=>{
-    cueText.textContent=cues.filter(c=>player.currentTime>=c.start&&player.currentTime<c.end).map(c=>c.text).join(' ');
-  });
+  cueText.dir='auto';
+  player.addEventListener('playing',followFrame);
+  player.addEventListener('pause',()=>{cancelFrames();renderCue(player.currentTime)});
+  player.addEventListener('seeked',()=>{renderCue(player.currentTime);followFrame()});
+  player.addEventListener('timeupdate',()=>{if(frameCallback==null)renderCue(player.currentTime)});
   player.after(cueText);
   group.append(info,strip,scan,scanStatus,noteLabel,langLabel,model,speechLabel,cuePanel,importLabel,captionStatus,native);
   if(buffer&&trackRecognizer()){
@@ -682,6 +799,7 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
   const previewUrl=URL.createObjectURL(file);
   player.src=previewUrl;
   const stop=()=>{
+    cancelFrames();
     recognition?.abort();offlineJob?.abort();signal.removeEventListener('abort',stop);
     player.pause();player.removeAttribute('src');player.load();URL.revokeObjectURL(previewUrl);
     group.remove();
@@ -690,7 +808,13 @@ export function videoStudy({file,data,t,el,button,preview,signal,live,vision,sam
   return {stop,evidence(){
     if(pending||recognition||offlineJob||importing)throw Error('pending');
     if(!current())throw Error('video');
-    return {...details,...(notes.value.trim()?{visualNotes:notes.value.trim(),visualFrameSeconds}:{}),
-      ...(transcript.value.trim()?{captions:transcript.value.trim()}:{})};
+    const reviewed=transcript.value.trim();
+    const result={...details,...(notes.value.trim()?{visualNotes:notes.value.trim(),visualFrameSeconds:visualFrames?.map(f=>f.time)}:{}),
+      ...(reviewed?{captions:reviewed}:{})};
+    if(result.visualFrameSeconds&&reviewed){
+      const links=frameCueLinks(visualFrames,speechCues(reviewed,details.duration));
+      if(links.length&&new TextEncoder().encode(JSON.stringify({...result,frameDialogue:links})).length<=24000)result.frameDialogue=links;
+    }
+    return result;
   }};
 }

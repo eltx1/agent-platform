@@ -58,6 +58,13 @@ test('stage report pairs each attempt and signed receipt, separates unknown from
   assert.equal(receiptSeparation(db,'a'),true);
   const times=Object.fromEntries(stage.report('2026-12').map(r=>[r.stage,r.median]));
   assert.deepEqual(times,{'relay.agent':60,'agent.queue':10,'agent.start':50,'agent.attempt':120});
+  db.exec('CREATE TABLE agent_phases(job TEXT,attempt INTEGER,sent INTEGER,returned INTEGER,reviewed INTEGER)');
+  db.prepare("INSERT INTO agent_phases VALUES('j',?,?,?,?)").run(now+10,now+20,now+120,now+125);
+  const phases=()=>Object.fromEntries(stage.report('2026-12').map(r=>[r.stage,r.median]));
+  assert.deepEqual(phases(),{...times,'agent.dispatch':10,'agent.beforeModel':40,'agent.execution':60,'agent.inference':60,'agent.checks':5});
+  db.prepare("UPDATE agent_phases SET returned=? WHERE job='j'").run(now+59);
+  assert.equal(phases()['agent.beforeModel'],undefined);
+  assert.equal(phases()['agent.execution'],undefined);
   await assert.rejects(stage.measure('python',async()=>{throw Error('no')}),/no/);
   assert.equal(db.prepare('SELECT ok FROM operation_times').get().ok,0);
   const rule=(channel,route)=>({plan:'Basic',channel,route,enabled:1,calls:1});

@@ -203,6 +203,12 @@ def check_video_turn(page, origin):
         assert video.locator("select option").all_text_contents()[:4] == ["ar-EG", "ar-SA", "ar-AE", "ar-JO"]
         expect(model).to_contain_text("65")
         expect(model).to_contain_text("195")
+        tip = model.get_by_text("للعامية المصرية",exact=False)
+        expect(tip).not_to_be_visible()
+        video.locator("select").select_option("ar-EG")
+        expect(tip).to_be_visible()
+        video.locator("select").select_option("en-US")
+        expect(tip).not_to_be_visible()
         quality = model.get_by_role("checkbox")
         expect(quality).not_to_be_checked()
         assert page.evaluate("window.videoPasses") == 0 and not turns
@@ -230,8 +236,11 @@ def check_video_turn(page, origin):
         video.get_by_text("راجع الحوار مع الفيديو", exact=True).click()
         video.get_by_role("button", name="1.9s · Checked words").click()
         expect(video.locator("video + p")).to_have_text("Checked words")
+        dialogue.fill("[١٫٩–٢٫٢٢ث] Revised words")
+        expect(video.locator("video + p")).to_have_text("Revised words")
         assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         dialogue.fill("")
+        expect(video.locator("video + p")).to_have_text("")
         # Unapproved model output must still be absent from the task.
         expect(model.locator("input[type=number]").first).to_have_value("2.8")
         model.locator("input[type=number]").first.fill("1.2")
@@ -277,6 +286,7 @@ def check_video_turn(page, origin):
             assert raw.startswith(b"\xff\xd8\xff") and raw.endswith(b"\xff\xd9")
         descriptions.fill("Reviewed scene")
         dialogue.fill("[0.5–1.8s] Reviewed dialogue")
+        expect(video.locator("figure").last.locator("small")).to_contain_text("Reviewed dialogue")
         buttons.nth(1).click()
         expect(page.locator("#agentFiles")).to_contain_text("timeline.txt")
         with page.expect_request("**/api/work") as request:
@@ -288,6 +298,9 @@ def check_video_turn(page, origin):
         evidence = json.loads(draft["file"]["content"])
         assert evidence["visualNotes"] == "Reviewed scene" and len(evidence["visualFrameSeconds"]) == 2
         assert evidence["visualFrameSeconds"][0] == .71
+        assert evidence["frameDialogue"][0]["sampleSecond"] == .71
+        assert evidence["frameDialogue"][0]["cueRangesSeconds"] == [[.5,1.8]]
+        assert evidence["frameDialogue"][1]["cueRangesSeconds"] == []
         assert evidence["captions"] == "[0.5–1.8s] Reviewed dialogue"
         # The independent WebM fixture switches at 1.50 and 3.00 seconds.
         # Keep the ten thumbnail positions while narrowing candidate windows.

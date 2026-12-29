@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
@@ -143,6 +144,23 @@ def exercise(browser, origin, temp):
         sheet = package.read("xl/worksheets/sheet1.xml").decode("utf-8")
         assert "<v>240</v>" in sheet
         assert ">CTR 2.00% · CPC 0.75</t>" in sheet and "**" not in sheet
+    dialog.locator("textarea").fill(
+        "Monthly summary.\n\n| Revenue | Metrics |\n| --- | --- |\n"
+        "| **240** | CTR 2.00% |\n\nEnd of report."
+    )
+    with page.expect_download() as download:
+        dialog.locator('[data-format="docx"]').click()
+    with ZipFile(download.value.path()) as package:
+        document = ElementTree.fromstring(package.read("word/document.xml"))
+        w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        body = document.find(w + "body")
+        table, = body.iter(w + "tbl")
+        header, values = table.findall(w + "tr")
+        assert ["".join(cell.itertext()) for cell in header.findall(w + "tc")] == ["Revenue", "Metrics"]
+        assert ["".join(cell.itertext()) for cell in values.findall(w + "tc")] == ["240", "CTR 2.00%"]
+        index = list(body).index(table)
+        assert any(p.tag == w + "p" and "Monthly summary." in "".join(p.itertext()) for p in body[:index])
+        assert any(p.tag == w + "p" and "End of report." in "".join(p.itertext()) for p in body[index + 1:])
     dialog.locator("textarea").fill("العائد ٣٠ جنيه\nمصروفات ١٠ جنيه\nصافي الربح ٢٠ جنيه")
     for ext, signature in [("html", b"<!doctype html>"), ("pdf", b"%PDF-1.4"), ("png", b"\x89PNG")]:
         with page.expect_download() as download:

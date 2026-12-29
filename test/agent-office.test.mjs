@@ -87,3 +87,24 @@ test('Office rejects malformed and excessive inputs before building unbounded ar
   assert.throws(()=>asXlsx(Array(32001).fill(['a','b'])),{status:413});
   assert.throws(()=>asXlsx(Array(5).fill(['a'.repeat(30000)])),{status:413});
 });
+
+test('Word keeps mixed text around editable, RTL tables with safe, styled cells and repeating headers',()=>{
+  const source=['Introduction','| الصنف | القيمة |','| :--- | ---: |','| - خصم | **240** |','| <w:fldSimple/> | =1+2 |',
+    'Notes','| Case | Sales |','| --- | --- |','| `base` | `800` |','| Upside | |','Conclusion'].join('\r\n');
+  const doc=parts(asDocx(source))['word/document.xml'];
+  assert.equal(doc.match(/<w:tbl>/g).length,2);
+  assert.equal(doc.match(/<w:tc>/g).length,12);
+  assert.equal(doc.match(/<w:bidiVisual\/>/g).length,1);
+  assert.equal(doc.match(/<w:tblHeader\/>/g).length,2);
+  assert.match(doc,/Introduction.*<w:tbl>.*- خصم.*<w:b\/><w:bCs\/>.*>240<.*&lt;w:fldSimple\/&gt;.*=1\+2.*<\/w:tbl>.*Notes.*<w:tbl>.*base.*800.*<\/w:tbl>.*Conclusion/s);
+  assert.doesNotMatch(doc,/<w:fldSimple|<w:numPr|\*\*240|---:/);
+});
+test('Word retains malformed rows, literal pipes, source samples and oversized groups as text',()=>{
+  const table='| A | B |\n| --- | --- |\n| a | b |';
+  for(const text of [table+'\n| incomplete',table+'\n|x|',table.replace(' a ',' a\\|b '),table.replace(' a ',' `a|b` '),
+    '```markdown\n'+table+'\n```',table+'\n|z|q|'.repeat(299)]){
+    const doc=parts(asDocx(text))['word/document.xml'];
+    assert.doesNotMatch(doc,/<w:tbl>/);
+    assert.match(doc,/\| A \| B \|/);
+  }
+});

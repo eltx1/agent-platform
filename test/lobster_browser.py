@@ -172,6 +172,8 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 expect(page.get_by_text(t("طلب النموذج ضمن التنفيذ 3.20 s","Model request within execution 3.20 s"))).to_be_visible()
                 button(t("مراجعة في محرر Python","Review in Python editor")).click()
                 expect(dialog.get_by_label("Python 3",exact=True)).to_have_value("assert 2+3==5")
+                editor_notice=t("فتح المحرر لا يشغّل الكود تلقائيًا","Opening the editor never runs code automatically")
+                expect(dialog).to_contain_text(editor_notice)
                 assert len(sent)==1 and sent[0]["action"]=="acp"
                 assert "assert" in sent[0]["title"] and "Python" in sent[0]["title"]
                 assert "input_text" not in sent[0]["title"] and "untrusted" not in sent[0]["title"]
@@ -180,6 +182,7 @@ with tempfile.TemporaryDirectory(prefix="workflows-") as tmp:
                 button(t("تشغيل معزول","Run isolated")).click()
                 expect(dialog.locator("pre")).to_have_text("private-output")
                 assert cells[-1]=={"code":"assert 2+3==5"} and len(cells)==2
+                expect(dialog).not_to_contain_text(t("لم يتم تنفيذه بعد","Nothing has executed yet"))
                 assert not errors, errors
                 page.close()
             browser.close()

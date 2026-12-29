@@ -552,7 +552,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
          const offered=answer.id===focus&&answer.mode==='agent'&&(!answer.format||answer.format==='txt')&&pythonSnippet(answer.result);
          snippets.py=offered||'';
          content.append(add('strong',offered?
-           tr('كود مقترح من نتيجة مهمة. راجعه وعدّله قبل التشغيل. لم يتم تنفيذه بعد.','Suggested code from a task. Review and edit it before running. Nothing has executed yet.'):
+           tr('راجع الكود المقترح قبل تشغيله. فتح المحرر لا يشغّل الكود تلقائيًا.','Review the suggested code before running it. Opening the editor never runs code automatically.'):
            tr('تعذّر تحديد كتلة Python واحدة من النتيجة. الصق الكود المطلوب يدويًا.','Could not identify one Python block. Paste the code you want to test.')));
        }
      }

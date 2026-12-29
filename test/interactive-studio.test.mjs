@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {appIntent,fromBrief,readApp,appHTML} from '../public/interactive-app.js';
+import {appPages,appBook,adoptRows,appIntent,fromBrief,readApp,appHTML} from '../public/interactive-app.js';
 import {studioDraft,studioBrief} from '../public/studio-preview.js';
 import {asDeck,asWeb,asSheet,convert,csvShape} from '../public/transform.js';
 import {readCsv} from '../public/agent-csv.js';
@@ -32,6 +32,50 @@ test('a local brief selects a bounded, editable data model without inventing tra
     assert.deepEqual(studioDraft(input),{category:'app',body});
   for(const input of [body+'\nMore text','```html\n'+body+'\n```',JSON.stringify({...ledger,script:'alert(1)'})])
     assert.deepEqual(studioDraft(input),{category:'docx',body:input});
+});
+
+test('Arabic and English page briefs generate editable flat definitions and preserve single-page drafts',()=>{
+  const shop=fromBrief('اعملي تطبيق متعدد الصفحات لمبيعات المحل والمخزون والمهام وحاسبة النسبة بالجنيه',t);
+  assert.equal(shop.language,'ar');
+  assert.equal(shop.unit,'EGP');
+  assert.deepEqual(appPages(shop).map(p=>p.app),['ledger','register','tasks','calculator']);
+  assert.deepEqual(shop.pages[0].columns,['الصنف','الكمية','السعر']);
+  assert.equal(shop.pages[2].operation,'ratio');
+  assert.ok(appPages(shop).every(p=>!p.rows.length));
+  const en=fromBrief('Build a multi-page dark app named Sales, with customers and inventory',t);
+  assert.equal(en.theme,'night');
+  assert.equal(en.title,'Sales');
+  assert.deepEqual(en.pages.map(p=>p.title),['Customers','Inventory']);
+  assert.deepEqual(appBook(ledger,appPages(ledger)),ledger);
+  assert.deepEqual(appBook(shop,appPages(shop)),shop);
+  assert.equal(studioDraft(JSON.stringify(shop)).category,'app');
+  assert.ok(fromBrief('Store',t,'multi').pages.length);
+  assert.equal(fromBrief('Build a multi-page app',t,'tasks').pages,undefined);
+  const prompt=studioBrief('app','multiple pages '.padEnd(1500,'x'),t);
+  assert.ok(prompt.title.length<=2000);assert.match(prompt.title,/"home"/);
+  const reordered=appBook(shop,appPages({...shop,columns:['الأرباح','المصاريف']}).reverse());
+  const draft=studioDraft(JSON.stringify(reordered));
+  assert.deepEqual(JSON.parse(draft.body).pages.at(-1).columns,['البيان','المبلغ']);
+});
+
+test('a preview can update rows on each page but cannot change the design or introduce nested apps',()=>{
+  const tasks={app:'tasks',title:'Orders',columns:['Task'],rows:[]};
+  const spec={...ledger,home:'Cash',pages:[tasks]};
+  const edited={...spec,title:'changed',home:'changed',rows:[['Paper','out',450]],
+    pages:[{...tasks,title:'changed',columns:['Changed'],rows:[['Buy more',true]]}]};
+  const adopted=readApp(adoptRows(spec,JSON.stringify(edited)));
+  assert.deepEqual(adopted,{...spec,rows:edited.rows,pages:[{...tasks,rows:[['Buy more',true]]}]});
+  assert.throws(()=>adoptRows(spec,body));
+  assert.deepEqual(readApp(JSON.stringify({...spec,pages:Array(5).fill(tasks)})).pages.length,5);
+  for(const patch of [{home:''},{home:null},{pages:[]},{pages:null},{pages:Array(6).fill(tasks)},
+    {pages:[null]},{pages:[{...tasks,pages:[]}]},{pages:[{...tasks,theme:'mint'}]},
+    {pages:[{...tasks,script:'alert(1)'}]},{pages:[{...tasks,rows:[['Bad',1]]}]}]){
+    assert.throws(()=>readApp(JSON.stringify({...spec,...patch})));
+  }
+  const text='</script><img src=x>';
+  const file=appHTML(JSON.stringify({...spec,pages:[{...tasks,title:text,rows:[[text,false]]}]}));
+  assert.doesNotMatch(file,/<img src=x>/);
+  assert.match(file,/function runPage/);
 });
 
 test('generated ledgers separate amount and description from accounting totals and preserve manual labels',()=>{

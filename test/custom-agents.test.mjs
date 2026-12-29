@@ -22,7 +22,7 @@ const create=(overrides={})=>({action:'create',request:randomUUID(),...profile,.
 const run=(ref,overrides={})=>({action:'run',...ref,request:randomUUID(),title:'Explain the result',tool:null,query:'',...overrides});
 const update=(ref,overrides={})=>({action:'update',...ref,...profile,...overrides});
 
-function fixture(t){
+function fixture(t,{parallelism,agentLimit=120}={}){
   const db=new DatabaseSync(':memory:');
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -38,7 +38,8 @@ function fixture(t){
   process.env.AGENT_EXTENDED_PROTOCOL='1';
   t.mock.timers.enable({apis:['Date','setInterval'],now:1700000000000});
   const routing=tenantRouting(db,{LORD_PRIVATE_BROWSER:'1',LORD_TENANT_LIVE:'1',LORD_TENANT_OWNERS:'*',LORD_TENANT_KEY:'local-fixture-'.repeat(4)});
-  const product={entitlement:()=>({agent:120,agentUsed:0,code:'Starter'})};
+  const consumed=db.prepare('SELECT count(*) n FROM usage_agent WHERE user=?');
+  const product={entitlement:id=>({agent:agentLimit,agentUsed:consumed.get(id).n,code:'Starter'})};
   const ai=aiControl(db,{admin:()=>false,model:'test-route'});
   const calls=[],tasks=[],key='test-only';
   const state={ready:true,paused:false,signed:null};
@@ -47,12 +48,12 @@ function fixture(t){
   const transport=async(url,options)=>{
     assert.equal(url,'http://127.0.0.1:24191/native');
     const data=JSON.parse(options.body);calls.push(data);
-    if(state.beforeLookupResult)await state.beforeLookupResult();
+    if(state.beforeLookupResult)await state.beforeLookupResult(data);
     return Response.json(data.action==='research.fetch'?{url:data.query,title:'Test',text:'Article',truncated:false}:
       {items:[{url:'https://example.com/',title:'Test',text:'Paid expenses',date:'2026'}]});
   };
   const link=engine(db,{product,ai,routing,transport,capacity});
-  const jobs=agentJobs(db,product,{routing,mode:'worker',authorize:ai.admit,
+  const jobs=agentJobs(db,product,{routing,mode:'worker',authorize:ai.admit,parallelism,
     verify:async args=>{
       state.reviewTool=args.assistantTool;
       return {result:args.raw,report:{passed:true,evidence:{},checks:[true]}};
@@ -74,10 +75,12 @@ function fixture(t){
     assert.equal(url,'http://127.0.0.1:24191/run');
     const job=JSON.parse(options.body);
     tasks.push(job);
-    state.signed=await sign(job,{action:'select',bindBrowser:true});
-    if(state.inFlight)await state.inFlight();
-    state.result=await sign(job,{action:'result',call:state.signed.call,detail:''});
-    return Response.json({taskId:job.taskId,workspaceId:job.workspaceId,...(state.paused?{paused:true}:{result:'Checked'})});
+    // Keep the signed receipt local to this invocation across overlapping jobs.
+    const signed=state.signed=await sign(job,{action:'select',bindBrowser:true});
+    if(state.inFlight)await state.inFlight(job,signed);
+    const verdict=state.result=await sign(job,{action:'result',call:signed.call,detail:''});
+    return Response.json({taskId:job.taskId,workspaceId:job.workspaceId,...(state.paused?{paused:true}:
+      {result:state.reply?.(job,verdict)??'Checked'})});
   });
   const tick=async()=>{t.mock.timers.tick(1000);await next()};
   t.after(async()=>{await jobs.stop();db.close();
@@ -274,4 +277,116 @@ test('even a generated Python answer and reviewer test plan cannot trigger a hel
     assert.equal(out.report.evidence.lookup,assistantTool==='none'?undefined:assistantTool);
     assert.equal(out.report.evidence.noTools,assistantTool==='none'?true:undefined);
   }
+});
+
+test('concurrent assistant load keeps private inputs, tool grants, results and quota receipts owner-bound',async t=>{
+  const width=4,rounds=9;
+  const {db,call,owner,other,state,calls,tasks,tick,jobs,usage}=fixture(t,{parallelism:width,agentLimit:rounds});
+  const users=[owner,other,randomUUID(),randomUUID()];
+  db.prepare('INSERT INTO users VALUES(?),(?)').run(...users.slice(2));
+  const modes=['web_search','web_fetch',null];
+  const profiles=await Promise.all(users.map(async(user,i)=>Promise.all(modes.map(async(tool,n)=>{
+    const files=[{name:'report.csv',content:'id,amount\nPRIVATE-'+i+'-'+n+',45'}];
+    const ref=await call(create({name:'Profile '+n,personality:'Style '+i+'-'+n,files,tools:tool?[tool]:[]}),user);
+    return {ref,files};
+  }))));
+  const count=table=>db.prepare('SELECT count(*) n FROM '+table).get().n;
+  const receipts=db.prepare('SELECT count(*) n,count(DISTINCT work) uniqueJobs FROM usage_agent WHERE user=?');
+  const answer=job=>'Verified result '+job.taskId;
+  const released=new Set();
+  state.reply=(job,verdict)=>{
+    if(verdict.allow===true)released.add(job.taskId);
+    return answer(job);
+  };
+  // A queued cancellation must refund only that account before contention.
+  const cancelled=await call(run(profiles[0][2].ref));
+  assert.equal(usage(),1);
+  jobs.cancel(owner,cancelled.id);
+  assert.equal(usage(),0);
+  assert.equal(jobs.detail(owner,cancelled.id).state,'cancelled');
+  for(const [i,user] of users.entries()){
+    await assert.rejects(call(run(profiles[i][2].ref,{tool:'web_search',query:'public'}),user),/forbidden/);
+    await assert.rejects(call(run(profiles[(i+1)%width][0].ref),user),/not_found/);
+  }
+  assert.equal(calls.length,0);
+  let peakLookups=0,peakTurns=0,conflicts=0,capRejected=0;
+  for(let round=0;round<rounds;round++){
+    const mode=round%modes.length,tool=modes[mode];
+    // Reuse a request UUID across tenants intentionally. Each account may
+    // resolve it once even when the task title and filenames are identical.
+    const request=randomUUID();
+    const inputs=users.map((_,i)=>run(profiles[i][mode].ref,{request,tool,
+      query:mode===0?'public topic '+round+' '+i:mode===1?'https://example.com/'+round+'/'+i:''}));
+    const lookup=Promise.withResolvers(),started=calls.length;
+    state.beforeLookupResult=()=>lookup.promise;
+    const pending=users.map((user,i)=>call(inputs[i],user));
+    try{
+      if(tool){
+        await next();
+        peakLookups=Math.max(peakLookups,calls.length-started);
+        assert.equal(calls.length-started,width);
+        for(const [i,user] of users.entries()){
+          const lookupData=calls.slice(started).find(row=>row.workspaceId===user);
+          assert.deepEqual(lookupData,{workspaceId:user,role:'research',action:mode===0?'research.web':'research.fetch',query:inputs[i].query});
+          await assert.rejects(call(inputs[i],user),/workspace_busy/);
+        }
+      }
+    }finally{lookup.resolve()}
+    const batch=await Promise.all(pending);
+    assert.equal(new Set(batch.map(x=>x.id)).size,width);
+    for(const [i,user] of users.entries()){
+      assert.equal((await call(inputs[i],user)).id,batch[i].id);
+      await assert.rejects(call({...inputs[i],title:'Changed request'},user),/request_conflict/);
+      conflicts++;
+    }
+    assert.equal(calls.length-started,tool?width:0);
+    const turns=[],barrier=Promise.withResolvers();
+    state.inFlight=(job,signed)=>{turns.push({job,signed});return barrier.promise};
+    try{
+      for(let i=0;i<width;i++)await tick();
+      peakTurns=Math.max(peakTurns,turns.length);
+      assert.equal(turns.length,width);
+      assert.equal(new Set(turns.map(x=>x.signed.call)).size,width);
+      assert.equal(db.prepare("SELECT count(*) n FROM agent_jobs WHERE state='running'").get().n,width);
+      for(const [i,user] of users.entries()){
+        const {job,signed}=turns.find(item=>item.job.workspaceId===user);
+        assert.equal(signed.browserEnabled,false);
+        assert.equal(job.taskId,batch[i].id);
+        assert.deepEqual(taskHosts(job.prompt),[]);
+        assert.equal(JSON.parse(job.prompt.split('\n').at(-1)).personality,'Style '+i+'-'+mode);
+        assert.deepEqual(JSON.parse(job.context.attachment.content),profiles[i][mode].files);
+        if(tool)assert.equal(JSON.parse(job.context.reply).query,inputs[i].query);
+        else assert.ok(!job.context.reply);
+      }
+    }finally{barrier.resolve();await next()}
+    for(const [i,user] of users.entries()){
+      const {id}=batch[i],detail=jobs.detail(user,id);
+      assert.equal(detail.state,'complete');
+      assert.equal(detail.result,answer({taskId:id}));
+      assert.equal(released.has(id),true);
+      assert.doesNotMatch(JSON.stringify(detail),/PRIVATE-/);
+      assert.throws(()=>jobs.detail(users[(i+1)%width],id),{status:404});
+      assert.deepEqual({...receipts.get(user)},{n:round+1,uniqueJobs:round+1});
+    }
+  }
+  // The failing reservation happens inside the draft transaction. A failure
+  // must not retain work, an assistant receipt, a quota row or a queue entry.
+  const snapshot=()=>['work','agent_jobs','custom_agent_runs','usage_agent','agent_options'].map(count);
+  const before=snapshot();
+  const overflow=await Promise.allSettled(users.map((user,i)=>call(run(profiles[i][2].ref),user)));
+  for(const result of overflow){
+    assert.equal(result.status,'rejected');
+    assert.equal(result.reason.code,'monthly_cap');
+    capRejected++;
+  }
+  await tick();
+  assert.deepEqual(snapshot(),before);
+  assert.equal(tasks.length,width*rounds);
+  assert.equal(released.size,width*rounds);
+  assert.equal(usage(),width*rounds);
+  assert.equal(calls.length,width*6);
+  assert.equal(db.prepare("SELECT count(DISTINCT result) n FROM work WHERE result<>''").get().n,width*rounds);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  t.diagnostic(JSON.stringify({users:users.length,assistants:count('custom_agents'),jobs:tasks.length,lookups:calls.length,
+    peakLookups,peakTurns,conflicts,capRejected,quotaReceipts:usage()}));
 });

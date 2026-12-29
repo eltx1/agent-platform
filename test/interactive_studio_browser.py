@@ -139,6 +139,12 @@ def exercise(browser, origin, temp):
         with page.expect_download() as download:
             dialog.locator('[data-format="'+ext+'"]').click()
         assert Path(download.value.path()).read_bytes().startswith(signature)
+    dialog.locator("textarea").fill("\n".join(f"بند المصروفات رقم {i}" for i in range(1, 15)))
+    with page.expect_download() as download:
+        dialog.locator('[data-format="png"]').click()
+    graphic = Path(download.value.path()).read_bytes()
+    assert graphic.startswith(b"\x89PNG") and int.from_bytes(graphic[16:20], "big") == 1080
+    assert 1350 < int.from_bytes(graphic[20:24], "big") <= 5400
     dialog.locator("textarea").fill("The report is ready.")
     if dialog.locator('[data-format="wav"]').is_visible():
         with page.expect_download() as recording:
@@ -178,7 +184,7 @@ def exercise(browser, origin, temp):
     frame.locator("nav button").first.click()
     expect(expense.locator(".loss")).to_contain_text("4.50")
     frame.locator("nav button").last.click()
-    expect(frame.locator("#page-2 .total")).to_have_text("12.50 %")
+    expect(frame.locator("#page-2 .total bdi")).to_have_text("12.50 %")
     frame.locator("summary").click()
     expect(frame.locator(".overview")).to_contain_text("Tasks complete 1 of 1")
     expect(frame.locator(".overview")).to_contain_text("-4.50 USD")
@@ -245,10 +251,17 @@ def exercise(browser, origin, temp):
     example.locator("nav button").last.click()
     example.get_by_label("صافي الربح").fill("٢٤٠")
     example.get_by_label("الإيرادات").fill("٨٠٠")
-    expect(example.locator("#page-3 .total")).to_have_text("٣٠٫٠٠ %")
-    with example.expect_download() as download:
-        example.evaluate("location.href='/api/examples/shop.html'")
-    assert download.value.suggested_filename == "Lord-Studio-Shop.html"
+    expect(example.locator("#page-3 .total bdi")).to_have_text("٣٠٫٠٠ %")
+    # Downloads originate from a link outside the sandboxed example.
+    file = example.request.get(origin + "/api/examples/shop.html")
+    assert file.status == 200
+    assert file.headers["content-disposition"] == 'attachment; filename="Lord-Studio-Shop.html"'
+    path = Path(temp, "Lord-Studio-Shop.html")
+    path.write_bytes(file.body())
+    example.goto(path.as_uri())
+    expect(example.locator("nav button")).to_have_count(4)
+    example.locator("nav button").nth(1).click()
+    expect(example.locator("#page-1 article")).to_have_count(2)
     example.close()
     # Research payload is the *current selection*, including reference URLs.
     def research_capabilities(route):

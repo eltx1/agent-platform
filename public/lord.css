@@ -143,3 +143,12 @@ body.lord-public{background:#faf9f6;color:#201f1c}
 
 .transform-dialog .sheet-detection{display:flex;align-items:center;gap:10px;font-size:.92rem;cursor:pointer}
 .transform-dialog .sheet-detection input{width:18px;height:18px;margin:0;flex-shrink:0;accent-color:var(--teal)}
+.studio-delivery[hidden],.app-builder [hidden],.studio-import label[hidden]{display:none!important}
+.studio-delivery{min-width:0;padding:12px;border:1px solid var(--line);border-radius:14px}
+.studio-delivery>.suite-row{padding:0;border:none;flex-wrap:wrap}
+.studio-delivery button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.studio-delivery>small{display:block;margin-top:6px;color:var(--muted);line-height:1.5}
+.studio-quick-edit{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:end;margin-top:12px}
+.studio-quick-edit label{flex:1 1 230px;min-width:0}
+.studio-quick-edit small:not(:empty){flex:1 1 100%}
+.app-builder button{margin:4px}

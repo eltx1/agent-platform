@@ -9,12 +9,13 @@ export function readApp(value){
   const keys=['app','title','columns','rows','unit','operation'];
   const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
   if(!object(spec)||!['ar','en'].includes(spec.language)||!['mint','sunset','night'].includes(spec.theme))invalid();
+  if(spec.target!==undefined&&!['ios','android','mobile','web','desktop','all'].includes(spec.target))invalid();
   if(spec.pages===undefined){
     if(spec.home!==undefined)invalid();
   }else if(!Array.isArray(spec.pages)||!spec.pages.length||spec.pages.length>5||!clean(spec.home,100))invalid();
   // A flat list. Extra pages cannot embed children or override the common theme.
   for(const page of [spec,...(spec.pages||[])]){
-    const allowed=page===spec?[...keys,'language','theme','home','pages']:keys;
+    const allowed=page===spec?[...keys,'language','theme','home','pages','target']:keys;
     if(!object(page)||Object.keys(page).some(k=>!allowed.includes(k)))invalid();
     const {app,title,columns,rows,unit,operation}=page;
     if(!['ledger','tasks','register','calculator'].includes(app)||!clean(title,100)||
@@ -41,18 +42,18 @@ export function readApp(value){
 // Preserve the original wire format for one page, including all old drafts.
 // In the visual editor each view is the same flat type, so reordering also
 // moves the rows, headers, unit and operation of the former first page.
-export function appPages({language,theme,home,title,pages,...first}){
+export function appPages({language,theme,target,home,title,pages,...first}){
   return [{...first,title:home||title},...(pages||[])];
 }
-export function appBook({language,theme,title},[first,...rest]){
-  return {...first,language,theme,title,...(rest.length?{home:first.title,pages:rest}:{})};
+export function appBook({language,theme,title,target},[first,...rest]){
+  return {...first,language,theme,title,...(target?{target}:{}),...(rest.length?{home:first.title,pages:rest}:{})};
 }
 export function multiBrief(text){
   return /(?:متعدد[ةه]?\s*(?:ال)?(?:صفحات|شاشات|تبويبات)|صفحتين|شاشتين|صفحات|تبويبات|multi[\s-]?(?:page|view|tab)|\b(?:pages|tabs|screens)\b)/iu.test(text);
 }
 export function appIntent(text){
-  return typeof text==='string'&&/(?:لوح[هة]|حاسب[هة]|تطبيق|متعقب|سجل|\b(?:app|dashboard|calculator|tracker)\b)/i.test(text)&&
-    /(?:اعمل|اعملي|اعمللي|أعمل|صمم|ابني|ابنى|أنش|انش|عايز|محتاج|جهز|build|make|create|design)/i.test(text);
+  return typeof text==='string'&&/(?:لوح[هة]|حاسب[هة]|تطبيق|ابلكيشن|متعقب|سجل|\b(?:app|application|pwa|dashboard|calculator|tracker)\b)/i.test(text)&&
+    /(?:اعمل|اعملي|اعمللي|أعمل|صمم|ابني|ابنى|أنش|انش|عايز|عاوز|أنشئ|اريد|أريد|محتاج|جهز|build|make|create|design)/i.test(text);
 }
 
 export function fromBrief(value,t,preset='auto'){
@@ -60,26 +61,28 @@ export function fromBrief(value,t,preset='auto'){
   const ar=/[\u0600-\u06ff]/.test(text)||!text&&t(true,false);
   const tr=(a,b)=>ar?a:b;
   const theme=/داكن|غامق|ليلي|أسود|اسود|dark|night/i.test(text)?'night':/برتقالي|داف[ئي]|orange|warm/i.test(text)?'sunset':'mint';
-  if(preset==='multi'||preset==='auto'&&multiBrief(text)){
+  if(preset==='multi'||preset==='auto'){
     const choices=[
       ['ledger',/مصاريف|مصروف|إيراد|ايراد|ربح|رباح|ميزاني|دخل|نفقات|مبيعات|profit|income|revenue|budget|expenses?|sales|ledger/i],
       ['customers',/عملاء|عميل|customers?|clients?/i],
       ['inventory',/مخزون|منتج|inventory|stock/i],
-      ['tasks',/مهام|واجب|متابع|مذاكر|\b(?:tasks?|checklist|todo|study)\b/i],
+      ['tasks',/مهام|واجب|مذاكر|\b(?:tasks?|checklist|todo|study)\b/i],
       ['calculator',/حاسب[هة]|ضرب|نسب|calculat|multiply|ratio|percentage/i],
       ['register',/حقول|أعمدة|اعمدة|columns|fields|سجل(?!\s+(?:ال)?(?:عملاء|مخزون))|(?<!customer )(?<!inventory )register/i]
     ];
     const selected=choices.filter(([,pattern])=>pattern.test(text)).map(([kind])=>kind);
-    if(!selected.length)selected.push('ledger','tasks','register');
-    if(selected.length===1)selected.push(selected[0]==='tasks'?'register':'tasks');
-    const title=text.match(/(?:باسم|بعنوان|called|named)\s+["«“]?([^"»”\n،,]{1,100})/iu)?.[1]?.trim()||tr('لوحة العمل','Workspace');
-    const settings={title,theme,language:ar?'ar':'en'};
-    return readApp(JSON.stringify(appBook(settings,selected.map(type=>newPage(type,settings.language,text)))));
+    if(preset==='multi'||multiBrief(text)||selected.filter(k=>k!=='register').length>1&&!/(?:columns|fields|حقول|أعمدة|اعمدة)/i.test(text)){
+      if(!selected.length)selected.push('ledger','tasks','register');
+      if(selected.length===1)selected.push(selected[0]==='tasks'?'register':'tasks');
+      const title=text.match(/(?:باسم|بعنوان|called|named)\s+["«“]?([^"»”\n،,]{1,100})/iu)?.[1]?.trim()||tr('لوحة العمل','Workspace');
+      const settings={title,theme,language:ar?'ar':'en'};
+      return readApp(JSON.stringify(appBook(settings,selected.map(type=>newPage(type,settings.language,text)))));
+    }
   }
   const app=preset!=='auto'?preset:
-    /مصاريف|مصروف|إيراد|ايراد|ربح|رباح|ميزاني|دخل|نفقات|profit|income|revenue|budget|expenses?/i.test(text)?'ledger':
-    /مهام|واجب|متابع|مذاكر|\b(?:tasks?|checklist|todo|study)\b/i.test(text)?'tasks':
-    /حاسب|ضرب|نسب|حساب|calculat|multiply|ratio|percentage/i.test(text)?'calculator':'register';
+    /مصاريف|مصروف|إيراد|ايراد|ربح|رباح|ميزاني|دخل|نفقات|مبيعات|profit|income|revenue|budget|expenses?|sales|ledger/i.test(text)?'ledger':
+    /مهام|واجب|مذاكر|\b(?:tasks?|checklist|todo|study)\b/i.test(text)?'tasks':
+    /حاسب[هة]|ضرب|نسب|حساب|calculat|multiply|ratio|percentage/i.test(text)?'calculator':'register';
   const names={ledger:tr('الأرباح والمصاريف','Profits & expenses'),tasks:tr('قائمة المهام','Task list'),
     calculator:tr('حاسبة','Calculator'),register:tr('السجل','Register')};
   const title=text.match(/(?:باسم|بعنوان|called|named)\s+["«“]?([^"»”\n،,]{1,100})/iu)?.[1]?.trim()||
@@ -330,7 +333,31 @@ nav button[aria-current]{box-shadow:inset 0 -4px 0 #ffffff52}
 button:focus-visible{outline:3px solid currentColor;outline-offset:3px;outline-color:var(--fg)}
 p:empty{display:none}
 `;
-export function appHTML(body,nonce){
+// Project builds are standalone. Only the packaged, offline copy may write
+// rows locally. The live opaque frame never gets storage or a storage key.
+function runInstalled(key){
+  const original=readApp(document.getElementById('data').textContent);
+  const warn=()=>{
+    if(document.getElementById('storage-warning'))return;
+    const message=document.createElement('p');
+    message.id='storage-warning';message.setAttribute('role','alert');
+    message.textContent=original.language==='ar'?'تعذّر استخدام التخزين المحلي. قد تضيع التغييرات عند إغلاق التطبيق.':'Local storage unavailable. Changes may be lost on close.';
+    document.body.prepend(message);
+  };
+  let spec=original,failed=false;
+  try{
+    const stored=localStorage.getItem(key);
+    if(stored)spec=readApp(adoptRows(original,stored));
+  }catch{failed=true}
+  runApp(spec,value=>{
+    try{localStorage.setItem(key,JSON.stringify(value))}
+    catch{warn()}
+  },readApp);
+  if(failed)warn();
+}
+
+export function appHTML(body,nonce,storageKey){
+  if(storageKey!==undefined&&(nonce||!/^app[a-f0-9]{8,64}$/.test(storageKey)))throw Error('app');
   // The nonce for online previews is random and never comes from a saved file.
   // Downloads carry their own inert JSON data, with HTML delimiters escaped.
   const data=nonce?'':JSON.stringify(readApp(body)).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026');
@@ -343,7 +370,7 @@ export function appHTML(body,nonce){
       runApp(readApp(body),spec=>port.postMessage(JSON.stringify(spec)),readApp,page);
     };
     port.postMessage('ready');
-  },{once:true});`:"runApp(readApp(JSON.stringify(JSON.parse(document.getElementById('data').textContent))),()=>{},readApp);";
+  },{once:true});`:storageKey?`${appPages}\n${appBook}\n${adoptRows}\n${runInstalled}\nrunInstalled('${storageKey}');`:"runApp(readApp(JSON.stringify(JSON.parse(document.getElementById('data').textContent))),()=>{},readApp);";
   const key=nonce||crypto.randomUUID().replaceAll('-','');
   const token=' nonce="'+key+'"';
   const policy=nonce?'':`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${key}'; style-src 'nonce-${key}'; form-action 'none'; base-uri 'none'">`;

@@ -125,6 +125,10 @@
           <div id="agentReference" hidden><span dir="auto"></span><button id="removeReference" type="button">×</button></div>
           <label for="prompt" id="promptLabel" class="composer-label"></label>
           <textarea id="prompt" rows="2" maxlength="2000" required dir="auto"></textarea>
+          <div id="appChoice" hidden>
+            <label><span id="appChoiceLabel"></span><select id="appChoiceSelect"></select></label>
+            <button id="localApp" type="button"></button>
+          </div>
           <div id="effortBar" hidden>
             <select id="taskEffort" aria-label="Execution mode" dir="ltr">
               <option value="fast">⚡ Fast</option><option value="balanced" selected>⚖ Balanced</option>

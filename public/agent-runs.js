@@ -631,7 +631,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     if(prior)return user;
     const lines=job.title.split(/\r\n?|\n/);
     if(job.title.length>220||lines.length>4){
-      const appendix=lines.at(-1)?.startsWith('Return only JSON for Lord Studio. Schema ')&&lines.at(-2)==='';
+      const appendix=lines.at(-1)?.startsWith('Return only JSON for Lord Studio. ')&&lines.at(-2)==='';
       const brief=appendix?lines.slice(0,-2):lines;
       const excerpt=Array.from(brief.slice(0,4).join('\n')).slice(0,205).join('')+'…';
       let expanded=Boolean(content.querySelector('.run-expand[aria-expanded=true]'));

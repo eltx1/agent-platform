@@ -20,7 +20,9 @@ import {customAgents} from './lib/custom-agents.mjs';
 import {arabicVoice} from './lib/arabic-voice.mjs';
 import {enableArabic} from './lib/transform.mjs';
 import {studioExample} from './lib/studio-examples.mjs';
-import {appHTML} from './public/interactive-app.js';
+import {appHTML,readApp} from './public/interactive-app.js';
+import {launchPage} from './lib/studio-launch.mjs';
+import {projectZip} from './lib/studio-project.mjs';
 import {appPreview} from './lib/app-preview.mjs';
 import {workSources} from './lib/work-sources.mjs';
 import {userRequests} from './lib/user-requests.mjs';
@@ -110,7 +112,7 @@ if(process.env.LORD_ARABIC_VOICE==='1'||(origin==='https://lordai.net'&&process.
   enableArabic(arabicVoice(resolve(dirname(dbPath),'speech-assets')));
 }
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','studio-targets.js','studio-launch.js','studio-launch.css','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
@@ -917,6 +919,17 @@ async function api(req,res,path) {
     return output.subscribe(req,res,user.id,id,attempt,()=>principal(req)?.id===user.id&&task.get(user.id,id)?.attempt===attempt&&
       jobAllowed(db,user.id,id,engineLink.canUse));
   }
+  const appPath=path.match(/^\/api\/lord\/apps\/([a-f0-9-]{36})\/(app\.webmanifest)?$/);
+  if(req.method==='GET'&&appPath){
+    if(!user){
+      if(appPath[2])throw fail(401,'login');
+      res.writeHead(302,{Location:'/#login','Cache-Control':'private, no-store'});return res.end();
+    }
+    limit('studio-app:'+user.id,90,60000);
+    const item=personal.action(user.id,{action:'read',kind:'draft',id:appPath[1]});
+    if(item.category!=='app')throw fail(404,'not_found');
+    return launchPage(res,item,!!appPath[2],assetRevision);
+  }
   if(req.method==='GET'&&path==='/api/lord/file'){
       if(!user)throw fail(401,'login');
       limit('lord-file:'+user.id,30,60000);
@@ -924,6 +937,18 @@ async function api(req,res,path) {
       const item=personal.action(user.id,{action:'read',kind:'draft',id:data.id});
       if(item.revision!==data.revision)throw fail(409,'stale');
       const {category:kind,body:content}=item;
+      // The installed Android wrapper only accepts this exact revision-bound
+      // URL and filename. Never add query keys to its native download path.
+      const android=kind==='app'&&/AgentPlatformAndroid\//.test(req.headers['user-agent']||'');
+      if(q.has('project')||android){
+        if(kind!=='app')throw fail(400,'invalid');
+        const platform=readApp(content).target||'web';
+        if(q.has('project')&&q.get('project')!==platform)throw fail(400,'invalid');
+        const bytes=projectZip(item,platform);
+        res.writeHead(200,{'Content-Type':'application/zip','Content-Length':bytes.length,'Cache-Control':'private, no-store',
+          'Content-Disposition':'attachment; filename="Lord-AI'+(android?'':'-'+platform)+'.zip"'});
+        return res.end(bytes);
+      }
       let bytes;
       try{
         bytes=kind==='docx'?asDocx(content):kind==='xlsx'?asXlsx(readCsv(content)):kind==='pptx'?asPptx(content):

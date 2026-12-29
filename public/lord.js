@@ -1,5 +1,6 @@
 import {csvTools,templateInputs,skillSource,comparisonFiles,skillMarketplace} from './skill-tools.js';
-import {fromBrief,readApp,previewApp,appHTML} from './interactive-app.js';
+import {fromBrief,readApp,previewApp,appHTML,appPages,appBook,newPage} from './interactive-app.js';
+import {targetOptions,targetFor,appTargetFromTask,editInstruction} from './studio-targets.js';
 import {transformButton,saveBlob} from './transform.js';
 import {studioDraft,previewNode,studioBrief,siteFields,revisionSpan} from './studio-preview.js';
 import {studioMedia} from './media-editor.js';
@@ -164,22 +165,33 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
   const list=add('div','','suite-panel'),editor=add('div','','suite-panel'),sharing=add('div','','suite-panel'),links=add('div','','suite-panel');
   let source='',serial=0,dirty=false;
   const replace=()=>!dirty||confirm(t('تجاهل التعديلات غير المحفوظة؟','Discard unsaved edits?'));
-  function build(text,preset){
+  function build(text,preset,target='auto'){
     if(!replace())return;
     const spec=fromBrief(text,t,preset);
+    spec.target=targetFor(text,target);
     edit({name:spec.title,body:JSON.stringify(spec),category:'app'});
     dirty=true;editor.scrollIntoView({block:'nearest'});
   }
   if(studio){
     const builder=add('details','','studio-import app-builder');
     builder.append(add('summary',t('إنشاء تطبيق تفاعلي','Build an interactive app')),
-      add('small',t('ابدأ بقالب محلي من وصفك. للتخصيص بالإيجنت، اختر «تطبيق تفاعلي» في «إنشاء ملف من وصف».','Start from a local template. For agent generation, choose Interactive app under Create from a brief.')));
+      add('small',t('اكتب ما تحتاجه، وسيختار لورد المنصة تلقائيًا. المعاينة المحلية لا تستهلك توكنات.','Describe your app. Lord picks a platform automatically. Local previews use no tokens.')));
     const brief=field(builder,t('وصف التطبيق','App brief'),'','area',1500);
     brief.placeholder=t('اعملي لوحة لحساب الأرباح والمصاريف بالجنيه','Build a profit and expense dashboard in USD');
+    const destination=field(builder,t('نوع التطبيق (اختياري)','App platform (optional)'),'auto',targetOptions(t));
     const preset=field(builder,t('قالب التطبيق','App template'),'auto',[
       ['auto',t('من الوصف','Match brief')],['multi',t('تطبيق متعدد الصفحات','Multi-page app')],['ledger',t('لوحة الأرباح والمصاريف','Profit dashboard')],
       ['tasks',t('قائمة مهام','Task list')],['calculator',t('حاسبة','Calculator')],['register',t('سجل ببيانات مخصصة','Custom register')]]);
-    builder.append(button(t('إنشاء ومعاينة','Build & preview'),()=>build(brief.value,preset.value),'primary'));
+    builder.append(button(t('إنشاء ومعاينة','Build & preview'),()=>build(brief.value,preset.value,destination.value),'primary'));
+    let lastTask,taskKey;
+    async function generate(value,target){
+      if(!value.value.trim())return value.focus();
+      if(!replace())return;
+      const payload=studioBrief('app',value.value,t,target),stamp=JSON.stringify(payload);
+      if(lastTask!==stamp){lastTask=stamp;taskKey=crypto.randomUUID()}
+      await send(await request('/api/work',{...payload,requestId:taskKey,mode:'agent',run:true}));
+    }
+    if(d.agentReady)builder.append(button(t('صمم بالإيجنت · يستخدم توكنات','Design with Agent · uses tokens'),()=>generate(brief,destination.value)));
     panel.append(builder);
     if(d.agentReady){
       const compose=add('details','','studio-import');
@@ -188,12 +200,17 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       const type=field(compose,t('نوع الملف المطلوب','Output file'),'docx',categories.filter(([k])=>d.agentExtended||!['site','xlsx'].includes(k)));
       const brief=field(compose,t('وصف الملف','File brief'),'','area',1500);
       if(prepareTask)brief.addEventListener('focus',prepareTask);
-      const requestBody=()=>studioBrief(type.value,brief.value,t);
+      const platform=field(compose,t('المنصة (اختياري)','Platform (optional)'),'auto',targetOptions(t));
+      platform.parentNode.hidden=true;
+      const requestBody=()=>studioBrief(type.value,brief.value,t,platform.value);
       const budget=add('div');compose.append(budget);
       estimateBox({root:budget,add,button,field,tr:t,request,current,read:()=>({text:requestBody().title,channel:'agent'})});
-      type.onchange=brief.oninput=()=>{budget.querySelector('p').textContent=''};
+      platform.onchange=type.onchange=brief.oninput=()=>{
+        platform.parentNode.hidden=type.value!=='app';budget.querySelector('p').textContent='';
+      };
       let previous,id;
       compose.append(button(t('إنشاء مسودة بالإيجنت','Generate draft with Agent'),async()=>{
+        if(type.value==='app')return generate(brief,platform.value);
         if(!brief.value.trim())return brief.focus();
         if(!replace())return;
         const payload=requestBody(),stamp=JSON.stringify(payload);
@@ -450,6 +467,61 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       reviewRevision();historyButton();await saved();return rev===serial&&!dirty;
     }
     controls.append(button(t('حفظ','Save'),save,'primary'));
+    if(studio){
+      const mobile=/AgentPlatformAndroid\//.test(navigator.userAgent);
+      const tools=add('div','','studio-delivery'),note=add('small'),feedback=add('small');
+      const editBox=add('div','','studio-quick-edit');
+      const change=field(editBox,t('تعديل سريع','Quick change'),'','text',140);
+      change.placeholder=t('ضيف صفحة عملاء، أو خليه داكن','Add a customers page, or make it dark');
+      feedback.setAttribute('role','status');
+      const apply=button(t('تطبيق التعديل','Apply change'),()=>{
+        const spec=readApp(body.value),edit=editInstruction(change.value);
+        if(!edit){
+          feedback.textContent=t('جرّب «ضيف صفحة مهام» أو «خليه داكن» أو «غير اسم التطبيق متجري».','Try “Add a tasks page”, “Make it dark” or “Rename to My Shop”.');
+          return;
+        }
+        let next;
+        if(edit.page){
+          const pages=appPages(spec);
+          if(pages.length>=6){feedback.textContent=t('وصلت لحد الست صفحات.','This app has six pages already.');return}
+          pages.push(newPage(edit.page,spec.language));
+          next=appBook(spec,pages);
+        }else next={...spec,...edit};
+        const value=JSON.stringify(next);
+        try{readApp(value)}catch{feedback.textContent=t('راجع الاسم أو حجم الملف.','Check the name or draft size.');return}
+        body.value=value;syncSite();
+        if(edit.page)body.dataset.previewPage=String(next.pages.length);
+        body.dispatchEvent(new Event('input',{bubbles:true}));
+        feedback.textContent=t('تم تعديل المسودة.','Draft updated.');change.value='';
+      });
+      change.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();apply.click()}};
+      editBox.append(apply,feedback);
+      async function deliver(action){
+        if(!current()||rev!==serial||category.value!=='app'||saving)return;
+        const target=readApp(body.value).target||'web';
+        if(!await save()||!current()||rev!==serial||dirty)return;
+        if(action==='open'){location.assign('/api/lord/apps/'+x.id+'/');return}
+        const params=new URLSearchParams({id:x.id,revision:x.revision});
+        if(!mobile)params.set('project',target);
+        const link=add('a');link.href='/api/lord/file?'+params;
+        link.download='Lord-AI'+(mobile?'':'-'+target)+'.zip';link.click();
+      }
+      const openApp=button(t('حفظ وفتح التطبيق','Save & open app'),()=>deliver('open'),'primary');
+      const sourceZip=button('',()=>deliver('project'));
+      tools.append(row(openApp,sourceZip),note,editBox);
+      function updateProject(){
+        tools.hidden=category.value!=='app';
+        if(tools.hidden)return;
+        let target;
+        try{target=readApp(body.value).target||'web'}catch{tools.hidden=true;return}
+        const title=targetOptions(t).find(([id])=>id===target)[1];
+        sourceZip.textContent=t('حفظ وتنزيل مشروع ','Save & download project · ')+title+' (.zip)';
+        note.textContent=t('افتحه في حسابك من أي جهاز. ملف المشروع يشمل التصميم والكود دون السجلات. تطبيقات الهاتف والكمبيوتر تحتاج بناءً محليًا.',
+          'Open from your account on any device. Project ZIPs contain the design and code without records. Phone and desktop projects require a local build.');
+      }
+      category.addEventListener('change',updateProject);body.addEventListener('input',updateProject);
+      updateProject();editor.append(tools);
+    }
     if(studio)controls.append(transformButton({value:()=>body.value,title:()=>name.value,format:()=>category.value,request,ar:t(true,false),current:()=>current()&&rev===serial}),
       button(t('تنزيل كود التطبيق','Download app code'),()=>downloadApp(),'app-download'),
       button(t('حفظ وتنزيل','Save & download'),async()=>{
@@ -464,7 +536,11 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     }
     if(studio){
       const code=controls.querySelector('.app-download');
-      const toggle=()=>{code.hidden=category.value!=='app'};
+      const toggle=()=>{
+        const native=category.value==='app'&&/AgentPlatformAndroid\//.test(navigator.userAgent);
+        code.hidden=category.value!=='app'||native;
+        controls.lastElementChild.hidden=native;
+      };
       category.addEventListener('change',toggle);toggle();
     }
     if(templates&&x.pair){
@@ -560,7 +636,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       if(fields?.classList.contains('studio-fields'))code.append(fields,label.previousElementSibling);
       code.append(label);
       canvas.append(code,output);
-      controls.before(canvas);
+      editor.querySelector('.studio-delivery').before(canvas);
       editor.append(history,draftShare);
       reviewRevision();historyButton();
     }
@@ -594,6 +670,13 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       editor.scrollIntoView({block:'nearest'});return;
     }
     const draft=studioDraft(item.draft??item.result,item.format);
+    if(draft.category==='app'){
+      const spec=readApp(draft.body),target=appTargetFromTask(item.title);
+      if(target){
+        const updated=JSON.stringify({...spec,target});
+        if(updated.length<=64000)draft.body=updated;
+      }
+    }
     edit({name:draft.category==='app'?readApp(draft.body).title:title,...draft});
     sharing.replaceChildren(shareBlock(id,item.result));
     editor.scrollIntoView({block:'nearest'});
@@ -618,7 +701,7 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
     block.append(create);return block;
   }
   selection.onchange=()=>load(selection.value).catch(()=>{status.textContent=t('تعذر فتح النتيجة','Could not open this result')});
-  if(studio&&typeof focus?.appBrief==='string')build(focus.appBrief,'auto');
+  if(studio&&typeof focus?.appBrief==='string')build(focus.appBrief,'auto',focus.target);
   else if(focus){selection.value=focus;await load(focus)}
   if(studio)await refreshLinks();
 }

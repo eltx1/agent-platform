@@ -4,6 +4,7 @@ import {voiceChat} from './voice.js';
 import {reportAnswer} from './report-answer.js';
 import {livePanel} from './live.js';
 import {appIntent} from './interactive-app.js';
+import {appRequest} from './studio-targets.js';
 import {transformButton} from './transform.js';
 import {taskStudio} from './studio.js';
 import {inlinePreview} from './studio-preview.js';
@@ -496,7 +497,7 @@ async function threadView(){
         chatButton(ar?'تحرير أو مشاركة':'Edit or share',()=>studioUI.open('files',item.id)));
       if(item.mode==='reply'){
         reply.append(transformButton({value:item.result,title:item.title,ar,request,current:()=>ticket===threadVersion&&owner===state.user?.handle}));
-        if(appIntent(item.title))reply.append(chatButton(ar?'ابني التطبيق':'Build app',()=>studioUI.open('files',{appBrief:item.title})));
+        if(appIntent(item.title)||appRequest(item.title))reply.append(chatButton(ar?'ابني التطبيق':'Build app',()=>studioUI.open('files',{appBrief:item.title})));
       }
       const actions=node('div','','turn-tools');
       const forkId=crypto.randomUUID(),runId=crypto.randomUUID();
@@ -1374,6 +1375,10 @@ function switchMode(next){
  if(next==='chat'&&!carry.trim())prepareConversation();
  else prepareWorkspace();
 }
+$('localApp').onclick=()=>{
+ const appBrief=$('prompt').value;
+ if(!$('appChoice').hidden&&appRequest(appBrief))studioUI.open('files',{appBrief,target:$('appChoiceSelect').value}).catch(report);
+};
 $('agentMode').onclick=()=>switchMode('agent');
 $('chatMode').onclick=()=>switchMode('chat');
 $('workspaceModes').addEventListener('keydown',event=>{

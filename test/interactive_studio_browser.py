@@ -134,6 +134,15 @@ def exercise(browser, origin, temp):
         with ZipFile(download.value.path()) as package:
             content = package.read("xl/worksheets/sheet1.xml")
             assert (b"<v>240</v>" in content) is table
+    dialog.locator("textarea").fill(
+        "| Revenue | Metrics |\n| --- | --- |\n| **240** | CTR **2.00%** · CPC **0.75** |"
+    )
+    with page.expect_download() as download:
+        dialog.locator('[data-format="xlsx"]').click()
+    with ZipFile(download.value.path()) as package:
+        sheet = package.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        assert "<v>240</v>" in sheet
+        assert ">CTR 2.00% · CPC 0.75</t>" in sheet and "**" not in sheet
     dialog.locator("textarea").fill("العائد ٣٠ جنيه\nمصروفات ١٠ جنيه\nصافي الربح ٢٠ جنيه")
     for ext, signature in [("html", b"<!doctype html>"), ("pdf", b"%PDF-1.4"), ("png", b"\x89PNG")]:
         with page.expect_download() as download:

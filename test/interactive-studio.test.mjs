@@ -212,3 +212,29 @@ test('plain CSV shows a column choice without treating whole prose or malformed 
   assert.equal(csvShape('x,y\n"unclosed,0'),null);
   assert.equal(csvShape('"x","y"\n"1","2"'),null);
 });
+
+test('table exports show emphasized metrics while preserving code, operators and literal CSV',()=>{
+  const report=[
+    '| **البند** | **Value** |',
+    '| --- | ---: |',
+    '| صافي الربح | **240** |',
+    '| Week 1 | ROAS **2.50×** · CTR **2.00%** · CPC **0.75** |',
+    '| تعذر الحساب | **غير متاح** |',
+    '| Literal | `**literal**` and **shown** |',
+    '| Power | 2**3**2 |',
+    '| Product ID | **0012** |',
+    '| Untouched | **unclosed |',
+    '| Text | **=1+2** |',
+    '| A | \\**literal\\** |',
+  ].join('\n');
+  assert.deepEqual(readCsv(asSheet(report,true)),[
+    ['البند','Value'],['صافي الربح','240'],['Week 1','ROAS 2.50× · CTR 2.00% · CPC 0.75'],
+    ['تعذر الحساب','غير متاح'],['Literal','`**literal**` and shown'],['Power','2**3**2'],
+    ['Product ID','0012'],['Untouched','**unclosed'],['Text','=1+2'],['A','\\**literal\\**']
+  ]);
+  assert.match(asWeb(report,'Metrics',true),/<td dir="auto">ROAS 2.50× · CTR 2.00% · CPC 0.75<\/td>/);
+  const csv='"Name","Value"\n"Literal","**240**"';
+  assert.equal(asSheet(csv,false),csv);
+  assert.equal(asSheet('```csv\n'+csv+'\n```',false),csv);
+  assert.equal(readCsv(asSheet('Notes\n'+report,false))[5][1],report.split('\n')[3]);
+});

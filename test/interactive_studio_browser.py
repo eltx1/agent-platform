@@ -430,7 +430,13 @@ def app_projects(browser, origin, temp):
     amount.fill("20")
     expect(title).to_have_value("PRIVATE ROW")
     expect(amount).to_have_value("20")
-    frame.get_by_role("button", name="إضافة", exact=True).click()
+    submit = frame.get_by_role("button", name="إضافة", exact=True)
+    # Both the parent sheet and the isolated Arabic app can scroll at 375px.
+    # Bring the real pointer target into view in both scrolling containers.
+    page.locator(".artifact-preview .studio-app").evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+    submit.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+    expect(submit).to_be_in_viewport(ratio=0.95)
+    submit.click()
     expect(frame.locator("article")).to_contain_text("PRIVATE ROW")
     expect(editor.locator("textarea").first).to_have_value(re.compile("PRIVATE ROW"))
     for instruction in ["ضيف صفحة عملاء", "خليه داكن"]:

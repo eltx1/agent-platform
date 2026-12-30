@@ -317,6 +317,9 @@ test('signed lab policy and tariff require one current credential and never auth
   }
   const first=await beat();
   assert.equal(first.permits.length,0);
+  web.exec("CREATE TABLE free_routes(route TEXT); INSERT INTO free_routes VALUES('provider/chat2')");
+  assert.equal(api.status().lab.candidates.find(x=>x.model==='provider/chat1').protected,true);
+  web.exec('DELETE FROM free_routes');
   assert.equal(reserve(db),undefined);
   const get=()=>api.status().lab.candidates.find(r=>r.model==='provider/chat1');
   const row=get();
@@ -326,7 +329,15 @@ test('signed lab policy and tariff require one current credential and never auth
   const now=Date.now();
   writeTariff(web,{model:row.model,fingerprint:row.bound,from:now-100,until:now+600000,input:0,output:0,cached:0,source:'Independent receipt'},operator.id,api.status(),now);
   assert.equal(get().reason,'authority');
+  db.prepare("INSERT INTO key_value VALUES('pricing','provider',?)").run(JSON.stringify({chat1:{input:2,output:3}}));
+  await beat();
+  assert.equal(get().reason,'rate');
+  db.exec("DELETE FROM key_value WHERE namespace='pricing'; UPDATE key_value SET value='true' WHERE namespace='feature_flags'");
+  await beat();
   api.command(operator,{action:'authorize',revision:0,enabled:true,acknowledged:true,target:row.target,tariff:get().tariff});
+  assert.equal((await beat()).permits.length,0);
+  assert.equal(get().reason,'fallback');
+  db.exec("UPDATE key_value SET value='false' WHERE namespace='feature_flags'");
   const rules={...labDefaults,rounds:3,daily:1,chat:90,retest:6};
   const save={action:'rules',revision:1,rules,acknowledged:true};
   for(const patch of [{backup:99},{daily:-1},{pauseMs:0},{days:1000},{chat:1.5},{unknown:1}])

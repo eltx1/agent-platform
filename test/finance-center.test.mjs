@@ -455,9 +455,13 @@ test('34 signed account snapshots close a free pool on credential change and sta
   const {db,save,budget,read,call}=fixture(t);
   db.exec("CREATE TABLE evaluation_status(id INTEGER PRIMARY KEY,at INTEGER,report TEXT); INSERT INTO plans VALUES('NewTier',12,34,0)");
   const sync=(key,at=now,pct=93)=>db.prepare('INSERT OR REPLACE INTO evaluation_status VALUES(1,?,?)')
-    .run(at,JSON.stringify({targets:[{model:basic.route,fingerprint:key.repeat(64),windows:[{percent:pct,at}]}]}));
+    .run(at,JSON.stringify({lab:{fallbackOff:true},targets:[{model:basic.route,fingerprint:key.repeat(64),windows:[{percent:pct,at}]}]}));
   sync('a');
-  save({...defaults,cap:4,warning:80});
+  const first=read('quota').bindings;
+  sync('b');
+  assert.throws(()=>save({...defaults,cap:4,warning:80,bindings:first}),{status:409});
+  sync('a');
+  save({...defaults,cap:4,warning:80,bindings:first});
   assert.ok(read('quota').plans.includes('NewTier'));
   call('eligible','a',basic);
   assert.equal(read('quota').pools[0].state,'low');
@@ -465,7 +469,8 @@ test('34 signed account snapshots close a free pool on credential change and sta
   assert.throws(()=>budget.hold('changed','a',basic,30,3,now),{status:403});
   const edit={action:'update',pool:'trial',version:1,start,cap:4,paused:false,baseline:0,confirm:true};
   assert.throws(()=>save(edit),{status:409});
-  save({...edit,rebind:true,observedAt:now});
+  assert.throws(()=>save({...edit,rebind:true,bindings:first}),{status:409});
+  save({...edit,rebind:true,bindings:read('quota').bindings});
   assert.equal(read('quota').pools[0].remaining,3);
   sync('b',now,0);
   assert.throws(()=>budget.hold('empty','a',basic,30,3,now),{status:403});

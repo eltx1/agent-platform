@@ -317,6 +317,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         output.append(el('h4',t('أرصدة الاتصالات من الموجّه','Router connection allowances')),
           note(t('وقت المزامنة ','Synced ')+new Date(d.observedAt).toLocaleString()+' · '+
             t('النسب من المزوّد. غياب الرصيد لا يثبت مجانية الاتصال.','Provider figures. Missing data does not certify free access.'),!d.fresh));
+        if(!d.fallbackOff)output.append(note(t('الحصص المرتبطة بالموجّه تنتظر تعطيل التحويل الطارئ في OmniRoute.','Router-bound pools require Emergency Fallback to be off in OmniRoute.'),true));
         table(output,[t('الموديل','Model'),t('الاتصال','Connection'),t('المتبقي حسب المزوّد','Provider remaining'),t('وقت القراءة','Measured'),t('التجديد','Reset')],
           d.observed.flatMap(r=>(r.windows.length?r.windows:[null]).map(w=>[r.model,r.id,
             w?n(w.percent)+'%':'—',w?new Date(w.at).toLocaleString():'—',w?.reset?new Date(w.reset).toLocaleString():'—'])));
@@ -356,7 +357,8 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         warning.max=100;
         const rebind=p.state==='unverified'||p.paused||p.disabled?field(edit,t('تحققت من الاتصال البديل ومنع الدفع','Verified replacement connection and no paid fallback'),'checkbox'):null;
         base.min=p.baseline;cap.min=p.reserve;
-        submit(edit,p.disabled?t('إعادة تفعيل الحد','Enable guard'):t('حفظ الحد','Save limit'),()=>({action:'update',pool:p.pool,cap:+cap.value,baseline:+base.value,start:p.start,warning:+warning.value,rebind:!!rebind?.checked,observedAt:d.observedAt,paused:paused.checked}),
+        const bindings=Object.fromEntries(p.routes.map(v=>[v.toLowerCase(),d.bindings[v.toLowerCase()]??null]));
+        submit(edit,p.disabled?t('إعادة تفعيل الحد','Enable guard'):t('حفظ الحد','Save limit'),()=>({action:'update',pool:p.pool,cap:+cap.value,baseline:+base.value,start:p.start,warning:+warning.value,rebind:!!rebind?.checked,bindings,paused:paused.checked}),
           t('تطبيق الحد على كل مستخدمي هذه المسارات؟','Apply these limits to everyone using these routes?'));
         output.append(edit);
         if(!p.disabled&&d.live){
@@ -387,6 +389,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         const time=new Date(d.now);
         submit(create,t('إضافة حصة','Add pool'),()=>({action:'create',pool:pool.value.trim(),period:period.value,
           start:Date.UTC(time.getUTCFullYear(),time.getUTCMonth(),period.value==='day'?time.getUTCDate():1),
+          bindings:Object.fromEntries(routes.filter(([,node])=>node.checked).map(([name])=>[name.toLowerCase(),d.bindings[name.toLowerCase()]??null])),
           unit:unit.value,cap:+cap.value,baseline:+base.value,reserve:+reserve.value,routes:routes.filter(([,node])=>node.checked).map(([name])=>name)}),
           t('تؤكد أن المسارات مجانية مباشرة دون أي بديل مدفوع وأن المزوّد يرفض تجاوز الحصة؟','Confirm these direct routes have no paid fallback and that the provider blocks overage?'));
         output.append(create);

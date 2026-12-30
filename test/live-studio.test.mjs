@@ -90,6 +90,19 @@ test('the Arabic runtime never installs partial packages or follows redirects, a
     assert.equal(await voice.warm(),null);assert.equal(calls,3);
   }finally{await rm(dir,{recursive:true,force:true})}
 });
+test('concurrent early voice package failures clean every temporary file before rejecting',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'lord-voice-early-'));
+  try{
+    const attempts=Array.from({length:32},(_,i)=>installVoice(dir,async()=>{
+      if(i%3===0)return new Response(new Uint8Array(0));
+      if(i%3===1)return new Response(Uint8Array.of(i));
+      return new Response(new ReadableStream({start(c){c.error(Error('truncated'))}}));
+    }));
+    const states=await Promise.allSettled(attempts);
+    assert.ok(states.every(r=>r.status==='rejected'&&['voice_integrity','truncated'].includes(r.reason.message)));
+    assert.deepEqual(await readdir(dir),[]);
+  }finally{await rm(dir,{recursive:true,force:true})}
+});
 test('temporary Drive listing and exports use fixed paths and a type check on the selected file',async()=>{
   const get=async(url,options)=>{
     assert.ok(url.startsWith('https://www.googleapis.com/drive/v3/files'));

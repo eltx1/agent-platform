@@ -227,3 +227,50 @@ test('operator-only supplement expires on reset, cannot stack on retry and prese
   assert.equal(balance().remaining,0);
   assert.throws(()=>apply({version:2,base:0}),/stale/);
 });
+
+test('new catalog plans have a zero live allowance until an operator sets a versioned budget',t=>{
+  const {db,b,product}=fixture(t),plan='RegionalX';
+  const before=product.get('/api/plans').map(p=>p.tokens);
+  db.prepare('INSERT INTO plans VALUES(?,25,10,1)').run(plan);
+  db.prepare('INSERT INTO plan_limits(plan,agent_period) VALUES(?,?)').run(plan,'month');
+  db.prepare("INSERT INTO memberships(user,plan) VALUES('a',?)").run(plan);
+  const changes=()=>db.prepare('SELECT total_changes() n').get().n;
+  const initial=changes();
+  const cfg=product.get('/api/plans').find(x=>x.code===plan).tokens;
+  assert.deepEqual(cfg,{enabled:true,cap:0,version:1,period:'month'});
+  assert.equal(b.config('Unknown'),null);
+  assert.equal(changes(),initial);
+  for(const channel of ['chat','agent']){
+    assert.throws(()=>checkAllowance(product.entitlement('a'),channel),/token_cap/);
+    assert.throws(()=>b.hold('denied','a',{plan,channel},25,10),/token_cap/);
+  }
+  assert.equal(db.prepare('SELECT count(*) n FROM token_calls').get().n,0);
+  const change={plan,chat:25,agent:10,adfree:true,tokens:{...cfg,period:'day',cap:100}};
+  assert.throws(()=>product.write('/api/admin/plan',user,change),/forbidden/);
+  assert.throws(()=>product.write('/api/admin/plan',admin,{...change,agent:-1}),/invalid/);
+  assert.deepEqual(b.config(plan),cfg);
+  product.write('/api/admin/plan',admin,change);
+  assert.throws(()=>product.write('/api/admin/plan',admin,change),/stale/);
+  assert.deepEqual(b.config(plan),{enabled:true,cap:100,version:2,period:'day'});
+  assert.equal(b.hold('custom','a',{plan,channel:'chat'},200,30),70);
+  b.settle('custom','a',{total_tokens:60},()=>{});
+  assert.equal(product.entitlement('a').tokens.remaining,40);
+  const next=platform(db,5,null,{live:true,active:true});
+  assert.deepEqual(next.budget.config(plan),b.config(plan));
+  assert.equal(next.entitlement('a').tokens.remaining,40);
+  assert.deepEqual(next.get('/api/plans').filter(p=>p.code!==plan).map(p=>p.tokens),before);
+});
+
+test('catalog migration preserves custom periods, existing allocations and explicit count-based plans',t=>{
+  const {db}=fixture(t);
+  db.exec(`INSERT INTO plans VALUES('Special',15,1,1),('Current',15,1,1),('Legacy',15,1,1);
+    INSERT INTO token_plans VALUES('Current',900,1,7),('Legacy',111,0,1);
+    INSERT INTO token_periods VALUES('Current','day');`);
+  const {budget}=platform(db,5,null,{live:true,active:true});
+  assert.deepEqual(budget.config('Special'),{enabled:true,cap:0,version:1,period:'month'});
+  assert.deepEqual(budget.config('Current'),{enabled:true,cap:900,version:7,period:'day'});
+  assert.deepEqual(budget.config('Legacy'),{enabled:false,cap:111,version:1,period:'month'});
+  assert.throws(()=>budget.hold('special','a',{plan:'Special',channel:'agent'},100,10),/token_cap/);
+  assert.throws(()=>budget.savePlan('Unknown',{enabled:true,cap:100,version:1}),/stale/);
+  assert.equal(budget.config('Unknown'),null);
+});

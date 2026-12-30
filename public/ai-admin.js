@@ -1,12 +1,16 @@
-// Apply the long-context multiplier to the whole request. Cache reads and
-// writes are disjoint portions of total input, never extra prompt tokens.
-export function compareRequest(reference,{input,cached,write30,write12,output}){
+// All rates, including optional long tiers, come from supplied evidence.
+// Cache reads and writes are disjoint portions of total input.
+export function compareRequest(reference,{input,cached,write30=0,write12=0,output}){
  const ordinary=input-cached-write30-write12;
  if(ordinary<0||![input,cached,write30,write12,output].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=10000000))return null;
- const long=input>reference.threshold;
  return reference.rates.map(rate=>{
-   const usd=(ordinary*rate.input+cached*rate.cached+write30*rate.write30+write12*rate.write12)*(long?2:1)
-     +output*rate.output*(long?1.5:1);
+   const long=rate.threshold!=null&&input>rate.threshold,prices=long?rate.long:rate;
+   let usd=0;
+   for(const [k,n] of Object.entries({input:ordinary,cached,write30,write12,output})){
+     if(!n)continue;
+     if(!Number.isFinite(prices?.[k])||prices[k]<0)return {route:rate.route,usd:null,long};
+     usd+=prices[k]*n;
+   }
    return {route:rate.route,usd:usd/1e6,long};
  });
 }
@@ -14,7 +18,7 @@ export function compareRequest(reference,{input,cached,write30,write12,output}){
 import {financePanel} from './finance-center.js';
 import {benchmarkLab} from './benchmark-lab.js';
 import {qualityPanel} from './quality-center.js';
-export async function aiAdmin({root,request,tr,notify,active},month=''){
+export async function aiAdmin({root,request,tr,notify,active,openTariffs},month=''){
  const q='/api/admin/ai',d=await request(q+'?month='+encodeURIComponent(month));
  if(!active())return;
  function el(tag,text,cls){
@@ -22,7 +26,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  }
  const box=el('div',null,'ai-box'),stats=el('div',null,'ai-stats');
  root.replaceChildren(box);
- const reload=(m=d.month)=>aiAdmin({root,request,tr,notify,active},m);
+ const reload=(m=d.month,openTariffs=false)=>aiAdmin({root,request,tr,notify,active,openTariffs},m);
  const date=el('input');date.type='month';date.value=d.month;date.setAttribute('aria-label',tr('الشهر','Month'));
  date.onchange=()=>reload(date.value).catch(()=>notify(tr('تعذر تحميل التقرير','Report unavailable')));
  box.append(date,stats);
@@ -36,7 +40,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  const totalCalls=d.usage.reduce((sum,line)=>sum+line.calls,0);
  const f=d.financials||{},invoice=f.basis==='invoice',pending=tr('غير مكتمل','Pending');
  const marginLabel=invoice?tr('هامش الفاتورة','Invoice margin'):f.complete?tr('هامش تقديري','Estimated margin'):tr('الهامش الجزئي','Partial margin');
- const margin=value=>f.complete&&!invoice&&value!=null?money(value/1e6):'—';
+ const margin=value=>f.complete&&!f.missingFees&&!invoice&&value!=null?money(value/1e6):'—';
  const tiles=[
    [tr('صافي الإيراد المسجل','Net recorded revenue'),money(t.income/100)],
    [tr('مصروفات إضافية','Other expenses'),money(t.expense/100)],
@@ -49,26 +53,29 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  box.append(el('p',tr('الشهر بتوقيت UTC. طلبات مسعّرة ','UTC month. Priced calls ')+(totalCalls-t.unpriced)+' / '+totalCalls+
    tr(' · مهام بدون قياس ',' · Unmetered tasks ')+t.tasks+tr(' · إيصالات بلا قيد ',' · Unmatched receipts ')+(f.missing??0)+
    tr(' · قياسات قديمة مقربة ',' · Legacy rounded calls ')+(f.legacy??0),'muted'));
- if(f.margin==null)box.append(el('p',tr('الهامش محجوب لحين اكتمال التسعير والقياس أو تسجيل إجمالي الفواتير بعد نهاية الشهر.','Margin is pending complete pricing and usage or a closed-month invoice total.'),'attention'));
+ if(f.missingFees)box.append(el('p',tr('الهامش في انتظار رسوم الدفع. راجع مطابقة كشف الشهر. عدد الدفعات الناقصة ','Margin awaits payment fees. Open monthly statement reconciliation. Missing payments ')+f.missingFees,'attention'));
+ else if(f.margin==null)box.append(el('p',tr('الهامش محجوب لحين اكتمال التسعير والقياس أو تسجيل إجمالي الفواتير بعد نهاية الشهر.','Margin is pending complete pricing and usage or a closed-month invoice total.'),'attention'));
  if(invoice)box.append(el('p',tr('إجمالي الفواتير يحل محل تكلفة التوكنات لهذا الشهر. لا يوزّع على الأيام والباقات.','Invoices replace the monthly token cost. No allocation to individual days or plans.')));
  function section(title,open=false){
    const detail=el('details');detail.open=open;detail.append(el('summary',title));box.append(detail);return detail;
  }
  const forecast=d.forecast;
  if(forecast&&t.unpriced>0&&!invoice){
-   const estimate=section(tr('توقعات التكلفة من OmniRoute','OmniRoute cost forecast'),true);
-   estimate.append(el('p',tr('طلبات لها تقدير فقط ','Estimate only ')+forecast.quoted+' / '+t.unpriced+
+   const estimate=section(tr('توقعات تكلفة الموديلات','Model cost forecast'),true);
+   estimate.append(el('p',tr('تقديرات الراوتر ','Router quotes ')+forecast.quoted+
+     tr(' · تقديرات من تعريفة الاتصال ',' · Connection tariff estimates ')+(forecast.repriced||0)+
      tr(' · بدون سعر أو تقدير ',' · No rate or estimate ')+forecast.unknown));
-   if(forecast.routerCost!=null)estimate.append(el('p',tr('تكلفة الطلبات المقدّرة وحدها ','Estimated calls alone ')+money(forecast.routerCost/1e6)));
+   if(forecast.routerCost!=null)estimate.append(el('p',tr('مجموع تقديرات الراوتر ','Router quote subtotal ')+money(forecast.routerCost/1e6)));
+   if(forecast.tariffCost!=null)estimate.append(el('p',tr('مجموع تقديرات التعريفة ','Connection estimate subtotal ')+money(forecast.tariffCost/1e6)));
    if(forecast.cost!=null){
      estimate.append(el('strong',tr('إجمالي التكلفة المتوقع ','Projected model cost ')+money(forecast.cost/1e6)+
-       tr(' · الهامش المتوقع ',' · Projected margin ')+money(forecast.margin/1e6)));
+       tr(' · الهامش المتوقع ',' · Projected margin ')+(forecast.margin==null?pending:money(forecast.margin/1e6))));
    }
    estimate.append(el('p',tr('نستخدم التقدير مرة واحدة للطلب اللي ملوش سعر مسجّل. الإجمالي المتوقع يحتاج كل الإيصالات والتكاليف. التقدير لا يغيّر الرصيد أو الفواتير.',
     'Each estimate fills one missing rate. Projections require complete receipts and cost coverage. Estimates never change balances or invoices.'),'muted'));
  }
- financePanel({box,request,tr,notify,active,month:d.month,models:d.models});
- qualityPanel({section,el,tr,request,active,report:d});
+ financePanel({box,request,tr,notify,active,month:d.month,models:d.models,reload});
+ qualityPanel({section,el,tr,request,active,report:d,reload,openTariffs});
  benchmarkLab({section,el,tr,request,active,lab:d.catalogAudit?.lab});
  const timing=section(tr('سرعة أول نص في الشات','Time to first chat text'),true);
  const timings=el('div',null,'ai-stats'),seconds=x=>x==null?'—':(x/1000).toFixed(2)+(tr(' ث',' s'));
@@ -200,13 +207,14 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    };
    line([tr('المودل','Model'),tr('القناة','Channel'),tr('المهمة','Task'),tr('الطلبات','Calls'),tr('أول رد','First token'),
      tr('توكن/ث','Tokens/s'),tr('الأدوات','Tools'),tr('صفحات مثبتة','Verified pages'),tr('الإتمام','Completed'),tr('قبل الإصلاح','First pass'),
-     tr('توكن','Tokens'),tr('تكلفة النجاح','USD / success'),tr('الفشل','Failures'),tr('تحويلات واردة','Fallback hops'),
+     tr('توكن','Tokens'),tr('تكلفة الاستدعاءات المغطاة','Covered call USD'),tr('مسعّر / راوتر / تعريفة','Priced / router / tariff'),tr('تكلفة النجاح','USD / success'),tr('الفشل','Failures'),tr('تحويلات واردة','Fallback hops'),
      tr('تقليص السياق','Context saved'),tr('خصم بالنقاط','Penalty')],'th');
    const fraction=(x,n)=>n?x+'/'+n+' ('+Math.round(100*x/n)+'%)':'—';
    for(const r of d.modelPerformance){
      line([r.model,r.channel,r.kind,r.calls+(r.provisional?' (≈'+r.provisional+')':''),r.firstMs==null?'—':r.firstMs+' ms',r.tps?.toFixed(1)??'—',
        fraction(r.ok,r.ok+r.bad),r.pages||'—',fraction(r.completed,r.tasks),fraction(r.accurate,r.checked),
-       r.metered?r.tokens.toLocaleString():'—',r.cost==null?'—':price.format(r.cost)+' · n='+r.priced,
+       r.metered?r.tokens.toLocaleString():'—',r.callUSD==null?'—':money(r.callUSD),[r.pricedCalls,r.quotedCalls,r.tariffCalls].join(' / '),
+       r.cost==null?'—':price.format(r.cost)+' · n='+r.priced,
        r.failures,r.fallbacks,r.saved.toLocaleString()+' B',r.penalty?'−'+r.penalty:'—']);
    }
    if(d.modelCoverage){
@@ -218,7 +226,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    }
    if(d.modelPerformance.length){wrap.append(table);panel.append(wrap)}
    else panel.append(el('p',tr('بانتظار أول إيصال موثوق.','Awaiting the first attributed receipt.')));
-   panel.append(el('small',tr('وسيط أول توكن للبث فقط. التكلفة للمهام المكتملة المسعرة وتشمل المراجعة. نتيجة الفريق للقائد. التحويلات قبل وصول الطلب للمودل.','Median first token for streams only. Cost includes reviews on fully priced successes. Team outcomes belong to the lead. Hops precede the serving model.')));
+   panel.append(el('small',tr('تكلفة الاستدعاءات تخص الموديل المنفّذ وتشمل التقديرات المتاحة. متوسط تكلفة النجاح يشمل كل خطوات المهمة المغطاة والمراجعة. نتيجة الفريق للقائد. التحويلات قبل وصول الطلب للمودل.','Call totals cover the serving model and include available estimates. Mean cost per success includes all steps and reviews with full coverage. Team outcomes belong to the lead. Hops precede the serving model.')));
  }
  if(d.catalogAudit?.benchmarks?.length){
    const panel=section(tr('اختبارات الموديلات الدورية','Scheduled model benchmarks'));
@@ -313,8 +321,9 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  for(const x of d.usage){
    if(!x.unpriced)continue;
    const key=JSON.stringify([x.provider,x.route]);
-   const row=grouped.get(key)||{provider:x.provider,route:x.route,count:0,quoted:0,nanoUSD:0};
-   row.count+=x.unpriced;row.quoted+=x.quoted||0;row.nanoUSD+=x.quoteNanoUSD||0;grouped.set(key,row);
+   const row=grouped.get(key)||{provider:x.provider,route:x.route,count:0,quoted:0,nanoUSD:0,repriced:0,tariffCost:0};
+   row.count+=x.unpriced;row.quoted+=x.quoted||0;row.nanoUSD+=x.quoteNanoUSD||0;
+   row.repriced+=x.repriced||0;row.tariffCost+=x.tariffCost||0;grouped.set(key,row);
  }
  if(grouped.size){
    unpriced.append(el('p',tr(
@@ -328,6 +337,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
      const line=[row.provider,row.route,row.count+tr(' غير مسعّر',' unpriced'),pricing];
      if(row.quoted&&Number.isSafeInteger(row.nanoUSD))line.push(tr('تقدير ','Estimate ')+money(row.nanoUSD/1e9)+
        tr(' لعدد ',' for ')+row.quoted+' / '+row.count);
+     if(row.repriced)line.push(tr('تعريفة الاتصال ','Connection estimate ')+money(row.tariffCost/1e6)+' · '+row.repriced+' / '+row.count);
      unpriced.append(el('p',line.join(' · ')));
    }
  }else unpriced.append(el('p',tr('مفيش طلبات غير مسعّرة في الشهر ده.','No unpriced calls this month.')));
@@ -345,16 +355,16 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
  for(const p of [...d.providers,{}])edit(providers,'provider',[['name',p.name?tr('الاسم','Name'):tr('مزود جديد','New provider'),p.name,'text',!!p.name],on(p.enabled)]);
  if(d.reference?.rates?.length){
    const panel=section(tr('قارن تكلفة طلب نصي واحد','Compare a single text request'));
-   panel.append(el('p',tr('أسعار Standard المباشرة بالدولار لكل مليون توكن في ','Direct Standard prices in USD per million tokens as of ')+d.reference.date+
+   panel.append(el('p',tr('تعريفات الاتصالات السارية بالدولار لكل مليون توكن في ','Active connection tariffs in USD per million tokens as of ')+d.reference.date+
      tr('. المقارنة لا تغيّر تسعير المسارات أو الفواتير أو الرصيد.','. This comparison leaves route prices, invoices and balances unchanged.')));
-   const labels={input:tr('إجمالي الإدخال','Total input'),cached:tr('قراءة الكاش','Cache reads'),write30:tr('كتابة ٣٠ دقيقة','30 min writes'),write12:tr('كتابة ١٢ ساعة','12 h writes'),output:tr('الإخراج','Output')};
+   const labels={input:tr('إجمالي الإدخال','Total input'),cached:tr('قراءة الكاش','Cache reads'),output:tr('الإخراج','Output')};
    const scroll=el('div',null,'cost-scroll'),table=el('table');
    const row=(cells,tag='td')=>{const line=el('tr');for(const cell of cells)line.append(el(tag,cell));table.append(line)};
-   row([tr('المسار المباشر','Direct route'),tr('إدخال عادي','Regular input'),...Object.values(labels).slice(1)],'th');
-   for(const rate of d.reference.rates)row([rate.route,...Object.keys(labels).map(key=>money(rate[key]))]);
+   row([tr('الموديل والاتصال','Model and connection'),tr('المصدر','Source'),tr('إدخال عادي','Regular input'),...Object.values(labels).slice(1)],'th');
+   for(const rate of d.reference.rates)row([rate.route,rate.source,...Object.keys(labels).map(key=>money(rate[key]))]);
    scroll.append(table);
-   panel.append(scroll,el('p',tr('الكاش جزء من إجمالي الإدخال. بعد ٢٧٢ ألف توكن إدخال، تتضاعف أسعار الإدخال والكاش ويزيد الإخراج ٥٠٪ للطلب كله.',
-     'Include cache reads and writes in total input. Above 272,000 input tokens, input and cache prices double and output rises 50% for the whole request.')));
+   panel.append(scroll,el('p',tr('قراءة الكاش جزء من الإدخال. المقارنة للتعريفات الثابتة لطلبات النص من غير كتابة كاش.',
+     'Cache reads are part of total input. This comparison covers flat text tariffs without cache writes.')));
    const fields={},grid=el('div',null,'ai-stats'),results=el('div',null,'ai-stats');
    results.setAttribute('role','status');
    for(const [key,label] of Object.entries(labels)){
@@ -369,7 +379,7 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
        'Enter whole nonnegative counts. Cache totals must fit within input.')));return}
      for(const quote of totals){
        const line=el('div',quote.route);
-       line.append(el('strong',money(quote.usd)),el('small',quote.long?tr('سياق طويل','Long context'):tr('سياق قصير','Short context')));
+       line.append(el('strong',quote.usd==null?'—':money(quote.usd)));
        results.append(line);
      }
    }

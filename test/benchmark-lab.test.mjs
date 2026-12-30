@@ -293,3 +293,90 @@ test('a safety identity retry consumes a separate quota slot and is surfaced in 
   assert.equal(r.calls,2);assert.equal(r.priced,1);assert.equal(r.tested,1);
   assert.equal(db.prepare('SELECT count(*) n FROM lord_budget').get().n,2);
 });
+
+import {labDefaults,connectionInventory} from '../lib/model-evals.mjs';
+import {priceSchema,writeTariff} from '../lib/price-evidence.mjs';
+
+test('signed lab policy and tariff require one current credential and never authorize a replacement or an exhausted window',async t=>{
+  const {db,api,web}=fixture(t,false);
+  db.exec(`CREATE TABLE provider_connections(id TEXT PRIMARY KEY,provider TEXT,api_key TEXT,is_active INTEGER,updated_at TEXT);
+    INSERT INTO provider_connections VALUES('local-only-account','provider','secret_unused',1,NULL);
+    CREATE TABLE provider_nodes(id TEXT PRIMARY KEY,prefix TEXT,base_url TEXT);
+    INSERT INTO provider_nodes VALUES('provider','vendor','https://invalid.example');
+    CREATE TABLE quota_snapshots(connection_id TEXT,window_key TEXT,remaining_percentage REAL,is_exhausted INTEGER,next_reset_at TEXT,created_at TEXT);
+    CREATE TABLE key_value(namespace,key,value);
+    INSERT INTO key_value VALUES('feature_flags','OMNIROUTE_EMERGENCY_FALLBACK','false');`);
+  init(db);priceSchema(web);
+  const send=async(_,opts)=>Response.json(api.accept(JSON.parse(opts.body)));
+  async function beat(){
+    await new Promise(ok=>setTimeout(ok,5));
+    const reply=await exchange('test-key',{chat:2,agent:2,remaining:0,connected:1,removedChat:0,
+      removedAgent:0,removedAccounts:0,lab:labReport(db),targets:connectionInventory(db)},send);
+    syncLab(db,reply.lab,Date.now(),reply.armLab,new Set(reply.protected),reply.rules,reply.permits);
+    return reply;
+  }
+  const first=await beat();
+  assert.equal(first.permits.length,0);
+  assert.equal(reserve(db),undefined);
+  const get=()=>api.status().lab.candidates.find(r=>r.model==='provider/chat1');
+  const row=get();
+  assert.equal(row.reason,'rate');
+  assert.throws(()=>api.command(operator,{action:'authorize',revision:0,enabled:true,acknowledged:true,target:row.target,tariff:1}),{status:403});
+  assert.throws(()=>api.command(operator,{action:'start',rounds:2,acknowledged:true,target:row.target,seen:null}),{status:403});
+  const now=Date.now();
+  writeTariff(web,{model:row.model,fingerprint:row.bound,from:now-100,until:now+600000,input:0,output:0,cached:0,source:'Independent receipt'},operator.id,api.status(),now);
+  assert.equal(get().reason,'authority');
+  api.command(operator,{action:'authorize',revision:0,enabled:true,acknowledged:true,target:row.target,tariff:get().tariff});
+  const rules={...labDefaults,rounds:3,daily:1,chat:90,retest:6};
+  const save={action:'rules',revision:1,rules,acknowledged:true};
+  for(const patch of [{backup:99},{daily:-1},{pauseMs:0},{days:1000},{chat:1.5},{unknown:1}])
+    assert.throws(()=>api.command(operator,{...save,rules:{...rules,...patch}}));
+  api.command(operator,save);
+  assert.throws(()=>api.command(operator,save),{status:409});
+  const synced=await beat();
+  assert.deepEqual(synced.rules,rules);
+  assert.equal(synced.permits.length,1);
+  assert.equal(synced.permits[0].target,row.target);
+  const job=reserveLab(db);
+  assert.equal(job.target,row.target);
+  assert.equal(job.rounds,3);
+  assert.equal(job.automatic,1);
+  assert.equal(reserve(db),undefined);
+  assert.equal(labReport(db).remaining,0);
+  db.exec("UPDATE provider_connections SET updated_at='new'");
+  assert.equal(connectionInventory(db)[0].fingerprint,row.bound);
+  db.prepare('INSERT INTO quota_snapshots VALUES(?,?,NULL,1,?,?)').run('local-only-account','private-window',new Date(now+60000).toISOString(),new Date().toISOString());
+  assert.equal((await beat()).permits.length,0);
+  assert.equal(get().reason,'empty');
+  assert.equal(finishLab(db,job,trial(job,1)),false);
+  db.prepare('INSERT INTO lord_lab_grant VALUES(?,?,1,1,1000)').run('test',JSON.stringify(['model','provider/chat1','local-only-account']));
+  db.exec("UPDATE provider_connections SET api_key='rotated_secret'");
+  assert.equal(db.prepare('SELECT count(*) n FROM lord_lab_grant').get().n,0);
+  await beat();
+  assert.notEqual(get().target,row.target);
+  assert.notEqual(get().bound,row.bound);
+  assert.equal(get().reason,'rate');
+  const next=get().bound;
+  db.exec("UPDATE provider_nodes SET base_url='https://other.invalid'");
+  await beat();
+  assert.notEqual(get().bound,next);
+  assert.doesNotMatch(JSON.stringify(api.status()),/rotated_secret|secret_unused|other.invalid|private-window|local-only-account/);
+  assert.equal(web.prepare("SELECT count(*) n FROM audit").get().n,2);
+});
+
+test('eligibility thresholds, expiry and re-test intervals follow saved settings',t=>{
+  const {db}=fixture(t);
+  const now=Date.now(),rules={...labDefaults,days:3,retest:4,agent:100,chat:100};
+  syncLab(db,[],now,true,new Set(),rules);
+  complete(db,job=>job.kind==='json'&&job.round===1?0:1);
+  const result=labReport(db).candidates[0];
+  assert.equal(result.run.verdict,'backup');
+  assert.equal(result.permit.chat,0);assert.equal(result.permit.agent,0);
+  assert.ok(Math.abs(result.permit.until-(Date.now()+3*86400000))<10000);
+  syncLab(db,[],now+3*86400000,true,new Set(),rules);
+  assert.equal(reserveLab(db,now+3*86400000),undefined);
+  syncLab(db,[],now+5*86400000,true,new Set(),rules);
+  assert.equal(reserveLab(db,now+5*86400000).automatic,1);
+  syncLab(db,[],now+5*86400000,true,new Set(),{...rules,agent:90});
+  assert.equal(db.prepare('SELECT count(*) n FROM lord_lab_grant').get().n,0);
+});

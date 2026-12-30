@@ -16,15 +16,77 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
   const refresh=button(tr('تحديث','Refresh'),()=>submit('status'));
   for(const v of [2,3])rounds.add(new Option(String(v),String(v)));
   rounds.value='2';
+  const options=el('details'),fields=el('div',null,'suite-row'),save=el('button',tr('حفظ سياسة التقييم','Save evaluation policy'));
+  const fieldLabels={daily:tr('طلبات المعمل كل ٢٤ ساعة','Lab calls per rolling day'),chat:tr('نجاح الشات ٪','Chat pass %'),
+    agent:tr('نجاح الإيجنت ٪','Agent pass %'),required:tr('الحد لكل مهارة أساسية ٪','Core skill floor %'),backup:tr('تقييم البديل ٪','Backup score %'),
+    days:tr('أيام صلاحية الترشيح','Eligibility in days'),rounds:tr('الجولات المطلوبة','Required rounds'),retest:tr('أيام إعادة الاختبار، صفر للإيقاف','Retest days, 0 disables'),
+    nearTie:tr('فارق نقاط التعادل','Tie margin in points'),speedWeight:tr('وزن سرعة الشات السريع','Simple chat speed weight'),
+    speedMs:tr('زمن أساس السرعة بالمللي ثانية','Speed baseline in ms'),freshDays:tr('مدة صلاحية القياس بالأيام','Probe history in days'),
+    probeDays:tr('الفاصل بين الفحوص بالأيام','Probe interval in days'),pauseMs:tr('فاصل الطلبات بالمللي ثانية','Delay per worker in ms')};
+  const inputs={};
+  options.append(el('summary',tr('ضوابط الاختبار وإعادة التقييم','Evaluation and retest policy')),
+    el('p',tr('الحد مشترك بين الفحوص والمعمل. صفر يوقف إرسال طلبات جديدة بعد المزامنة. تغيير شروط النجاح يلغي أذونات القبول السابقة.',
+      'The budget covers probes and lab runs. Set it to zero to pause dispatch after sync. Changing eligibility requirements invalidates existing grants.')),fields,save);
+  save.type='button';
+  const authorization=el('button'),scope=el('p');
+  authorization.type='button';
+  authorization.onclick=()=>{
+    const row=current();
+    if(!row)return;
+    if(row.authorized||confirm(tr('أؤكد أن هذا الاتصال مخصص للمجاني فقط، وأن المزوّد يوقفه عند النفاد ولا يوجد تحويل مدفوع. السماح بالفحص وإعادة الاختبار تلقائيًا؟',
+      'I verified a free-only connection with a provider hard stop and no paid fallback. Allow automatic checks and retests?')))
+      submit('authorize',{enabled:!row.authorized,target:row.target,tariff:row.tariff});
+  };
+  function settings(){
+    options.hidden=!lab?.rules;
+    if(!lab?.rules)return;
+    fields.replaceChildren();
+    for(const [name,value] of Object.entries(lab.rules)){
+      const label=el('label',fieldLabels[name]),field=el('input');
+      field.type='number';field.required=true;field.step=1;
+      [field.min,field.max]=lab.ranges[name];
+      field.value=value;
+      label.append(field);fields.append(label);inputs[name]=field;
+    }
+    if(!rounds.dataset.selected)rounds.value=String(lab.rules.rounds);
+    const syncing=Object.keys(lab.rules).some(k=>lab.rules[k]!==lab.applied?.[k]);
+    if(syncing)fields.append(el('small',tr('بانتظار تطبيق الإعدادات في الموجّه','Waiting for the router to apply the policy')));
+  }
+  save.onclick=()=>{
+    if(!Object.values(inputs).every(f=>f.reportValidity()))return;
+    const rules=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.valueAsNumber]));
+    submit('rules',{rules});
+  };
+  function showScope(row,stale){
+    authorization.hidden=!row?.tariff||row.protected;
+    authorization.disabled=stale;
+    authorization.textContent=row?.authorized?tr('إلغاء إذن الفحص','Revoke check permission'):tr('اعتماد اتصال مجاني فقط','Approve free-only connection');
+    scope.replaceChildren();
+    if(!row||!Object.hasOwn(row,'bound'))return;
+    const hint={incident:tr('توقفت الاختبارات بسبب تكلفة أو تحويل غير متوقع. تحقّق من الاتصال واستبدله بعد المراجعة.','Unexpected cost or fallback. Review and replace this binding before testing.'),
+      fallback:tr('عطّل التحويل الطارئ في OmniRoute قبل الفحص.','Disable Emergency Fallback in OmniRoute before testing.'),
+      pin:tr('ثبّت اتصالًا واحدًا للموديل في الموجّه قبل الفحص.','Pin one connection in the router before testing.'),
+      inventory:tr('بانتظار بيانات الاتصال.','Waiting for connection inventory.'),
+      empty:tr('المزوّد أبلغ بنفاد الحصة.','The provider reported no remaining capacity.'),
+      rate:tr('يلزم تسجيل تعريفة صفر موثقة لنفس الاتصال، دون تعارض مع سعر الموجّه.','A verified zero tariff for this connection is required. A positive router rate blocks testing.'),
+      authority:tr('يلزم تأكيد أن المزوّد يمنع التحويل للمدفوع.','Confirm a provider hard stop before automated tests.')};
+    const tag=row.bound?' · '+row.bound.slice(0,12):'';
+    scope.append(el('small',(hint[row.reason]??tr('فحوص الاتصال المجاني مسموحة','Free-only checks allowed'))+tag));
+    for(const w of row.windows??[]){
+      scope.append(el('small',tr('المتبقي حسب المزوّد ','Provider remaining ')+w.percent+'% · '+new Date(w.at).toLocaleString()+
+        (w.reset?tr(' · تجديد ',' · resets ')+new Date(w.reset).toLocaleString():'')));
+    }
+  }
+
   const note=el('small'),budget=el('small'),gate=el('button');
   gate.type='button';
   gate.onclick=()=>{
-    if(lab?.requested||confirm(tr('تفعيل فحص القبول؟ يبدأ اختبار مرشحي lord-lab الآن وعند إضافة مرشحين. قد يفرض المزوّد رسومًا وسيتطلب ضم موديل جديد نجاحه في الاختبارات.',
-      'Enable the gate? Current and future lord-lab candidates will be tested. Provider charges may apply. Adding a new member will require a qualifying result.')))submit(lab?.requested?'pause':'arm');
+    if(lab?.requested||confirm(tr('تفعيل فحص القبول؟ يبدأ اختبار المرشحين المعتمدين للمجاني فقط وسيتطلب ضم موديل جديد نجاحه في الاختبارات.',
+      'Enable the gate? Only approved free-only candidates will be tested. Adding a new member will require a qualifying result.')))submit(lab?.requested?'pause':'arm');
   };
-  box.append(el('p',tr('١٢ اختبارًا معزولًا ببيانات تجريبية. المحاولات تستخدم توكنات المزوّد وقد تُحتسب تكلفتها. النتائج لا تضيف الموديل إلى العملاء تلقائيًا.',
-    '12 isolated checks with synthetic data. Provider tokens may incur charges. Results never automatically promote a model.')),
-    note,gate,controls,budget,status,body);
+  box.append(el('p',tr('١٢ اختبارًا معزولًا ببيانات تجريبية. كل محاولة تستهلك من حصة الاتصال المعتمد. النتائج لا تضيف الموديل إلى العملاء تلقائيًا.',
+    '12 isolated checks with synthetic data. Calls consume the approved connection’s allowance. Results never automatically promote a model.')),
+    options,note,gate,controls,scope,authorization,budget,status,body);
   const label={
     arabic:tr('محادثة عربية','Arabic'),egyptian:tr('متابعة بالمصري','Egyptian Arabic follow-up'),reasoning:tr('تحليل مركب','Reasoning'),
     sites:tr('موقعان محليان','Two local sites'),tabs:tr('إدارة التبويبات','Tab handling'),invoice:tr('فاتورة ودفعات','Invoice and payments'),
@@ -45,12 +107,13 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     body.replaceChildren();
     gate.hidden=!lab?.staging&&!lab?.requested;
     gate.disabled=!lab?.requested&&(stale||lab?.requested!==lab?.armed);
-    gate.textContent=lab?.requested?tr('إيقاف الفحص التلقائي وشرط القبول','Pause automatic checks and admission gate'):tr('تفعيل فحص المرشحين وشرط القبول','Enable automatic checks and admission gate');
+    gate.textContent=lab?.requested?tr('إيقاف فحص المرشحين وشرط القبول','Pause staging checks and admission gate'):tr('تفعيل فحص المرشحين وشرط القبول','Enable automatic checks and admission gate');
+    showScope(row,stale);
     model.disabled=!row;
-    start.disabled=rounds.disabled=!row||stale||running||!!row?.pending||!!row?.protected;
+    start.disabled=rounds.disabled=!row||stale||running||!!row?.pending||!!row?.protected||!!row?.reason||lab?.rules?.daily===0;
     stop.hidden=!running;stop.disabled=stale||!!row?.pending;
-    budget.textContent=tr('حد الطلبات للدورة ','Suite call budget ')+(Number(rounds.value)*27)+
-      tr('، وقد يلزم طلب إضافي لتأكيد الهوية. المتبقي من الحد المشترك لآخر ٢٤ ساعة ',' plus possible identity negotiation. Shared attempts left over 24h ')+(lab?.remaining??'—')+' / 450';
+    budget.textContent=tr('حد الطلبات للدورة ','Suite call budget ')+(lab?.costPerRound?Number(rounds.value)*lab.costPerRound:'—')+
+      tr('، وقد يلزم طلب إضافي لتأكيد الهوية. المتبقي من الحد المشترك لآخر ٢٤ ساعة ',' plus possible identity negotiation. Shared attempts left over 24h ')+(lab?.remaining??'—')+' / '+(lab?.applied?.daily??'—');
     if(stale)body.append(el('strong',tr('لم تصل إشارة حديثة من خدمة الاختبارات. راجع مؤقت lord-eval على الخادم.','No recent evaluator heartbeat. Check the lord-eval timer on the host.'),'attention'));
     if(!row)return;
     if(row.protected)body.append(el('strong',tr('الحصة المجانية للمسار محمية. الاختبارات الخارجية متوقفة.','This route has a protected free allowance. Evaluation calls are blocked.'),'attention'));
@@ -86,6 +149,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
       'A dash means missing evidence. Partial prices show coverage. Browsing and delegation use isolated fixtures without customer accounts.')));
   }
   function render(selected){
+    settings();
     const rows=lab?.candidates||[];
     model.replaceChildren();
     for(const row of rows){
@@ -96,27 +160,27 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     if(rows.length)model.value=rows.some(x=>x.target===selected)?selected:rows[0].target;
     note.textContent=lab?.guard?tr('فحص القبول مفعّل للموديلات الجديدة. أضف المرشحين إلى lord-lab في OmniRoute للاختبار التلقائي.',
       'Admission gate active for new models. Stage candidates in OmniRoute’s lord-lab for automatic checks.'):
-      tr('الفحص التلقائي متوقف. جهّز مجموعة مستقلة باسم lord-lab في OmniRoute ثم فعّل فحص القبول لإجراء جولتين على كل مرشح.',
-      'Automatic checks are off. Create a separate lord-lab pool in OmniRoute and enable the gate to test each candidate twice.');
+      tr('إعادة التقييم حسب السياسة للاتصالات المجانية المعتمدة. جهّز مجموعة lord-lab منفصلة لفرض شرط قبول المرشحين الجدد.',
+      'The retest policy applies to approved free connections. Create a separate lord-lab pool to enforce admission checks for new candidates.');
     if(lab&&lab.requested!==lab.armed)note.textContent+=tr(' · تغيير الإعداد بانتظار المزامنة',' · Setting change awaiting sync');
     if(lab?.exceptions?.length)note.textContent+=tr(' · مسارات بلا بديل سليم، احتفظنا بمرشح واحد مؤقتًا ',' · No healthy replacement, one authorized route retained for ')+lab.exceptions.join(', ');
     if(lab?.total>rows.length)note.textContent+=' · '+rows.length+'/'+lab.total;
     draw();
   }
-  async function submit(action){
+  async function submit(action,changes){
     const row=current(),target=model.value;
     const policy=action==='arm'||action==='pause';
-    if(action!=='status'&&!policy&&!row)return;
-    const data=action==='status'?{action}:policy?{action,acknowledged:true}:{action,target,rounds:Number(rounds.value),seen:row.run?.id??null,acknowledged:true};
-    gate.disabled=model.disabled=rounds.disabled=start.disabled=stop.disabled=refresh.disabled=true;
+    if(action!=='status'&&!policy&&!row&&!changes)return;
+    const data=changes?{action,...changes,revision:lab.revision,acknowledged:true}:action==='status'?{action}:policy?{action,acknowledged:true}:{action,target,rounds:Number(rounds.value),seen:row.run?.id??null,acknowledged:true};
+    save.disabled=authorization.disabled=gate.disabled=model.disabled=rounds.disabled=start.disabled=stop.disabled=refresh.disabled=true;
     status.textContent=tr('جارٍ التحديث…','Updating…');
     try{
       const updated=await request('/api/admin/ai/benchmark',data);
       if(!active()||!box.isConnected)return;
-      lab=updated.lab;status.textContent='';render(target);
+      lab=updated.lab;status.textContent=changes?tr('تم حفظ الإعدادات','Settings saved'):'';render(target);
     }catch{status.textContent=tr('تعذّر التنفيذ. حدّث القائمة وراجع حالة الخدمة.','Request failed. Refresh the inventory and check evaluator health.');draw()}
-    finally{refresh.disabled=false}
+    finally{save.disabled=refresh.disabled=false}
   }
-  model.onchange=rounds.onchange=draw;
+  model.onchange=draw;rounds.onchange=()=>{rounds.dataset.selected='yes';draw()};
   render();
 }

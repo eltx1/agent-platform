@@ -27,8 +27,14 @@ test('admin text quotes split cache writes, honor the exact long-context boundar
   const {a}=fixture(),op={id:'op'};
   const before=a.read(op);
   assert.throws(()=>a.read({id:'member'}),/forbidden/);
-  const quote=usage=>compareRequest(before.reference,{input:10000,cached:2000,write30:0,write12:0,output:1000,...usage});
-  assert.deepEqual(quote({}).map(x=>[x.route,x.usd]),[['openai/gpt-6-luna',0.00132],['openai/gpt-6.2-astra',0.1048]]);
+  assert.deepEqual(before.reference.rates,[]); // No built-in provider or rate.
+  const reference={rates:[
+    {route:'a/one',input:.1,cached:.01,output:.5,threshold:272000},
+    {route:'b/two',input:8,cached:.4,output:40,threshold:272000,long:{input:16,cached:.8,write30:20,write12:40,output:60}}
+  ]};
+  const quote=usage=>compareRequest(reference,{input:10000,cached:2000,write30:0,write12:0,output:1000,...usage});
+  assert.deepEqual(quote({}).map(x=>[x.route,x.usd]),[['a/one',0.00132],['b/two',0.1048]]);
+  assert.equal(quote({write30:1})[0].usd,null);
   assert.equal(quote({input:272000})[0].long,false);
   const long=quote({input:272001,write30:500,write12:500})[1];
   assert.equal(long.long,true);

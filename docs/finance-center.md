@@ -1,6 +1,6 @@
 # Finance center
 
-Open **Admin → AI & costs**. The cost and subscription sections use the month picker in UTC. The quota section always shows the current operating period. All three sections require the existing operator identity. Nothing starts a model, extends an allowance or changes a route when viewed.
+Open **Admin → AI & costs**. Costs, subscriptions and statement reconciliation use the month picker in UTC. The quota section always shows the current operating period. All sections require the existing operator identity. Viewing a report leaves model traffic, allowances and routes unchanged.
 
 ## 32 · Real cost dashboard
 
@@ -11,6 +11,12 @@ Open **Admin → AI & costs**. The cost and subscription sections use the month 
 **How to read it.** Select an account to see its tasks. Select a task or model to inspect calls. Filters support an exact handle, task ID, direct model or route. Pages contain up to 40 rows. Monthly reports use read-only SQLite snapshots in at most two background workers. Heavy grouping runs separately from customer chat and admission callbacks. The priced subtotal includes confirmed zero tariffs. A separate router estimate covers only missing prices. Missing and unconfirmed calls remain visible. An estimate is never a cash charge. A combined provider statement reconciles the monthly total through the existing invoice control. It does not prove how much one specific model cost.
 
 **Acceptance.** Confirm distinct jobs with common prefixes stay separate, exact zero prices override estimates, a missing receipt remains visible, retained evidence survives cleanup and a private prompt never appears in the API. Check that a non-admin receives HTTP 403.
+
+### Diagnosing incomplete pricing
+
+The call view and monthly statement use the same evidence rules. A price recorded on admission, including a confirmed zero, takes precedence. An unpriced call can have one retained router estimate or one estimate from a verified account-specific tariff that covered its execution time. Both stay outside recorded costs. Rotation of performance telemetry preserves quotes even when the backend identity was missing.
+
+The statement groups remaining calls by the first missing condition. Open the call view to locate individual records. Check the execution receipt first, then the token split, verified model and account identity, effective tariff and observed cache hits. A legacy call without enough evidence can remain unresolved. A combined provider invoice can close the monthly model bill while individual call costs stay unknown.
 
 ## 33 · Subscription profit monitor
 
@@ -23,6 +29,30 @@ The existing signed adapter accepts optional `settlement.feeCents`, a non-negati
 **Reading the result.** Partial contribution equals receipts minus refunds, known fees and priced model costs. Net remains blank if required evidence is missing, if a combined provider bill supersedes individual costs, or if shared operating expenses have no allocation. To model shared costs, enable the token-share scenario. This apportions general expenses across all measured usage and plan expenses within the plan. The denominator includes free and unattributed usage and does not change when filtering an account. The result is a simulation. It does not write expenses, change entitlements or presume costs are complete outside the recorded books.
 
 **Acceptance.** Check replayed fees, refunds, expiry while a call is in flight, inactive and overlapping plans, partial coverage, expense allocation before filtering, and missing fee evidence.
+
+### Reconcile monthly statement
+
+Open **Reconcile monthly statement** or **مطابقة كشف الشهر** for the selected month. Each row in the cash journal represents one recorded movement. A fee debit points back to the source payment reference. The payment uses the same opaque subscription reference as Profit Monitor. The statement omits raw transaction IDs, private notes, external subscription IDs and user prompts. Each page shows up to 40 movements and totals for the entire month.
+
+1. Start with signed gross receipts less refunds. Deduct recorded fees and the priced portion of subscription calls to obtain partial subscription contribution.
+2. Add net manual receipts. Deduct operating expenses, any difference between linked fee debits and fee evidence, and the priced portion of unassigned calls. This reconciles partial contribution to the cash ledger without deducting a processor fee twice.
+3. Use **Reconcile model invoices** after month end to record the combined provider total once. The latest active invoice replaces the model subtotal for that month. An explicit zero is valid. Reversing the total restores the metered basis. The statement calculates differences at the ledger's precision of ten decimal places in USD. With incomplete pricing the remainder is unassigned. With complete pricing the difference is the invoice less metered charges.
+4. Check the missing-fee count and any inconsistent links. Net remains pending for missing fees, contradictory ledger evidence, an empty month, or incomplete model costs with no invoice. A visible net describes the entries recorded in Lord. Off-platform sales and expenses require their own evidence.
+
+### Completing fees from a processor statement
+
+Use a UTF-8 CSV with this exact header.
+
+```csv
+provider,transaction_id,day_utc,kind,amount_usd,fee_usd
+```
+
+- Use the adapter provider and transaction ID without the provider prefix, the UTC settlement day in `YYYY-MM-DD`, and the original movement type `income` or `refund`. Send the positive gross amount for either type. Both amounts are in USD, with a period as decimal separator and at most two decimal places. An explicit zero confirms no fee. Omit rows with unknown fees.
+- Select the applicable month and upload at most 200 rows and 24,000 bytes per batch. **Preview matches** compares each row with a signed movement and shows the original and submitted values. One conflict or absent movement blocks the whole batch. Duplicate IDs within one provider are invalid. Exclude any fee already entered manually to prevent double counting.
+- **Record missing fees** confirms the incremental expense. The server rechecks the file, actor, month, matching ledger data and accounting revision in one immediate transaction. It adds only absent fees. Each positive fee creates one expense dated and allocated to the original payment. A zero creates evidence without an expense. The database retains the operator, timestamp and batch digest. The CSV itself stays out of the ledger and audit log.
+- An approved import leaves access grants, gross receipts, refunds, customer balances, invoices and tariffs unchanged. Replaying the original fee-less callback remains safe. A contradictory signed amount is rejected. A supplementary file cannot overwrite existing fees or create a missing sale. Resolve missing settlements through the authenticated adapter.
+
+The billing adapter resolves tiers from the registered plans and limits. The free tier remains ineligible. Account counts include registered tiers with no current members. Active manual assignments still take precedence. For overlapping subscriptions the web process, worker and admin counts use the same `billing_priorities` registry, then expiry. Initialization preserves prior precedence and leaves existing ranks intact. A newly registered tier without an explicit rank starts at zero. Prices and sales totals have no bearing on membership selection.
 
 ## 34 · Free quota manager
 
@@ -41,6 +71,12 @@ The existing signed adapter accepts optional `settlement.feeCents`, a non-negati
 7. **Pause calls** blocks the selected routes. **Disable guard** releases protection only outside restricted plans after a separate confirmation and requires all holds to settle first. Reconcile external usage before enabling it again. All operator changes require the latest revision and are audited. Credentials and provider requests stay outside the settings form.
 
 **Acceptance.** Test simultaneous members, retries, admission rollback, over-limit requests, cross-plan fallback, price changes, missing evidence, a stale edit, a period boundary, a mismatched delivery and permission checks. Never generate provider usage for these tests.
+
+### Rotation and reported allowance
+
+Provider windows are signed router observations. They show an observation time, remaining percentage and any known reset. An omitted figure is unknown. A provider percentage alone does not establish that a connection is free. The pool warning threshold is editable. Plans come from the current registry. New token plans start with no live allowance until configured.
+
+For direct routes also present in the signed inventory, a pool follows one connection generation only. A price conflict, multiple connections, an exhausted provider window or a missing or stale previously bound identity blocks the next reservation. A verified replacement must be confirmed against the current snapshot on the edit form. The pool keeps consumed units and outstanding holds. Direct routes outside this inventory still require the operator to verify the provider account separately. No mixed combo is promoted to a free-only pool.
 
 ## Reproduce the checks
 

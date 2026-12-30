@@ -1,5 +1,5 @@
 // Admin only. Each section loads its own bounded result page on demand.
-export function financePanel({box,request,tr:t,notify,active,month}){
+export function financePanel({box,request,tr:t,notify,active,month,reload}){
   const endpoint='/api/admin/finance';
   const el=(tag,text,cls)=>{
     const node=document.createElement(tag);
@@ -11,10 +11,18 @@ export function financePanel({box,request,tr:t,notify,active,month}){
   const usd=micro=>micro==null?'—':money.format(micro/1e6);
   const cents=n=>money.format(n/100);
   const n=v=>v.toLocaleString();
+  const estimate=(amount,count)=>count?usd(amount)+' ('+n(count)+')':'—';
   const valid=()=>active()&&box.isConnected;
   const note=(text,alert=false)=>el('p',text,alert?'attention':'muted');
   const problem=t('تعذر تحميل البيانات. أعد المحاولة.','Could not load this report. Try again.');
   const account=x=>x.handle?'@'+x.handle:'—';
+  const missingPrice={
+    receipt:t('راجع إيصال التنفيذ','Check the execution receipt'),
+    usage:t('راجع تفصيل التوكنات الموثّق','Check the verified token split'),
+    identity:t('تحقق من الموديل وحساب المزوّد','Verify the model and provider account'),
+    rate:t('راجع التعريفة في تاريخ التنفيذ','Check the tariff at the time of use'),
+    cache:t('راجع عدد توكنات الكاش','Check cached token counts')
+  };
   function button(text,action){
     const b=el('button',text);
     b.type='button';b.onclick=action;
@@ -71,7 +79,7 @@ export function financePanel({box,request,tr:t,notify,active,month}){
     const search=el('button',t('عرض','Show'));search.type='submit';form.append(search);
     let sequence=0;
     const reasons={unassigned:t('بلا اشتراك محدد','Unassigned'),overlap:t('استخدام غير منسوب','Usage not attributed'),
-      noCash:t('بلا إيصال','No settlement'),fees:t('الرسوم غير معروفة','Fees unknown'),cost:t('قياس ناقص','Incomplete metering'),
+      noCash:t('بلا إيصال','No settlement'),fees:t('الرسوم غير معروفة','Fees unknown'),broken:t('اختلاف في القيود','Ledger mismatch'),cost:t('قياس ناقص','Incomplete metering'),
       invoice:t('تسوية مجمعة','Combined invoice'),overhead:t('تكاليف مشتركة','Shared costs')};
     function subscriptionRows(data){
       output.append(note(t('المساهمات المباشرة تخصم المرتجعات والرسوم المثبتة وتكلفة الموديلات المعروفة من المتحصلات. علامة — تعني أن صافي الربح غير متاح. لا تعتبر الاشتراكات اليدوية مبيعات.',
@@ -83,10 +91,11 @@ export function financePanel({box,request,tr:t,notify,active,month}){
       table(output,[labels.account,t('الاشتراك','Subscription'),t('الباقة','Plan'),
         data.allocate?t('الصافي المتوقع','Simulated net'):t('صافي الربح المسجّل','Recorded net'),
         t('البيانات الناقصة','Pending'),t('المتحصلات','Gross'),t('المرتجعات','Refunds'),t('الرسوم المسجّلة','Known fees'),
-        t('تكلفة الموديلات المسعّرة','Priced cost'),t('مساهمة جزئية','Partial contribution'),t('نصيب المصاريف','Cost share'),t('التوكنات','Tokens')],
+        t('تكلفة الموديلات المسعّرة','Priced cost'),t('مساهمة جزئية','Partial contribution'),t('نصيب المصاريف','Cost share'),t('التوكنات','Tokens'),
+        t('رسوم ناقصة','Missing fees'),t('استدعاءات غير مسعرة','Unpriced calls'),t('تقدير الموجّه','Router estimate'),t('تقدير التعريفة','Tariff estimate')],
         data.items.map(x=>[account(x),x.ref?x.provider+' · '+x.ref:'—',x.plan,usd(x.net),
           x.reasons.map(r=>reasons[r]).join(' · ')||'—',cents(x.sales),cents(x.refunds),cents(x.fees),usd(x.cost),
-          usd(x.partial),usd(x.overhead),n(x.tokens)]));
+          usd(x.partial),usd(x.overhead),n(x.tokens),n(x.unknownFees),n(x.unknown),estimate(x.estimate,x.quoted),estimate(x.tariffEstimate,x.tariffed)]));
     }
     function costRows(data){
       const view=data.view;
@@ -94,7 +103,7 @@ export function financePanel({box,request,tr:t,notify,active,month}){
       const header={account:[labels.account],task:[labels.account,labels.task],model:[labels.model,route],
         call:[labels.account,labels.call,labels.model,route,t('القناة','Channel'),t('الباقة','Plan'),'UTC',
           t('الإدخال','Input'),t('الإخراج','Output'),t('الأسعار لكل مليون · إدخال، كاش، إخراج','Rates per million · in, cached, out'),
-          t('الإيصال','Receipt'),t('مصدر الموديل','Model evidence')]};
+          t('الإيصال','Receipt'),t('مصدر الموديل','Model evidence'),t('مراجعة السعر','Price check')]};
       const inspect=(x,value)=>button(value,()=>{
         if(x.handle)handle.value=x.handle;
         if(x.job)job.value=x.job;
@@ -106,7 +115,7 @@ export function financePanel({box,request,tr:t,notify,active,month}){
         if(view==='call'){
           const rate=v=>v==null?'—':money.format(v/10000);
           return [account(x),x.work,actual,x.route,x.channel,x.plan,new Date(x.created).toISOString().slice(0,19).replace('T',' '),
-            x.input,x.output,[x.unitIn,x.unitCache,x.unitOut].map(rate).join(' · '),x.state,x.origin];
+            x.input,x.output,[x.unitIn,x.unitCache,x.unitOut].map(rate).join(' · '),x.state,x.origin,missingPrice[x.priceIssue]];
         }
         if(view==='task')return [account(x),inspect(x,x.job)];
         if(view==='model')return [x.model||x.route?inspect(x,actual):actual,x.route];
@@ -115,10 +124,11 @@ export function financePanel({box,request,tr:t,notify,active,month}){
       output.append(note(t('اضغط على صف للتفاصيل. التكاليف مأخوذة من أسعار وقت التشغيل. التقديرات منفصلة. ≈ يرمز لمطابقة مبدئية، والمسار قد يضم أكثر من موديل.',
         'Select a label for details. Costs use recorded rates at invocation. Estimates remain separate. ≈ denotes provisional matches. One route may resolve to several models.')));
       table(output,[...header[view],t('التكلفة المسعّرة','Priced cost'),t('المسعّر من الإجمالي','Priced / total'),
-        t('التوكنات','Tokens'),t('قراءات الكاش المسجلة','Recorded cache reads'),t('تقدير منفصل','Estimate only'),
+        t('التوكنات','Tokens'),t('قراءات الكاش المسجلة','Recorded cache reads'),t('تقدير الموجّه','Router estimate'),
+        t('تقدير التعريفة','Tariff estimate'),t('بلا سعر أو تقدير','No price or estimate'),
         t('فجوات القياس','Receipt gaps'),t('موديل غير مؤكد','Unresolved model')],
         data.items.map(x=>[...fields(x),x.priced?usd(x.cost):'—',n(x.priced)+' / '+n(x.calls),n(x.tokens),n(x.cached),
-          x.quoted?usd(x.estimate)+' ('+n(x.quoted)+')':'—',n(x.gaps),n(x.unresolved)]));
+          estimate(x.estimate,x.quoted),estimate(x.tariffEstimate,x.tariffed),n(x.noPrice),n(x.gaps),n(x.unresolved)]));
     }
     async function load(offset=0){
       const id=++sequence;
@@ -144,6 +154,149 @@ export function financePanel({box,request,tr:t,notify,active,month}){
     root.ontoggle=()=>{if(root.open)load()};
   }
   report(false);report(true);
+  function statementPanel(){
+    const {root,status,output}=panel(t('مطابقة كشف الشهر','Reconcile monthly statement'));
+    const kinds={income:t('تحصيل','Income'),refund:t('رد مبلغ','Refund'),expense:t('مصروف','Expense')};
+    const sources={settlement:t('تسوية موثّقة','Signed settlement'),fee:t('خصم رسوم','Fee debit'),manual:t('قيد يدوي','Manual')};
+    const fees=t('رسوم التحصيل','Processing fee'),missing=t('غير معروفة','Unknown');
+    const exact=value=>value==null?'—':money.format(value);
+    let sequence=0;
+    output.className='ops-view';
+    function upload(ticket){
+      const form=el('form'),preview=el('div'),message=el('p');
+      const file=field(form,t('كشف رسوم CSV','Fee statement CSV'),'file');
+      file.accept='.csv,text/csv';file.required=true;
+      const inspect=el('button',t('معاينة المطابقة','Preview matches'));
+      inspect.type='submit';form.append(inspect);message.setAttribute('role','status');
+      const header=el('code','provider,transaction_id,day_utc,kind,amount_usd,fee_usd');header.dir='ltr';
+      output.append(el('h4',t('استكمال رسوم التحصيل الناقصة','Complete missing processing fees')),
+        note(t('ارفع كشف المزوّد بالدولار لنفس الشهر. حد أقصى ٢٠٠ قيد و٢٤٠٠٠ بايت. استخدم تاريخ YYYY-MM-DD و income أو refund والمبلغ الإجمالي. اكتب 0 لرسوم صفرية مؤكدة.',
+          'Use the provider’s USD statement for this month. Limit 200 rows and 24,000 bytes. Use YYYY-MM-DD, income or refund, gross amounts and 0 for a confirmed zero fee.')),
+        header,form,message,preview);
+      let serial=0;
+      const current=id=>valid()&&ticket===sequence&&serial===id&&root.open;
+      file.onchange=()=>{serial++;preview.replaceChildren();message.textContent='';inspect.disabled=false};
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const id=++serial,selected=file.files[0];
+        if(!selected||!current(id))return;
+        inspect.disabled=true;preview.replaceChildren();message.textContent=t('جاري المطابقة…','Matching…');
+        try{
+          if(selected.size>24000)throw Error();
+          const csv=await selected.text();
+          if(!current(id))return;
+          const r=await request(endpoint,{action:'previewFees',month,csv});
+          if(!current(id))return;
+          const state={new:t('رسوم جديدة','New fee'),matched:t('مطابق','Matched'),
+            conflict:t('اختلاف','Conflict'),missing:t('بلا تسوية موثّقة','No signed settlement')};
+          message.textContent=t('رسوم جديدة ','New fees ')+n(r.newFees)+' · '+cents(r.feeCents)+
+            t(' · مشكلات تمنع الحفظ ',' · Blocking issues ')+n(r.conflicts);
+          table(preview,[t('صف','Row'),t('الحالة','Status'),t('مرجع','Reference'),t('الكشف','Statement'),
+            t('المسجّل','Recorded'),fees,t('الرسوم المسجلة','Recorded fee')],
+            r.items.map(x=>[x.row,state[x.status],x.ref,[x.date,kinds[x.kind],cents(x.amount)].join(' · '),
+              x.recorded?[x.recorded.date,kinds[x.recorded.kind],cents(x.recorded.amount)].join(' · '):'—',
+              cents(x.fee),x.recorded?.fee==null?missing:cents(x.recorded.fee)]));
+          if(r.conflicts){
+            preview.append(note(t('راجع معرّفات الحركات والتاريخ والمبلغ. أي اختلاف يوقف الملف كله. لا يمكن إضافة مبيعات من هنا.',
+              'Check transaction IDs, dates and amounts. One discrepancy blocks the whole file. Imports cannot create sales.'),true));
+          }else if(r.newFees){
+            const commit=button(t('تسجيل الرسوم الناقصة','Record missing fees'),async()=>{
+              if(!current(id)||commit.disabled||!confirm(t('تأكد أن الرسوم لم تُسجل يدويًا. إضافة مصروفات بقيمة ',
+                'Check these fees were never entered manually. Record expenses of ')+cents(r.feeCents)+' · '+month+'?'))return;
+              commit.disabled=true;inspect.disabled=true;file.disabled=true;
+              try{
+                await request(endpoint,{action:'applyFees',month,csv,confirm:true,fingerprint:r.fingerprint});
+              }catch{
+                if(current(id)){
+                  preview.replaceChildren();file.disabled=false;inspect.disabled=false;
+                  message.textContent=t('أعد المعاينة للتحقق من آخر حالة قبل الحفظ.','Preview again to verify the latest records before saving.');
+                }
+                return;
+              }
+              if(!valid())return;
+              notify(t('تم تسجيل الرسوم','Fees recorded'));
+              if(reload)await reload().catch(()=>notify(problem));else await load();
+            });
+            preview.append(commit);
+          }
+        }catch{
+          if(current(id))message.textContent=t('راجع ترتيب الأعمدة والشهر والمبالغ وحجم الملف وتكرار المعرّفات.',
+            'Check the column order, month, amounts, file size and duplicate references.');
+        }finally{if(current(id))inspect.disabled=false}
+      };
+    }
+    function render(data,ticket){
+      const a=data.amountsUSD,c=data.coverage,stats=el('div',null,'ai-stats');
+      for(const [label,value] of [[t('صافي الشهر المسجل','Recorded monthly net'),exact(a.net)],
+        [t('استدعاءات مسعرة','Priced calls'),n(c.priced)+' / '+n(c.calls)],
+        [t('تسويات بلا رسوم موثّقة','Missing fees'),n(data.missingFees)],
+        [t('فرق الفاتورة المؤكد','Verified invoice difference'),exact(a.discrepancy)]]){
+        const tile=el('div',label);tile.append(el('strong',value));stats.append(tile);
+      }
+      output.append(stats);
+      if(!data.recorded)output.append(note(t('لا توجد قيود أو تكلفة مسجلة لهذا الشهر.','No ledger entries or model charges recorded this month.')));
+      if(data.missingFees)output.append(note(t('راجع الرسوم الناقصة من كشف التحصيل أسفل الجدول. الصافي معلّق لحين مطابقتها.',
+        'Match missing fees against the processor statement below to complete the net calculation.'),true));
+      if(data.broken)output.append(note(t('راجع القيود غير المتطابقة مع المصدر وخطة الاشتراك ومبلغ الرسوم. عدد القيود ',
+        'Review the source, plan and fee amount of inconsistent ledger entries. Count ')+n(data.broken),true));
+      if(c.priced<c.calls||c.gaps)output.append(note(t('التقديرات خارج صافي الشهر. تقدير الموجّه ','Estimates excluded from net. Router ')+
+        exact(c.routerUSD)+' ('+n(c.quoted)+') · '+t('التعريفة ','Tariff ')+estimate(c.tariffEstimate,c.tariffed)+
+        t(' · بلا تقدير ',' · No estimate ')+n(c.noPrice)+t(' · فجوات قياس ',' · Receipt gaps ')+n(c.gaps),true));
+      if(c.noPrice)table(output,[t('لا يوجد سعر أو تقدير','No price or estimate'),t('العدد','Count')],
+        Object.entries(c.issues).filter(([,count])=>count).map(([issue,count])=>[missingPrice[issue],n(count)]));
+      if(data.invoice)output.append(note(t('مراجعة الفاتورة ','Invoice revision ')+data.invoice.revision+
+        ' · '+(a.invoice==null?t('ملغاة','Reversed'):exact(a.invoice))+' · '+new Date(data.invoice.created).toISOString()));
+      if(a.invoice!=null){
+        output.append(note(a.discrepancy==null?
+          t('الفرق بين الفاتورة والمبالغ المسعرة فقط غير منسوب. القياس غير مكتمل. المبلغ ',
+            'The difference from the priced subtotal is unassigned because metering is incomplete. Amount ')+exact(a.invoiceRemainder):
+          t('فرق الفاتورة يساوي إجمالي الفواتير ناقص تكلفة الاستخدام المسعّرة.','The invoice difference is combined invoices less the metered cost.')));
+      }else if(c.priced<c.calls||c.gaps)output.append(note(data.closed?
+        t('سجّل إجمالي الفواتير الفعلية في تسوية فواتير النماذج.','Enter the actual provider total under Reconcile model invoices.'):
+        t('بعد نهاية الشهر يمكن تسجيل إجمالي فواتير المزوّدين.','Combined invoices can be entered when the month closes.')));
+      output.append(note(t('يخصم التقرير تكلفة الاشتراكات المسعّرة ثم يطابقها بباقي دفتر النقدية. الفاتورة المجمعة تحل محل تكاليف الموديلات على مستوى الشهر فقط.',
+        'The report starts with subscription receipts and priced calls, then adds other ledger entries. A combined invoice replaces model costs only for the full month.')));
+      table(output,[t('التفصيل','Breakdown'),'USD'],[
+        [t('التحصيل الموثّق بعد المرتجعات','Signed receipts less refunds'),exact(a.receipts)],
+        [t('− رسوم مثبتة','− Known fees'),exact(a.fees)],
+        [t('− تكلفة منسوبة للاشتراكات','− Subscription costs'),exact(a.linkedCost)],
+        [t('مساهمة الاشتراكات الجزئية','Partial subscription contribution'),exact(a.subscriptionPartial)],
+        [t('+ التحصيل اليدوي بعد المرتجعات','+ Manual receipts less refunds'),exact(a.manual)],
+        [t('− مصروفات التشغيل','− Operating expenses'),exact(a.operating)],
+        [t('− فرق خصم الرسوم','− Fee debit discrepancy'),exact(a.feeDifference)],
+        [t('− تكلفة غير منسوبة','− Unassigned costs')+' ('+n(c.unassigned)+')',exact(a.otherCost)],
+        [t('الهامش قبل تسوية الفاتورة','Partial margin before invoice'),exact(a.partial)]
+      ]);
+      if(data.groups.length){
+        table(output,[t('المصدر','Source'),t('القيود','Entries'),t('التحصيل','Gross'),t('المرتجعات','Refunds'),
+          t('المصروفات','Expenses'),t('رسوم ناقصة','Missing fees'),t('رسوم مستوردة','Imported fees')],
+          data.groups.map(x=>[x.provider||sources[x.source],n(x.entries),cents(x.sales),cents(x.refunds),cents(x.expense),n(x.missingFees),n(x.imported)]));
+        output.append(note(t('كل خصم رسوم مرتبط بمرجع الحركة الأصلية ويُخصم مرة واحدة.','Each fee debit is linked to the original reference and deducted once.')));
+        table(output,[t('المرجع','Reference'),'UTC',t('المصدر','Source'),t('نوع القيد','Entry'),'USD',fees,
+          t('مرجع الاشتراك أو الأصل','Subscription or original reference'),t('الخطة','Plan')],
+          data.items.map(x=>[(x.broken?'⚠ ':'')+x.ref,new Date(x.created).toISOString().slice(0,10),x.provider||sources[x.source],
+            kinds[x.kind],cents(x.cents),x.fee!=null?cents(x.fee)+(x.imported?t(' · كشف',' · Imported'):''):x.source==='settlement'?missing:'—',
+            x.subscription||x.linked,x.plan]));
+        const nav=el('div',null,'suite-row');
+        if(data.offset)nav.append(button(t('السابق','Previous'),()=>load(data.offset-data.pageSize)));
+        if(data.more)nav.append(button(t('التالي','Next'),()=>load(data.offset+data.pageSize)));
+        if(nav.childElementCount)output.append(nav);
+      }
+      upload(ticket);
+    }
+    async function load(offset=0){
+      const id=++sequence;
+      status.textContent=t('بيتم التحميل…','Loading…');output.replaceChildren();
+      try{
+        const data=await request(endpoint+'?'+new URLSearchParams({view:'statement',month,offset}));
+        if(!valid()||id!==sequence)return;
+        status.textContent=month+' UTC · '+t('صفحة ','Page ')+n(1+offset/data.pageSize);
+        render(data,id);
+      }catch{if(valid()&&id===sequence)status.textContent=problem}
+    }
+    root.ontoggle=()=>{if(root.open)load()};
+  }
+  statementPanel();
   const {root,status,output}=panel(t('الحصص المجانية وحدود المزوّدين','Free quota manager'));
   const units={requests:t('طلبات','Requests'),tokens:t('توكنات','Tokens'),units:t('وحدات المزوّد','Provider units')};
   const labels={disabled:t('الحد معطّل','Guard disabled'),paused:t('متوقفة','Paused'),offline:t('القياس معطّل','Metering offline'),unconfirmed:t('إيصال غير مؤكد','Unconfirmed usage'),
@@ -160,6 +313,14 @@ export function financePanel({box,request,tr:t,notify,active,month}){
       output.replaceChildren(button(t('تحديث الحصص','Refresh pools'),refresh));
       output.append(note(t('لا تتغير المسارات إلا باختيارك. اربط مسارات مباشرة مجانية فقط بحساب يمنع الدفع والتحويل إلى بديل مدفوع عند المزوّد. لا يمكن اعتماد الكومبوهات المختلطة.',
         'Use dedicated direct routes on an account that blocks overage and paid fallback at the provider. Mixed combos cannot be certified. Only the policies you enable take effect.')));
+      if(d.observed?.length){
+        output.append(el('h4',t('أرصدة الاتصالات من الموجّه','Router connection allowances')),
+          note(t('وقت المزامنة ','Synced ')+new Date(d.observedAt).toLocaleString()+' · '+
+            t('النسب من المزوّد. غياب الرصيد لا يثبت مجانية الاتصال.','Provider figures. Missing data does not certify free access.'),!d.fresh));
+        table(output,[t('الموديل','Model'),t('الاتصال','Connection'),t('المتبقي حسب المزوّد','Provider remaining'),t('وقت القراءة','Measured'),t('التجديد','Reset')],
+          d.observed.flatMap(r=>(r.windows.length?r.windows:[null]).map(w=>[r.model,r.id,
+            w?n(w.percent)+'%':'—',w?new Date(w.at).toLocaleString():'—',w?.reset?new Date(w.reset).toLocaleString():'—'])));
+      }
       function submit(form,text,read,warning){
         const send=el('button',text);send.type='submit';send.disabled=!d.live;form.append(send);
         form.onsubmit=async e=>{
@@ -191,8 +352,11 @@ export function financePanel({box,request,tr:t,notify,active,month}){
         const edit=el('form'),cap=field(edit,t('حد الحصة','Pool cap'),'number',p.cap),
           base=field(edit,t('استهلاك خارجي تراكمي','External use this cycle'),'number',p.baseline),
           paused=field(edit,t('إيقاف الطلبات','Pause calls'),'checkbox',p.paused);
+        const warning=field(edit,t('تنبيه عند المتبقي ٪','Warn at remaining %'),'number',p.warning);
+        warning.max=100;
+        const rebind=p.state==='unverified'||p.paused||p.disabled?field(edit,t('تحققت من الاتصال البديل ومنع الدفع','Verified replacement connection and no paid fallback'),'checkbox'):null;
         base.min=p.baseline;cap.min=p.reserve;
-        submit(edit,p.disabled?t('إعادة تفعيل الحد','Enable guard'):t('حفظ الحد','Save limit'),()=>({action:'update',pool:p.pool,cap:+cap.value,baseline:+base.value,start:p.start,paused:paused.checked}),
+        submit(edit,p.disabled?t('إعادة تفعيل الحد','Enable guard'):t('حفظ الحد','Save limit'),()=>({action:'update',pool:p.pool,cap:+cap.value,baseline:+base.value,start:p.start,warning:+warning.value,rebind:!!rebind?.checked,observedAt:d.observedAt,paused:paused.checked}),
           t('تطبيق الحد على كل مستخدمي هذه المسارات؟','Apply these limits to everyone using these routes?'));
         output.append(edit);
         if(!p.disabled&&d.live){

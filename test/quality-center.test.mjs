@@ -7,7 +7,7 @@ import {aiControl} from '../lib/ai-control.mjs';
 import {agentJobs} from '../lib/agent-jobs.mjs';
 import {engine,engineAccess} from '../lib/engine.mjs';
 import {observeModel,performanceSchema} from '../lib/model-performance.mjs';
-import {healthFeedback,hashModel} from '../lib/quality-policy.mjs';
+import {healthFeedback,hashModel,recordHealth,blockedRoute} from '../lib/quality-policy.mjs';
 import {qualityCenter} from '../lib/quality-center.mjs';
 const root={id:'op'},user={id:'one'},admin=u=>u?.id===root.id;
 const runtime={jobs:{running:2,queued:4,waitingUsers:3,completedDay:7},runtime:{availableMiB:8300,canStartAgent:true},policy:{},worker:{online:true},schedule:{workerCeiling:6,status:'ready'}};
@@ -144,4 +144,99 @@ test('per-owner satisfaction supports edits, removal and mode attribution withou
   assert.deepEqual([row.kind,row.model,row.n,row.avg],['coding','vendor/lead',1,5]);
   assert.throws(()=>rate('msg',6),/invalid/);
   rate('msg',0);assert.equal(read().ratings.length,1);
+});
+
+test('quality settings persist across instances and require an authorized, revisioned and atomic change',t=>{
+  const {read,save,center,db}=fixture(t);
+  const before=read(),action='policy',group='health';
+  const changes={rejections:3,windowMinutes:2,cooldownMinutes:19};
+  assert.throws(()=>center.write(user,{action,group,changes,revision:before.revision}),/forbidden/);
+  for(const d of [
+    {group,changes:{rejections:1}},{group,changes:{windowMinutes:0}},
+    {group,changes:{rejections:3,cooldownMinutes:1441}},
+    {group,changes:{cooldownMinutes:'15'}},{group,changes:{rejections:2.5}},
+    {group,changes:{toString:1}},{group:'__proto__',changes:null},
+    {group:'capacity',changes:{perJobMiB:1}},
+    {group:'abuse',changes:{lookbackMinutes:2,bucketMinutes:4}}
+  ])assert.throws(()=>save({action,...d}),/invalid/);
+  assert.deepEqual(read().settings,before.settings);
+  assert.equal(read().revision,before.revision);
+  save({action,group,changes});
+  assert.throws(()=>save({action,group,changes:null},before.revision),/conflict/);
+  const other=qualityCenter(db,{admin}).read(root,runtime);
+  assert.deepEqual(other.settings.health,{...before.settings.health,...changes});
+  assert.equal(other.history[0].target,'health');
+  assert.match(other.history[0].change,/rejections 4 → 3/);
+  assert.equal(db.prepare('SELECT actor FROM quality_history').get().actor,root.id);
+  save({action,group:'capacity',changes:{headroomMiB:4096}});
+  save({action,group,changes:null});
+  assert.deepEqual(read().settings.health,before.settings.health);
+  assert.equal(read().settings.capacity.headroomMiB,4096);
+});
+
+test('consecutive attributed incidents obey the configured window and preserve active expiry after edits',t=>{
+  const {save,db,now}=fixture(t),model='other/model';
+  save({action:'policy',group:'health',changes:{rejections:2,windowMinutes:1,cooldownMinutes:3}});
+  function signal(offset,incident){
+    db.prepare('INSERT INTO quality_delivery VALUES(?,?,?,?)').run('id'+offset,model,now+offset,Number(incident));
+    recordHealth(db,model,incident,now+offset);
+  }
+  signal(-60000,true);
+  signal(0,true);
+  assert.equal(blockedRoute(db,model,now),false);
+  signal(1,false);
+  signal(2,true);
+  assert.equal(blockedRoute(db,model,now+2),false);
+  signal(3,true);
+  assert.equal(blockedRoute(db,model,now+3),true);
+  save({action:'policy',group:'health',changes:null});
+  assert.equal(blockedRoute(db,model,now+180002),true);
+  assert.equal(blockedRoute(db,model,now+180003),false);
+  signal(180004,true);
+  assert.equal(blockedRoute(db,model,now+180004),false);
+});
+
+test('free review signals use configured time buckets and call windows without auto-blocking or affecting paid access',t=>{
+  const {read,save,db,now,work,ai,advance}=fixture(t);
+  const when=Math.floor(now/60000)*60000;
+  for(const [id,at] of [['a',when],['b',when-1]])work(id,'reply','one',at);
+  const call=db.prepare("INSERT INTO token_calls VALUES(?,'two',?,'chat',?,1,50,50,'actual')");
+  const plan=read().freePlan;
+  call.run('x',plan,now);
+  call.run('y',plan,now-61000);
+  save({action:'policy',group:'abuse',changes:{holdMinutes:9,bucketMinutes:1,lookbackMinutes:3,
+    submissions:4,duplicates:2,calls:2,callWindowMinutes:1}});
+  assert.deepEqual(read().abuse,[]);
+  work('c','reply','one',when);
+  call.run('z',plan,now);
+  assert.deepEqual(read().abuse.map(x=>x.handle).sort(),['kareem','salma']);
+  assert.equal(ai.select(plan,'chat','one').route,'chat');
+  assert.throws(()=>save({action:'hold',handle:'salma',minutes:1441}),/invalid/);
+  save({action:'hold',handle:'salma',minutes:read().settings.abuse.holdMinutes});
+  assert.equal(read().abuse.find(x=>x.handle==='salma').until,now+9*60000);
+  assert.throws(()=>ai.select(plan,'chat','one'),/too_many/);
+  db.exec("INSERT INTO memberships(user,plan) VALUES('one','Plus'),('two','Plus')");
+  assert.equal(ai.select('Plus','chat','one').route,'chat');
+  assert.throws(()=>save({action:'hold',handle:'kareem',minutes:9}),/invalid/);
+  save({action:'hold',handle:'salma',minutes:0});
+  advance(10*60000);
+  assert.deepEqual(read().abuse,[]);
+});
+
+test('capacity controls change the estimate and event window, keeping scheduler safeguards intact',t=>{
+  const {read,save,db,work,now,center}=fixture(t);
+  const old=now-7200000;
+  work('old','agent','one',old);
+  db.prepare("INSERT INTO agent_jobs VALUES('old','one','running',?,?)").run(old,old);
+  db.prepare("UPDATE agent_jobs SET state='complete',updated=? WHERE id='old'").run(old+1000);
+  assert.equal(read().capacity.samples,1);
+  const scheduler=db.prepare('SELECT * FROM operation_policy').all();
+  save({action:'policy',group:'capacity',changes:{windowHours:1,perJobMiB:4096,headroomMiB:1024}});
+  const c=read().capacity;
+  assert.deepEqual([c.spare,c.samples,c.p95,c.peakUsers],[1,0,null,0]);
+  assert.deepEqual(db.prepare('SELECT * FROM operation_policy').all(),scheduler);
+  assert.equal(center.read(root,{...runtime,runtime:null}).capacity.spare,null);
+  assert.equal(center.read(root,{...runtime,policy:{paused:true}}).capacity.spare,0);
+  save({action:'policy',group:'capacity',changes:{headroomMiB:10000}});
+  assert.equal(read().capacity.spare,0);
 });

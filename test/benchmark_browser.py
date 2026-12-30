@@ -23,7 +23,7 @@ def exercise(origin, database):
     with sqlite3.connect(database) as db:
         db.execute("INSERT INTO users(id,handle,salt,hash) VALUES(?,?,?,?)", ("op", "operator_l", salt, digest.hex()))
         now = int(time() * 1000)
-        lab = dict(version=1, at=now, remaining=450, guard=False, armed=False, staging=True,
+        lab = dict(version=1, applied=dict(daily=450), at=now, remaining=450, guard=False, armed=False, staging=True,
                    exceptions=[], total=1, candidates=[fixture])
         db.execute("INSERT INTO evaluation_status VALUES(1,?,?)", (now, json.dumps(dict(lab=lab))))
     with sync_playwright() as p:
@@ -45,8 +45,16 @@ def exercise(origin, database):
         section = page.locator("#center")
         section.get_by_role("button", name="AI & costs", exact=True).click()
         panel = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Model Benchmark Lab"))
-        panel.locator("summary").click()
+        panel.locator(":scope > summary").click()
         expect(panel.get_by_label("Model", exact=True)).to_have_value(target)
+        panel.get_by_text("Evaluation and retest policy", exact=True).click()
+        panel.get_by_label("Lab calls per rolling day").fill("148")
+        with page.expect_response(lambda r: r.url.endswith("/api/admin/ai/benchmark")) as changed:
+            panel.get_by_role("button", name="Save evaluation policy").click()
+        assert changed.value.ok
+        expect(panel).to_contain_text("Waiting for the router to apply the policy")
+        expect(panel.get_by_label("Lab calls per rolling day")).to_have_value("148")
+        panel.get_by_text("Evaluation and retest policy", exact=True).click()
         panel.get_by_label("Rounds per check").select_option("3")
         expect(panel).to_contain_text("Suite call budget 81")
         with page.expect_response(lambda r: r.url.endswith("/api/admin/ai/benchmark")) as action:

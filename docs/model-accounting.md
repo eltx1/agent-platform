@@ -31,43 +31,66 @@ The money figures use USD and do not change a member's quota.
   total. Clearing it with a new reference reverses it. Changes retain an
   audit record. Reports show no guessed breakdown by day or plan.
 
-### Variable route forecasts
+### Connection tariffs and forecasts
 
-Admin → AI also joins the chosen UTC month's ledger to the relay measurements
-by the unique settled call ID. A positive router estimate covers only a call
-without a recorded cost. Explicit zero tariffs and fractional rates take priority.
-Route totals show the covered fraction. Estimates do not change past receipts,
-user balances, or recorded margin. There is no extrapolation from recent averages.
-If an older telemetry table lacks the estimate column or a single-column
-primary key on the work ID, reporting omits estimates and retains ledger totals.
+Open **Operations & quality → Model tariffs**. The signed evaluator supplies
+the current model inventory and opaque connection fingerprints. Changing
+credentials can change a fingerprint. Check the model and connection before
+recording a rate. A name containing “free” provides no pricing evidence.
 
-The forecast combines priced costs and available estimates only when all costs
-and receipts are accounted for and no invoice overrides the month. Counts of
-remaining unknown calls exclude estimates. Open holds and missing receipts are
-shown separately. The API reports forecast costs and margin in microdollars,
-and per-group quoteNanoUSD in nanodollars. Unavailable totals are null.
+The registry accepts two sources.
 
-### Direct-route references checked 2026-12-22
+- A signed OmniRoute observation with validated input, output and cache rates
+  can renew an automatic tariff for up to ten minutes. A price change ends the
+  previous interval. Lost updates leave gaps. Zero-only router rates are ignored.
+- An administrator can record a documented flat text tariff for a verified
+  connection, including a connection with a retained receipt. Enter USD per
+  million tokens for all three rates, a short source reference without secrets
+  and UTC start and end times. The end is exclusive. Repeat the ordinary input
+  rate for cache reads billed at that rate. Enter zero only when the terms
+  confirm zero cost. Tiered pricing and separate cache writes need additional
+  evidence. Overlapping terms are rejected. To correct a mistake, revoke its
+  row and record the corrected interval. Changes are audited.
 
-These public Standard API rates are USD per million text tokens for requests up
-to 272,000 input tokens. They apply only if the named model and billing terms
-match the provider receipt. They do not establish which target handled a call.
+The single-request calculator uses currently active connection tariffs.
+Historical forecasts apply the following precedence once per ledger key.
 
-| Direct model | Input | Cache read | Output | Write 30 min | Write 12 h |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [openai/gpt-6-luna](https://developers.openai.com/api/docs/models/gpt-6-luna) | 0.10 | 0.01 | 0.50 | 0.125 | 0.25 |
-| [openai/gpt-6.2-astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra) | 8.00 | 0.40 | 40.00 | 10.00 | 20.00 |
+1. Use the original admission cost, including any residual and explicit zero.
+2. Otherwise use one positive OmniRoute quote in nanodollars from the relay,
+   native receipt or retained archive. An absent or non-unique telemetry table
+   cannot multiply calls.
+3. Otherwise estimate from the matching connection tariff. The exact model,
+   connection fingerprint and unique routed receipt must agree. Both the
+   receipt and settlement timestamps must fall inside the tariff interval.
+   A discounted cache rate requires an explicit split. Retained evidence
+   outlives the short-lived model observations.
+4. Leave the remainder unknown. A session pin or token counters alone cannot
+   identify the billing connection. Historical calls lacking evidence stay
+   incomplete even after the registry gains a new price.
 
-Above the threshold, these Standard input and cache rates double and output
-rates increase by 50% for the entire request. Check [processing tiers](https://developers.openai.com/api/docs/pricing)
-and [write retention](https://developers.openai.com/api/docs/guides/prompt-caching)
-before using a fixed rate. For example, at 10,000 input tokens including
-2,000 cache reads, 1,000 output tokens and no writes, the short Standard
-costs are $0.00132 for Luna and $0.10480 for Astra.
+No forecast modifies a ledger entry, user quota, invoice or recorded margin.
+The projected total requires complete coverage and no overriding invoice.
+Missing payment fees keep both margins pending even if the model cost is
+known. The API returns costs and margins in microdollars, with per-group
+`quoteNanoUSD` in nanodollars. Unavailable totals are null.
 
-Never copy a target's price onto the `chat` or `agent` combinations. Their
-order and fallback targets are controlled in OmniRoute. Require the appropriate
-NVIDIA contract for [Kimi](https://build.nvidia.com/moonshotai/kimi-k3_1-pro/build)
-and [Nemotron](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b).
-For `agy/` aliases, check the connected account's terms before treating them
-as metered Gemini API requests.
+### Historical routing comparison
+
+In **Operations & quality → Routing simulator**, select a plan, channel,
+workload and enabled candidate route. The read-only comparison takes up to
+5,000 recent calls from 14 days. It excludes pinned accounts and unclassified
+tasks. The direct-route comparison covers only calls that would move.
+The per-model history includes unchanged routes and separates recorded,
+router-quoted, tariff-estimated and unknown calls.
+
+Each eligible member of a freshly reported combo gets its own scenario for
+the entire selected workload, including unchanged calls. Each row applies the
+current connection rate to the same token counts. The candidate subtotal
+shows all covered calls. Savings use only pairs with costs on both sides.
+Member rows are alternatives and must never be summed. The comparison makes
+no model requests, predicts no traffic weights or fallback ordering, checks
+no quota eligibility and never changes routing.
+
+The performance panel's executor totals count each covered invocation once.
+The separate cost per successful task includes reviewers and other calls on
+fully covered jobs. Adding these two measures would duplicate spend.

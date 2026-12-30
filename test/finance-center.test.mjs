@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHmac} from 'node:crypto';
 import {Readable} from 'node:stream';
-import {platform} from '../lib/platform.mjs';
+import {platform,membershipFor,freePlan} from '../lib/platform.mjs';
+import {rememberIdentity,syncTariffs} from '../lib/price-evidence.mjs';
 import {subscriptionEvents} from '../lib/subscriptions.mjs';
 import {aiControl} from '../lib/ai-control.mjs';
 import {observeModel} from '../lib/model-performance.mjs';
@@ -90,6 +91,7 @@ test('32 reports aggregate retries and reviews once, preserve attribution, and d
   db.prepare("INSERT INTO agent_jobs VALUES('zero','a','running',?,?)").run(now,now);
   assert.equal(read('call',{task:'pending'}).items[0].gaps,1);
   assert.equal(read('call',{task:'zero'}).items[0].gaps,1);
+  assert.equal(read('statement').coverage.issues.receipt,2);
   budget.settle('pending','b',{total_tokens:90},()=>{});
   const missing=read('call',{task:'pending'}).items[0];
   assert.equal(missing.gaps,1);assert.equal(missing.unknown,1);assert.equal(missing.tokens,90);
@@ -144,6 +146,189 @@ test('33 incomplete settlement evidence and overlapping entitlements never imply
   assert.equal(result.find(r=>r.ref).calls,0);
   assert.equal(result.find(r=>!r.ref).calls,1);
   assert.ok(result.every(r=>r.net===null));
+});
+
+const day=new Date(now).toISOString().slice(0,10),month=day.slice(0,7);
+const statement=(...rows)=>({action:'previewFees',month,
+  csv:['provider,transaction_id,day_utc,kind,amount_usd,fee_usd',...rows].join('\r\n')});
+const match=`web,private-receipt,${day},income,12.99,0.30`;
+const omitted={...payment,settlement:{...payment.settlement,feeCents:undefined}};
+const apply=(request,preview)=>({...request,action:'applyFees',fingerprint:preview.fingerprint,confirm:true});
+
+test('33 monthly statement reconciles signed fees and partial contributions to the invoice with exact fractional USD',async t=>{
+  const {read,bill,call,db}=fixture(t);
+  assert.equal(read('statement').amountsUSD.net,null);
+  const send=signed(t,bill);
+  await send(payment);
+  await send({...payment,revision:2,settlement:{...payment.settlement,id:'refund',kind:'refund',cents:75,feeCents:0}});
+  call('account/1','a');
+  call('other/1','b',{...paid,input:.01},{prompt_tokens:1,completion_tokens:0});
+  const cash=db.prepare("INSERT INTO ai_cash VALUES(?,?,?,'sensitive-note',?)");
+  cash.run('private-manual','income',200,now);
+  cash.run('private-refund','refund',50,now);
+  cash.run('private-operations','expense',100,now);
+  cash.run('previous','income',2200,Date.parse(month+'-01')-1);
+  const report=read('statement');
+  assert.doesNotMatch(JSON.stringify(report),/private|sensitive/);
+  assert.equal(report.items.length,6);
+  const fee=report.items.find(x=>x.source==='fee');
+  const receipt=report.items.find(x=>x.ref===fee.linked);
+  assert.equal(receipt.fee,30);
+  assert.equal(receipt.subscription,read('profit',{handle:'salma'}).items[0].ref);
+  assert.equal(report.coverage.unassigned,1);
+  assert.deepEqual(report.amountsUSD,{
+    receipts:'12.24',fees:'0.30',linkedCost:'0.00019',subscriptionPartial:'11.93981',
+    manual:'1.50',operating:'1.00',feeDifference:'0.00',otherCost:'0.0000000001',
+    partial:'12.4398099999',known:'0.0001900001',invoice:null,discrepancy:null,invoiceRemainder:null,net:'12.4398099999'
+  });
+  const invoice=db.prepare("INSERT INTO ai_invoice_totals VALUES(?,?,?,'private-invoice',?)");
+  invoice.run(1,month,50,now);
+  assert.equal(read('statement').amountsUSD.discrepancy,'0.4998099999');
+  assert.equal(read('statement').amountsUSD.net,'11.94');
+  invoice.run(2,month,0,now);
+  assert.equal(read('statement').amountsUSD.discrepancy,'-0.0001900001');
+  assert.equal(read('statement').amountsUSD.net,'12.44');
+  call('other/2','b',{...paid,input:null});
+  assert.equal(read('statement').amountsUSD.discrepancy,null);
+  assert.equal(read('statement').amountsUSD.invoiceRemainder,'-0.0001900001');
+  assert.equal(read('statement').amountsUSD.net,'12.44');
+  invoice.run(3,month,null,now);
+  assert.equal(read('statement').amountsUSD.net,null);
+  db.exec("UPDATE ai_cash SET cents=31 WHERE receipt LIKE 'fee/%'");
+  const broken=read('statement');
+  assert.equal(broken.amountsUSD.feeDifference,'0.01');
+  assert.ok(broken.broken);
+  assert.ok(read('profit',{handle:'salma'}).items[0].reasons.includes('broken'));
+});
+
+test('33 operator-only preview fills missing fees once, including explicit zero, without new access or gross receipts',async t=>{
+  const {bill,read,save,finance,db,ai}=fixture(t);
+  const send=signed(t,bill);
+  await send(omitted);
+  const refund={...payment,revision:2,settlement:{...omitted.settlement,id:'second',kind:'refund',cents:300}};
+  await send(refund);
+  const request=statement(match,`web,second,${day},refund,3,0`);
+  assert.throws(()=>finance.write(outsider,request),{status:403});
+  const sources=()=>db.prepare('SELECT * FROM billing_sources').all();
+  const access=sources(),preview=save(request);
+  assert.equal(preview.newFees,2);assert.equal(preview.feeCents,30);assert.equal(preview.conflicts,0);
+  assert.doesNotMatch(JSON.stringify(preview),/private-receipt|private-sub|second/);
+  assert.equal(read('statement').missingFees,2);
+  assert.equal(read('statement').amountsUSD.net,null);
+  assert.equal(ai.read(op,month).financials.margin,null);
+  const operation=apply(request,preview);
+  assert.throws(()=>save({...operation,confirm:false}),{status:400});
+  assert.throws(()=>save({...operation,csv:request.csv.replace('0.30','0.31')}),{status:409});
+  assert.throws(()=>finance.write(outsider,operation),{status:403});
+  assert.equal(db.prepare('SELECT count(*) n FROM billing_fees').get().n,0);
+  db.exec(`CREATE TRIGGER abort_last_fee BEFORE INSERT ON billing_fee_statements
+    WHEN NEW.receipt='web/second' BEGIN SELECT RAISE(ABORT,'last row failed'); END`);
+  assert.throws(()=>save(operation),/last row failed/);
+  assert.equal(db.prepare('SELECT count(*) n FROM billing_fees').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM ai_cash').get().n,2);
+  db.exec('DROP TRIGGER abort_last_fee');
+  assert.deepEqual(save(operation),{ok:true});
+  assert.throws(()=>save(operation),{status:409});
+  assert.equal(save(request).newFees,0);
+  await send(omitted);await send(refund);await send(payment);
+  await assert.rejects(send({...payment,settlement:{...payment.settlement,feeCents:31}}),{status:409});
+  assert.deepEqual(sources(),access);
+  assert.equal(db.prepare('SELECT count(*) n FROM billing_fees').get().n,2);
+  assert.equal(db.prepare('SELECT count(*) n FROM ai_cash').get().n,3);
+  assert.equal(db.prepare("SELECT count(*) n FROM audit WHERE action='finance-applyFees'").get().n,1);
+  assert.equal(read('statement').amountsUSD.net,'9.69');
+  assert.equal(read('statement').groups.find(x=>x.source==='settlement').imported,2);
+  assert.equal(read('profit').items[0].net,9690000);
+  assert.equal(ai.read(op,month).financials.margin,9690000);
+});
+
+test('33 rejects duplicate, invalid, unmatched or stale CSV as a batch and never overwrites a signed amount',async t=>{
+  const {bill,save,db,read}=fixture(t);
+  const send=signed(t,bill);
+  await send(omitted);
+  const request=statement(match);
+  for(const invalid of [statement(match,match),statement(match.replace(day,month+'-32')),
+    statement(match.replace('0.30','')),statement(match.replace('0.30','-2')),statement(match.replace('0.30','1e3')),
+    statement(match.replace('12.99','0')),statement(match.replace('12.99','12.990')),
+    statement(match.replace('private-receipt','=unsafe')),statement(...Array(201).fill(match)),{...request,csv:'x'.repeat(24001)}])
+    assert.throws(()=>save(invalid),{status:400});
+  const stale=apply(request,save(request));
+  db.exec('UPDATE ai_version SET version=version+1');
+  assert.throws(()=>save(stale),{status:409});
+  const unknown=statement(match,match.replace('private-receipt','other'));
+  const preview=save(unknown);
+  assert.equal(preview.conflicts,1);assert.equal(preview.items[1].status,'missing');
+  assert.throws(()=>save(apply(unknown,preview)),{status:409});
+  await send({...payment,revision:2,settlement:{...payment.settlement,id:'other'}});
+  await assert.rejects(send({...payment,revision:2,settlement:{...omitted.settlement,id:'other'}}),{status:409});
+  const conflict=statement(match,match.replace('private-receipt','other').replace('0.30','0.40'));
+  assert.equal(save(conflict).items[1].status,'conflict');
+  assert.throws(()=>save(apply(conflict,save(conflict))),{status:409});
+  assert.equal(read('statement').missingFees,1);
+  assert.equal(read('statement').amountsUSD.fees,'0.30');
+});
+
+test('32 keeps separate router evidence after telemetry rotation with unknown identity and excludes known free charges',t=>{
+  const {db,read,call}=fixture(t);
+  call('quoted/1','a',{...paid,input:null});
+  call('quoted/2','a',{...paid,input:null});
+  call('quoted/3','a',basic);
+  for(const work of ['quoted/1','quoted/2','quoted/3'])observeModel(db,work,{}, {channel:'agent',kind:'coding'});
+  db.exec(`UPDATE model_sources SET quote=1 WHERE work='quoted/2';
+    INSERT INTO relay_timings VALUES('quoted/1',375),('quoted/2',-1),('quoted/3',30000);
+    DELETE FROM relay_timings;
+    DELETE FROM model_observations`);
+  const row=read('account').items[0],report=read('statement');
+  assert.equal(row.quoted,2);assert.equal(row.priced,1);assert.equal(row.noPrice,0);
+  assert.equal(row.estimate,.376);assert.equal(row.tariffed,0);
+  assert.equal(report.coverage.routerUSD,'0.000000376');
+  assert.equal(report.amountsUSD.net,null);
+  assert.equal(report.amountsUSD.known,'0.00');
+});
+
+test('32 finance labels price evidence individually and never bills a matching registry tariff',t=>{
+  const {db,read,call}=fixture(t);
+  const target={model:'tenant/changing',fingerprint:'a'.repeat(64),
+    tariff:{input:2,output:4,cached:2,source:'Fixture statement',from:now-10000,until:now+60000}};
+  for(const work of ['adaptive/1','adaptive/2','adaptive/3']){
+    call(work,'a',{...paid,input:null});
+    observeModel(db,work,{provider:'tenant',model:'changing'},{channel:'agent',kind:'coding'});
+    rememberIdentity(db,work,target.model,work==='adaptive/3'?'b'.repeat(64):target.fingerprint);
+  }
+  syncTariffs(db,[target],now);
+  db.exec("INSERT INTO relay_timings VALUES('adaptive/2',9); DELETE FROM model_observations");
+  const row=read('model').items[0],r=read('statement');
+  assert.equal(row.model,target.model);
+  assert.equal(row.quoted,1);assert.equal(row.tariffed,1);assert.equal(row.noPrice,1);
+  assert.equal(row.cost,0);assert.equal(row.tariffEstimate,380);
+  assert.equal(r.coverage.tariffEstimate,380);assert.equal(r.coverage.routerUSD,'0.000000009');
+  assert.deepEqual(r.coverage.issues,{receipt:0,usage:0,identity:0,rate:1,cache:0});
+  assert.equal(read('call').items.find(x=>x.work==='adaptive/3').priceIssue,'rate');
+  assert.equal(r.amountsUSD.net,null);
+  db.prepare('UPDATE ai_tariffs SET revoked=?').run(now);
+  assert.equal(read('statement').coverage.noPrice,2);
+});
+
+test('33 custom plan activity and billing priority agree across member access and operator counts without assuming a price',async t=>{
+  const {db,bill,read}=fixture(t),send=signed(t,bill);
+  const previous=process.env.PLATFORM_ADMIN_ID;
+  process.env.PLATFORM_ADMIN_ID=op.id;
+  t.after(()=>{if(previous===undefined)delete process.env.PLATFORM_ADMIN_ID;else process.env.PLATFORM_ADMIN_ID=previous});
+  db.exec("INSERT INTO plans VALUES('RegionalX',100,150,0)");
+  const product=platform(db,5);
+  const counts=()=>product.get('/api/admin',op,new URLSearchParams()).planCounts;
+  assert.equal(counts().RegionalX,0);
+  for(const plan of [freePlan,'Missing'])await assert.rejects(send({...payment,plan}),{status:400});
+  await send({...payment,plan:'RegionalX'});
+  assert.equal(counts().RegionalX,1);assert.equal(membershipFor(db,'a').code,'RegionalX');
+  assert.equal(read('profit').items[0].net,12690000);
+  await send({...payment,subscription:'multi',plan:'Business',until:now+60000,settlement:null});
+  assert.equal(counts().Business,1);assert.equal(membershipFor(db,'a').code,'Business');
+  db.exec("INSERT INTO billing_priorities VALUES('RegionalX',4)");
+  platform(db,5);
+  assert.equal(counts().RegionalX,1);assert.equal(product.entitlement('a').code,'RegionalX');
+  db.exec("INSERT INTO memberships VALUES('a','Plus',NULL,NULL,NULL)");
+  assert.equal(counts().Plus,1);assert.equal(membershipFor(db,'a').code,'Plus');
 });
 
 test('34 direct routes share one atomic per-provider budget, block cross-plan fallback and retain usage after edits',t=>{
@@ -264,4 +449,27 @@ test('32 background reports read a consistent WAL snapshot and limit concurrency
   }finally{db.exec('ROLLBACK')}
   await assert.rejects(finance.readAsync(op,{month:'invalid'}),{status:400});
   assert.equal((await finance.readAsync(op,{view:'quota'})).strict.length,0);
+});
+
+test('34 signed account snapshots close a free pool on credential change and stale quota, without replenishing consumption',t=>{
+  const {db,save,budget,read,call}=fixture(t);
+  db.exec("CREATE TABLE evaluation_status(id INTEGER PRIMARY KEY,at INTEGER,report TEXT); INSERT INTO plans VALUES('NewTier',12,34,0)");
+  const sync=(key,at=now,pct=93)=>db.prepare('INSERT OR REPLACE INTO evaluation_status VALUES(1,?,?)')
+    .run(at,JSON.stringify({targets:[{model:basic.route,fingerprint:key.repeat(64),windows:[{percent:pct,at}]}]}));
+  sync('a');
+  save({...defaults,cap:4,warning:80});
+  assert.ok(read('quota').plans.includes('NewTier'));
+  call('eligible','a',basic);
+  assert.equal(read('quota').pools[0].state,'low');
+  sync('b');
+  assert.throws(()=>budget.hold('changed','a',basic,30,3,now),{status:403});
+  const edit={action:'update',pool:'trial',version:1,start,cap:4,paused:false,baseline:0,confirm:true};
+  assert.throws(()=>save(edit),{status:409});
+  save({...edit,rebind:true,observedAt:now});
+  assert.equal(read('quota').pools[0].remaining,3);
+  sync('b',now,0);
+  assert.throws(()=>budget.hold('empty','a',basic,30,3,now),{status:403});
+  sync('b',now-604000);
+  assert.throws(()=>budget.hold('offline','a',basic,30,3,now),{status:403});
+  assert.equal(read('quota').pools[0].remaining,3);
 });

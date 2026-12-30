@@ -2,18 +2,22 @@
 No paid connection, operator profile, or external service is required.
 """
 from hashlib import scrypt
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep, time
 import os
+import hmac
+import json
 import secrets
 import socket
 import sqlite3
 import subprocess
 from playwright.sync_api import expect, sync_playwright
+from pricing_browser import exercise_prices
 
 
-def check(origin, db_path):
+def check(origin, db_path, billing_secret):
     now = int(time() * 1000)
     owner = "admin_" + secrets.token_hex(4)
     password, salt = secrets.token_urlsafe(22), secrets.token_hex(16)
@@ -26,9 +30,19 @@ def check(origin, db_path):
         db.execute("INSERT INTO model_observations(work,model,at) VALUES('job/1','sample/direct',?)", (now,))
     with sync_playwright() as p:
         user = p.request.new_context(base_url=origin, ignore_https_errors=True, extra_http_headers={"Origin": origin})
+        stamp = str(now // 1000)
+        payload = json.dumps({"user": "fixture", "provider": "web", "subscription": "demo-sub",
+                              "plan": "Plus", "revision": 1, "until": 0,
+                              "settlement": {"id": "demo-sale", "kind": "income", "currency": "USD",
+                                             "cents": 1250, "occurred": now}})
+        signature = hmac.digest(billing_secret.encode(), (stamp + "." + payload).encode(), "sha256").hex()
+        assert user.post("/api/integrations/subscriptions", data=payload, headers={
+            "x-platform-time": stamp, "x-platform-signature": signature, "Content-Type": "application/json"}).ok
         assert user.post("/api/register", data={"handle": "member_f", "password": password}).ok
         assert user.get("/api/admin/finance").status == 403
         assert user.post("/api/admin/finance", data={"action": "strict"}).status == 403
+        assert user.get("/api/admin/finance?view=statement").status == 403
+        assert user.post("/api/admin/finance", data={"action": "previewFees"}).status == 403
         browser = p.chromium.launch(executable_path=os.environ["CHROME_BIN"], args=["--no-sandbox"])
         page = browser.new_page(ignore_https_errors=True, service_workers="block", locale="en-US", viewport={"width": 360, "height": 790})
         page.set_default_timeout(11000)
@@ -54,6 +68,24 @@ def check(origin, db_path):
         expect(costs.get_by_role("button", name="sample/direct")).to_be_visible()
         profit.locator("summary").click()
         expect(profit.locator("tbody")).to_contain_text("Unassigned")
+        statement = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Reconcile monthly statement"))
+        statement.locator("summary").click()
+        expect(statement.locator(".ai-stats")).to_contain_text("Missing fees1")
+        day = datetime.fromtimestamp(now / 1000, timezone.utc).date()
+        csv = "provider,transaction_id,day_utc,kind,amount_usd,fee_usd\n" + f"web,demo-sale,{day},income,12.50,0.45"
+        statement.get_by_label("Fee statement CSV").set_input_files(
+            {"name": "ledger.csv", "mimeType": "text/csv", "buffer": csv.encode()})
+        statement.get_by_role("button", name="Preview matches").click()
+        expect(statement.get_by_text("New fee", exact=True)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        with page.expect_response(lambda r: "/api/admin/ai?month=" in r.url and r.request.method == "GET") as refreshed:
+            statement.get_by_role("button", name="Record missing fees").click()
+        assert refreshed.value.ok
+        expect(statement.locator("input")).to_have_count(0)
+        statement.locator("summary").click()
+        expect(statement.locator(".ai-stats")).to_contain_text("Missing fees0")
+        expect(statement.get_by_text("$0.45 · Imported", exact=True)).to_be_visible()
+        assert "demo-sale" not in statement.inner_text()
         quota.locator("summary").click()
         quota.get_by_label("Pool ID").fill("trial")
         quota.get_by_label("Free allowance").fill("2")
@@ -67,6 +99,7 @@ def check(origin, db_path):
         quota.get_by_role("button", name="Save limit").click()
         expect(quota.get_by_text("trial · Paused · Requests", exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        exercise_prices(page, section, db_path)
         page.locator("#lang").click()
         page.locator("#adminNav").click()
         # Arabic labels are also exercised via the same authenticated UI.
@@ -74,10 +107,12 @@ def check(origin, db_path):
             section.get_by_role("button", name="الذكاء والتكلفة", exact=True).click()
         section.get_by_text("الحصص المجانية وحدود المزوّدين", exact=True).click()
         expect(section.get_by_text("trial · متوقفة · طلبات", exact=True)).to_be_visible()
+        section.get_by_text("مطابقة كشف الشهر", exact=True).click()
+        expect(section.get_by_text("$0.45 · كشف", exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
         browser.close()
-        print("OK — finance drill-down, incomplete profits, shared pool and pause, Arabic and English, access control")
+        print("OK — finance drill-down, signed statement and fees, incomplete profits, shared pool and pause, Arabic and English, access control")
 
 
 with TemporaryDirectory(prefix="finance-center-") as temp:
@@ -100,6 +135,7 @@ with TemporaryDirectory(prefix="finance-center-") as temp:
     db_path = Path(temp) / "finance.sqlite"
     settings = dict(PATH=os.environ["PATH"], PORT=str(port), LORD_NOVNC_ROOT=temp, DB_PATH=str(db_path), APP_ORIGIN=origin, PLATFORM_ADMIN_ID="fixture",
                     LORD_TENANT_LIVE="1", LORD_PRIVATE_BROWSER="1", LORD_TENANT_OWNERS="*", LORD_TENANT_KEY="x" * 32)
+    settings["BILLING_ADAPTER_SECRET"] = secrets.token_hex(32)
     server = subprocess.Popen(["node", "--import", str(preload), "server.mjs"], env=settings)
     try:
         for _ in range(100):
@@ -110,7 +146,7 @@ with TemporaryDirectory(prefix="finance-center-") as temp:
                 break
             except OSError:
                 sleep(.1)
-        check(origin, db_path)
+        check(origin, db_path, settings["BILLING_ADAPTER_SECRET"])
     finally:
         server.terminate()
         server.wait(timeout=10)

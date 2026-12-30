@@ -188,6 +188,27 @@ with sync_playwright() as p:
     section.get_by_text('Operations & quality',exact=True).click()
     panel=section.locator('details.ops-center')
     expect(panel.get_by_text('Peak concurrent users',exact=False)).to_be_visible()
+    # The real admin endpoint must round-trip each section independently.
+    for tab, key, value in [('Capacity', 'headroomMiB', '256'), ('Model health', 'rejections', '3'),
+                            ('Abuse protection', 'duplicates', '6')]:
+        panel.get_by_role('button', name=tab, exact=True).click()
+        editor = panel.get_by_text('Adjust settings', exact=True)
+        editor.click()
+        control = panel.locator('input[name="' + key + '"]')
+        initial = control.input_value()
+        assert initial != value
+        control.fill(value)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), tab
+        for button, expected in [('Save settings', value), ('Reset section', initial)]:
+            page.once('dialog', lambda d: d.accept())
+            with page.expect_response(lambda r: r.url.endswith('/api/admin/quality') and r.request.method == 'GET') as fresh:
+                with page.expect_response(lambda r: r.url.endswith('/api/admin/quality') and r.request.method == 'POST') as saved:
+                    panel.get_by_role('button', name=button, exact=True).click()
+            assert saved.value.ok and fresh.value.ok
+            expect(control).to_be_hidden()
+            editor.click()
+            expect(control).to_have_value(expected)
+        expect(panel.get_by_role('button', name='Reset section', exact=True)).to_be_disabled()
     for tab in ['Model health','Routing simulator','Abuse protection','Failure analysis','User satisfaction','Change log','Feature flags']:
         panel.get_by_role('button',name=tab,exact=True).click()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), tab
@@ -346,6 +367,13 @@ with sync_playwright() as p:
     expect(section.get_by_text('حسابات معزولة')).to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path='artifacts/admin-arabic.png', full_page=True)
+    section.get_by_role('button', name='الذكاء والتكلفة', exact=True).click()
+    section.get_by_text('التشغيل وجودة النتائج', exact=True).click()
+    panel.get_by_role('button', name='إساءة الاستخدام', exact=True).click()
+    panel.get_by_text('ضبط الإعدادات', exact=True).click()
+    expect(panel.get_by_role('button', name='حفظ الإعدادات', exact=True)).to_be_disabled()
+    expect(panel.get_by_label('العناوين المتطابقة في الشريحة')).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     # The web-only runner has no model relay. Exercise the isolated-mode
     # controls using response fixtures, without enabling real subscriptions.
     demo_context = browser.new_context(locale='en-US', storage_state=page.context.storage_state())

@@ -1,5 +1,6 @@
+import {policyEditor} from './quality-policy.js';
 // Load operational data only when the operator actually opens the center.
-export function qualityPanel({section,el,tr:t,request,active,report}){
+export function qualityPanel({section,el,tr:t,request,active,report,reload,openTariffs}){
   const panel=section(t('التشغيل وجودة النتائج','Operations & quality'));
   const menu=el('div',null,'ops-nav'),body=el('div',null,'ops-view'),message=el('small');
   panel.classList.add('ops-center');message.setAttribute('role','status');
@@ -7,14 +8,14 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
   const plans=report.plans.map(r=>r.plan).filter(Boolean),na='—';
   const fmt=x=>x==null?na:new Date(x).toLocaleString();
   const sec=x=>x==null?na:(x/1000).toFixed(1)+' s';
-  const usd=x=>x==null?na:new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:8}).format(x);
+  const usd=x=>x==null?na:new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:10}).format(x);
   let info,tab=0,busy=false;
   const btn=(name,action)=>{
     const b=el('button',name);b.type='button';b.onclick=action;return b;
   };
   const text=(s,cls='muted')=>body.append(el('p',s,cls));
-  function table(head,rows){
-    if(!rows.length)return text(t('لا توجد بيانات في الفترة دي.','No matching records for this period.'));
+  function table(head,rows,parent=body){
+    if(!rows.length)return parent.append(el('p',t('لا توجد بيانات في الفترة دي.','No matching records for this period.'),'muted'));
     const sc=el('div',null,'cost-scroll'),table=el('table'),row=el('tr'),h=el('thead'),b=el('tbody');
     sc.tabIndex=0;
     for(const name of head){const n=el('th',name);n.scope='col';row.append(n)}
@@ -29,7 +30,7 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
       }
       b.append(line);
     }
-    table.append(h,b);sc.append(table);body.append(sc);
+    table.append(h,b);sc.append(table);parent.append(sc);
   }
   function field(parent,name,options){
     const label=el('label',name),x=el(options?'select':'input');
@@ -57,33 +58,43 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
     busy=true;
     try{
       await request('/api/admin/quality',{...data,revision:info.revision});
+      if(reload&&data.action.startsWith('tariff')){await reload(report.month,true);return}
       busy=false;await load();
     }catch{
       message.textContent=t('لم يتم تأكيد التغيير. حدّث البيانات وراجع الاختيار.','Change unconfirmed. Refresh and check your selection.');
     }finally{busy=false}
   }
+  const settings=group=>policyEditor({group,body,el,t,info,save});
   function capacity(){
     const c=info.capacity;
     tiles([[t('مهام جارية','Running'),c.running],[t('المهام المنتظرة','Queued'),c.queued],[t('مستخدمون منتظرون','Waiting users'),c.waiting],
       [t('سقف العامل','Worker limit'),c.ceiling],[t('سعة إضافية تقديرية','Est. extra starts'),c.spare],
       [t('أطول انتظار','Oldest wait'),sec(c.oldest)],[t('ذاكرة متاحة','Available MiB'),c.availableMiB],[t('حالة الجدولة','Scheduling'),c.status]]);
-    text(t('التقدير مبني على الذاكرة المتاحة وسقف العامل. قرار القبول النهائي لخدمة التشغيل. الذروة مقاسة خلال آخر ٢٤ ساعة.','Estimated from available memory and worker slots. The runtime makes final admission decisions. Peaks cover the last 24h.'));
+    const p=info.settings.capacity;
+    text(t(`الذروة وأزمنة التنفيذ خلال ${p.windowHours} ساعة. تقدير السعة يخصم ${p.headroomMiB} ميبيبايت احتياطيًا ويخصص ${p.perJobMiB} لكل مهمة حتى سقف العامل. لا يغيّر قرار التشغيل.`,
+      `Peak and durations cover ${p.windowHours}h. Estimates reserve ${p.headroomMiB} MiB and count ${p.perJobMiB} MiB per job up to the worker limit. Scheduling stays independent.`));
+    settings('capacity');
     tiles([[t('ذروة المستخدمين المتزامنين','Peak concurrent users'),c.peakUsers],[t('ذروة المهام','Peak active tasks'),c.peakJobs],
-      [t('مهام مكتملة','Completed'),c.completed],['P50',sec(c.p50)],['P95',sec(c.p95)],[t('عينات التنفيذ','Timed completions'),c.samples]]);
+      [t('مكتملة خلال ٢٤ ساعة','Completed in 24h'),c.completed],['P50',sec(c.p50)],['P95',sec(c.p95)],[t('عينات التنفيذ','Timed completions'),c.samples]]);
     if(c.partial)text(t('آخر ٢٠ ألف حدث فقط.','Latest 20,000 transitions only.'));
   }
   function health(){
-    text(t('آخر ٢٤ ساعة. أربع حالات عطل متتالية مؤكدة خلال ٥ دقائق توقف الموديل ١٠ دقائق. الاستبعاد من مجموعات التوجيه المُدارة ينتظر المزامنة مع المقيّم الخاص. يبقى آخر بديل متاح عند تعطل المجموعة بالكامل.',
-      'Last 24h. Four consecutive attributed access or server errors in 5 minutes trigger a 10-minute hold. Managed pools update on the next evaluator sync and keep a last route if all alternatives fail.'));
+    const p=info.settings.health;
+    text(t(`آخر ٢٤ ساعة. عدد الأعطال المتتالية المؤكدة اللازم للإيقاف هو ${p.rejections} خلال ${p.windowMinutes} دقيقة. يستمر الإيقاف ${p.cooldownMinutes} دقيقة. تتحدّث المجموعات المُدارة عند المزامنة التالية ويُحفظ آخر بديل عند تعطل المجموعة.`,
+      `Last 24h. A run of ${p.rejections} confirmed incidents within ${p.windowMinutes} min triggers a ${p.cooldownMinutes} min hold. Managed pools update on the next evaluator sync and keep a final route if all alternatives fail.`));
+    settings('health');
     text(t('آخر مزامنة للمقيّم ','Last evaluator sync ')+fmt(info.evaluator?.at));
     const exceptions=info.evaluator?.exceptions||[];
     if(exceptions.length)text(t('استثناءات نقص البدائل ','No alternative for ')+exceptions.join(', '),'attention');
     const bar=el('div',null,'suite-row');body.append(bar);
-    const mins=field(bar,t('مدة الإيقاف بالدقائق','Hold minutes'),[10,30,60]);
+    const mins=field(bar,t('مدة الإيقاف اليدوي بالدقائق','Manual hold in minutes'));
+    const {min,max}=info.limits.health.cooldownMinutes;
+    Object.assign(mins,{type:'number',required:true,min,max,step:1,value:p.cooldownMinutes});
     table([t('الموديل','Model'),t('استدعاءات','Calls'),t('أعطال','Incidents'),t('آخر استدعاء','Last seen'),t('متوقف لحد','Held until'),t('التحكم','Control')],
       info.models.map(r=>[r.model,r.calls,r.rejections,fmt(r.last),r.until?fmt(r.until)+' · '+r.source:na,
         btn(r.until?t('إعادة','Restore'):t('إيقاف مؤقت','Hold'),()=>{
-          const minutes=r.until?0:Number(mins.value);
+          if(!r.until&&!mins.reportValidity())return;
+          const minutes=r.until?0:mins.valueAsNumber;
           save({action:'model',model:r.model,minutes},r.model+' · '+(minutes?minutes+' min':t('إعادة الآن؟','Restore now?')));
         })]));
   }
@@ -111,20 +122,89 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
         out.replaceChildren(el('p',t('الكومبو الأساسي ','Base combo ')+r.base+' · '+t('المتأثرة ','Affected ')+r.samples+
           ' · '+t('مسعّرة بالكامل ','Priced pairs ')+r.comparable+' · '+t('مثبتة ','Pinned ')+r.pinned+' · '+t('نفس المسار ','Unchanged ')+r.unchanged+' · '+t('غير مصنفة ','Unclassified ')+r.unknownKind));
         if(r.held)out.append(el('p',t('المسار موقوف حاليًا.','This route is currently held.'),'attention'));
-        if(r.comparable)out.append(el('strong',usd(r.oldUSD)+' → '+usd(r.newUSD)+' · '+t('وفر متوقع للعينة ','Estimated sample savings ')+usd(r.oldUSD-r.newUSD)));
-        else out.append(el('p',t('لا يوجد سعران قابلان للمقارنة في العينة.','No comparable priced pairs in this sample.')));
+        if(r.partial)out.append(el('p',t('العينة مقتصرة على آخر ٥٠٠٠ استدعاء.','Sample limited to the latest 5,000 calls.')));
+        if(r.candidate)out.append(el('p',t('تكلفة المسار المقترح للتغطية المتاحة ','Available candidate subtotal ')+usd(r.candidateUSD)+' · '+r.candidate+'/'+r.samples));
+        if(r.comparable)out.append(el('strong',usd(r.oldUSD)+' → '+usd(r.newUSD)+' · '+t('وفر متوقع للعينة ','Estimated sample savings ')+usd(r.oldUSD-r.newUSD)+
+          t(' · منها تقديرات ',' · Including estimates ')+(r.quotedPairs+r.tariffPairs)));
+        else out.append(el('p',t('لا توجد مقارنة مباشرة بتعريفة موحدة للمسار.','A direct route comparison is unavailable.')));
+        if(r.history?.length){
+          out.append(el('h4',t('الاستدعاءات الفعلية بما فيها نفس المسار','Recorded calls including unchanged routes')));
+          table([t('المسار','Route'),t('الموديل والاتصال','Model and connection'),t('العدد','Calls'),t('مسعّر','Priced'),
+            t('الراوتر','Router'),t('تعريفة','Tariff'),t('مجهول','Unknown'),t('إجمالي المغطّى','Covered subtotal')],
+            r.history.map(x=>[x.route,connection(x),x.calls,x.priced,x.quoted,x.repriced,x.unknown,usd(x.usd)]),out);
+        }
+        if(!r.live)out.append(el('p',t('بيانات أعضاء الكومبو قديمة أو غير متاحة.','Pool membership is stale or unavailable.'),'attention'));
+        if(r.targets?.length){
+          out.append(el('h4',t('مقارنة أعضاء الكومبو','Compare pool members')),
+            el('p',t('كل صف يفترض إرسال العينة كلها لموديل واحد بتعريفته الحالية، ويشمل نفس المسار. الوفر محسوب للاستدعاءات اللي لها سعران فقط. التوزيع الفعلي والبدائل قد تختلف.',
+              'Each row sends the full sample, including unchanged routes, to one member at its current tariff. Savings use paired calls only. Traffic weights and failovers may differ.'),'muted'));
+          table([t('الموديل والاتصال','Model and connection'),t('المصدر','Source'),t('التغطية','Coverage'),t('إجمالي المغطّى','Candidate subtotal'),
+              t('أزواج','Pairs'),t('منها تقديرات','Of which estimates'),t('السابق','Before'),t('المقترح','After'),t('الوفر','Savings')],
+            r.targets.map(x=>[connection(x)+(x.held?t(' · موقوف',' · held'):''),x.source,x.candidate+'/'+(r.samples+r.unchanged),
+              usd(x.candidateUSD),x.comparable,x.quotedPairs+x.tariffPairs,usd(x.oldUSD),usd(x.newUSD),x.comparable?usd(x.oldUSD-x.newUSD):na]),out);
+        }
       }catch{if(token===serial)out.textContent=t('تأكد من تفعيل القناة والمسار.','Check that the plan, channel and route are enabled.')}
       finally{if(token===serial)test.disabled=false}
     };
   }
+  function connection(r){
+    return (r.model||na)+(r.fingerprint?' · '+r.fingerprint.slice(0,12):'');
+  }
+  function tariffs(){
+    const r=info.tariffs;
+    text(t('التعريفة بالدولار لكل مليون توكن نصي للاتصال المحدد. نستخدمها كتقدير عند غياب السعر المسجّل وتقدير الراوتر. لا يتغير رصيد أو إيصال أو مسار.',
+      'USD per million text tokens for a specific connection. Tariffs estimate calls missing both a recorded cost and a router quote. Balances, receipts and routing stay unchanged.'));
+    if(!r.live)text(t('المزامنة قديمة أو متوقفة. تظهر الاتصالات المثبتة بإيصال فقط.','Sync stale or offline. Only connections backed by a receipt are available.'),'attention');
+    if(!r.targets.length)text(t('بانتظار اتصال موثّق من الراوتر.','Awaiting a verified router connection.'));
+    else{
+      text(t('استخدم سعرًا ثابتًا موثّقًا يغطي الفترة كلها. لو قراءة الكاش بنفس سعر الإدخال، كرر السعر. لو السعر متدرج أو شروط الحساب مجهولة، اترك التعريفة غير مسجّلة.',
+        'Enter a documented flat tariff valid for the entire interval. Repeat the input price if cache reads cost the same. Leave tiered or uncertain terms unpriced.'));
+      const form=el('form');body.append(form);
+      const target=field(form,t('الموديل والاتصال','Model and connection'),r.targets.map(connection));
+      const rate=label=>{
+        const x=field(form,label);x.type='number';x.min='0';x.max='1000000';x.step='0.0001';x.required=true;return x;
+      };
+      const input=rate(t('سعر الإدخال','Input rate')),output=rate(t('سعر الإخراج','Output rate')),cached=rate(t('سعر قراءة الكاش','Cache read rate'));
+      const from=field(form,t('من UTC','From UTC')),until=field(form,t('قبل UTC','Until UTC (exclusive)'));
+      for(const x of [from,until]){x.type='datetime-local';x.required=true}
+      const source=field(form,t('مرجع التعريفة دون أسرار','Tariff reference without secrets'));
+      source.required=true;source.minLength=3;source.maxLength=120;
+      const error=el('small',null,'attention');error.setAttribute('role','status');
+      form.append(el('button',t('تسجيل التعريفة','Add tariff')),error);
+      form.onsubmit=e=>{
+        e.preventDefault();error.textContent='';
+        const {model,fingerprint}=r.targets[target.selectedIndex];
+        const d={action:'tariff',model,fingerprint,input:input.valueAsNumber,output:output.valueAsNumber,cached:cached.valueAsNumber,
+          from:Date.parse(from.value+'Z'),until:Date.parse(until.value+'Z'),source:source.value.trim()};
+        if(!/^[\p{L}\p{N}\p{M} _./:()\-#]{3,120}$/u.test(d.source)){
+          error.textContent=t('اكتب مرجعًا قصيرًا بالأحرف والأرقام من غير بيانات دخول.','Use a short text reference without credentials.');return;
+        }
+        if(!(d.from<d.until)||r.history.some(x=>x.revoked==null&&x.model===model&&x.fingerprint===fingerprint&&x.from<d.until&&x.until>d.from)){
+          error.textContent=t('تأكد من ترتيب التاريخين وعدم تداخل الفترات.','Check the dates and avoid overlapping intervals.');return;
+        }
+        save(d,[connection(d),usd(d.input),usd(d.output),usd(d.cached),from.value,until.value,'UTC',d.source].join(' · '));
+      };
+    }
+    const utc=x=>new Date(x).toISOString().replace('T',' ').replace('.000Z','Z');
+    if(r.partial)text(t('ظاهرة ٥٠٠ تعريفة فقط.','Showing 500 tariff records.'));
+    table(['#',t('الموديل والاتصال','Model and connection'),t('من UTC','From UTC'),t('قبل UTC','Until UTC'),
+      t('الإدخال','Input'),t('الإخراج','Output'),t('الكاش','Cache'),t('المصدر','Source'),t('الحالة','Status'),t('تحكم','Control')],
+      r.history.map(x=>[x.id,connection(x),utc(x.from),utc(x.until),usd(x.input),usd(x.output),usd(x.cached),
+        x.source+(x.automatic?t(' · تلقائي',' · auto'):''),
+        x.revoked!=null?t('ملغاة','Revoked'):x.from>info.now?t('لاحقة','Future'):x.until<=info.now?t('منتهية','Expired'):t('سارية','Active'),
+        x.revoked!=null?na:btn(t('إلغاء','Revoke'),()=>save({action:'tariff-revoke',id:x.id},
+          t('إلغاء التقديرات المبنية على التعريفة رقم ','Revoke estimates based on tariff #')+x.id+' · '+connection(x)))]));
+  }
   function abuse(){
-    text(t('مؤشرات للمراجعة على Starter خلال الساعة الأخيرة. ٢٠ طلبًا أو ٨ طلبات بنفس النص في شريحة ٥ دقائق، أو ١٠٠ استدعاء خلال ١٠ دقائق. لا حظر تلقائي. الإيقاف يخص الطلبات الجديدة على الباقة المجانية.',
-      'Starter review signals. At least 20 submissions or 8 identical titles in a 5-minute bucket in the last hour, or 100 calls in 10 minutes. Review before holding new free inference. No automatic ban.'));
+    const p=info.settings.abuse;
+    text(t(`مؤشرات مراجعة باقة ${info.freePlan} خلال ${p.lookbackMinutes} دقيقة. تُراجع أحدث ٥٠٠٠ عملية بحثًا عن ${p.submissions} طلبًا أو ${p.duplicates} عناوين متطابقة في شريحة ${p.bucketMinutes} دقيقة. مؤشر مستقل عند ${p.calls} استدعاء خلال ${p.callWindowMinutes} دقيقة. الإيقاف يدوي ويخص الطلبات المجانية الجديدة.`,
+      `Review ${info.freePlan} over ${p.lookbackMinutes} min. Check the latest 5,000 submissions for ${p.submissions} requests or ${p.duplicates} identical titles in a ${p.bucketMinutes} min bucket. Also flag ${p.calls} calls in ${p.callWindowMinutes} min. Manual holds only affect new free inference.`));
+    settings('abuse');
     table([t('الحساب','Account'),t('ذروة الطلبات','Burst'),t('التكرار','Duplicates'),t('استدعاءات','Calls'),t('إيقاف لحد','Held until'),t('إجراء','Review')],
       info.abuse.map(r=>[r.handle,r.burst,r.repeats,r.calls,r.until>info.now?fmt(r.until):na,
-        btn(r.until>info.now?t('رفع الإيقاف','Release'):t('إيقاف ١٥ دقيقة','Hold 15 min'),()=>{
-          const minutes=r.until>info.now?0:15;
-          save({action:'hold',handle:r.handle,minutes},r.handle+' · '+(minutes?t('إيقاف الاستدلال المجاني ١٥ دقيقة؟','Hold free inference for 15 min?'):t('رفع الإيقاف؟','Release hold?')));
+        btn(r.until>info.now?t('رفع الإيقاف','Release'):t(`إيقاف ${p.holdMinutes} دقيقة`,`Hold ${p.holdMinutes} min`),()=>{
+          const minutes=r.until>info.now?0:p.holdMinutes;
+          save({action:'hold',handle:r.handle,minutes},r.handle+' · '+(minutes?t(`إيقاف الاستدلال المجاني ${minutes} دقيقة؟`,`Hold free inference for ${minutes} min?`):t('رفع الإيقاف؟','Release hold?')));
         })]));
   }
   function failures(){
@@ -158,7 +238,7 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
   function history(){
     table([t('الوقت','When'),t('التغيير','Change'),t('الهدف','Target'),t('القيمة','Value')],info.history.map(r=>[fmt(r.created),r.action,r.target,r.change]));
   }
-  const tabs=[['السعة','Capacity',capacity],['صحة الموديلات','Model health',health],['المحاكاة','Routing simulator',simulation],['إساءة الاستخدام','Abuse protection',abuse],['أسباب التعطل','Failure analysis',failures],['الطرح التدريجي','Feature flags',flags],['رضا المستخدمين','User satisfaction',ratings],['سجل التغييرات','Change log',history]];
+  const tabs=[['السعة','Capacity',capacity],['صحة الموديلات','Model health',health],['المحاكاة','Routing simulator',simulation],['تعريفات الموديلات','Model tariffs',tariffs],['إساءة الاستخدام','Abuse protection',abuse],['أسباب التعطل','Failure analysis',failures],['الطرح التدريجي','Feature flags',flags],['رضا المستخدمين','User satisfaction',ratings],['سجل التغييرات','Change log',history]];
   function draw(){
     [...menu.children].forEach((b,i)=>{if(i<tabs.length)b.setAttribute('aria-pressed',String(i===tab))});
     message.textContent=t('آخر تحديث ','Updated ')+fmt(info.now);
@@ -167,4 +247,5 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
   tabs.forEach(([a,b],i)=>menu.append(btn(t(a,b),()=>{tab=i;if(info)draw();else load()})));
   menu.append(btn(t('تحديث','Refresh data'),load));
   panel.addEventListener('toggle',()=>{if(panel.open&&!info)load()});
+  if(openTariffs){tab=tabs.findIndex(row=>row[2]===tariffs);panel.open=true}
 }

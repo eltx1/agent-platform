@@ -78,6 +78,12 @@ Provider windows are signed router observations. They show an observation time, 
 
 For direct routes also present in the signed inventory, a pool follows one connection generation only. A price conflict, multiple connections, an exhausted provider window or a missing or stale previously bound identity blocks the next reservation. A verified replacement must be confirmed against the current snapshot on the edit form. The pool keeps consumed units and outstanding holds. Direct routes outside this inventory still require the operator to verify the provider account separately. No mixed combo is promoted to a free-only pool.
 
+## Match monthly records and historical estimates
+
+The monthly statement separates linked ledger rows, older ledger records without an admission, unmatched admissions and tasks without metering. The ledger subtotal explains the difference from the AI usage dashboard. Select a missing-price reason to inspect affected calls. Recorded cache coverage distinguishes a measured zero from an absent report.
+
+The signed evaluator can recover positive native quotes from the previous 30 days using a separate read of at most five minutes per minute. Live reconciliation retains its shorter window. A historical estimate requires a matching gateway key, a unique successful native receipt, reported token counts, a single local match with the same route and counts, compatible timestamps and no identity conflict. An incomplete window, inconsistent event or unsupported router schema provides no estimate. The archive stores the quote and a receipt digest. It never changes a ledger, user allowance, payment or tariff. A quote alone cannot establish payment.
+
 ## Reproduce the checks
 
 Run `node --test test/finance-center.test.mjs test/token-budget.test.mjs test/product.test.mjs test/router-timing.test.mjs` using Node.js 24. With Chromium, Playwright, OpenSSL and Python installed, run `CHROME_BIN=/path/to/chromium python3 test/finance_browser.py`. The browser test uses a fresh SQLite store, a local HTTPS endpoint and synthetic accounts. Outgoing model requests are disabled.

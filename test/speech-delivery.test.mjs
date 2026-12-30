@@ -65,6 +65,13 @@ test('unknown assets, external redirects and invalid responses never reach the b
     assert.equal(calls,1);assert.equal(res.status,undefined);assert.deepEqual(await readdir(directory),[]);
   }
 });
+test('simultaneous invalid first chunks leave no delayed writes in the speech directory',async t=>{
+  const directory=await fixture(t);
+  const entries=Object.fromEntries(Array.from({length:24},(_,i)=>[i+'.bin',asset]));
+  const get=speechDelivery(directory,{assets:entries,request:async()=>new Response(Buffer.alloc(body.length+1))});
+  await Promise.all(Object.keys(entries).map(name=>assert.rejects(get(name,reply()),/speech_asset_size/)));
+  assert.deepEqual(await readdir(directory),[]);
+});
 test('worker URLs and user-visible first download sizes match the pinned manifest',async()=>{
   const worker=await readFile(new URL('../public/transcription-worker.js',import.meta.url),'utf8');
   let common=0;

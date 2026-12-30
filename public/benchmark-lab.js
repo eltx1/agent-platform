@@ -29,6 +29,63 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
       'The budget covers probes and lab runs. Set it to zero to pause dispatch after sync. Changing eligibility requirements invalidates existing grants.')),fields,save);
   save.type='button';
   const authorization=el('button'),scope=el('p');
+  const routing=el('div',null,'suite-panel'),archived=el('div',null,'suite-panel');
+  function comboInfo(row,stale){
+    routing.replaceChildren();archived.replaceChildren();
+    routing.hidden=archived.hidden=!lab?.token;
+    if(!lab?.token)return;
+    const pending=lab.change?.result==='pending';
+    const yes=tr('مفعّل','On'),no=tr('مغلق','Off');
+    const channel=list=>list.map(k=>k==='chat'?'Chat':'Agent').join(' + ')||'—';
+    routing.append(el('strong',tr('التوجيه في OmniRoute','OmniRoute routing')),
+      el('small',tr('حالة الإعدادات في ','Configuration as of ')+new Date(lab.at).toLocaleString()),
+      el('p',tr('البديل العام بعد فشل الكومبو ','Global fallback after combo failure ')+
+        (lab.globalFallback==null?'—':lab.globalFallback?yes:no)+
+        tr(' · تحويل الطوارئ للطلبات المباشرة ',' · Emergency fallback for direct calls ')+(lab.fallbackOff?no:yes)),
+      el('small',tr('اسم المسار وسعر الموجّه لا يثبتان خصمًا أو مجانية الحساب. راجع كشف المزوّد لتأكيد المبلغ.',
+        'A route name or router quote cannot confirm billing or free access. Check the provider statement for charges.')));
+    function control(item,restore){
+      const b=el('button',restore?tr('استعادة في الكومبو','Restore to combos'):tr('إيقاف مؤقت في الكومبو','Pause in combos'));
+      b.type='button';
+      b.disabled=stale||pending||!!item.pending||['queued','running'].includes(item.run?.state);
+      const token=lab.token;
+      b.onclick=()=>{
+        const names=restore?item.channels:['chat','agent'].filter(k=>item[k]);
+        const question=restore?tr('استعادة المسار للعملاء بنفس الإعدادات بعد مراجعة حساب المزوّد؟','Restore this member for customers with its saved settings after checking provider access?'):
+          tr('إيقاف المسار للعملاء في الكومبوهات الموضحة؟ هتفضل باقي الاختيارات متاحة. قد تكمل الطلبات الحالية، ولن تتغير أي مسارات مباشرة.',
+          'Pause this member for customers in the listed combos? Other members remain available. In-flight calls may finish. Direct routes are unchanged.');
+        if(confirm(item.model+' · '+channel(names)+'\n'+question)){
+          b.disabled=true;
+          submit(restore?'restore':'suspend',{target:item.target,token});
+        }
+      };
+      return b;
+    }
+    if(row&&row.usable){
+      routing.append(el('p',tr('الكومبوهات اللي لها اتصال مفعّل حسب الإعدادات ','Configured pools with an enabled connection ')+channel(row.usable)+
+        tr(' · عدد الاتصالات المفعّلة ',' · Enabled connections ')+row.connections));
+      if(row.automatic)routing.append(el('small',tr('المعمل يثبّت الاتصال الوحيد المتاح لكل طلب فحص. تغيير الاتصال يلغي الإذن.',
+        'Checks pin the sole matching connection per request. A change invalidates approval.')));
+      const t=row.traffic;
+      routing.append(el('p',t?tr('آخر ٢٤ ساعة للاتصال الحالي · نجح ','Current connection in 24h · successful ')+t.ok+
+        tr(' · فشل ',' · failed ')+t.failed+tr(' · آخر محاولة ',' · latest ')+new Date(t.last).toLocaleString():
+        tr('مفيش محاولات موثقة للكومبوهات على الاتصال الحالي خلال ٢٤ ساعة.','No attributable combo attempts for this binding in the last 24h.')));
+      if(row.canPause)routing.append(control(row,false));
+    }
+    if(lab.change){
+      const result={pending:tr('التغيير بانتظار تأكيد الموجّه. اضغط تحديث بعد المزامنة.','Awaiting router confirmation. Refresh after sync.'),
+        rejected:tr('الموجّه رفض التغيير. راجع الاتصالات والبدائل وسياسة القبول.','Router declined the change. Check bindings, alternatives and the admission gate.'),
+        expired:tr('انتهت مهلة الأمر. راجع الحالة الحالية.','Command timed out. Review the current membership.'),
+        changed:tr('الموجّه أكّد تعديل الكومبو.','Router confirmed the combo change.')};
+      archived.append(el('p',result[lab.change.result]));
+    }
+    for(const held of lab.holds??[]){
+      archived.append(el('strong',(held.conflict?tr('تعارض مع تعديل خارجي','External change detected'):tr('موقوف في الكومبو','Paused in combos'))+' · '+held.model+' · '+channel(held.channels)));
+      if(held.restorable)archived.append(control(held,true));
+      else archived.append(el('small',tr('الإعدادات اتغيّرت. راجع المسار في OmniRoute.','Settings changed. Review this member in OmniRoute.')));
+    }
+    archived.hidden=!archived.childElementCount;
+  }
   authorization.type='button';
   authorization.onclick=()=>{
     const row=current();
@@ -64,8 +121,10 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     scope.replaceChildren();
     if(!row||!Object.hasOwn(row,'bound'))return;
     const hint={incident:tr('توقفت الاختبارات بسبب تكلفة أو تحويل غير متوقع. تحقّق من الاتصال واستبدله بعد المراجعة.','Unexpected cost or fallback. Review and replace this binding before testing.'),
+      global:tr('يلزم التحقق من إيقاف البديل العام قبل الفحص.','Verify the global fallback is off before testing.'),
       fallback:tr('عطّل التحويل الطارئ في OmniRoute قبل الفحص.','Disable Emergency Fallback in OmniRoute before testing.'),
-      pin:tr('ثبّت اتصالًا واحدًا للموديل في الموجّه قبل الفحص.','Pin one connection in the router before testing.'),
+      excluded:tr('لا يوجد اتصال مفعّل ومسموح به لهذا المسار.','No enabled and permitted connection for this route.'),
+      pin:tr('تعذّر تحديد اتصال واحد. ثبّت الاتصال في الموجّه قبل الفحص.','Unable to identify one connection. Pin it in the router before testing.'),
       inventory:tr('بانتظار بيانات الاتصال.','Waiting for connection inventory.'),
       empty:tr('المزوّد أبلغ بنفاد الحصة.','The provider reported no remaining capacity.'),
       rate:tr('يلزم تسجيل تعريفة صفر موثقة لنفس الاتصال، دون تعارض مع سعر الموجّه.','A verified zero tariff for this connection is required. A positive router rate blocks testing.'),
@@ -86,7 +145,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
   };
   box.append(el('p',tr('١٢ اختبارًا معزولًا ببيانات تجريبية. كل محاولة تستهلك من حصة الاتصال المعتمد. النتائج لا تضيف الموديل إلى العملاء تلقائيًا.',
     '12 isolated checks with synthetic data. Calls consume the approved connection’s allowance. Results never automatically promote a model.')),
-    options,note,gate,controls,scope,authorization,budget,status,body);
+    options,note,gate,controls,scope,authorization,budget,status,routing,archived,body);
   const label={
     arabic:tr('محادثة عربية','Arabic'),egyptian:tr('متابعة بالمصري','Egyptian Arabic follow-up'),reasoning:tr('تحليل مركب','Reasoning'),
     sites:tr('موقعان محليان','Two local sites'),tabs:tr('إدارة التبويبات','Tab handling'),invoice:tr('فاتورة ودفعات','Invoice and payments'),
@@ -109,6 +168,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     gate.disabled=!lab?.requested&&(stale||lab?.requested!==lab?.armed);
     gate.textContent=lab?.requested?tr('إيقاف فحص المرشحين وشرط القبول','Pause staging checks and admission gate'):tr('تفعيل فحص المرشحين وشرط القبول','Enable automatic checks and admission gate');
     showScope(row,stale);
+    comboInfo(row,stale);
     model.disabled=!row;
     start.disabled=rounds.disabled=!row||stale||running||!!row?.pending||!!row?.protected||!!row?.reason||lab?.rules?.daily===0;
     stop.hidden=!running;stop.disabled=stale||!!row?.pending;
@@ -177,7 +237,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     try{
       const updated=await request('/api/admin/ai/benchmark',data);
       if(!active()||!box.isConnected)return;
-      lab=updated.lab;status.textContent=changes?tr('تم حفظ الإعدادات','Settings saved'):'';render(target);
+      lab=updated.lab;status.textContent=changes&&!['suspend','restore'].includes(action)?tr('تم حفظ الإعدادات','Settings saved'):'';render(target);
     }catch{status.textContent=tr('تعذّر التنفيذ. حدّث القائمة وراجع حالة الخدمة.','Request failed. Refresh the inventory and check evaluator health.');draw()}
     finally{save.disabled=refresh.disabled=false}
   }

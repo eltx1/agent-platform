@@ -71,6 +71,12 @@ def check(origin, db_path, billing_secret):
         statement = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Reconcile monthly statement"))
         statement.locator("summary").click()
         expect(statement.locator(".ai-stats")).to_contain_text("Missing fees1")
+        expect(statement).to_contain_text("Ledger entries with reported cache reads 0 / 2")
+        statement.get_by_role("button", name="Input and output recorded without cache validation").click()
+        expect(costs.get_by_label("Missing price reason")).to_have_value("legacyUsage")
+        expect(costs.locator("tbody tr")).to_have_count(1)
+        expect(costs.locator("tbody tr")).to_contain_text("job/2")
+        expect(costs.locator("tbody tr")).to_contain_text("Ledger without reservation")
         day = datetime.fromtimestamp(now / 1000, timezone.utc).date()
         csv = "provider,transaction_id,day_utc,kind,amount_usd,fee_usd\n" + f"web,demo-sale,{day},income,12.50,0.45"
         statement.get_by_label("Fee statement CSV").set_input_files(
@@ -109,6 +115,7 @@ def check(origin, db_path, billing_secret):
         expect(section.get_by_text("trial · متوقفة · طلبات", exact=True)).to_be_visible()
         section.get_by_text("مطابقة كشف الشهر", exact=True).click()
         expect(section.get_by_text("$0.45 · كشف", exact=True)).to_be_visible()
+        expect(section.get_by_text("قيود بتفاصيل كاش مسجّلة 1 / 2")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
         browser.close()

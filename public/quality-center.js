@@ -73,14 +73,14 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
     if(c.partial)text(t('آخر ٢٠ ألف حدث فقط.','Latest 20,000 transitions only.'));
   }
   function health(){
-    text(t('آخر ٢٤ ساعة. أربع حالات رفض متتالية مؤكدة خلال ٥ دقائق توقف الموديل ١٠ دقائق. الاستبعاد من مجموعات التوجيه المُدارة ينتظر المزامنة مع المقيّم الخاص. يبقى آخر بديل متاح عند تعطل المجموعة بالكامل.',
-      'Last 24h. Four consecutive attributed rejections in 5 minutes trigger a 10-minute hold. Managed pools update on the next evaluator sync and keep a last route if all alternatives fail.'));
-    text(t('آخر مزامنة للمقيّم ','Last evaluator sync ')+fmt(report.catalogAudit?.at));
-    const exceptions=report.catalogAudit?.lab?.exceptions||[];
+    text(t('آخر ٢٤ ساعة. أربع حالات عطل متتالية مؤكدة خلال ٥ دقائق توقف الموديل ١٠ دقائق. الاستبعاد من مجموعات التوجيه المُدارة ينتظر المزامنة مع المقيّم الخاص. يبقى آخر بديل متاح عند تعطل المجموعة بالكامل.',
+      'Last 24h. Four consecutive attributed access or server errors in 5 minutes trigger a 10-minute hold. Managed pools update on the next evaluator sync and keep a last route if all alternatives fail.'));
+    text(t('آخر مزامنة للمقيّم ','Last evaluator sync ')+fmt(info.evaluator?.at));
+    const exceptions=info.evaluator?.exceptions||[];
     if(exceptions.length)text(t('استثناءات نقص البدائل ','No alternative for ')+exceptions.join(', '),'attention');
     const bar=el('div',null,'suite-row');body.append(bar);
     const mins=field(bar,t('مدة الإيقاف بالدقائق','Hold minutes'),[10,30,60]);
-    table([t('الموديل','Model'),t('استدعاءات','Calls'),t('رفض','Rejected'),t('آخر استدعاء','Last seen'),t('متوقف لحد','Held until'),t('التحكم','Control')],
+    table([t('الموديل','Model'),t('استدعاءات','Calls'),t('أعطال','Incidents'),t('آخر استدعاء','Last seen'),t('متوقف لحد','Held until'),t('التحكم','Control')],
       info.models.map(r=>[r.model,r.calls,r.rejections,fmt(r.last),r.until?fmt(r.until)+' · '+r.source:na,
         btn(r.until?t('إعادة','Restore'):t('إيقاف مؤقت','Hold'),()=>{
           const minutes=r.until?0:Number(mins.value);
@@ -88,8 +88,8 @@ export function qualityPanel({section,el,tr:t,request,active,report}){
         })]));
   }
   function simulation(){
-    text(t('إعادة تسعير آخر ٥٠٠٠ استدعاء خلال ١٤ يومًا بنفس التوكنات. لا نرسل رسائل ولا نغيّر التوجيه. يتم استثناء الحسابات المثبّتة والتسعير المجهول.',
-      'Reprice up to 5,000 calls in the last 14 days using the same token counts. No inference or routing changes. Pins and missing prices are excluded from savings.'));
+    text(t('إعادة تسعير آخر ٥٠٠٠ استدعاء خلال ١٤ يومًا بنفس التوكنات. تقدير أسعار فقط دون فحص الحصة أو تغيير التوجيه. يتم استثناء الحسابات المثبّتة والتسعير المجهول.',
+      'Reprice up to 5,000 calls in the last 14 days using the same token counts. Price comparison only. Quota eligibility is not evaluated. No inference or routing changes. Pins and missing prices are excluded from savings.'));
     const form=el('form'),out=el('div');body.append(form,out);
     const plan=field(form,t('الباقة محل التجربة','Simulated plan'),plans);
     const channel=field(form,t('القناة','Channel to simulate'),['agent','chat']);

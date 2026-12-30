@@ -4,6 +4,11 @@ Start with [the member guide in Arabic](lord-workspace.ar.md), [architecture](wo
 
 For release acceptance, start with [the platform test matrix](acceptance.md) and [the private-account test sequence](operations.md#repeatable-acceptance-on-a-private-account). Use the [Android release guide](../mobile/README.md#lord-ai-android-release) for the current package, build inputs and signature checks.
 
+## Administration and release planning
+
+- [مراجعة المنصة وخطة التوسع والقبول](lord-platform-review.ar.md)
+- [Cost, profit and protected quotas](finance-center.md) · [Model Benchmark Lab](benchmark-lab.md) · [Member workspace checks](workspace-refinements.md)
+
 ## Product and integrations
 
 | Area | Guide | Implementation |

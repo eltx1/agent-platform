@@ -540,6 +540,7 @@ async function chat(req,res,user,data,transient=false) {
             send({type:'wait',stage:'reserved'});
             return allowed;
           },
+          outage:timing=>observeModel(db,workId,timing,{channel:policy.channel,kind,rejected:true}),
           cancel:timing=>{
             product.budget.cancel(workId,user.id);
             observeModel(db,workId,timing,{channel:policy.channel,kind,rejected:true});

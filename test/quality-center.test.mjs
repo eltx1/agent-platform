@@ -35,7 +35,9 @@ function fixture(t){
 }
 test('independent model incidents require real identity and four consecutive rejections, quarantine expires and signed pool hints override normal penalties',t=>{
   const {ai,db,save,read}=fixture(t);
-  const send=(i,rejected=true,truncated=false)=>observeModel(db,'job'+i,{provider:'vendor',model:'next'},{channel:'agent',kind:'coding',rejected,truncated});
+  const send=(i,rejected=true,truncated=false,upstreamStatus=503)=>observeModel(db,'job'+i,{provider:'vendor',model:'next',upstreamStatus},{channel:'agent',kind:'coding',rejected,truncated});
+  for(const status of [null,400,402,403,413,422,429])for(let j=0;j<4;j++)send(status+'-'+j,true,false,status);
+  assert.equal(healthFeedback(db,[]).length,0);
   for(let i=0;i<4;i++)send(i,false,true);
   send(4);send(4);send(5);send(6);
   assert.equal(healthFeedback(db,[]).length,0);
@@ -94,6 +96,8 @@ test('measured event overlap separates users and jobs, does not sell capacity du
   assert.deepEqual([c.peakJobs,c.peakUsers,c.p95,c.spare],[3,2,3000,3]);
   assert.equal(center.read(root,{...runtime,runtime:{cpuPressure:true}}).capacity.spare,0);
   assert.equal(center.read(root,{...runtime,runtime:null}).capacity.spare,null);
+  for(const [status,want] of [['unconfirmed',null],['memory',0],['starting',0],['serial',0]])
+    assert.equal(center.read(root,{...runtime,schedule:{...runtime.schedule,status}}).capacity.spare,want);
 });
 test('failures are attributed to the last verified stage without reading account content',t=>{
   const {db,work,read,now}=fixture(t);

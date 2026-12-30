@@ -281,6 +281,10 @@ html[dir=rtl] .agent-runs .run-comparison dd{text-align:right}
 .run-sections button[aria-pressed=true],.space-nav button[aria-pressed=true],.run-open-space,.space-foot button:first-of-type{
  color:var(--ws-key);background:var(--ws-selected);font-weight:650;border-radius:14px}
 .run-unread time{color:var(--ws-key);font-weight:700}
+@media(min-width:760px) and (min-height:625px){
+ .run-sections{flex-wrap:wrap;row-gap:0}
+ .run-sections button{padding-inline:9px}
+}
 .agent-runs .run-open-space{display:inline-flex;gap:9px;align-items:center;padding:8px 12px;margin-block:10px;border:1px solid transparent}
 body:not(.guest) dialog.task-space[open]{display:flex;flex-direction:column;overflow:hidden;color:var(--text);background:var(--card);padding:0;
  width:min(940px,94vw);max-width:none;height:min(810px,92dvh);max-height:none;border-radius:22px;border:1px solid var(--line)}

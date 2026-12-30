@@ -391,3 +391,130 @@ test('eligibility thresholds, expiry and re-test intervals follow saved settings
   syncLab(db,[],now+5*86400000,true,new Set(),{...rules,agent:90});
   assert.equal(db.prepare('SELECT count(*) n FROM lord_lab_grant').get().n,0);
 });
+
+import {applyComboChange,measure} from '../lib/model-evals.mjs';
+function liveMember(t){
+  const f=fixture(t,false);
+  f.db.exec(`CREATE TABLE provider_connections(id TEXT PRIMARY KEY,provider TEXT,api_key TEXT,is_active INTEGER);
+    INSERT INTO provider_connections VALUES('local-only-account','provider','first_secret',1);
+    CREATE TABLE provider_nodes(id TEXT PRIMARY KEY,prefix TEXT,base_url TEXT,api_type TEXT);
+    INSERT INTO provider_nodes VALUES('provider','vendor','https://vendor.invalid','first');
+    CREATE TABLE key_value(namespace,key,value);
+    INSERT INTO key_value VALUES('feature_flags','OMNIROUTE_EMERGENCY_FALLBACK','false');
+    INSERT INTO key_value VALUES('settings','globalFallbackModel','"private/generic"');`);
+  init(f.db);
+  f.beat=async()=>{
+    await new Promise(ok=>setTimeout(ok,4));
+    const send=(_,o)=>Response.json(f.api.accept(JSON.parse(o.body)));
+    return exchange('test-key',{chat:2,agent:2,remaining:0,connected:1,removedChat:0,removedAgent:0,removedAccounts:0,
+      targets:connectionInventory(f.db),lab:labReport(f.db)},send);
+  };
+  return f;
+}
+test('only a single matching account may be selected dynamically for a pinned probe, never automatic admission',async t=>{
+  const {db,put,api,beat}=liveMember(t);
+  const unpinned=model('future-model',null);
+  put('chat',[unpinned]);
+  await beat();
+  const get=()=>api.status().lab.candidates.find(r=>r.model===unpinned.model);
+  const row=get();
+  assert.ok(row.automatic&&row.bound);
+  assert.equal(row.reason,'rate');
+  assert.equal(api.status().lab.globalFallback,true);
+  db.exec("DELETE FROM key_value WHERE namespace='settings'");
+  syncLab(db,[],Date.now(),false,new Set(),{...labDefaults,retest:0},[{target:row.target,until:Date.now()+50000}]);
+  const probe=reserve(db);
+  assert.equal(probe.target,row.target);
+  await measure(probe.m,'simple',11,async(_,opts)=>{
+    assert.equal(opts.headers['X-OmniRoute-Connection'],'local-only-account');
+    assert.equal(opts.headers['X-OmniRoute-Compression'],'off');
+    return Response.json({model:unpinned.model,choices:[{message:{content:'OK-11'}}]});
+  });
+  db.exec("UPDATE provider_nodes SET api_type='second'");
+  await beat();
+  assert.notEqual(get().bound,row.bound);
+  assert.equal(api.status().lab.globalFallback,false);
+  assert.equal(reserve(db),undefined);
+  db.exec("INSERT INTO provider_connections VALUES('another-account','provider','other_secret',1)");
+  await beat();
+  assert.equal(get().reason,'pin');
+  assert.equal(get().connections,2);
+  assert.doesNotMatch(JSON.stringify(api.status()),/local-only|another-account|private\/generic|secret|vendor.invalid/);
+});
+test('signed admin pause and restoration preserve exact private steps, order, unrelated sources and immutable receipts',async t=>{
+  const {db,api,beat,read,web,put}=liveMember(t);
+  const step={...model('paused'),weight:7,opaque:'not-forwarded'};
+  put('chat',[model('first'),step,model('second')]);
+  put('agent',[step,model('another')]);
+  await beat();
+  const active=api.status().lab,row=active.candidates.find(r=>r.model===step.model);
+  const cmd={action:'suspend',revision:active.revision,token:active.token,acknowledged:true,target:row.target};
+  assert.throws(()=>api.command(operator,{...cmd,token:'0'.repeat(64)}),{status:409});
+  assert.throws(()=>api.command(operator,{...cmd,model:'surprise'}),{status:400});
+  assert.throws(()=>api.command(operator,{...cmd,acknowledged:false}),{status:400});
+  const before=[read('chat'),read('agent')];
+  assert.equal(api.command(operator,cmd).lab.change.result,'pending');
+  assert.throws(()=>api.command(operator,cmd),{status:409});
+  const {change}=await beat();
+  assert.equal(applyComboChange(db,change),'changed');
+  assert.equal(applyComboChange(db,change),'changed');
+  for(const name of ['chat','agent','lord-ir-review','lord-ir-coding','lord-ir-simple'])
+    assert.ok(!read(name).some(m=>m.model===step.model));
+  assert.deepEqual(read('chat'),[before[0][0],before[0][2]]);
+  assert.equal((await beat()).change,undefined);
+  const paused=api.status().lab;
+  assert.equal(paused.change.result,'changed');
+  assert.equal(paused.holds[0].restorable,true);
+  assert.deepEqual(paused.holds[0].channels,['chat','agent']);
+  assert.doesNotMatch(JSON.stringify(paused),/not-forwarded|local-only-account|first_secret/);
+  api.command(operator,{...cmd,action:'restore',token:paused.token});
+  assert.equal(applyComboChange(db,(await beat()).change),'changed');
+  await beat();
+  assert.deepEqual([read('chat'),read('agent')],before);
+  assert.equal(api.status().lab.holds.length,0);
+  assert.deepEqual(web.prepare('SELECT action FROM audit').all().map(r=>r.action),['combo-suspend','combo-restore']);
+  assert.equal(applyComboChange(db,change),'changed');
+  assert.deepEqual([read('chat'),read('agent')],before);
+});
+test('a stale command, last enabled alternative, admission gate and credential rotation all fail closed',async t=>{
+  const {db,api,beat,read,put}=liveMember(t);
+  const target=model('change');
+  put('agent',[target,model('offline','missing')]);
+  await beat();
+  const submit=(action='suspend')=>{
+    const lab=api.status().lab;
+    return api.command(operator,{action,target:lab.candidates.find(r=>r.model===target.model)?.target??lab.holds[0].target,
+      revision:lab.revision,token:lab.token,acknowledged:true});
+  };
+  assert.throws(()=>submit(),{status:403});
+  put('agent',[target,model('spare')]);await beat();submit();
+  const {change}=await beat();
+  put('agent',[target,model('edited')]);
+  assert.equal(applyComboChange(db,change),'rejected');
+  assert.deepEqual(read('agent'),[target,model('edited')]);
+  await beat();assert.equal(api.status().lab.change.result,'rejected');
+  submit();
+  assert.equal(applyComboChange(db,(await beat()).change),'changed');
+  put('lord-lab',[model('staged')]);
+  syncLab(db,[],Date.now(),true);
+  await beat();submit('restore');
+  assert.equal(applyComboChange(db,(await beat()).change),'rejected');
+  assert.deepEqual(read('agent'),[model('edited')]);
+  db.exec("UPDATE provider_connections SET api_key='replacement'");
+  await beat();
+  assert.equal(api.status().lab.holds[0].restorable,false);
+  assert.throws(()=>submit('restore'),{status:403});
+});
+test('an account excluded by a task alias cannot serve as the only alternative for a combo pause',async t=>{
+  const {db,api,put,beat,read}=liveMember(t);
+  db.exec("INSERT INTO provider_connections VALUES('second','provider','other_secret',1)");
+  put('agent',[model('primary'),model('backup','second')]);
+  db.exec(`UPDATE combos SET data=json_set(data,'$.autoConfig.accountPreferences',json('{"second":"excluded"}'))
+    WHERE name='lord-ir-coding'`);
+  await beat();
+  const row=api.status().lab.candidates.find(m=>m.model==='provider/primary');
+  assert.equal(row.canPause,false);
+  assert.equal(reserve(db),undefined);
+  assert.deepEqual(read('agent'),[model('primary'),model('backup','second')]);
+  assert.equal(db.prepare("SELECT data->>'$.autoConfig.accountPreferences.second' pref FROM combos WHERE name='lord-ir-coding'").get().pref,'excluded');
+});

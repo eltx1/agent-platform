@@ -80,6 +80,20 @@ def exercise(origin, database):
         expect(panel).to_contain_text("$0.00018 (79/81)")
         panel.get_by_role("button", name="Enable automatic checks and admission gate").click()
         expect(panel).to_contain_text("Setting change awaiting sync")
+        with sqlite3.connect(database) as db:
+            lab.update(token="b" * 64, holds=[], globalFallback=False, fallbackOff=False)
+            fixture.update(bound="d" * 64, connections=1, canPause=True, usable=["chat"], automatic=True,
+                           traffic=dict(ok=12, failed=1, last=now))
+            db.execute("UPDATE evaluation_status SET report=?", (json.dumps(dict(lab=lab)),))
+        panel.get_by_role("button", name="Refresh", exact=True).click()
+        expect(panel).to_contain_text("Emergency fallback for direct calls On")
+        expect(panel).to_contain_text("Global fallback after combo failure Off")
+        expect(panel).to_contain_text("successful 12")
+        expect(panel.get_by_role("button", name="Test & Evaluate")).to_be_disabled()
+        panel.get_by_role("button", name="Pause in combos", exact=True).click()
+        expect(panel).to_contain_text("Awaiting router confirmation")
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT action,target FROM combo_request").fetchone() == ("suspend", target)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#lang").click()
         page.locator("#adminNav").click()

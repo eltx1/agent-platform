@@ -16,9 +16,22 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
   const note=(text,alert=false)=>el('p',text,alert?'attention':'muted');
   const problem=t('تعذر تحميل البيانات. أعد المحاولة.','Could not load this report. Try again.');
   const account=x=>x.handle?'@'+x.handle:'—';
+  const entryNames={
+    linked:t('قيد تنفيذ بحجز مطابق','Ledger with matching reservation'),
+    ledgerOnly:t('قيد تنفيذ من غير حجز','Ledger without reservation'),
+    unmatched:t('حجز من غير قيد تنفيذ','Reservation without ledger entry'),
+    task:t('مهمة من غير قياس','Unmetered task')
+  };
   const missingPrice={
-    receipt:t('راجع إيصال التنفيذ','Check the execution receipt'),
-    usage:t('راجع تفصيل التوكنات الموثّق','Check the verified token split'),
+    held:t('الحجز لسه معلّق','Reservation still open'),
+    estimated:t('عدد التوكنات تقديري','Estimated tokens only'),
+    unconfirmed:t('التنفيذ غير مؤكد','Execution unconfirmed'),
+    orphan:t('إيصال استخدام من غير قيد تنفيذ','Usage receipt without ledger entry'),
+    unmetered:t('مهمة من غير حجز أو قيد تنفيذ','Task without reservation or ledger entry'),
+    counts:t('عدد توكنات الإدخال أو الإخراج ناقص أو غير صالح','Missing or invalid input or output counts'),
+    differentTotal:t('إجمالي الإيصال مختلف عن مجموع الإدخال والإخراج','Receipt total differs from input plus output'),
+    legacyUsage:t('الإدخال والإخراج مسجّلين من غير تحقق من تفاصيل الكاش','Input and output recorded without cache validation'),
+    blocked:t('تفاصيل الكاش غير صالحة أو تكلفة الكتابة غير متاحة','Invalid cache split or unpriced cache writes'),
     identity:t('تحقق من الموديل وحساب المزوّد','Verify the model and provider account'),
     rate:t('راجع التعريفة في تاريخ التنفيذ','Check the tariff at the time of use'),
     cache:t('راجع عدد توكنات الكاش','Check cached token counts')
@@ -66,6 +79,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     root.append(el('summary',title),...tools,status,output);box.append(root);
     return {root,status,output};
   }
+  let inspectIssue;
   function report(profit){
     const form=el('form');
     const {root,status,output}=panel(profit?t('ربحية كل اشتراك','Profit monitor · subscriptions'):
@@ -75,6 +89,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     const handle=field(form,t('اسم المستخدم','Account handle'));
     const job=profit?null:field(form,t('معرّف المهمة','Task ID'));
     const model=profit?null:field(form,t('الموديل أو المسار','Model or route'));
+    const issue=profit?null:field(form,t('سبب غياب السعر','Missing price reason'),[['',t('الكل','All')],...Object.entries(missingPrice)]);
     const share=profit?field(form,t('محاكاة توزيع المصاريف المشتركة حسب التوكنات','Simulate shared costs by token use'),'checkbox'):null;
     const search=el('button',t('عرض','Show'));search.type='submit';form.append(search);
     let sequence=0;
@@ -103,7 +118,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       const header={account:[labels.account],task:[labels.account,labels.task],model:[labels.model,route],
         call:[labels.account,labels.call,labels.model,route,t('القناة','Channel'),t('الباقة','Plan'),'UTC',
           t('الإدخال','Input'),t('الإخراج','Output'),t('الأسعار لكل مليون · إدخال، كاش، إخراج','Rates per million · in, cached, out'),
-          t('الإيصال','Receipt'),t('مصدر الموديل','Model evidence'),t('مراجعة السعر','Price check')]};
+          t('نوع السجل','Entry type'),t('الإيصال','Receipt'),t('مصدر الموديل','Model evidence'),t('مراجعة السعر','Price check')]};
       const inspect=(x,value)=>button(value,()=>{
         if(x.handle)handle.value=x.handle;
         if(x.job)job.value=x.job;
@@ -115,7 +130,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         if(view==='call'){
           const rate=v=>v==null?'—':money.format(v/10000);
           return [account(x),x.work,actual,x.route,x.channel,x.plan,new Date(x.created).toISOString().slice(0,19).replace('T',' '),
-            x.input,x.output,[x.unitIn,x.unitCache,x.unitOut].map(rate).join(' · '),x.state,x.origin,missingPrice[x.priceIssue]];
+            x.input,x.output,[x.unitIn,x.unitCache,x.unitOut].map(rate).join(' · '),entryNames[x.entry],x.state,x.origin,missingPrice[x.priceReason]];
         }
         if(view==='task')return [account(x),inspect(x,x.job)];
         if(view==='model')return [x.model||x.route?inspect(x,actual):actual,x.route];
@@ -124,17 +139,18 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       output.append(note(t('اضغط على صف للتفاصيل. التكاليف مأخوذة من أسعار وقت التشغيل. التقديرات منفصلة. ≈ يرمز لمطابقة مبدئية، والمسار قد يضم أكثر من موديل.',
         'Select a label for details. Costs use recorded rates at invocation. Estimates remain separate. ≈ denotes provisional matches. One route may resolve to several models.')));
       table(output,[...header[view],t('التكلفة المسعّرة','Priced cost'),t('المسعّر من الإجمالي','Priced / total'),
-        t('التوكنات','Tokens'),t('قراءات الكاش المسجلة','Recorded cache reads'),t('تقدير الموجّه','Router estimate'),
+        t('التوكنات','Tokens'),t('قراءات الكاش المسجلة','Recorded cache reads'),t('قيود بتفاصيل الكاش / كل القيود','Cache reports / ledger entries'),t('تقدير الموجّه','Router estimate'),
         t('تقدير التعريفة','Tariff estimate'),t('بلا سعر أو تقدير','No price or estimate'),
         t('فجوات القياس','Receipt gaps'),t('موديل غير مؤكد','Unresolved model')],
-        data.items.map(x=>[...fields(x),x.priced?usd(x.cost):'—',n(x.priced)+' / '+n(x.calls),n(x.tokens),n(x.cached),
+        data.items.map(x=>[...fields(x),x.priced?usd(x.cost):'—',n(x.priced)+' / '+n(x.calls),x.measured?n(x.tokens):'—',
+          x.cacheReported?n(x.cached):'—',x.ledger?n(x.cacheReported)+' / '+n(x.ledger):'—',
           estimate(x.estimate,x.quoted),estimate(x.tariffEstimate,x.tariffed),n(x.noPrice),n(x.gaps),n(x.unresolved)]));
     }
     async function load(offset=0){
       const id=++sequence;
       const params=new URLSearchParams({month,view:profit?'profit':group.value,handle:handle.value.trim(),offset});
       if(share?.checked)params.set('allocate','tokens');
-      if(!profit){params.set('task',job.value.trim());params.set('model',model.value.trim())}
+      if(!profit){params.set('task',job.value.trim());params.set('model',model.value.trim());params.set('issue',issue.value)}
       status.textContent=t('بيتم التحميل…','Loading…');output.replaceChildren();
       try{
         const data=await request(endpoint+'?'+params);
@@ -150,6 +166,14 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     form.append(button(t('مسح الفلاتر','Reset filters'),()=>{form.reset();load()}));
     form.onsubmit=e=>{e.preventDefault();load()};
     if(group)group.onchange=()=>load();
+    if(issue){
+      issue.onchange=()=>load();
+      inspectIssue=reason=>{
+        form.reset();group.value='call';issue.value=reason;
+        if(root.open)load();else root.open=true;
+        issue.focus();
+      };
+    }
     if(share)share.onchange=()=>load();
     root.ontoggle=()=>{if(root.open)load()};
   }
@@ -242,8 +266,17 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       if(c.priced<c.calls||c.gaps)output.append(note(t('التقديرات خارج صافي الشهر. تقدير الموجّه ','Estimates excluded from net. Router ')+
         exact(c.routerUSD)+' ('+n(c.quoted)+') · '+t('التعريفة ','Tariff ')+estimate(c.tariffEstimate,c.tariffed)+
         t(' · بلا تقدير ',' · No estimate ')+n(c.noPrice)+t(' · فجوات قياس ',' · Receipt gaps ')+n(c.gaps),true));
-      if(c.noPrice)table(output,[t('لا يوجد سعر أو تقدير','No price or estimate'),t('العدد','Count')],
-        Object.entries(c.issues).filter(([,count])=>count).map(([issue,count])=>[missingPrice[issue],n(count)]));
+      if(c.calls){
+        output.append(note(t('قيود التنفيذ في لوحة التكلفة ','Ledger entries in the cost dashboard ')+n(c.ledger)+
+          t(' · حجوزات بلا قيد ',' · Unmatched reservations ')+n(c.entries.unmatched.calls)+
+          t(' · مهام بلا قياس ',' · Unmetered tasks ')+n(c.entries.task.calls)+
+          t(' · إجمالي الكشف ',' · Statement total ')+n(c.calls)));
+        table(output,[t('نوع السجل','Entry type'),t('العدد','Count'),t('فجوات القياس','Receipt gaps'),t('بلا سعر أو تقدير','No price or estimate')],
+          Object.entries(c.entries).filter(([,e])=>e.calls).map(([key,e])=>[entryNames[key],n(e.calls),n(e.gaps),n(e.noPrice)]));
+        if(c.ledger)output.append(note(t('قيود بتفاصيل كاش مسجّلة ','Ledger entries with reported cache reads ')+n(c.cacheReported)+' / '+n(c.ledger)));
+      }
+      if(c.noPrice)table(output,[t('اختار السبب لعرض الاستدعاءات','Select a reason to inspect calls'),t('العدد','Count')],
+        Object.entries(c.reasons).map(([issue,count])=>[button(missingPrice[issue],()=>inspectIssue(issue)),n(count)]));
       if(data.invoice)output.append(note(t('مراجعة الفاتورة ','Invoice revision ')+data.invoice.revision+
         ' · '+(a.invoice==null?t('ملغاة','Reversed'):exact(a.invoice))+' · '+new Date(data.invoice.created).toISOString()));
       if(a.invoice!=null){

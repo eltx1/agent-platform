@@ -107,6 +107,64 @@ test('32 preserves sub-microdollar precision and stable pagination',t=>{
   assert.equal(read('account').items[0].cost,.0043);
 });
 
+test('32 reconciles settlement and admission months and drills into unmatched, linked and unmetered gaps',t=>{
+  const {ai,budget,call,db,read}=fixture(t);
+  const pending={...paid,input:null};
+  call('matched','a',pending,{estimated_tokens:20});
+  call('cross-month','a',pending);
+  budget.hold('open','a',pending,10,5,now);
+  budget.hold('orphan','a',pending,10,5,now);
+  budget.settle('orphan','a',{total_tokens:7},()=>{});
+  budget.hold('timeout','a',pending,10,5,now);
+  budget.settle('timeout','a',{},()=>{});
+  const previous=Date.parse(new Date(now).toISOString().slice(0,7)+'-01')-1;
+  db.prepare("UPDATE token_calls SET created=? WHERE id='cross-month'").run(previous);
+  db.prepare("INSERT INTO ai_tasks VALUES('empty','a','Plus','chat',?)").run(now);
+  db.prepare("INSERT INTO agent_jobs VALUES('empty','a','running',?,?)").run(now,now);
+  const before=db.prepare('SELECT total_changes() n').get().n;
+  const c=read('statement').coverage;
+  assert.equal(c.ledger,ai.read(op).totals.unpriced);
+  assert.equal(c.calls,6);assert.equal(c.gaps,5);
+  assert.deepEqual(c.entries,{
+    linked:{calls:2,gaps:1,noPrice:2},ledgerOnly:{calls:0,gaps:0,noPrice:0},
+    unmatched:{calls:3,gaps:3,noPrice:3},task:{calls:1,gaps:1,noPrice:1}
+  });
+  assert.deepEqual(c.reasons,{identity:1,estimated:1,held:1,orphan:1,unconfirmed:1,unmetered:1});
+  assert.equal(read('statement',{},previous).coverage.calls,0);
+  assert.equal(read('call',{issue:'estimated'}).items[0].entry,'linked');
+  assert.equal(read('call',{issue:'unconfirmed'}).items[0].entry,'unmatched');
+  assert.throws(()=>read('account',{issue:'invalid'}),{status:400});
+  assert.equal(db.prepare('SELECT total_changes() n').get().n,before);
+});
+
+test('32 preserves historical counts and distinguishes unreported cache reads from an observed zero',t=>{
+  const {call,db,read,ai}=fixture(t);
+  const input={prompt_tokens:50,completion_tokens:4},pending={...paid,input:null};
+  ai.meter('old','a',pending,input);
+  call('mismatch','a',pending,{...input,total_tokens:60});
+  db.exec("DELETE FROM ai_usage_split WHERE work IN ('old','mismatch')");
+  call('no-split','a',pending,{total_tokens:30});
+  call('write','a',pending,{...input,unpriced_cache_write:true});
+  call('flat','a',paid,input);
+  call('explicit','a',paid,{...input,prompt_tokens_details:{cached_tokens:0}});
+  call('discount','a',{...paid,cached:20},{...input,prompt_tokens_details:{cached_tokens:0}});
+  call('output','a',{...paid,cached:20},{prompt_tokens:0,completion_tokens:4});
+  call('hit','a',paid,{...input,prompt_tokens_details:{cached_tokens:7}});
+  db.exec("DELETE FROM ai_usage_split WHERE work IN ('flat','discount','hit')");
+  const s=read('statement'),c=s.coverage;
+  assert.equal(c.ledger,9);assert.equal(c.cacheReported,3);assert.equal(c.entries.ledgerOnly.calls,1);
+  assert.deepEqual(c.reasons,{counts:1,differentTotal:1,legacyUsage:1,blocked:1});
+  assert.equal(c.issues.usage,4);assert.equal(s.amountsUSD.net,null);
+  const row=read('account').items[0];
+  assert.equal(row.cacheReported,3);assert.equal(row.cached,7);
+  const old=read('call',{issue:'legacyUsage'}).items[0];
+  assert.equal(old.tokens,54);assert.equal(old.cached,null);assert.equal(old.priceIssue,'usage');
+  assert.equal(read('call',{task:'flat'}).items[0].cached,null);
+  assert.equal(read('call',{task:'output'}).items[0].cached,null);
+  assert.equal(read('call',{task:'explicit'}).items[0].cached,0);
+  assert.equal(read('call',{task:'discount'}).items[0].cached,0);
+});
+
 test('33 binds subscription at dispatch and accounts for signed gross, fees and refunds once',async t=>{
   const {bill,read,db,ai,budget,call}=fixture(t);
   const send=signed(t,bill);

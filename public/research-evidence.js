@@ -33,6 +33,45 @@ export function diverseSelection(items,span=false,limit=8){
   items.forEach((_,i)=>take(i));
   return picks;
 }
+const passageKey=item=>(item.text??item.excerpt??'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+const sourceHost=item=>new URL(item.url).hostname.replace(/^www\.(?=[^.]+\.)/,'');
+export function evidenceProfile(items){
+  const seen=new Set(),profile={passages:0,abstracts:0,metadata:0,duplicates:0};
+  for(const item of items){
+    if(item.fetched)profile.passages++;
+    else if(item.kind==='abstract')profile.abstracts++;
+    else if(item.kind==='metadata')profile.metadata++;
+    const key=passageKey(item);
+    if(!key)continue;
+    if(seen.has(key))profile.duplicates++;
+    else seen.add(key);
+  }
+  return profile;
+}
+
+// User-selected alternative to chronological balancing. Preserve the original
+// result order and source identities. A high rank here concerns the available
+// excerpt only, never the authority or independence of its publisher.
+export function passageSelection(items){
+  const ranked=items.map((item,i)=>({i,host:sourceHost(item),key:passageKey(item),
+    rank:item.fetched?3:item.kind==='abstract'?2:item.kind==='metadata'?0:1}))
+    .filter(row=>row.key).sort((a,b)=>b.rank-a.rank||a.i-b.i);
+  const picks=new Set(),hosts=new Set(),keys=new Set();
+  const fits=indices=>evidence([...indices].sort((a,b)=>a-b).map(i=>items[i])).bytes<=24000;
+  function add(row){picks.add(row.i);hosts.add(row.host);keys.add(row.key)}
+  // Start with a feasible pair to avoid one long passage crowding out
+  // all corroboration. Comparisons still require two distinct hosts.
+  for(const row of ranked){
+    const second=ranked.find(x=>x.host!==row.host&&x.key!==row.key&&fits([row.i,x.i]));
+    if(second){add(row);add(second);break}
+  }
+  for(const distinct of [true,false])for(const row of ranked){
+    if(picks.size===8)return picks;
+    if(keys.has(row.key)||(distinct&&hosts.has(row.host)))continue;
+    if(fits([...picks,row.i]))add(row);
+  }
+  return picks;
+}
 export function sourceLabel(row,ar=false){
   const kind=row.page?'pdf':row.fetched?'passage':row.kind;
   const name={pdf:['صفحة من الملف','PDF page'],passage:['نص من الصفحة','Page passage'],

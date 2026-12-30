@@ -1,3 +1,4 @@
+import {rating} from './quality-rating.js';
 import {transformButton} from './transform.js';
 import {studioDraft} from './studio-preview.js';
 import {appTargetFromTask} from './studio-targets.js';
@@ -11,7 +12,7 @@ const labels={
   close:['إغلاق','Close'],refresh:['تحديث','Refresh'],more:['عرض مهام أقدم','Show older tasks'],
   empty:['هتلاقي مهامك هنا أول ما تبدأ أو تحفظ مسودة.','Start a task or save a draft to see it here.'],
   showPrompt:['عرض الطلب بالكامل','Show full request'],hidePrompt:['اختصر الطلب','Collapse request'],
-  loading:['جارٍ التحميل…','Loading…'],failed:['تعذّر التحديث. جرّب مرة تانية.','Could not refresh. Please try again.'],
+  loading:['جارٍ التحميل…','Loading…'],failed:['فشلت المهمة','Task failed'],refreshError:['تعذّر التحديث. جرّب مرة تانية.','Could not refresh. Please try again.'],
   source:['المحادثة الأصلية','Source conversation'],archived:['مؤرشفة','Archived'],previous:['المهمة السابقة','Previous task'],
   timeline:['سجل المهمة','Task timeline'],start:['تشغيل المهمة','Run task'],
   cancel:['إلغاء قبل التنفيذ','Cancel before execution'],offline:['تقدر تشغّل المسودة لما يتفعّل الوكيل.','You can run this draft when the agent is available.'],
@@ -258,26 +259,36 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   const queue=element('small',undefined,'muted');
   queue.hidden=true;
   filters.append(search,tools,queue);
-  let group='all',term='',debounce,badgeTimer,badgeOwner,badgeEpoch=0,unread=0;
+  let group='all',term='',debounce,badgeTimer,badgeOwner,badgeEpoch=0,unread=0,interventions=0;
   const rootButton=document.getElementById('runsButton');
+  const alertStatus=element('span',undefined,'sr');
+  alertStatus.setAttribute('role','status');
+  rootButton?.after(alertStatus);
   function renderBadge(){
     if(!rootButton)return;
     if(unread)rootButton.dataset.alerts=String(Math.min(unread,99));
     else delete rootButton.dataset.alerts;
-    rootButton.setAttribute('aria-description',unread?tr('إشعارات غير مقروءة ','Unread notifications ')+number(unread):'');
+    const important=interventions?tr(' · محتاجة تدخل ',' · Action needed ')+number(interventions):'';
+    const description=unread?tr('إشعارات غير مقروءة ','Unread notifications ')+number(unread)+important:'';
+    rootButton.setAttribute('aria-description',description);
+    if(alertStatus.textContent!==description)alertStatus.textContent=description;
+    const attention=tools.querySelector('[data-group=attention]');
+    if(attention)attention.textContent=tr('تحتاج تدخلك','Needs attention')+(interventions?tr(' · جديد ',' · New ')+number(interventions):'');
     const alerts=tools.querySelector('[data-group=alerts]');
     if(alerts)alerts.textContent=tr('الإشعارات','Notifications')+(unread?' · '+number(unread):'');
   }
   async function checkBadge(){
     const user=owner(),epoch=++badgeEpoch;
     clearTimeout(badgeTimer);
-    if(badgeOwner!==user){unread=0;badgeOwner=user;renderBadge()}
+    if(badgeOwner!==user){unread=interventions=0;badgeOwner=user;renderBadge()}
     if(!user||document.hidden||!rootButton)return;
     try{
       const r=await request('/api/agent/center',{view:'badge'});
       if(owner()!==user||epoch!==badgeEpoch)return;
       if(Number.isSafeInteger(r.unread)){
-        unread=r.unread;renderBadge();
+        unread=r.unread;
+        interventions=Number.isSafeInteger(r.interventions)?r.interventions:0;
+        renderBadge();
       }
     }catch{} // A badge failure cannot disrupt the active task.
     if(epoch===badgeEpoch&&user===owner())badgeTimer=setTimeout(checkBadge,20000);
@@ -288,7 +299,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     search.placeholder=tr('ابحث في كل المهام','Search all tasks');search.setAttribute('aria-label',search.placeholder);
     search.value=term;
     tools.replaceChildren();
-    for(const [key,ar,en] of [['all','الكل','All'],['active','جارية','Active'],['paused','متوقفة','Paused'],
+    for(const [key,ar,en] of [['all','الكل','All'],['attention','تحتاج تدخلك','Needs attention'],['active','جارية','Active'],['paused','متوقفة','Paused'],
+        ['failed','فشلت','Failed'],
         ['complete','مكتملة','Completed'],['draft','مسودات','Drafts'],['alerts','الإشعارات','Notifications'],
         ['approvals','موافقات مطلوبة','Needs approval'],['unread','غير مقروءة','Unread']]){
       const node=button(tr(ar,en),async()=>{
@@ -375,7 +387,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   }
   function schedule(){
     stop();
-    const pending=selected?active(detail?.state):['alerts','unread','approvals','active'].includes(group)||rows.some(row=>active(row.state)||row.review);
+    const pending=selected?active(detail?.state):['alerts','unread','approvals','active','attention'].includes(group)||rows.some(row=>active(row.state)||row.review);
     if(!dialog.open||document.hidden||!pending||(!selected&&rows.length>20))return;
     if(failedReads>=3){disconnect();return}
     timer=setTimeout(()=>refresh(),failedReads?3000*failedReads:selected?(detail?.state==='queued'&&!detail?.waitingFor?.match(/^(maintenance|capacity|privacy-wait)$/)&&Date.now()-detail.created<6000?360:2000):4000);
@@ -403,15 +415,25 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   function drawList(){
     const list=element('ul',undefined,'run-list');
     const focusId=document.activeElement?.dataset.runId;
+    const lanes={
+      primary:tr('مساحة العمل الأساسية','Main workspace'),
+      independent:tr('نص مستقل في مساحة منفصلة','Isolated text task'),
+      text:tr('نص مرشح للتوازي حسب الرصيد والسعة','Text task · parallelism depends on balance and capacity'),
+      shared:tr('تنتظر مساحة العمل الأساسية','Waiting for the main workspace'),
+      capacity:tr('تنتظر موارد الخادم','Waiting for server capacity'),
+      privacy:tr('راجع المتصفح الخاص لاستئناف الإيجنت','Check the private browser to resume the agent')
+    };
     let focused;
     for(const [index,row] of rows.entries()){
       const li=element('li'),link=button('',async()=>{
+        if(!link.isConnected||!rows.some(r=>r.id===row.id&&r.notice===row.notice))return;
         if(row.unread)request('/api/agent/center',{view:'seen',id:row.id,notice:row.notice}).then(checkBadge).catch(()=>{});
         if(row.review==='task'){dialog.close();return review()}
         return open(row.id);
       },'run-title');
-      const title=element('strong',row.title),state=badge(row.state),stamp=time(['alerts','unread','approvals'].includes(group)?row.stamp:row.created);
+      const title=element('strong',row.title),state=badge(row.state),stamp=time(['alerts','unread','approvals','attention','failed'].includes(group)?row.stamp:row.created);
       if(row.review)state.textContent=tr('موافقة مطلوبة','Approval needed');
+      else if(group==='active'&&Object.hasOwn(lanes,row.lane))stamp.textContent+=' · '+lanes[row.lane];
       if(row.unread){link.classList.add('run-unread');stamp.textContent=tr('جديد · ','New · ')+stamp.textContent}
       title.dir='auto';title.id='run-title-'+index;
       state.id='run-state-'+index;stamp.id='run-time-'+index;
@@ -599,6 +621,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       assets.append(print);
     }
     if(!prior)block.append(assets);
+    if(!prior&&job.state==='complete'&&job.result)block.append(rating(job,request,lang()==='ar'));
     if(job.id)block.append(reportAnswer(request,lang,job.id));
     return block;
   }
@@ -1246,14 +1269,19 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         queue.hidden=group!=='active'||!data.slots;
         if(!queue.hidden){
           const {running,queued,limit}=data.slots;
-          queue.textContent=[tr('قيد التنفيذ ','Running ')+number(running),tr('في الانتظار ','Queued ')+number(queued),
-            tr('حد الباقة ','Plan limit ')+number(limit)].join(' · ')+(limit>1?tr(' · التوازي للمهام النصية المستقلة حسب الرصيد وسعة الخادم.',
+          queue.setAttribute('role','status');
+          const available=Math.max(0,limit-running);
+          const backlog=limit>0&&queued&&available===0?tr(' · المهام المنتظرة تحتاج مكانًا شاغرًا.',' · Waiting for a slot to open.'):'';
+          const description=[tr('قيد التنفيذ ','Running ')+number(running),tr('في الانتظار ','Queued ')+number(queued),
+            tr('حد الباقة ','Plan limit ')+number(limit)].join(' · ')+backlog+(limit>1?tr(' · التوازي للمهام النصية المستقلة حسب الرصيد وسعة الخادم.',
               ' · Independent text tasks may overlap when balance and server capacity allow.'):'');
+          if(queue.textContent!==description)queue.textContent=description;
         }
         const changed=append||Boolean(status.textContent)||next!==data.next||rows.length!==data.items.length||
-          rows.some((row,i)=>row.id!==data.items[i]?.id||row.state!==data.items[i]?.state||row.notice!==data.items[i]?.notice||row.unread!==data.items[i]?.unread);
+          rows.some((row,i)=>row.id!==data.items[i]?.id||row.state!==data.items[i]?.state||row.lane!==data.items[i]?.lane||row.notice!==data.items[i]?.notice||row.unread!==data.items[i]?.unread);
         const firstNew=rows.length;
-        rows=append?[...rows,...data.items]:data.items;
+        const shown=new Set(rows.map(row=>row.id));
+        rows=append?[...rows,...data.items.filter(row=>!shown.has(row.id))]:data.items;
         next=data.next;if(changed)drawList();
         if(append)content.querySelectorAll('.run-title')[firstNew]?.focus();
       }
@@ -1265,7 +1293,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       if(error.message==='not_found'){detail=null;rows=[];earlier=[];content.replaceChildren();footer.replaceChildren();}
       failedReads++;
       status.textContent=failedReads<3&&active(detail?.state)?
-        (lang()==='ar'?'بنتأكد من حالة المهمة من غير إعادة تشغيلها…':'Checking the task status without restarting it…'):t('failed');
+        (lang()==='ar'?'بنتأكد من حالة المهمة من غير إعادة تشغيلها…':'Checking the task status without restarting it…'):t('refreshError');
     }finally{if(current(ticket))schedule();}
   }
   async function open(id=null,trail=[],parents=[]){

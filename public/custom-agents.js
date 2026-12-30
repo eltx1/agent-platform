@@ -2,6 +2,13 @@ import {documentFile} from './documents.js';
 
 // Keep editable extracts in this panel only. No browser storage or shared
 // agent preferences. Each invocation creates a fresh owner-bound task.
+// A new assistant never inherits an identity, tools, files or past tasks
+// by copying the owner's role and writing style.
+export function duplicateStyle(profile,suffix){
+  return {name:profile.name.slice(0,60-suffix.length).toWellFormed().trimEnd()+suffix,
+    specialty:profile.specialty,personality:profile.personality};
+}
+
 export async function assistantPanel({prepareTask,root,field,button,add,row,request,launch,open,current,tr:t,status,d}){
   const templates=[
     [t('إدارة الشركة','Company operations'),t('تنظيم العمل ومتابعة القرارات','Operations and decision tracking'),
@@ -80,8 +87,18 @@ export async function assistantPanel({prepareTask,root,field,button,add,row,requ
     area.replaceChildren(bar(t('مساعديني','My assistants'),act(t('مساعد جديد','New assistant'),()=>edit(), 'primary')));
     if(result.items.length){
       const saved=add('div','','assistant-grid');
-      for(const a of result.items)saved.append(card(a.name,a.specialty,()=>read(a.id)));
-      area.append(saved);
+      const query=field(area,t('ابحث بالاسم أو التخصص','Search names and specialties'),'','search',140);
+      const fold=s=>s.normalize('NFKD').toLowerCase().replace(/[\p{M}ـ]/gu,'');
+      const empty=hint(t('لا يوجد مساعد مطابق.','No saved assistants match.'));
+      const draw=()=>{
+        const words=fold(query.value).trim().split(/\s+/u);
+        saved.replaceChildren();
+        for(const a of result.items)if(words.every(w=>fold(a.name+' '+a.specialty).includes(w)))
+          saved.append(card(a.name,a.specialty,()=>read(a.id)));
+        empty.hidden=!!saved.childElementCount;
+      };
+      query.oninput=draw;
+      area.append(saved,empty);draw();
     }
     const cards=add('div','','assistant-grid');
     area.append(add('strong',t('ابدأ بقالب وعدّله على طريقتك','Start from a template')),cards);
@@ -158,7 +175,12 @@ export async function assistantPanel({prepareTask,root,field,button,add,row,requ
       await api({action:'delete',id,revision:a.revision,confirm:true});
       if(live())await home();
     });
-    area.replaceChildren(bar(a.name,all(),act(t('تعديل','Edit'),()=>edit(a)),remove),add('strong',a.specialty));
+    const duplicate=act(t('نسخ الأسلوب فقط','Copy style only'),()=>{
+      edit(duplicateStyle(a,t(' · نسخة',' · Copy')));
+      status.textContent=t('مسودة جديدة بنفس التخصص والأسلوب. الملفات والأدوات غير منسوخة.',
+        'New draft with the same specialty and style. No files or tools were copied.');
+    });
+    area.replaceChildren(bar(a.name,all(),act(t('تعديل','Edit'),()=>edit(a)),duplicate,remove),add('strong',a.specialty));
     const info=add('details','','assistant-file');
     info.append(add('summary',t('الشخصية والملفات','Personality and files')+' · '+a.files.length),add('p',a.personality),...a.files.map(fileEntry));
     area.append(info);

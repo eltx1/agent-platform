@@ -350,3 +350,16 @@ test('Python verification and author tool use are separate evidence, with no imp
     assert.equal(out.report.evidence.noTools,undefined);
   }
 });
+
+test('a reviewer cannot approve an unusable Studio app or an invented record',async()=>{
+  const {studioBrief}=await import('../public/studio-preview.js');
+  const title=studioBrief('app','Build me a checklist app',(_,en)=>en).title;
+  const app={title:'Groceries',app:'tasks',columns:['Task'],rows:[],language:'en',theme:'mint'};
+  const run=spec=>verifyResult({...base,title,raw:JSON.stringify(spec),ask:scripted({...plan,json:true},pass('Groceries'))});
+  const ok=await run(app);
+  assert.equal(ok.report.passed,true);
+  assert.equal(ok.report.evidence.studioPages,1);
+  for(const item of [{title:'Groceries'},{...app,rows:[['Bread',false]]},{...app,columns:[]}]){
+    assert.equal((await run(item)).report.passed,false);
+  }
+});

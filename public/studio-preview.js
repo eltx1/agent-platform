@@ -330,3 +330,14 @@ export function revisionSpan(earlier,current){
   while(endA>start&&endB>start&&a[endA-1]===b[endB-1]){endA--;endB--}
   return {line:start+1,earlier:a.slice(start,endA),current:b.slice(start,endB)};
 }
+
+// Bound the replacement before allocating it. Both strings are literal,
+// including dollar signs, brackets and any user-authored Markdown.
+export function replaceInDraft(input,match,replacement,limit=64000){
+  if(!match)return {count:0};
+  let count=0,at=0;
+  while((at=input.indexOf(match,at))!==-1){count++;at+=match.length}
+  if(!count)return {count};
+  if(input.length+(replacement.length-match.length)*count>limit)return {count,tooLong:true};
+  return {count,value:input.replaceAll(match,()=>replacement)};
+}

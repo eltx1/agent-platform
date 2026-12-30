@@ -18,6 +18,10 @@ Inside the pinned router container use node --input-type=module - with lib/opera
 
 Use the web service identity and environment for node lib/operator-pools.mjs live to verify enabled mappings and run nine synthetic requests. On a fresh install only, enable probes first and registers the mappings if all pass. Probes incur provider usage but never execute returned code or tools. Restore normal base traffic by resetting mappings in Admin.
 
+## Staged admission and repeated tests
+
+Use the [Model Benchmark Lab](benchmark-lab.md) to qualify a new target, re-evaluate members and inspect regressions. The opt-in admission gate and controlled suite share the signed evaluator and rolling request limit described below.
+
 ## Scheduled measurements (v3)
 
 After v2 is active, install infra/lord-eval.service and infra/lord-eval.timer in /etc/systemd/system, reload systemd and enable the timer with --now. It streams the current worker into the local router as the container user. Only the existing gateway key is passed by environment name. No external management endpoint or user conversations are involved.

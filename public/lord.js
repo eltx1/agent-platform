@@ -2,7 +2,7 @@ import {csvTools,templateInputs,skillSource,comparisonFiles,skillMarketplace} fr
 import {fromBrief,readApp,previewApp,appHTML,appPages,appBook,newPage} from './interactive-app.js';
 import {targetOptions,targetFor,appTargetFromTask,editInstruction} from './studio-targets.js';
 import {transformButton,saveBlob} from './transform.js';
-import {studioDraft,previewNode,studioBrief,siteFields,revisionSpan} from './studio-preview.js';
+import {studioDraft,previewNode,studioBrief,siteFields,revisionSpan,replaceInDraft} from './studio-preview.js';
 import {studioMedia} from './media-editor.js';
 import {documentFile} from './documents.js';
 
@@ -635,6 +635,58 @@ export async function lordPanel({prepareTask,tab,focus,d,root,field,button,add,r
       const label=body.parentNode,fields=label.previousElementSibling?.previousElementSibling;
       if(fields?.classList.contains('studio-fields'))code.append(fields,label.previousElementSibling);
       code.append(label);
+      const find=add('details','','draft-search'),line=add('div','','lord-grid');
+      const needle=field(line,t('ابحث عن','Find text'),'','text',250);
+      const substitute=field(line,t('استبدل بـ','Replace with'),'','text',250);
+      const feedback=add('small');feedback.setAttribute('role','status');
+      let undo;
+      const allowed=()=>['txt','docx','pptx'].includes(category.value);
+      const update=(value,remember)=>{
+        const before=body.value;
+        body.value=value;
+        body.dispatchEvent(new Event('input',{bubbles:true}));
+        if(remember){undo={before,after:body.value};revert.hidden=false}
+      };
+      const revert=button(t('تراجع عن الاستبدال','Undo replacement'),()=>{
+        if(undo&&allowed()&&body.value===undo.after)update(undo.before,false);
+      });
+      function clearChange(){
+        find.hidden=!allowed();
+        undo=null;revert.hidden=true;feedback.textContent='';
+      }
+      const inspect=()=>{
+        const result=replaceInDraft(body.value,needle.value,substitute.value,body.maxLength);
+        feedback.textContent=result.tooLong?t('النتيجة أطول من حد المحرر.','Result exceeds the editor limit.'):
+          needle.value?t('عدد التطابقات ','Matches ')+result.count:'';
+        return result;
+      };
+      const apply=button(t('استبدال الكل','Replace all'),()=>{
+        if(!allowed()||!current()||rev!==serial)return;
+        const result=inspect();
+        if(!needle.value)return needle.focus();
+        if(result.value===undefined||result.value===body.value)return;
+        if(!result.value.trim()){
+          feedback.textContent=t('لا يمكن إفراغ النص بالكامل.','The draft cannot be empty.');return;
+        }
+        update(result.value,true);
+        feedback.textContent=t('تم الاستبدال في المسودة · ','Replaced in draft · ')+result.count;
+      });
+      const next=button(t('التطابق التالي','Find next'),()=>{
+        if(!allowed()||!needle.value)return needle.focus();
+        const text=body.value,query=needle.value;
+        let start=text.indexOf(query,body.selectionEnd);
+        if(start<0)start=text.indexOf(query);
+        inspect();
+        if(start<0)return;
+        body.focus();
+        body.setSelectionRange(start,start+query.length);
+      });
+      needle.oninput=substitute.oninput=inspect;
+      body.addEventListener('input',clearChange);
+      category.addEventListener('change',clearChange);
+      find.append(add('summary',t('بحث واستبدال داخل المسودة','Find and replace in draft')),
+        line,row(next,apply,revert),feedback);
+      code.append(find);clearChange();
       canvas.append(code,output);
       editor.querySelector('.studio-delivery').before(canvas);
       editor.append(history,draftShare);

@@ -112,7 +112,7 @@ if(process.env.LORD_ARABIC_VOICE==='1'||(origin==='https://lordai.net'&&process.
   enableArabic(arabicVoice(resolve(dirname(dbPath),'speech-assets')));
 }
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','studio-targets.js','studio-launch.js','studio-launch.css','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','studio-targets.js','finance-center.js','benchmark-lab.js','quality-center.js','quality-rating.js','studio-launch.js','studio-launch.css','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
@@ -268,7 +268,7 @@ const accounts=memberWallet(db);
 const rewards=creatorRewards(db,{wallet:accounts,isAdmin:product.admin});
 const billing=subscriptionEvents(db);
 const ai=aiControl(db,{admin:product.admin,model:chatModel});
-const jobs=agentJobs(db,product,{routing,authorize:chatModel?ai.admit:null});
+const jobs=agentJobs(db,product,{routing,authorize:chatModel?(...args)=>ai.admit(...args):null});
 const engineLink=engine(db,{product,ai,routing});
 const pairingRequest=pairingPanel(engineLink);
 const validDmSession=db.prepare('SELECT 1 FROM sessions WHERE token=? AND user=? AND expires>?');
@@ -281,11 +281,17 @@ const googleRegistration=googleSetup(db,{origin});
 const workAccounts=workSources(db,{origin,registered:registration.client,googleRegistered:googleRegistration.client});
 const repository=githubWorkspace(db,workAccounts.repository);
 import {recentCosts} from './lib/effort.mjs';
+import {financeCenter} from './lib/finance-center.mjs';
+import {qualityCenter} from './lib/quality-center.mjs';
+import {healthFeedback} from './lib/quality-policy.mjs';
 import {evaluationLink} from './lib/evaluation-link.mjs';
 import {performanceSchema,performanceReport,observeModel,signals,coverage,reconcileReceipts,affinity} from './lib/model-performance.mjs';
 performanceSchema(db);
-const evalLink=evaluationLink(db,gatewayKey,()=>signals(performanceReport(db)),(facts,roster)=>reconcileReceipts(db,facts,roster));
+const evalLink=evaluationLink(db,gatewayKey,()=>healthFeedback(db,signals(performanceReport(db))),(facts,roster)=>reconcileReceipts(db,facts,roster));
 const stages=stageTimings(db);
+const finance=financeCenter(db,{admin:product.admin,live:product.budget.live});
+finance.bind(ai);
+const quality=qualityCenter(db,{admin:product.admin,catalog:evalLink.status});
 const agentAccess=agentPolicy(db,{relayStats:(work,timing,meta)=>{
   if(!meta?.rejected)stages.relay(work,timing);
   observeModel(db,work,timing,meta);
@@ -662,7 +668,7 @@ async function api(req,res,path) {
   }
   if(req.method==='POST'&&path==='/_local/media-generation')return creative.relay(req,res);
   if(req.method==='POST'&&path==='/api/ops/evaluation'&&origin==='https://lordai.net'){
-    const reply=evalLink.accept(await readBody(req,65536));
+    const reply=evalLink.accept(await readBody(req,196608));
     if(!reply)throw fail(404,'not_found');
     return json(res,200,reply);
   }
@@ -811,6 +817,20 @@ async function api(req,res,path) {
     if(!product.admin(user))throw fail(403,'forbidden');
     limit('read-routes:'+user.id,10,60000);
     return json(res,200,await gatewayCatalog(gateway,gatewayKey));
+  }
+  if(req.method==='GET'&&path==='/api/admin/finance'){
+    if(!product.admin(user))throw fail(403,'forbidden');
+    limit('finance:'+user.id,45,60000);
+    const report=await finance.readAsync(user,Object.fromEntries(new URL(req.url,origin).searchParams));
+    if(principal(req)?.id!==user.id||!product.admin(user))throw fail(403,'forbidden');
+    return json(res,200,report);
+  }
+  if(req.method==='GET'&&path==='/api/admin/quality'){
+    if(!product.admin(user))throw fail(403,'forbidden');
+    limit('quality:'+user.id,30,60000);
+    const status=await controlRoom.status(user);
+    if(principal(req)?.id!==user.id)throw fail(403,'forbidden');
+    return json(res,200,quality.read(user,status));
   }
   if(req.method==='GET'&&path==='/api/admin/ai'){
     const report=ai.read(user,new URL(req.url,origin).searchParams.get('month'));
@@ -1007,6 +1027,7 @@ async function api(req,res,path) {
       if(executions.length)job.commands=executions;
       const pending=agentAccess.pending(user.id,job.id);
       if(pending)job.review={...pending,detail:ai.filter(user).push(pending.detail,true)};
+      if(job.state==='complete')Object.assign(job,quality.rated(job.id));
       return json(res,200,job);
     }
     if(path==='/api/agent/runs'){
@@ -1032,7 +1053,7 @@ async function api(req,res,path) {
     const page=threads.page(user.id,thread.id,new URL(req.url,origin).searchParams.get('before'),new URL(req.url,origin).searchParams.get('focus'));
     const billed=db.prepare("SELECT sum(c.charged) tokens,max(c.status='estimated') estimated FROM token_calls c JOIN conversation_entries e ON e.work=c.id WHERE e.thread=? AND c.owner=? AND c.billable=1").get(thread.id,user.id);
     return json(res,200,{...thread,...page,branch:threads.origin(user.id,thread.id),...(billed.tokens!=null?{tokenUsage:billed}:{}),
-      entries:page.entries.map(item=>({...ai.clean(user,item),...(item.inherited?{}:product.budget.receipt(user.id,item.id))}))});
+      entries:page.entries.map(item=>({...ai.clean(user,item),...(item.inherited?{}:{...product.budget.receipt(user.id,item.id),...quality.rated(item.id)})}))});
   }
   if(req.method==='GET'&&path==='/api/admin/operations')return json(res,200,{...await controlRoom.status(user),interfaceStatus:{linked:uiLinked,...views.read()}});
   if(req.method==='GET'&&path==='/api/member-wallet'){
@@ -1190,6 +1211,20 @@ async function api(req,res,path) {
     limit('live:'+user.id,130,60000);
     if(['create','join'].includes(data.action))limit('join:'+user.id,12,60000);
     return json(res,200,rooms.action(user,hash(token(req)),data));
+  }
+  if(path==='/api/feedback'){
+    limit('feedback:'+user.id,60,60000);
+    return json(res,200,quality.feedback(user,data));
+  }
+  if(['/api/admin/finance','/api/admin/quality','/api/admin/simulate','/api/admin/ai/benchmark'].includes(path)){
+    if(!product.admin(user)||principal(req)?.id!==user.id)throw fail(403,'forbidden');
+    if(path==='/api/admin/ai/benchmark'){
+      limit('benchmark:'+user.id,8,60000);
+      return json(res,200,evalLink.command(user,data));
+    }
+    limit('operator:'+user.id,45,60000);
+    if(path==='/api/admin/finance')return json(res,200,finance.write(user,data));
+    return json(res,200,path==='/api/admin/simulate'?quality.simulate(user,data):quality.write(user,data));
   }
   if(path==='/api/admin/ai'){limit('operator:'+user.id,45,60000);return json(res,200,ai.write(user,data))}
   if(path==='/api/chat'||path==='/api/work'||path.startsWith('/api/agent/'))forbidOverrides(data);

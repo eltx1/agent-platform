@@ -29,7 +29,35 @@ function columnsOf(file){
 export function agentComposer({state,lang,changeTool,translate,readChat}){
   let files=[],previous=null,view={},revision=0,slot=null,loading=false,pending=null,failedFile=null,priorDraft=null;
   const tr=(ar,en)=>lang()==='ar'?ar:en;
+  // A chat transfer is editable. Users can also keep the typed brief while
+  // removing its origin link and both optional context fields from the job.
+  let detached=false;
+  const sourceInfo=document.createElement('small'),detach=document.createElement('button');
+  sourceInfo.setAttribute('role','status');
+  detach.type='button';detach.className='agent-detach';
+  $('agentContextOptions').append(sourceInfo,detach);
+  function updateSource(){
+    const message=$('agentIncludeSource'),file=$('agentIncludeFile');
+    for(const control of [message,file]){
+      const hide=detached||control===file&&!view.sourceFile;
+      control.closest('label').hidden=hide;
+    }
+    detach.textContent=detached?tr('إعادة ربط المحادثة','Relink chat'):tr('فصل رابط المحادثة','Detach chat link');
+    const context=[message.checked?tr('الرسالة والرد','message and reply'):'',
+      file.checked?tr('الملف الأصلي','original file'):''].filter(Boolean);
+    const label=detached?tr('المسودة مستقلة. ظلّ النص المنسوخ في خانة المهمة.','Independent draft. Copied text remains in your instructions.'):
+      context.length?tr('سياق إضافي · ','Additional context · ')+context.join(' + '):
+        tr('رابط للرجوع للمحادثة فقط. راجع النص المنسوخ في الطلب.','Chat linked for navigation only. Review the copied instructions.');
+    if(sourceInfo.textContent!==label)sourceInfo.textContent=label;
+  }
+  detach.onclick=()=>{
+    if(!view.source||!view.agent||view.tool)return;
+    detached=!detached;revision++;
+    $('agentIncludeSource').checked=$('agentIncludeFile').checked=false;
+    updateIntent();
+  };
   function clear(){
+    detached=false;
     revision++;files=[];previous=null;pending=null;slot=null;loading=false;failedFile=null;priorDraft=null;
     $('agentFile').multiple=true;$('agentFile').accept='.csv,.md,.txt,.pdf,.docx,.xlsx,.jpg,.jpeg,.webp,.png';
     $('appChoiceSelect').value='auto';$('appChoice').hidden=true;
@@ -64,10 +92,11 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     }
   }
   function appMode(prompt){
-    return view.agent&&!view.tool&&!previous&&!view.source&&!files.length&&!loading&&!failedFile&&
+    return view.agent&&!view.tool&&!previous&&(!view.source||detached)&&!files.length&&!loading&&!failedFile&&
       $('agentFormat').value==='auto'&&appRequest(prompt);
   }
   function updateIntent(){
+    if(view.source&&view.agent&&!view.tool)updateSource();
     const prompt=$('prompt').value;
     const matchRequest=/(?:مطابق[ةه]|راجع|قارن|طابق|مقارن[ةه]|فروق|فرق).{0,32}(?:كشفين|الكشفين|الملفين|ملفين|تقريرين|التقريرين)|(?:compare|reconcile|match).{0,32}(?:files|reports|statements|csvs)/iu.test(prompt);
     $('offerReconcile').hidden=!(view.agent&&!view.tool&&!previous&&!view.source&&matchRequest&&(!files.length||/\.csv$/i.test(files[0]?.name)));
@@ -126,6 +155,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     }
     $('agentIncludeFile').disabled=Boolean(single);
     if(single)$('agentIncludeFile').checked=false;
+    if(view.source&&view.agent&&!view.tool)updateSource();
     $('columnFields').hidden=!pair||!files[0]||!files[1];
     for(const [i,id] of ['firstFile','secondFile'].entries()){
       $(id).textContent=(i?tr('الكشف الثاني','Second file'):tr('الكشف الأول','First file'))+'  ·  '+(files[i]?.name||tr('اختر CSV','Choose CSV'));
@@ -372,9 +402,9 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     const pair=view.tool==='reconcile';
     if(pair&&(!files[0]||!files[1]))throw Error('file_pair');
     const data=pair?{title,left:files[0],right:files[1],key:$('keyColumn').value,amount:$('amountColumn').value}:
-      {mode:'agent',title,run,sourceEntry:view.source,previous:previous?.id,
-        includeSource:Boolean(view.source&&$('agentIncludeSource').checked),
-        includeAttachment:Boolean(view.source&&view.sourceFile&&$('agentIncludeFile').checked),
+      {mode:'agent',title,run,sourceEntry:detached?null:view.source,previous:previous?.id,
+        includeSource:Boolean(!detached&&view.source&&$('agentIncludeSource').checked),
+        includeAttachment:Boolean(!detached&&view.source&&view.sourceFile&&$('agentIncludeFile').checked),
         ...(!$('effortBar').hidden&&$('taskEffort').value!=='balanced'?{effort:$('taskEffort').value}:{}),
         format:$('agentFormat').value,file:files[0]};
     // Send exactly one standard text job through the existing OpenClaw path.

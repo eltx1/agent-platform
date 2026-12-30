@@ -191,3 +191,28 @@ test('a committed draft survives closing SQLite and is removed on cancellation',
   db.exec("UPDATE agent_jobs SET state='cancelled'");
   assert.equal(cp.read('j','o'),undefined);
 });
+
+test('a verified Python receipt survives a failed audit without re-running unchanged code or waiving a new check',async()=>{
+  const code='\x60\x60\x60python\ndef double(x): return x*2\n\x60\x60\x60';
+  let saved,calls=0;
+  const input={title:'Write Python code and test it',raw:code,format:'txt',normalize:s=>s,
+    checkpoint:(stage,x)=>{if(stage==='checked')saved=x},
+    cell:async()=>{calls++;return {state:'done'}}};
+  const result=await verifyResult({...input,ask:async(_,d,phase)=>{
+    if(phase==='plan')return JSON.stringify({requirements:['double'],python:true,tests:'assert double(2)==4'});
+    throw Object.assign(Error(),{code:'token_cap'});
+  }});
+  assert.equal(result.report.reason,'quota');
+  assert.match(saved.cell,/^[a-f0-9]{64}$/);
+  const before=structuredClone(saved);
+  const ask=async()=>JSON.stringify({covered:true,checks:[{id:0,ok:true,quote:'double'}]});
+  const resumed=await verifyResult({...input,saved,ask});
+  assert.equal(resumed.report.passed,true);
+  assert.equal(resumed.report.evidence.reusedCell,true);
+  assert.equal(calls,1);
+  const changed=structuredClone(before);changed.plan.tests='assert double(3)==6';
+  assert.equal((await verifyResult({...input,saved:changed,ask})).report.passed,true);
+  assert.equal(calls,2);
+  assert.equal((await verifyResult({...input,saved:before,raw:code.replace('x*2','x+x'),ask})).report.passed,true);
+  assert.equal(calls,3);
+});

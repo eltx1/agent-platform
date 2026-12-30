@@ -21,6 +21,23 @@ function runCell(code,target){
     frame.src='/api/code-cell';target.append(frame);
   });
 }
+// Pending titles are suggestions for the owner, never auto-saved memory.
+// Keep the existing draft intact and skip whole lines that do not fit.
+export function appendOpenWork(existing,pending){
+ const key=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+ const seen=new Set(existing.split(/\r?\n/).map(key));
+ let value=existing,added=0,omitted=0;
+ for(const item of pending){
+   const line=item.brief.replace(/\s+/gu,' ').trim(),id=key(line);
+   if(!id||seen.has(id))continue;
+   seen.add(id);
+   const next=value+(value&&!value.endsWith('\n')?'\n':'')+line;
+   if(next.length>650){omitted++;continue}
+   value=next;added++;
+ }
+ return {value,added,omitted};
+}
+
 export function taskStudio({prepareTask,request,video,openChatSource,lang,user,refresh,show,report}){
  const tr=(ar,en)=>lang()==='ar'?ar:en;
  const trigger=document.getElementById('openStudio');
@@ -377,7 +394,20 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
        const drafts=[...pins].flatMap(([id,x])=>x.pin.checked?[{id,revision:x.revision}]:[]);
        return {...notes,recall:auto.checked,drafts};
      }
-     brain.append(facts,line,attachments);
+     const meter=add('small','','project-meter');
+     const updateMeter=()=>{
+       const {recall,drafts,...fields}=capture();
+       const notes=Object.fromEntries(Object.entries(fields).filter(([,value])=>value.trim()).map(([key,value])=>[key,value.trim()]));
+       const base={project:name.value.trim(),notes,...(memory.value.trim()?{memory:memory.value.trim()}:{})};
+       const bytes=new TextEncoder().encode(JSON.stringify(base)).length;
+       meter.textContent=tr('الحجم التقريبي للملاحظات قبل الملفات والسجل بالبايت ','Estimated note bytes before files and history ')+
+         bytes.toLocaleString()+' / 24,000 · '+tr('ملفات مرتبطة ','Files linked ')+drafts.length+' / 3';
+       if(bytes>24000)meter.textContent+=tr(' · اختصر الملاحظات قبل الحفظ.',' · Shorten notes before saving.');
+     };
+     for(const target of [memory,name,facts])target.addEventListener('input',updateMeter);
+     attachments.addEventListener('change',updateMeter);
+     brain.append(meter,facts,line,attachments);
+     updateMeter();
      if(p?.brain){
        const snapshot=add('pre','','lord-preview'),recap=add('section','','suite-panel project-resume');
        snapshot.hidden=recap.hidden=true;snapshot.dir='auto';
@@ -392,7 +422,8 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
          snapshot.textContent=JSON.stringify(context,null,2);
          snapshot.hidden=!expand;
          const latest=context.lastCompleted?.[0],notes=context.notes||{};
-         recap.replaceChildren(add('strong',tr('آخر حالة محفوظة','Project recap')));
+         recap.replaceChildren(add('strong',tr('آخر حالة محفوظة','Project recap')),
+           add('small',tr('حجم السياق المحفوظ بالبايت ','Saved context bytes ')+new TextEncoder().encode(data.content).length.toLocaleString()+' / 24,000'));
          for(const [label,value] of [[tr('التقدّم','Progress'),notes.progress],[tr('المهام المفتوحة','Open work'),notes.open]]){
            if(value)recap.append(add('small',label),add('div',value));
          }
@@ -403,13 +434,20 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
                if(fields.progress.value&&!confirm(tr('استبدال نص التقدّم الحالي؟','Replace the current progress text?')))return;
                const note=latest.excerpt.replaceAll('\t',' ').replaceAll('\r\n','\n');
                fields.progress.value=note.length<=650?note:note.slice(0,340).replace(/[\ud800-\udbff]$/u,'')+'\n…\n'+note.slice(-305).replace(/^[\udc00-\udfff]/u,'');
-               fields.progress.focus();
+               updateMeter();fields.progress.focus();
                status.textContent=tr('راجع النص واحفظ المشروع لتثبيت التقدّم.','Review the text and save the project to keep this progress.');
              }));
          }
          const states={queued:tr('في الانتظار','Queued'),running:tr('قيد التنفيذ','Running'),paused:tr('متوقفة مؤقتًا','Paused'),
            uncertain:tr('تحتاج تحقق','Check outcome'),failed:tr('تعذّر التنفيذ','Failed')};
          for(const entry of context.pending??[])recap.append(add('div',states[entry.state]+' · '+entry.brief));
+         if(context.pending?.length)recap.append(button(tr('أضف العناوين للمراجعة في المهام المفتوحة','Add titles to open work for review'),()=>{
+           const changed=appendOpenWork(fields.open.value,context.pending);
+           fields.open.value=changed.value;updateMeter();fields.open.focus();
+           status.textContent=tr('أضيف للمسودة ','Added to draft ')+changed.added+
+             (changed.omitted?tr(' · لم تتسع المساحة لعدد ',' · Too long to add ')+changed.omitted:'')+
+             tr(' · راجع العناوين قبل حفظ المشروع.',' · Review the titles before saving this project.');
+         }));
          if(context.awaitingApproval)recap.append(button(tr('راجع الموافقات المعلّقة','Review pending approvals')+' · '+context.awaitingApproval,()=>open('reviews')));
          const linked=context.linkedFiles?.length??0;
          if(linked<(p.brain.drafts?.length??0))recap.append(add('small',tr('ملف مرتبط تغيّر أو اتحذف. أعد ربط النسخة المطلوبة قبل استخدامها.','A linked file changed or was deleted. Relink the desired revision to use it.')));
@@ -436,7 +474,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      if(p?.brain)brain.append(button(tr('مسح حقول الذاكرة','Clear memory fields'),()=>{
        for(const f of Object.values(fields))f.value='';
        for(const {pin} of pins.values())pin.checked=false;
-       auto.checked=false;memory.value='';
+       auto.checked=false;memory.value='';updateMeter();
        status.textContent=tr('احفظ المشروع لتطبيق المسح على المهام المقبلة. النسخ المرسلة للمهام السابقة ستبقى.','Save the project to clear memory for future tasks. Past snapshots remain with their tasks.');
      }));
      content.append(brain);

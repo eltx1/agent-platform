@@ -338,6 +338,12 @@ def exercise(browser, origin, temp):
     with ZipFile(agent.value.path()) as package:
         assert b"Check the report" in package.read("xl/worksheets/sheet1.xml")
     dialog.get_by_role("button", name="Close").click()
+    vote = runs.locator(".run-output .result-rating").last
+    vote.locator("summary").click()
+    with page.expect_response(lambda response: response.url == origin + '/api/feedback') as voted:
+        vote.get_by_role("button", name="Rate 5 of 5").click()
+    assert voted.value.json() == {"score": 5}
+    expect(vote.locator("summary")).to_have_text("Your rating 5 / 5")
     runs.get_by_role("button", name="Open app", exact=True).click()
     expect(frame.locator("h1")).to_have_text("Release list")
     frame.locator('input[type="checkbox"]').check()
@@ -350,6 +356,12 @@ def exercise(browser, origin, temp):
     reply.get_by_role("button", name="Transform", exact=True).click(timeout=12000)
     assert "Recorded sales" in dialog.locator("textarea").input_value()
     dialog.get_by_role("button", name="Close").click()
+    vote = reply.locator(".result-rating").last
+    vote.locator("summary").click()
+    vote.get_by_role("button", name="Rate 4 of 5").click()
+    expect(vote.locator("summary")).to_have_text("Your rating 4 / 5")
+    vote.get_by_role("button", name="Remove", exact=True).click()
+    expect(vote.locator("summary")).to_have_text("Rate result")
     reply.get_by_role("button", name="Build app", exact=True).click()
     expect(frame.locator("h1")).to_have_text("Profits & expenses")
     pick("Close")

@@ -11,6 +11,9 @@ export function compareRequest(reference,{input,cached,write30,write12,output}){
  });
 }
 
+import {financePanel} from './finance-center.js';
+import {benchmarkLab} from './benchmark-lab.js';
+import {qualityPanel} from './quality-center.js';
 export async function aiAdmin({root,request,tr,notify,active},month=''){
  const q='/api/admin/ai',d=await request(q+'?month='+encodeURIComponent(month));
  if(!active())return;
@@ -64,6 +67,9 @@ export async function aiAdmin({root,request,tr,notify,active},month=''){
    estimate.append(el('p',tr('نستخدم التقدير مرة واحدة للطلب اللي ملوش سعر مسجّل. الإجمالي المتوقع يحتاج كل الإيصالات والتكاليف. التقدير لا يغيّر الرصيد أو الفواتير.',
     'Each estimate fills one missing rate. Projections require complete receipts and cost coverage. Estimates never change balances or invoices.'),'muted'));
  }
+ financePanel({box,request,tr,notify,active,month:d.month,models:d.models});
+ qualityPanel({section,el,tr,request,active,report:d});
+ benchmarkLab({section,el,tr,request,active,lab:d.catalogAudit?.lab});
  const timing=section(tr('سرعة أول نص في الشات','Time to first chat text'),true);
  const timings=el('div',null,'ai-stats'),seconds=x=>x==null?'—':(x/1000).toFixed(2)+(tr(' ث',' s'));
  for(const row of d.performance||[]){

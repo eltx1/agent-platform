@@ -410,6 +410,9 @@ export function skillMarketplace({panel,items,add,field,button,row,t,current,run
   const order=field(filters,t('ترتيب المهارات','Sort skills'),'default',[
     ['default',t('الافتراضي','Default')],['top',t('الأعلى تقييمًا','Top rated')],
     ['count',t('الأكثر تقييمًا','Most ratings')],['name',t('أبجديًا','Alphabetical')]]);
+  const personal=field(filters,t('حسب تقييمي','My ratings'),'all',[
+    ['all',t('كل التقييمات','Any rating')],['favorites',t('قيّمتها ٤ أو ٥ نجوم','Rated 4 or 5 by me')],
+    ['mine',t('قيّمتها سابقًا','Already rated')],['new',t('لم أقيّمها بعد','Not rated by me')]]);
   panel.append(filters,count,grid);
   const picked=row();
   picked.classList.add('skill-picked');
@@ -425,7 +428,7 @@ export function skillMarketplace({panel,items,add,field,button,row,t,current,run
     picked.replaceChildren(add('strong',name),add('small',t('راجع النص قبل التشغيل. سيُخصم من رصيد الإيجنت.','Review before running. Uses your agent balance.')),
       button(t('تشغيل المهارة المختارة','Run selected skill'),()=>start(x),'primary'),
       button(t('العودة للبطاقة','Back to card'),()=>{
-        query.value='';area.value='all';render();cards.get(x.id).querySelector('summary').focus();
+        query.value='';area.value=personal.value='all';render();cards.get(x.id).querySelector('summary').focus();
       }));
     text.focus();
     text.scrollIntoView({block:'center'});
@@ -458,14 +461,18 @@ export function skillMarketplace({panel,items,add,field,button,row,t,current,run
     }));
     if(access.executeSkills)controls.append(button(t('تشغيل','Run'),()=>start(x),'primary'));
     card.append(add('small',categories[category(x)],'skill-topic'),add('strong',name),add('span',t(ar,en)),meta,
-      skillRating({x,add,button,field,row,t,call,changed:()=>{if(['top','count'].includes(order.value))render()}}),
+      skillRating({x,add,button,field,row,t,call,changed:()=>{if(personal.value!=='all'||['top','count'].includes(order.value))render()}}),
       details,controls,info);
     cards.set(x.id,card);
     search.set(x.id,skillSearch([...labels,x.slug,x.publisher,x.role,categories[category(x)],ar,en,exampleAr,exampleEn].join(' ')));
   }
   function render(){
     const terms=skillSearch(query.value).split(' ');
-    const visible=items.filter(x=>(area.value==='all'||area.value===category(x))&&terms.every(term=>search.get(x.id).includes(term)));
+    const visible=items.filter(x=>{
+      const mine=x.rating?.mine||0;
+      if(personal.value==='favorites'&&mine<4||personal.value==='mine'&&!mine||personal.value==='new'&&mine)return false;
+      return (area.value==='all'||area.value===category(x))&&terms.every(term=>search.get(x.id).includes(term));
+    });
     const total=new Set(visible.map(x=>x.sha)).size;
     count.textContent=(access.executeSkills?t('أدلة مختلفة للتشغيل عبر OpenClaw','Distinct guides to run with OpenClaw'):t('أدلة مختلفة للقراءة','Distinct guides to read'))+' · '+total+
       (visible.length===total?'':t(' · تشمل القائمة نسخًا لها صلاحيات منفصلة',' · Copies have separate permissions'));
@@ -476,7 +483,7 @@ export function skillMarketplace({panel,items,add,field,button,row,t,current,run
     });
     grid.replaceChildren(...visible.map(x=>cards.get(x.id)));
     if(!total)grid.append(add('p',t('جرّب تغيير النوع أو عبارة البحث.','Try another category or search term.')),
-      button(t('إلغاء التصفية','Clear filters'),()=>{query.value='';area.value='all';render();query.focus()}));
+      button(t('إلغاء التصفية','Clear filters'),()=>{query.value='';area.value=personal.value='all';render();query.focus()}));
   }
-  area.onchange=order.onchange=query.oninput=render;render();
+  area.onchange=order.onchange=personal.onchange=query.oninput=render;render();
 }

@@ -191,9 +191,12 @@ test('admin shows independent bilingual relay and boot panels, including absent 
     children=[];
     append(...items){this.children.push(...items)}
     add(item){this.append(item)}
+    insertBefore(item,ref){this.children.splice(this.children.indexOf(ref),0,item)}
+    classList={add:()=>{}};
+    get options(){return this.children}
     setAttribute(name,value){this[name]=value}
     replaceChildren(...items){this.children=items}
-    text(){return [this.textContent,...this.children.map(x=>x.text())].join(' ')}
+    text(){return [this.textContent,...this.children.map(x=>typeof x==='string'?x:x.text())].join(' ')}
   }
   globalThis.document={createElement:()=>new Element()};
   globalThis.Option=Element;

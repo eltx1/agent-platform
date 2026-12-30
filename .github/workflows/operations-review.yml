@@ -1,0 +1,35 @@
+name: Lord operations and agent journeys
+on:
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'server.mjs'
+      - 'public/**'
+      - 'test/**'
+      - '.github/workflows/operations-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: lord-ops-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install playwright==1.56.0
+      - name: Private admin and workspace tests with isolated fixture data
+        run: |
+          export CHROME_BIN="$(command -v google-chrome)"
+          mkdir -p artifacts
+          python3 test/finance_browser.py
+          python3 test/benchmark_browser.py
+          python3 test/skill_marketplace_browser.py
+          python3 test/custom_agents_browser.py

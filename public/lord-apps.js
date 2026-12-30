@@ -1,14 +1,15 @@
 import {transformButton} from './transform.js';
 import {readerAddress} from './agent-intent.js';
 import {videoStudy} from './video-analysis.js';
-import {attachment,assemblePDF,combineSources,mergeTables,metrics,poster,saveFile,timeline} from './app-lab.js';
+import {attachment,assemblePDF,combineSources,mergeTables,metrics,poster,salesScenarios,draftSubtitles,saveFile,timeline} from './app-lab.js';
 import {translationSource} from './translate-doc.js';
 import {studioBrief} from './studio-preview.js';
+import {appRequest} from './studio-targets.js';
 import {documentFile} from './documents.js';
 
 export const catalog=[
   ['Research','01','research','Evidence, citations & reports','بحث وتقارير بالمراجع'],
-  ['Developer','02','create','Build a site or debug code','تطوير مواقع وإصلاح أكواد'],
+  ['Developer','02','create','Build an app, site or debug code','تطوير تطبيقات ومواقع وإصلاح أكواد'],
   ['Excel','03','data','Merge tables and compare reports','دمج الجداول ومقارنة التقارير'],
   ['Designer','04','create','Generate art and design ad cards','توليد صور وتصميم إعلانات'],
   ['Writer','05','create','Articles, scripts and campaigns','مقالات وسيناريوهات ومحتوى'],
@@ -28,6 +29,25 @@ const icons=['M5 3h10l4 4v4M5 3v18h5M8 8h4M8 12h2M19 18l3 3M20 15a4 4 0 1 1-8 0 
  'M3 4h18v16H3zM10 9l5 3-5 3zM3 8h3M18 8h3M3 16h3M18 16h3','M4 21V10m5 11V7m5 14v-6m5 6V3',
  'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3Q3 12 12 21Q21 12 12 3',
  'M2 5h12M8 2v3m3 0Q10 13 3 16M5 9l6 6M12 22l5-13 5 13m-8-5h6'];
+const appTerms={
+  Research:'مصادر مراجع بحث ورقة domain citations evidence',
+  Developer:'تطبيق تطبيقات برمجة مبرمج app application code debug apk ios android',
+  Excel:'اكسل إكسل جداول كشف تقرير csv xlsx spreadsheet',
+  Designer:'صورة صور تصميم مصمم اعلان إعلانات png image poster',
+  Writer:'كاتب توقيت مصاحب نص سيناريو منشور مقال كتابة كابشن subtitles srt captions copywriting',
+  Slides:'شرائح عرض بوربوينت باوربوينت pptx presentation',
+  PDF:'بي دي اف صفحات دمج ملفات documents watermark',
+  Marketing:'تسويق حملات نقرات اعلانات إعلان roas ctr cpc cpm competitor marketing',
+  Video:'فيديو ريلز مونتاج تحليل لقطات reels shorts editing transcript',
+  Business:'مشروع شركة تعادل حساسية مبيعات مصاريف ارباح ربحية operating profit sales margin scenarios',
+  Browser:'متصفح مواقع تصفح صفحات url web navigate',
+  Translator:'مترجم ترجمة ترجم لغات word docx translation'
+};
+const normalize=text=>text.normalize('NFKD').toLowerCase().replace(/[\p{M}ـ]/gu,'').replace(/ى/gu,'ي');
+export function appMatches([name,,group,en,ar],query){
+  const haystack=normalize(['Lord',name,group,en,ar,appTerms[name]].join(' '));
+  return normalize(query).trim().split(/\s+/u).every(term=>haystack.includes(term));
+}
 function el(tag,text,cls){
   const e=document.createElement(tag);
   if(text!==undefined)e.textContent=text;
@@ -71,7 +91,7 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
     const draw=()=>{
       grid.replaceChildren();
       catalog.forEach(([name,id,group,en,ar],i)=>{
-        if(category!=='all'&&category!==group||!('Lord '+name+' '+en+' '+ar).toLowerCase().includes(query.trim().toLowerCase()))return;
+        if(category!=='all'&&category!==group||!appMatches(catalog[i],query))return;
         const card=button('',()=>{last=name;detail(name)},'apps-card');
         card.dataset.app=name;card.dataset.group=group;
         const title=el('strong','Lord '+name);title.dir='ltr';
@@ -110,6 +130,8 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
     const problem=error=>{
       const messages={
         required:t('أكمل الحقول المطلوبة','Complete the required fields'),
+        base_sales:t('أدخل مبيعات موجبة لحساب نسب التغير.','Enter positive sales to calculate scenarios.'),
+        subtitles:t('اكتب سطرًا لكل لقطة، بحد أقصى سطر لكل ثانية ومدة من ١ إلى ٦٠٠ ثانية. احذف أسهم التوقيت.','Use one line per cue, no more cues than seconds, and 1 to 600 seconds. Remove timing arrows.'),
         figures:t('أدخل كل القيم بالأرقام، أو اتركها كلها فارغة','Enter all figures as nonnegative numbers or leave them all blank'),
         columns:t('لازم عناوين الأعمدة تكون متطابقة ومن غير تكرار','Use matching column names without duplicates'),
         document_long:t('اختصر المحتوى أو استخدم ملفات أصغر','Shorten the content or use smaller files'),
@@ -172,13 +194,24 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
       },true);
     }
     if(name==='Developer'){
-      const target=field(t('نوع المشروع','Project type'),[['site',t('موقع مع معاينة وملف ZIP','Website + ZIP')],['debug',t('إصلاح كود مع اختبارات','Debug with tests')],['review',t('مراجعة كود','Code review')]]);
-      const goal=brief(t('وصف الموقع أو المشكلة','Website or issue'));
+      const target=field(t('نوع المشروع (اختياري)','Project type (optional)'),[['auto',t('تلقائي · تطبيق أو موقع','Automatic · app or website')],['site',t('موقع مع معاينة وملف ZIP','Website + ZIP')],['debug',t('إصلاح كود مع اختبارات','Debug with tests')],['review',t('مراجعة كود','Code review')]]);
+      const goal=brief(t('وصف التطبيق أو الموقع أو المشكلة','App, website or issue'));
       const source=field(t('كود اختياري كملف نصي','Optional code as text'),'.txt,.md');
-      agent(async()=>({
-        title:target.value==='site'?val(goal)+'\n'+t('أنشئ صفحة هبوط متجاوبة بأقسام واضحة ودعوة لاتخاذ إجراء.','Create a responsive landing page with clear sections and a call to action.'):
-          val(goal)+'\n'+sendLang+' '+(target.value==='debug'?'Isolate the cause, produce a minimal corrected implementation, regression tests and edge cases. Distinguish tests run from proposed tests.':'Review the supplied code for correctness and reliability. Rank findings with line references, reproduction and proposed corrections.'),
-        format:target.value==='site'?'site':'txt',file:await attach(source)}));
+      agent(async()=>{
+        const title=val(goal),file=await attach(source);
+        if(target.value==='auto'){
+          // Keep attached code in an ordinary task. The interactive builder
+          // accepts the brief alone and never receives an implicit upload.
+          if(appRequest(title))return {title,format:file?'txt':'auto',file};
+        }
+        if(target.value==='site'||target.value==='auto')return {
+          title:title+'\n'+t('أنشئ صفحة هبوط متجاوبة بأقسام واضحة ودعوة لاتخاذ إجراء.','Create a responsive landing page with clear sections and a call to action.'),
+          format:'site',file};
+        return {title:title+'\n'+sendLang+' '+(target.value==='debug'?
+          'Isolate the cause, produce a minimal corrected implementation, regression tests and edge cases. Distinguish tests run from proposed tests.':
+          'Review the supplied code for correctness and reliability. Rank findings with line references, reproduction and proposed corrections.'),
+          format:'txt',file};
+      });
       local('حوّل الوصف لتطبيق تفاعلي','Build interactive app from brief',current=>{
         const appBrief=val(goal);
         return handoff(current,()=>studio('files',{appBrief}));
@@ -224,7 +257,26 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
       const channel=field(t('نوع المحتوى','Format'),[['article',t('مقال','Article')],['video script',t('سيناريو فيديو','Video script')],['newsletter',t('نشرة بريدية','Newsletter')],['social post',t('منشور','Social post')]]);
       const topic=brief(t('الفكرة والحقائق','Topic and facts')),audience=field(t('الجمهور','Audience')),style=field(t('النبرة والأسلوب','Tone and voice'));
       const ref=field(t('ملاحظات اختيارية','Optional notes'),ordinary);
+      const duration=field(t('مدة الفيديو بالثواني لمسودة الترجمة','Seconds for subtitle draft'),'number');
+      duration.min=1;duration.max=600;duration.value='30';
+      duration.parentNode.hidden=true;
       agent(async()=>({...studioBrief('docx',[val(topic),channel.value,audience.value,style.value,sendLang,'Open with a specific hook. Use the supplied facts, flag missing evidence, and end with one useful next step.'].join('\n'),t),file:await attach(ref)}));
+      local('توقيت النص على الجهاز','Time captions locally',()=>{
+        const data=draftSubtitles(val(topic),duration.value);
+        const info=t('عدد المقاطع ','Cues ')+data.cues+t(' · كلمات في الدقيقة ',' · Words per minute ')+data.wordsPerMinute;
+        const save=button(t('تنزيل SRT','Download SRT'),()=>{
+          if(live()&&save.isConnected)saveFile(new Blob([data.text],{type:'application/x-subrip;charset=utf-8'}),'Lord-captions.srt');
+        });
+        preview.replaceChildren(el('small',info),el('pre',data.text),save);
+      });
+      const subtitleButton=actions.lastElementChild;
+      const timing=el('small',t('اكتب كل مقطع في سطر مستقل. التوقيت تقديري حسب عدد الكلمات. راجعه مع الصوت قبل النشر.',
+        'Put each cue on its own line. Timing uses word counts. Check against the audio before publishing.'));
+      form.append(timing);
+      channel.onchange=()=>{
+        timing.hidden=duration.parentNode.hidden=subtitleButton.hidden=channel.value!=='video script';
+      };
+      channel.onchange();
     }
     if(name==='Slides'){
       const topic=brief(t('موضوع العرض','Presentation topic')),audience=field(t('الجمهور والهدف','Audience and goal'));
@@ -272,6 +324,22 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
         preview.replaceChildren(el('pre',summary(r)),transform(summary(r)));
       });
       if(marketing)shortcut('بحث المنافسين بالمراجع','Competitor research','explore');
+      else{
+        const change=field(t('تغير المبيعات للسيناريوهات المحلية (%)','Sales change for local scenarios (%)'),'number');
+        change.min=1;change.max=90;change.value='10';
+        local('قارن سيناريوهات المبيعات','Compare sales scenarios',()=>{
+          if(!change.value||!change.checkValidity())throw Error('figures');
+          const rows=salesScenarios(inputs.map(x=>x.value),change.value);
+          const data=[t('تغير المبيعات,المبيعات,تكاليف متغيرة,ناتج التشغيل','Change,Sales,Variable costs,Operating result'),
+            ...rows.map(({delta,sales,variable,operating})=>[delta+'%',sales,variable,operating].join(','))].join('\r\n');
+          const report=rows.map(({delta,sales,variable,operating})=>
+            [delta+'%',t('المبيعات ','Sales ')+sales,t('تكاليف متغيرة ','Variable costs ')+variable,t('ناتج التشغيل ','Operating result ')+operating].join(' · ')).join('\n\n');
+          const save=button(t('تنزيل CSV','Download CSV'),()=>{
+            if(live()&&save.isConnected)saveFile(new Blob(['\uFEFF',data],{type:'text/csv;charset=utf-8'}),'Lord-scenarios.csv');
+          });
+          preview.replaceChildren(el('pre',report),el('small',t('افتراض ثبات التكاليف الثابتة ونسبة التكاليف المتغيرة.','Assumes fixed costs and the variable cost ratio stay constant.')),save);
+        });
+      }
     }
     if(name==='Video'){
       const input=field(t('ملف فيديو','Video file'),'.mp4,.webm,.mov,.m4v');

@@ -418,10 +418,20 @@ def app_projects(browser, origin, temp):
     frame = page.frame_locator(".artifact-preview .studio-app")
     platform = editor.get_by_label("Export platform")
     expect(platform).to_have_value("ios")
+    # The inner frame can mount while the outer Studio sheet is still opening.
+    # Wait for the actual sheet, then verify input, rendered row and draft separately.
+    sheet = page.locator("dialog[open]").filter(has=editor)
+    expect(sheet).to_be_visible()
+    sheet.evaluate("(el) => Promise.all(el.getAnimations().map(a => a.finished))")
     expect(frame.locator("nav button")).to_have_count(2)
-    frame.get_by_label("البيان", exact=True).fill("PRIVATE ROW")
-    frame.get_by_label("المبلغ", exact=True).fill("20")
+    title = frame.get_by_label("البيان", exact=True)
+    amount = frame.get_by_label("المبلغ", exact=True)
+    title.fill("PRIVATE ROW")
+    amount.fill("20")
+    expect(title).to_have_value("PRIVATE ROW")
+    expect(amount).to_have_value("20")
     frame.get_by_role("button", name="إضافة", exact=True).click()
+    expect(frame.locator("article")).to_contain_text("PRIVATE ROW")
     expect(editor.locator("textarea").first).to_have_value(re.compile("PRIVATE ROW"))
     for instruction in ["ضيف صفحة عملاء", "خليه داكن"]:
         editor.get_by_label("Quick change").fill(instruction)

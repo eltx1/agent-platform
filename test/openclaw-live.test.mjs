@@ -242,3 +242,25 @@ test('a JPEG is attached once by the private relay, never by the workspace or an
   assert.equal(failed.ok,false);await failed.text();
   assert.equal(sent,null);assert.equal(retry.confirmed,false);retry.release();
 });
+
+test('scoped upstream outages report health without cancelling an uncertain debit',async t=>{
+  const out=liveOutput(null),observed=[];
+  let status=503;
+  const server=modelBridge({CHAT_GATEWAY_URL:'http://127.0.0.1:24128/v1/chat/completions',CHAT_GATEWAY_KEY:'fixture',CHAT_MODEL:'test'},
+    async()=>new Response('private',{status,headers:{'x-omniroute-provider':'vendor','x-omniroute-model':'next'}}),
+    {policy:async data=>out.chatPolicy(data)});
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.closeAllConnections();server.close()});
+  for(status of [503,413,429,404]){
+    const turn=out.reserve({owner:'a',thread:'t',policy:{route:'chat'},limit:100,valid:()=>true,
+      outage:t=>observed.push(['outage',t.upstreamStatus,t.model]),
+      cancel:t=>observed.push(['cancel',t.upstreamStatus,t.model])});
+    const result=await fetch('http://127.0.0.1:'+server.address().port+'/v1/chat/completions',{method:'POST',
+      headers:{'Content-Type':'application/json','x-lord-chat':turn.scope,'x-lord-owner':token('a')},
+      body:JSON.stringify({model:'lord-pilot',messages:[{role:'user',content:'hello'}]})});
+    assert.equal(result.status,502);
+    assert.equal(turn.rejected,status!==503);
+    assert.equal(turn.confirmed,false);
+    assert.deepEqual(observed.at(-1),[status===503?'outage':'cancel',status,'next']);
+    turn.release();
+  }
+});

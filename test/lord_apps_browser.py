@@ -13,6 +13,8 @@ def check_apps(page, origin):
     search = app.get_by_role("searchbox")
     search.fill("ترجم")
     expect(app.locator("[data-app]")).to_have_count(1)
+    search.fill("تطبيق Android")
+    expect(app.locator('[data-app="Developer"]')).to_be_visible()
     search.fill("")
     for key in ["Research", "Developer", "Excel", "Writer", "Slides", "PDF", "Video", "Browser", "Translator", "Designer", "Marketing", "Business"]:
         app.locator('[data-app="' + key + '"]').click()
@@ -76,6 +78,20 @@ def check_apps(page, origin):
                 app.locator('input[type=number]').nth(i).fill(str(value))
             buttons.nth(1).click()
             expect(app.locator("pre")).to_contain_text("2.50" if key == "Marketing" else "30.00%")
+        if key == "Business":
+            app.get_by_role("button", name="قارن سيناريوهات المبيعات").click()
+            expect(app.locator("pre")).to_contain_text("170.00")
+            with page.expect_download() as dl:
+                app.get_by_role("button", name="تنزيل CSV").click()
+            assert b"130.00" in dl.value.path().read_bytes()
+        if key == "Writer":
+            app.locator(".apps-form select").first.select_option("video script")
+            app.locator("textarea").fill("First line\nالسطر التالي")
+            app.get_by_role("button", name="توقيت النص على الجهاز").click()
+            with page.expect_download() as dl:
+                app.get_by_role("button", name="تنزيل SRT").click()
+            assert b"00:00:30,000" in dl.value.path().read_bytes()
+        assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1"), key
         app.locator(".apps-bar button").first.click()
     page.keyboard.press("Escape")
     page.set_default_timeout(30000)
@@ -92,6 +108,15 @@ def check_apps(page, origin):
 
 def check_briefs(page):
     app = page.locator("dialog.lord-apps")
+    page.locator("#launchApps").click()
+    app.locator('[data-app="Developer"]').click()
+    brief = "اعمل تطبيق Android لمتابعة قائمة المهام"
+    app.locator("textarea").fill(brief)
+    app.locator(".apps-actions button").first.click()
+    expect(page.locator("#prompt")).to_have_value(brief)
+    expect(page.locator("#appChoiceSelect")).to_have_value("auto")
+    expect(page.locator("#appChoiceSelect option:checked")).to_contain_text("Android")
+    page.locator("#prompt").fill("")
     for key, fmt in [("Developer", "site"), ("Writer", "txt"), ("Slides", "txt"), ("Translator", "txt"), ("Browser", "txt")]:
         page.locator("#launchApps").click()
         app.locator('[data-app="' + key + '"]').click()

@@ -250,3 +250,5 @@ body:not(.guest) .settings #theme{width:40px;min-width:40px;padding:0}
 #desk #appChoice label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%;margin:0}
 #desk #appChoice select{width:auto;max-width:100%;font-size:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:7px}
 #desk #localApp{font-size:inherit;color:var(--teal);background:none;border:0;padding:6px 0;margin-inline-start:auto}
+#desk #agentContextOptions>small{display:block;color:var(--muted);overflow-wrap:anywhere;padding-block:6px}
+#desk #agentContextOptions>.agent-detach{background:transparent;border:0;color:var(--ws-key);min-height:44px;padding-inline:0}

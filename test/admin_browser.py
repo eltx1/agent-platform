@@ -180,6 +180,28 @@ with sync_playwright() as p:
     expect(section.get_by_text(re.compile(r'unpriced-fixture.*Cost unknown'))).to_be_visible()
     expect(section.get_by_text(re.compile(r'free-fixture.*\$0\.00'))).to_be_visible()
     assert user.get('/api/admin/ai').status == 403
+    for endpoint in ('/api/admin/quality','/api/admin/finance'):
+        assert user.get(endpoint).status == 403
+        assert user.post(endpoint,data={}).status == 403
+    for endpoint in ('/api/admin/ai/benchmark','/api/admin/simulate'):
+        assert user.post(endpoint,data={}).status == 403
+    section.get_by_text('Operations & quality',exact=True).click()
+    panel=section.locator('details.ops-center')
+    expect(panel.get_by_text('Peak concurrent users',exact=False)).to_be_visible()
+    for tab in ['Model health','Routing simulator','Abuse protection','Failure analysis','User satisfaction','Change log','Feature flags']:
+        panel.get_by_role('button',name=tab,exact=True).click()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), tab
+    panel.get_by_label('Rollout plan').select_option('Starter')
+    panel.get_by_label('Feature',exact=True).select_option('coding')
+    panel.get_by_label('Optional handle').fill(member)
+    panel.get_by_label('Rollout %').fill('0')
+    for button in ('Apply rollout','Reset rule'):
+        page.once('dialog',lambda d:d.accept())
+        with page.expect_response(lambda r:r.url.endswith('/api/admin/quality') and r.request.method=='POST') as saved:
+            panel.get_by_role('button',name=button,exact=True).click()
+        assert saved.value.ok
+    expect(panel.get_by_role('button',name='Reset rule',exact=True)).to_have_count(0)
+    section.get_by_text('Operations & quality',exact=True).click()
     assert user.post('/api/admin/ai',data={'action':'provider','name':'nope','enabled':True,'version':0}).status==403
     assert user.post('/api/chat',data={'model':'forbidden','title':'test'}).status==403
     assert user.get('/api/admin/engine').status == 403

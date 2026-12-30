@@ -526,8 +526,11 @@ async function protectedTurn({owner,scope,key,body,signal,transport,url,res,poli
     const media=upstream.headers.get('content-type')?.split(';')[0];
     if(!upstream.ok||media!==json&&!(request.stream&&media===sse)){
       console.warn('lord-relay upstream '+upstream.status);
+      timing.upstreamStatus=upstream.status;
       if(!selected.probe&&[400,401,402,403,404,413,422,429].includes(upstream.status))
         await query({action:'rejected',call:selected.call,timing}).catch(()=>{});
+      else if(!selected.probe&&timing.model&&[500,502,503,504].includes(upstream.status))
+        await query({action:'outage',call:selected.call,timing}).catch(()=>{});
       await upstream.body?.cancel();throw Error('Upstream unavailable');
     }
     timing.streamed=media===sse;

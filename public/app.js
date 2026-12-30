@@ -3,6 +3,7 @@ import {creativePanel} from './creative.js';
 import {voiceChat} from './voice.js';
 import {reportAnswer} from './report-answer.js';
 import {livePanel} from './live.js';
+import {rating} from './quality-rating.js';
 import {appRequest} from './studio-targets.js';
 import {transformButton} from './transform.js';
 import {taskStudio} from './studio.js';
@@ -521,6 +522,7 @@ async function threadView(){
         actions.append(run);
       }
       reply.append(actions);
+      if(!item.inherited&&item.mode==='reply'&&item.result)reply.append(rating(item,request,ar));
       frag.append(reply);
     }
    const body=item.result||item.title;const move=chatButton(ar?'تحويل إلى مهمة':'Use in Agent',()=>useMessage(body,item.id,item.filename,item.title));move.className='chat-to-task';if(body.length<=2000||state.agentExtended)frag.append(move);

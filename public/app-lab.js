@@ -22,15 +22,31 @@ export function mergeTables(tables){
   const quote=cell=>'"'+(/^[\s\uFEFF]*[=+\-@]/u.test(cell)&&!/^[-+]?\d+(?:\.\d+)?$/.test(cell)?"'":'')+cell.replaceAll('"','""')+'"';
   return {count:combined.length-1,columns:header.length,text:combined.map(r=>r.map(quote).join(',')).join('\r\n')};
 }
+// Keep four decimal places from the form until the final display rounding.
+// The base case and scenario table must always agree, including at half a cent.
+function fixedInputs(fields,length){
+  if(!Array.isArray(fields)||fields.length!==length||
+      fields.some(x=>typeof x!=='string'||!/^\d{1,12}(?:\.\d{1,4})?$/.test(x)))throw Error('figures');
+  return fields.map(value=>{
+    const [whole,part='']=value.split('.');
+    return BigInt(whole)*10000n+BigInt(part.padEnd(4,'0'));
+  });
+}
+function decimal(n,denominator=10000n){
+  if(!denominator)return '—';
+  const cents=((n<0n?-n:n)*100n+denominator/2n)/denominator;
+  return (n<0n&&cents?'-':'')+String(cents/100n)+'.'+String(cents%100n).padStart(2,'0');
+}
 export function metrics(kind,fields){
   if(fields.every(v=>v===''))return null;
-  if(fields.some(x=>!/^\d{1,12}(?:\.\d{1,4})?$/.test(x)))throw Error('figures');
-  const [a,b,c,d]=fields.map(Number),pct=(x,y)=>y?(100*x/y).toFixed(2)+'%':'—',ratio=(x,y)=>y?(x/y).toFixed(2):'—';
+  const [a,b,c,d]=fixedInputs(fields,kind==='Marketing'?4:3);
+  const pct=(x,y)=>y?decimal(100n*x,y)+'%':'—';
   if(kind==='Marketing'){
-    if(!Number.isSafeInteger(c)||!Number.isSafeInteger(d)||d>c)throw Error('figures');
-    return {ROAS:ratio(b,a),CTR:pct(d,c),CPC:ratio(a,d),CPM:ratio(a*1000,c)};
+    if(c%10000n||d%10000n||d>c)throw Error('figures');
+    return {ROAS:decimal(b,a),CTR:pct(d,c),CPC:decimal(a,d),CPM:decimal(a*1000n,c)};
   }
-  return {contribution:(a-b).toFixed(2),operatingResult:(a-b-c).toFixed(2),margin:pct(a-b-c,a),breakEvenSales:a>b?ratio(c*a,a-b):'—'};
+  return {contribution:decimal(a-b),operatingResult:decimal(a-b-c),margin:pct(a-b-c,a),
+    breakEvenSales:a>b?decimal(c*a,(a-b)*10000n):'—'};
 }
 
 export async function combineSources(files){
@@ -259,4 +275,41 @@ export async function assemblePDF(files,order,stamp,signal){
   }
   if(selection?.some(n=>!pages[n]))throw Error('pages');
   return imagePDF(selection?selection.map(i=>pages[i]):pages.slice(1));
+}
+
+// Local what-if estimates use the same revenue and cost inputs as the
+// operating statement. Keep the variable ratio constant, fixed costs flat.
+export function salesScenarios(figures,change){
+  if(!/^([1-9]|[1-8]\d|90)$/.test(change))throw Error('figures');
+  const [sales,variable,fixed]=fixedInputs(figures,3);
+  if(!sales)throw Error('base_sales');
+  // Values multiplied by a percentage carry six fractional digits.
+  const amount=micro=>decimal(micro,1000000n);
+  return [-Number(change),0,Number(change)].map(delta=>{
+    const factor=BigInt(100+delta);
+    return {delta,sales:amount(sales*factor),variable:amount(variable*factor),operating:amount((sales-variable)*factor-fixed*100n)};
+  });
+}
+
+// A timing draft based on word share. No audio or video is uploaded.
+// One line per cue, each at least one second, with a precise final boundary.
+export function draftSubtitles(source,seconds){
+  const cues=source.split(/\r\n?|\n/gu).map(line=>line.trim()).filter(Boolean);
+  const duration=Number(seconds);
+  if(!/^\d{1,3}$/.test(seconds)||duration<1||duration>600||!cues.length||cues.length>duration||
+    cues.some(line=>line.includes('-->')||/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(line)))throw Error('subtitles');
+  const counts=cues.map(line=>line.split(/\s+/u).length);
+  const words=counts.reduce((a,b)=>a+b,0),spare=(duration-cues.length)*1000;
+  const stamp=ms=>'00:'+String(Math.floor(ms/60000)).padStart(2,'0')+':'+
+    String(Math.floor(ms/1000)%60).padStart(2,'0')+','+String(ms%1000).padStart(3,'0');
+  let total=0,start=0;
+  const text=cues.map((line,index)=>{
+    total+=counts[index];
+    const end=1000*(index+1)+Math.round(total*spare/words);
+    const row=[index+1,stamp(start)+' --> '+stamp(end),
+      line.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')].join('\r\n');
+    start=end;
+    return row;
+  }).join('\r\n\r\n')+'\r\n';
+  return {text,words,cues:cues.length,wordsPerMinute:Math.round(words*60/duration)};
 }

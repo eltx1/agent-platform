@@ -1,7 +1,7 @@
 import {googleSession,sessionOption} from './google-session.js';
 import {transformButton} from './transform.js';
 import {connectionDirectory} from './app-connections.js';
-import {evidence,diverseSelection} from './research-evidence.js';
+import {evidence,diverseSelection,evidenceProfile,passageSelection} from './research-evidence.js';
 import {estimateBox} from './lord.js';
 export function workPanel({prepareTask,root,d,field,button,add,row,request,launch,open,current,tr:t,roles,status}){
   const rights=d.engine?.access||{},ready=d.engine?.work;
@@ -267,7 +267,10 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           fetchers.push(read);
           controls.append(read,progress,row(
             button(t('نوّع التواريخ والنطاقات','Balance dates and domains'),()=>setPicks(diverseSelection(r.items,true))),
+            button(t('فضّل النصوص المقروءة دون تكرار','Prioritize distinct passages'),()=>setPicks(passageSelection(r.items))),
             button(t('إلغاء اختيارات المصادر','Clear source selection'),()=>setPicks(new Set()))));
+          controls.append(add('small',t('نفضّل النصوص المقروءة ثم الملخصات مع تنويع النطاقات وتجاهل النص المطابق. راجع المصادر للتحقق من استقلالها.',
+            'Favor fetched passages, then abstracts across domains. Exact duplicate text is excluded. Check publisher independence separately.')));
         }
         const budget=add('div');result.append(budget);
         let revision=0;
@@ -322,6 +325,15 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           for(const b of fetchers)b.disabled=batch||fetching||submitting;
           for(const b of boxes)b.disabled=batch||fetching||submitting;
           count.textContent=t('المصادر المختارة '+picks.length+' · النطاقات '+n,'Selected sources '+picks.length+' · Domains '+n);
+          if(deep.checked&&picks.length){
+            const profile=evidenceProfile(picks.map(i=>r.items[i]));
+            const parts=[t('نصوص مقروءة ','Passages ')+profile.passages];
+            if(profile.abstracts)parts.push(t('ملخصات ','Abstracts ')+profile.abstracts);
+            if(profile.metadata)parts.push(t('بيانات فهرس فقط ','Metadata only ')+profile.metadata);
+            if(profile.duplicates)parts.push(t('نصوص متكررة ','Duplicate excerpts ')+profile.duplicates);
+            parts.push(t('محتوى الويب بالبايت ','Web bytes ')+bytes.toLocaleString()+' / 24,000');
+            count.textContent+=' · '+parts.join(' · ');
+          }
           if(fetching)count.textContent+=t(' · جاري قراءة الصفحة…',' · Reading page…');
           if(bytes>24000)count.textContent+=' · '+smaller(bytes);
           if(picks.length>12)count.textContent+=t(' · أقصى عدد ١٢',' · Maximum 12');

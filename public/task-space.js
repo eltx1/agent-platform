@@ -81,6 +81,20 @@ export function savedPythonCheck(job){
   if(outcome==='done')return job.verification?.passed===true?'passed':null;
   return ['error','timeout','limit','output_limit'].includes(outcome)?'incomplete':null;
 }
+// Consume measured part counters only. A technical ceiling is not a charge.
+export function teamProgress(parts){
+  const summary={total:parts.length,done:0,working:0,blocked:0,used:0,reserved:0,capped:0,measured:0};
+  for(const part of parts){
+    if(part.state==='done')summary.done++;
+    if(['running','settled'].includes(part.state))summary.working++;
+    if(['failed','quota','limit'].includes(part.state))summary.blocked++;
+    if(part.replyLimitReached)summary.capped++;
+    if(Number.isSafeInteger(part.used)&&part.used>=0){summary.used+=part.used;summary.measured++}
+    if(Number.isSafeInteger(part.reserved)&&part.reserved>0)summary.reserved+=part.reserved;
+  }
+  return summary;
+}
+
 export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voiceState=state,voiceEvent=milestone,stream,controls,artifactPreview,refreshUsage}){
   const dialog=el('dialog','','task-space'),head=el('div','','space-head'),bar=el('div','','space-nav');
   const title=el('h2'),dismiss=action('',()=>dialog.close()),body=el('section','','space-body');
@@ -88,7 +102,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
   title.id='taskSpaceHeading';dialog.setAttribute('aria-labelledby',title.id);
   label.setAttribute('role','status');speech.setAttribute('role','status');
   head.append(title,label,dismiss);dialog.append(head,bar,body,foot,speech);document.body.append(dialog);
-  let selected,id,attempt,watchTimer,generation=0,lastShape='',speaking=false;
+  let selected,id,attempt,watchTimer,clearWatch,generation=0,lastShape='',speaking=false,covered=false;
   const device=speechDevice();
   let locale,cutIn,local;
   let questionRequest,voiceEpoch=0,turns=[],queued=false,owner,question,submit,listen,repeat;
@@ -110,7 +124,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
     device.stop();lockVoice(false);speech.textContent='';
   }
   function stop(){
-    generation++;clearTimeout(watchTimer);stopVoice();turns=[];body.replaceChildren();lastShape='';
+    generation++;clearTimeout(watchTimer);clearWatch?.();clearWatch=null;stopVoice();turns=[];body.replaceChildren();lastShape='';
     if(question)question.value='';
     if(submit)submit.disabled=true;
   }
@@ -301,18 +315,39 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
     frame.alt=tr('المتصفح وتبويباته للقراءة فقط','Read-only browser and tabs');
     frame.hidden=true;
     const stamp=generation;
-    let turn=job.control?.attempt??job.phases?.attempt,expiry;
-    const current=()=>stamp===generation&&valid()&&binding===capabilities().browserBinding&&capabilities().privateBrowserLive&&
+    let turn=job.control?.attempt??job.phases?.attempt,expiry,requestNumber=0;
+    const current=()=>stamp===generation&&valid()&&owner===capabilities().user?.handle&&
+      binding===capabilities().browserBinding&&capabilities().privateBrowserLive&&
       get().state==='running'&&get().independent!==true&&get().control?.attempt===attempt;
+    const locked=()=>!current()||covered||!!get().review||!!get().control?.stopping;
+    const fresh=seq=>seq===requestNumber&&!locked();
     function clear(){
       clearTimeout(expiry);
       frame.hidden=true;frame.removeAttribute('src');zoom.disabled=true;
     }
-    async function tick(){
+    // Covering the panel removes the image immediately and invalidates
+    // replies already in flight. Activity and approval updates continue.
+    clearWatch=()=>{requestNumber++;clearTimeout(watchTimer);clear();take.disabled=true};
+    const cover=action('',()=>{
       if(!current())return;
+      covered=!covered;
+      resetView();
+    });
+    function resetView(){
+      clearWatch();
+      retry.hidden=true;
+      cover.textContent=covered?tr('عرض المعاينة','Show preview'):tr('إخفاء المعاينة','Hide preview');
+      if(covered)info.textContent=tr('المعاينة مخفية. الإيجنت مستمر في العمل.','Preview hidden. The agent can continue working.');
+      else if(get().review)info.textContent=tr('المعاينة متوقفة لحد مراجعة الخطوة.','Preview paused for review.');
+      else if(get().control?.stopping)info.textContent=tr('في انتظار إيقاف الدور.','Waiting for the turn to stop.');
+      else tick();
+    }
+    async function tick(){
+      if(locked())return;
+      const seq=++requestNumber;
       try{
         const shot=await request('/api/browser',{action:'watch',task:id,binding,...(Number.isSafeInteger(turn)?{attempt:turn}:{})});
-        if(!current())return;
+        if(!fresh(seq))return;
         if(shot.task!==id||(!shot.preparing&&!shot.frame)||!Number.isSafeInteger(shot.attempt)||
           turn!=null&&shot.attempt!==turn)throw Error();
         turn=shot.attempt;
@@ -327,15 +362,15 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
           clearTimeout(expiry);
           expiry=setTimeout(()=>{
             if(!current())return;
-            clear();
+            clear();take.disabled=true;
             info.textContent=tr('بانتظار صورة حديثة…','Waiting for a fresh frame…');
           },4200);
           info.textContent=tr('عرض فقط · التحديث الأخير ','Read only · Last frame ')+new Date().toLocaleTimeString(lang());
         }
         watchTimer=setTimeout(tick,1650);
       }catch{
-        if(!current())return;
-        clear();
+        if(!fresh(seq))return;
+        clear();take.disabled=true;
         info.textContent=tr('المشاهدة متوقفة. راجع حالة المهمة.','Preview stopped. Check task status.');
         retry.hidden=false;
       }
@@ -345,18 +380,19 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
     });
     retry.hidden=true;
     const take=action(tr('استلم التحكم','Take control'),()=>{
-      if(!current())return;
+      const browser=document.getElementById('openBrowser');
+      if(locked()||take.disabled||!Number.isSafeInteger(turn)||!browser||browser.hidden)return;
       const item=get();
       close();
-      document.getElementById('openBrowser')?.dispatchEvent(new CustomEvent('take-task',{detail:{id:item.id,attempt:item.control?.attempt,turn}}));
+      browser.dispatchEvent(new CustomEvent('take-task',{detail:{id:item.id,attempt:item.control?.attempt,turn}}));
     });
-    take.disabled=!!job.review||!!job.control?.stopping;
-    tools.append(take,zoom,retry);
+    take.disabled=true;
+    tools.append(take,zoom,cover,retry);
     if(job.review)tools.append(action(tr('راجع الخطوة','Review action'),()=>{close();document.querySelector('.run-approval')?.scrollIntoView({block:'center'})}));
     body.append(viewport,info,tools,el('small',job.review?tr('راجع الخطوة المعلقة أولًا.','Review the pending step first.'):
       job.control?.attempt?tr('هنطلب إيقاف الدور ونفتح نفس الملف الشخصي في شاشة خاصة بعد تأكيد العزل. قد تحتاج تفتح الرابط من جديد.','Stops the current turn and opens your profile on a private desktop once isolated. You may need to reopen the page.'):
       tr('هنستنى انتهاء القراءة وبعدين نفتح متصفحك الخاص. قراءات الصفحات العامة بتستخدم جلسة مستقلة.','Your private browser opens once the current read ends. Public reads use an isolated session.')));
-    tick();
+    resetView();
   }
   function render(){
     if(!valid())return close();
@@ -378,7 +414,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
       [job.activity,job.commands,savedPythonCheck(job),job.office,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
     if(shape===lastShape){if(selected==='browser')browserLog(job);return}
     const scroll=body.scrollTop;
-    if(selected==='browser'){generation++;clearTimeout(watchTimer);stopVoice()}
+    if(selected==='browser'){generation++;clearWatch?.();clearWatch=null;clearTimeout(watchTimer);stopVoice()}
     body.replaceChildren();lastShape=shape;
     const note=value=>body.append(el('p',value,'muted'));
     const row=(text,value)=>{
@@ -447,10 +483,25 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
       const roles={coding:tr('البرمجة','Programming'),research:tr('البحث','Research'),data:tr('البيانات','Data'),marketing:tr('التسويق','Marketing')};
       const parts=job.control?.parts||[];
       const members=parts.length?parts:(job.control?.team||[]).map(role=>({role}));
+      if(parts.length){
+        const totals=teamProgress(parts),num=n=>n.toLocaleString(lang());
+        const causes=[];
+        if(totals.blocked)causes.push(num(totals.blocked)+tr(' تحتاج مراجعة',' need review'));
+        if(totals.capped)causes.push(num(totals.capped)+tr(' بلغت حد الرد',' at reply limit'));
+        if(['paused','uncertain','cancelled','failed'].includes(job.state)&&totals.working)
+          causes.push(tr('تحقق من الأجزاء غير المكتملة قبل الاستئناف.','Check incomplete work before resuming.'));
+        row(tr('الأجزاء المكتملة','Completed parts'),num(totals.done)+' / '+num(totals.total));
+        if(totals.measured)row(tr('الاستهلاك المسجّل للأجزاء','Recorded part usage'),num(totals.used)+tr(' توكن',' tokens'));
+        if(totals.reserved)row(tr('محجوز أو غير مؤكّد','Reserved or unconfirmed'),num(totals.reserved)+tr(' توكن',' tokens'));
+        if(causes.length)note(causes.join(' · '));
+      }
       for(const part of members){
         const name=roles[part.role]||tr('القائد','Lead');
         const stages={done:tr('اكتمل','Done'),waiting:tr('انتظار','Waiting'),running:tr('قيد العمل','Running'),settled:tr('مراجعة','Reviewing'),failed:tr('تعذّر','Failed'),cancelled:tr('أُلغي','Cancelled'),quota:tr('رصيد غير كافٍ','Quota'),limit:tr('حد الدور','Role limit')};
-        row(name,[stages[part.state],part.used!=null?part.used.toLocaleString(lang())+tr(' توكن',' tokens'):''].filter(Boolean).join(' · '));
+        const stalled=['paused','uncertain','cancelled','failed'].includes(job.state)&&['running','waiting','settled'].includes(part.state);
+        row(name,[stalled?tr('غير مكتمل','Incomplete'):stages[part.state],
+          part.used!=null?part.used.toLocaleString(lang())+tr(' توكن',' tokens'):'',
+          Number.isSafeInteger(part.elapsedMs)?(part.elapsedMs/1000).toFixed(1)+tr(' ث',' s'):''].filter(Boolean).join(' · '));
         if(part.focus)note(part.focus);
       }
       if(!members.length)note(tr('لا توجد مهام فرعية مسجّلة.','No subagent work recorded.'));
@@ -487,7 +538,7 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
   }
   function show(tab='activity'){
     if(!get()||dialog.open)return;
-    id=get().id;owner=capabilities().user?.handle;
+    id=get().id;owner=capabilities().user?.handle;covered=false;
     configure(tab);
   }
   function configure(tab){

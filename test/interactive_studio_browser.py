@@ -338,6 +338,12 @@ def exercise(browser, origin, temp):
     with ZipFile(agent.value.path()) as package:
         assert b"Check the report" in package.read("xl/worksheets/sheet1.xml")
     dialog.get_by_role("button", name="Close").click()
+    vote = runs.locator(".run-output .result-rating").last
+    vote.locator("summary").click()
+    with page.expect_response(lambda response: response.url == origin + '/api/feedback') as voted:
+        vote.get_by_role("button", name="Rate 5 of 5").click()
+    assert voted.value.json() == {"score": 5}
+    expect(vote.locator("summary")).to_have_text("Your rating 5 / 5")
     runs.get_by_role("button", name="Open app", exact=True).click()
     expect(frame.locator("h1")).to_have_text("Release list")
     frame.locator('input[type="checkbox"]').check()
@@ -350,6 +356,12 @@ def exercise(browser, origin, temp):
     reply.get_by_role("button", name="Transform", exact=True).click(timeout=12000)
     assert "Recorded sales" in dialog.locator("textarea").input_value()
     dialog.get_by_role("button", name="Close").click()
+    vote = reply.locator(".result-rating").last
+    vote.locator("summary").click()
+    vote.get_by_role("button", name="Rate 4 of 5").click()
+    expect(vote.locator("summary")).to_have_text("Your rating 4 / 5")
+    vote.get_by_role("button", name="Remove", exact=True).click()
+    expect(vote.locator("summary")).to_have_text("Rate result")
     reply.get_by_role("button", name="Build app", exact=True).click()
     expect(frame.locator("h1")).to_have_text("Profits & expenses")
     pick("Close")
@@ -406,10 +418,26 @@ def app_projects(browser, origin, temp):
     frame = page.frame_locator(".artifact-preview .studio-app")
     platform = editor.get_by_label("Export platform")
     expect(platform).to_have_value("ios")
+    # The inner frame can mount while the outer Studio sheet is still opening.
+    # Wait for the actual sheet, then verify input, rendered row and draft separately.
+    sheet = page.locator("dialog[open]").filter(has=editor)
+    expect(sheet).to_be_visible()
+    sheet.evaluate("(el) => Promise.all(el.getAnimations().map(a => a.finished))")
     expect(frame.locator("nav button")).to_have_count(2)
-    frame.get_by_label("البيان", exact=True).fill("PRIVATE ROW")
-    frame.get_by_label("المبلغ", exact=True).fill("20")
-    frame.get_by_role("button", name="إضافة", exact=True).click()
+    title = frame.get_by_label("البيان", exact=True)
+    amount = frame.get_by_label("المبلغ", exact=True)
+    title.fill("PRIVATE ROW")
+    amount.fill("20")
+    expect(title).to_have_value("PRIVATE ROW")
+    expect(amount).to_have_value("20")
+    submit = frame.get_by_role("button", name="إضافة", exact=True)
+    # Both the parent sheet and the isolated Arabic app can scroll at 375px.
+    # Bring the real pointer target into view in both scrolling containers.
+    page.locator(".artifact-preview .studio-app").evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+    submit.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+    expect(submit).to_be_in_viewport(ratio=0.95)
+    submit.click()
+    expect(frame.locator("article")).to_contain_text("PRIVATE ROW")
     expect(editor.locator("textarea").first).to_have_value(re.compile("PRIVATE ROW"))
     for instruction in ["ضيف صفحة عملاء", "خليه داكن"]:
         editor.get_by_label("Quick change").fill(instruction)

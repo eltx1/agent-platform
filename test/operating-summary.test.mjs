@@ -130,6 +130,8 @@ test('prior and live release periods isolate straddlers, reject idle evidence an
   assert.equal(timing.week.chat.count,41);
   assert.equal(timing.previous.chat.count,20);
   assert.equal(timing.previous.chat.p95,19000);
+  assert.equal(timing.previous.chat.median,10500);
+  assert.equal(timing.release.chat.median,5250);
   assert.equal(timing.release.chat.count,20);
   assert.equal(timing.release.chat.p95,9500);
   assert.equal(timing.release.chat.prepared.count,20);
@@ -141,6 +143,13 @@ test('prior and live release periods isolate straddlers, reject idle evidence an
   assert.equal(capacity.peakJobs,3);
   assert.equal(capacity.peakUsers,2);
   assert.equal(capacity.workerLimit,2);
+  assert.equal(capacity.workerCeiling,6);
+  db.exec("UPDATE operation_heartbeat SET effective=NULL;UPDATE operation_policy SET parallel=4");
+  assert.equal(operatingSummary(db,now).capacity.workerCeiling,4);
+  assert.equal(operatingSummary(db,now).capacity.workerLimit,null);
+  assert.equal(operatingSummary(db,now+20000).capacity.workerCeiling,null);
+  db.exec("UPDATE operation_policy SET paused=1");
+  assert.equal(operatingSummary(db,now).capacity.workerCeiling,null);
   assert.equal(operatingSummary(db,now+20000).capacity.workerLimit,null);
   assert.doesNotMatch(JSON.stringify({timing,capacity}),/private-/);
 });
@@ -190,4 +199,24 @@ test('only admins can read a fixed aggregate operations snapshot through the exi
   assert.equal(report.acceptance.quota.freePlanStrict,false);
   assert.equal(db.prepare('SELECT total_changes() n').get().n,before);
   assert.doesNotMatch(JSON.stringify(report),/private-|Starter|Plus/);
+});
+
+test('key basis uses exact units and cash once, isolates months and never declares realized net',t=>{
+  const {db,ledger,cash}=fixture(t);
+  ledger('missing',null);
+  ledger('known',1e6);
+  cash('payment','income',1234);cash('money-back','refund',111);cash('expense','expense',22);
+  const meter={count:4,priced:4,failed:0,unpriced:0,usd:'0.1234567899'};
+  const gateway={at:now-2000,months:[{month:'2026-12',ledger:meter}]};
+  const read=()=>operatingSummary(db,now,gateway).months;
+  const [prior,current]=read();
+  assert.equal(prior.cash.netUSD,null);
+  assert.deepEqual(prior.keyEstimate,{at:now-2000,rows:4,usd:'0.1234567899',balanceUSD:'10.8865432101'});
+  assert.equal(current.keyEstimate,null);
+  meter.unpriced=1;meter.count++;
+  assert.equal(read()[0].keyEstimate,null);
+  meter.unpriced=0;meter.count--;
+  db.prepare("INSERT INTO ai_invoice_totals VALUES(1,'2026-12',200,'private-note',?)").run(dec);
+  assert.equal(read()[0].keyEstimate,null);
+  assert.equal(read()[0].cash.netUSD,'9.01');
 });

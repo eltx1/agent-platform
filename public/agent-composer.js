@@ -2,7 +2,7 @@ import {appRequest,targetOptions,targetFor} from './studio-targets.js';
 import {studioBrief} from './studio-preview.js';
 import {resolveAgentFormat,effortRange,taskShape} from './agent-intent.js';
 import {documentFile} from './documents.js';
-import {privateAttachment} from './private-documents.js';
+import {privateAttachment,redactDocument} from './private-documents.js';
 import {readCsv} from './agent-csv.js';
 
 const $=id=>document.getElementById(id);
@@ -36,7 +36,14 @@ export function agentComposer({state,lang,changeTool,translate,readChat,privacy}
   const sourceInfo=document.createElement('small'),detach=document.createElement('button');
   sourceInfo.setAttribute('role','status');
   detach.type='button';detach.className='agent-detach';
-  $('agentContextOptions').append(sourceInfo,detach);
+  const mask=document.createElement('button');
+  mask.type='button';mask.className='agent-mask';mask.hidden=true;
+  $('agentContextOptions').append(sourceInfo,detach,mask);
+  function maskedBrief(){
+    const value=$('prompt').value;
+    if(!value||value.length>24000)return {count:0};
+    return redactDocument(value,'',match=>'████'.slice(0,match.length));
+  }
   function updateSource(){
     const message=$('agentIncludeSource'),file=$('agentIncludeFile');
     for(const control of [message,file]){
@@ -44,6 +51,10 @@ export function agentComposer({state,lang,changeTool,translate,readChat,privacy}
       control.closest('label').hidden=hide;
     }
     detach.textContent=detached?tr('إعادة ربط المحادثة','Relink chat'):tr('فصل رابط المحادثة','Detach chat link');
+    const {count}=maskedBrief();
+    mask.hidden=!count;mask.disabled=detach.disabled=loading;
+    if(count)mask.textContent=(detached?tr('نقّح النص على الجهاز','Mask text locally'):
+      tr('نقّح النص على الجهاز وافصل المحادثة','Mask text locally and detach chat'))+' · '+count.toLocaleString(lang());
     const context=[message.checked?tr('الرسالة والرد','message and reply'):'',
       file.checked?tr('الملف الأصلي','original file'):''].filter(Boolean);
     const label=detached?tr('المسودة مستقلة. ظلّ النص المنسوخ في خانة المهمة.','Independent draft. Copied text remains in your instructions.'):
@@ -51,11 +62,27 @@ export function agentComposer({state,lang,changeTool,translate,readChat,privacy}
         tr('رابط للرجوع للمحادثة فقط. راجع النص المنسوخ في الطلب.','Chat linked for navigation only. Review the copied instructions.');
     if(sourceInfo.textContent!==label)sourceInfo.textContent=label;
   }
-  detach.onclick=()=>{
-    if(!view.source||!view.agent||view.tool)return;
-    detached=!detached;revision++;
+  function setDetached(value){
+    detached=value;revision++;
     $('agentIncludeSource').checked=$('agentIncludeFile').checked=false;
     updateIntent();
+  }
+  detach.onclick=()=>{
+    if(!view.source||!view.agent||view.tool||loading)return;
+    setDetached(!detached);
+  };
+  mask.onclick=()=>{
+    if(!view.source||!view.agent||view.tool||loading)return;
+    const {count,text}=maskedBrief();
+    if(!count)return;
+    // The normal payload path still runs only on explicit submission. The
+    // linked message, reply and file could reintroduce masked information.
+    const prompt=$('prompt');prompt.value=text;pending=null;
+    setDetached(true);
+    prompt.dispatchEvent(new Event('input',{bubbles:true}));
+    sourceInfo.textContent=tr('نقّحنا النص على جهازك وفصلنا المحادثة وملفها. راجع أي بيانات حساسة متبقية قبل الإرسال.',
+      'Text masked locally. Chat and source file detached. Check for any sensitive details still visible before sending.');
+    prompt.focus();
   };
   function clear(){
     detached=false;
@@ -137,8 +164,8 @@ export function agentComposer({state,lang,changeTool,translate,readChat,privacy}
     range.textContent=!prompt.trim()&&!files.length?desc[effort]:
       tr('تقدير ','Est. ')+'\u2066'+fmt(r.low)+'–'+fmt(r.high)+'\u2069'+tr(' توكن',' tokens')+(r.samples>=5?tr(' · من سجلك',' · history'):'')+
       (warn?tr(' · قد لا يكفي الرصيد لحجز توكنات الإدخال أو إكمال المهمة',' · balance may not cover the input reservation or the full task'):'');
-    const slots={Plus:2,Studio:3,Business:4}[state().user?.membership?.code];
-    if(slots&&!prompt.trim()&&!files.length)range.textContent+=tr(' · حتى ',' · Up to ')+slots+tr(' مهام نصية مستقلة حسب السعة',' independent text tasks as capacity allows');
+    const slots=state().runtime?.parallel;
+    if(Number.isSafeInteger(slots)&&slots>1&&!prompt.trim()&&!files.length)range.textContent+=tr(' · حتى ',' · Up to ')+fmt(slots)+tr(' مهام نصية مستقلة حسب السعة',' independent text tasks as capacity allows');
     range.title=desc[effort]+tr(' · الاستهلاك المتوقع. حجز الإدخال المؤقت قد يزيد عن الاستهلاك. المحاسبة على الاستخدام الفعلي.',' · Estimated usage. The temporary input reservation can be larger. Only actual usage is charged.');
     const labels={txt:tr('مستند','Document'),csv:tr('جدول','Spreadsheet'),site:tr('صفحة ويب','Web page')};
     if(isApp)labels[auto]=tr('تطبيق','App');

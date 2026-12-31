@@ -53,11 +53,31 @@ def check_local_apps(page):
 
         enter("Document Intelligence")
         inputs.first.set_input_files(file("invoices.csv", "رقم الفاتورة,العملة,الإجمالي\n001,EGP,١٠٫٥٠"))
-        inputs.last.set_input_files(file("payments.csv", "payment_id,invoice_id,currency,paid,status\nPAYMENT-MARKER,001,EGP,3.50,paid"))
+        inputs.nth(1).set_input_files(file("payments.csv", "payment_id,invoice_id,currency,paid,status\nPAYMENT-MARKER,001,EGP,3.50,paid"))
         primary.click()
         expect(preview).to_contain_text("7.00")
         exported = download(preview.locator("button").first)
         assert b"PAYMENT-MARKER" in exported and b"7.00" in exported
+        inputs.nth(2).set_input_files(file("credits.csv", "credit_id,invoice_id,currency,credit_amount,status\nCREDIT-MARKER,001,EGP,7,issued\nCREDIT-HOLD,001,EGP,1,pending"))
+        expect(preview.locator("button")).to_have_count(0)
+        primary.click()
+        expect(preview).to_contain_text("3.50")
+        expect(preview.locator("details")).to_have_count(2)
+        exported = download(preview.locator("button").first)
+        assert b"CREDIT-MARKER" in exported and b"credit_total" in exported
+        preview.locator("button").nth(1).click()
+        expect(preview.locator("details")).to_have_count(1)
+        review = download(preview.locator("button").nth(2))
+        assert b"CREDIT-HOLD" in review and b"pendingCredit" in review
+        assert b"CREDIT-MARKER" not in review and b"PAYMENT-MARKER" not in review
+        preview.locator("button").nth(1).click()
+        expect(preview.locator("details")).to_have_count(2)
+        inputs.nth(1).set_input_files([])
+        primary.click()
+        expect(preview).to_contain_text("3.50")
+        exported = download(preview.locator("button").first)
+        assert b"PAYMENT-MARKER" not in exported and b'"short"' in exported
+        assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         back()
 
         enter("Creator Studio")
@@ -80,6 +100,18 @@ def check_local_apps(page):
         enter("Creator Studio")
         expect(inputs.first).to_have_value("Local brand")
         expect(inputs.nth(3)).to_have_value("")
+        profiles = app.locator(".apps-form select").nth(1)
+        profiles.select_option("-1")
+        inputs.first.fill("Test Brand Two")
+        inputs.nth(3).fill("NEVER-PERSIST-SCRIPT")
+        app.locator(".apps-form .apps-actions button").first.click()
+        expect(profiles.locator("option")).to_have_count(3)
+        profiles.select_option(label="Local brand")
+        expect(inputs.nth(1)).to_have_value("Subscribe")
+        expect(inputs.nth(3)).to_have_value("NEVER-PERSIST-SCRIPT")
+        assert "NEVER-PERSIST-SCRIPT" not in page.evaluate("JSON.stringify(localStorage)")
+        app.locator(".apps-form .apps-actions button").last.click()
+        expect(inputs.first).to_have_value("Test Brand Two")
         app.locator(".apps-form .apps-actions button").last.click()
         expect(inputs.first).to_have_value("")
         back()
@@ -100,7 +132,7 @@ def check_local_apps(page):
         assert b'Client-MARKER' in booking and b'CREATE TABLE IF NOT EXISTS reservations' in booking
         assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         check_generated_bookings(page, booking)
-        assert not any(b"Client-MARKER" in x or b"PRIVATE-MARKER" in x or b"PAYMENT-MARKER" in x or b"CREATOR-MARKER" in x for x in sent)
+        assert not any(b"Client-MARKER" in x or b"PRIVATE-MARKER" in x or b"PAYMENT-MARKER" in x or b"CREDIT-" in x or b"CREATOR-MARKER" in x for x in sent)
         expect(page.locator("#prompt")).to_have_value("")
     finally:
         page.remove_listener("request", inspect)
@@ -187,6 +219,8 @@ def check_generated_bookings(page, code):
 
 def check_collaboration(owner, peer):
     """Two authenticated people invite, co-edit, resolve a race, and review."""
+    import hashlib
+    import json
     import re
     def exact(options):
         return re.compile("^(" + options + ")$")
@@ -241,15 +275,60 @@ def check_collaboration(owner, peer):
     expect(b.locator("summary").first).to_be_visible()
     expect(b).to_contain_text("v3")
     click(a, "Editorial")
+    field(a, "حالة المراجعة|Review status").select_option("mine")
+    click(a, "تصفية|Filter")
     click(a, "Draft")
     expect(maintext(a)).to_have_value("1\nTwo\nMy unsaved change")
+    field(a, r"رقم السطر \(اختياري\)|Line number \(optional\)").fill("2")
     click(a, "اعتماد v3|Approve v3")
     expect(a).to_contain_text(re.compile("مُعتمد|Approved"))
+    expect(a.locator("pre").first).to_have_text("Two")
+    export = "تنزيل النسخة المعتمدة وسجل المراجعة|Export approved revision"
+    maintext(a).fill("Local edits")
+    expect(a.get_by_role("button", name=exact(export))).to_have_count(0)
+    maintext(a).fill("1\nTwo\nMy unsaved change")
+    with owner.expect_download() as transfer:
+        click(a, export)
+    packet = json.loads(transfer.value.path().read_bytes())
+    assert packet["revision"] == 3 and packet["review"]["line"] == 2
+    assert packet["author"] == "browser_team_peer"
+    assert packet["review"]["reviewer"] == "browser_local_apps"
+    content = json.dumps(["Draft", "1\nTwo\nMy unsaved change"], separators=(",", ":"))
+    assert packet["contentSha256"] == hashlib.sha256(content.encode()).hexdigest()
     a.get_by_text(exact("الإصدارات السابقة|Version history")).click()
     click(a, "مقارنة v1|Compare v1")
     click(a, "استعادة كإصدار جديد|Restore as new version")
     expect(a).to_contain_text("v4")
     expect(maintext(a)).to_have_value("One\nTwo")
+    expect(a.get_by_role("button", name=exact(export))).to_have_count(0)
+    click(b, "Editorial")
+    click(b, "Draft")
+    expect(maintext(b)).to_have_value("One\nTwo")
+    maintext(b).fill("One\nاثنين")
+    maintext(a).fill("أول\nTwo")
+    click(a, "حفظ للفريق|Save to workspace")
+    expect(a).to_contain_text("v5")
+    click(b, "حفظ للفريق|Save to workspace")
+    click(b, "معاينة دمج التعديلات|Preview combined edits")
+    expect(b.locator("pre").last).to_have_text("أول\nاثنين")
+    expect(maintext(b)).to_have_value("One\nاثنين")
+    maintext(b).fill("One\nتاني")
+    use = "استخدم المسودة المدمجة|Use combined draft"
+    click(b, use)
+    expect(maintext(b)).to_have_value("One\nتاني")
+    expect(b.locator("pre").last).to_have_text("أول\nتاني")
+    click(b, use)
+    expect(maintext(b)).to_have_value("أول\nتاني")
+    expect(b).to_contain_text("v5")
+    click(a, "Editorial")
+    expect(field(a, "حالة المراجعة|Review status")).to_have_value("mine")
+    expect(a.get_by_role("button", name="Draft", exact=True)).to_have_count(0)
+    click(b, "حفظ للفريق|Save to workspace")
+    expect(b).to_contain_text("v6")
+    click(a, "تحديث|Refresh")
+    click(a, "Draft")
+    expect(maintext(a)).to_have_value("أول\nتاني")
+    expect(a.get_by_role("button", name=exact("اعتماد v6|Approve v6"))).to_be_visible()
     assert a.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
     owner.keyboard.press("Escape")
     peer.keyboard.press("Escape")

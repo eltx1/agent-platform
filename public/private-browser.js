@@ -181,7 +181,10 @@ function touchControls(screen,client,copy,active,onError){
     key('⌫',()=>client.sendKey(0xff08,'Backspace')).setAttribute('aria-label',copy('مسح حرف','Backspace'));
     key('↵',()=>client.sendKey(0xff0d,'Enter'),2).setAttribute('aria-label',copy('إدخال','Enter'));
   }
-  return ()=>{root.remove();screen.style.maxHeight=maxHeight};
+  return {
+    cover(hidden){root.hidden=hidden;root.inert=hidden},
+    remove(){root.remove();screen.style.maxHeight=maxHeight}
+  };
 }
 
 export function privateBrowser({request,language,owner}){
@@ -210,21 +213,33 @@ export function privateBrowser({request,language,owner}){
   let takeover=null,watching=false,watchTimer,taking=false,deciding=false,observedTurn,frameExpiry;
   const uncover=document.createElement('button');
   uncover.hidden=true;uncover.type='button';observation.append(uncover);
+  function cover(hidden){
+    view.viewOnly=hidden;
+    screen.hidden=screen.inert=hidden;
+    keys?.cover(hidden);
+    uncover.textContent=hidden?copy('عرض شاشتي الخاصة','Show private screen'):copy('إخفاء شاشتي الخاصة','Hide private screen');
+    uncover.hidden=false;
+  }
   uncover.onclick=()=>{
-    if(!live||!connected||!dialog.open||document.hidden||Date.now()>=leaseEnd||currentOwner!==owner())return;
-    view.viewOnly=false;screen.hidden=false;screen.inert=false;uncover.hidden=true;
+    if(!connected||!dialog.open||document.hidden||Date.now()>=leaseEnd||currentOwner!==owner())return;
+    if(!screen.hidden)return conceal();
+    cover(false);
     message('الإيجنت موقوف. راجع عنوان الصفحة.','Agent stopped. Check the page address.');
   };
-  let live=false,removeKeys,leaseEnd=0,waiting,retryTimer;
-  function clearWait(withdraw){
+  let live=false,keys,leaseEnd=0,waiting,retryTimer,startingPrivate=false;
+  const validWait=id=>typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+  function withdraw(entry){
+    if(validWait(entry.waitId))request('/api/browser',{action:'cancel-wait',binding:entry.binding,waitId:entry.waitId}).catch(()=>{});
+  }
+  function clearWait(cancelPending){
     clearTimeout(retryTimer);
     const entry=waiting;
     waiting=null;
     line.hidden=true;
-    if(withdraw&&entry){
+    if(cancelPending&&entry){
       // Losing the network is safe. Without a live tab polling, the server
       // forgets this place in line and never starts a viewer by itself.
-      request('/api/browser',{action:'cancel-wait',binding:entry.binding,waitId:entry.waitId}).catch(()=>{});
+      withdraw(entry);
     }
   }
   cancel.onclick=()=>{
@@ -234,12 +249,13 @@ export function privateBrowser({request,language,owner}){
   };
   function waitForSpace(result,active){
     if(!live||!Number.isSafeInteger(result.position)||result.position<1||
-       typeof result.waitId!=='string'||!/^[a-f0-9-]{36}$/.test(result.waitId)||
+       !validWait(result.waitId)||
        (waiting&&waiting.waitId!==result.waitId))throw Error('wait_expired');
     clearTimeout(retryTimer);
     const entry=waiting={waitId:result.waitId,binding};
     const poll=()=>{
       if(waiting!==entry||!active())return;
+      if(document.hidden)return conceal();
       if(busy){retryTimer=setTimeout(poll,1000);return}
       change('private',entry);
     };
@@ -256,7 +272,7 @@ export function privateBrowser({request,language,owner}){
     button.disabled=busy;
     watch.hidden=handoff.hidden=!live||Boolean(view||waiting);
     watch.disabled=busy||taking||!binding;
-    handoff.disabled=watch.disabled||!step.hidden||deciding;
+    handoff.disabled=watch.disabled||!step.hidden||deciding||(watching&&!observedTurn);
     watch.textContent=watching?copy('إغلاق المشاهدة','Close preview'):copy('شاهد الإيجنت','Watch agent');
     handoff.textContent=copy('استلم بعد المهمة','Take over after task');
     for(const b of controls){
@@ -282,8 +298,8 @@ export function privateBrowser({request,language,owner}){
     clearWait(true);
     leaseEnd=0;
     screen.inert=true;screen.hidden=false;uncover.hidden=true;
-    removeKeys?.();
-    removeKeys=null;
+    keys?.remove();
+    keys=null;
     clearTimeout(opening);
     clearInterval(timer);
     clock.hidden=true;
@@ -325,12 +341,13 @@ export function privateBrowser({request,language,owner}){
   async function change(action,retry){
     if(busy||!dialog.open||!binding||!owner()||owner()!==currentOwner||!approve(action))return;
     if(action==='extend'&&!connected)return;
-    if(action==='private'&&(view||(waiting||retry)&&waiting!==retry))return;
+    if(action==='private'&&(document.hidden||view||(waiting||retry)&&waiting!==retry))return;
+    startingPrivate=action==='private';
     busy=true;
     lastStatus=null;
     if(!retry&&action!=='status'&&action!=='extend')disconnect();
-    const id=generation,sessionBinding=binding;
-    const active=()=>id===generation&&currentOwner===owner()&&binding===sessionBinding&&dialog.open;
+    const id=generation,sessionBinding=binding,sessionOwner=currentOwner;
+    const active=()=>id===generation&&sessionOwner===owner()&&binding===sessionBinding&&dialog.open;
     buttons();
     if(!retry)message('لحظة…','Please wait…');
     try{
@@ -338,8 +355,16 @@ export function privateBrowser({request,language,owner}){
       // ticket. A slow first module download must not consume its lifetime.
       const RFB=action==='private'?(await import('/viewer/core/rfb.js')).default:null;
       if(!active())return;
+      if(action==='private'&&document.hidden)return conceal();
       const result=await request('/api/browser',{action,binding,...(retry?{waitId:retry.waitId}:{})});
-      if(!active())return;
+      if(!active()||action==='private'&&document.hidden){
+        // There may have been no queue ID to withdraw at the instant of hiding.
+        // Never attach a late viewer or resume a possibly paused agent here.
+        if(action==='private'&&!retry&&result.mode==='waiting'&&sessionOwner===owner()&&binding===sessionBinding)
+          withdraw({binding:sessionBinding,waitId:result.waitId});
+        if(active())conceal();
+        return;
+      }
       if(action==='private'){
         if(result.mode==='waiting')return waitForSpace(result,active);
         clearWait(false);
@@ -366,10 +391,10 @@ export function privateBrowser({request,language,owner}){
             clearTimeout(opening);
             if(Date.now()>=leaseEnd)return closed();
             connected=true;buttons();
-            screen.inert=false;
-            if(live)removeKeys=touchControls(screen,client,copy,
+            if(live)keys=touchControls(screen,client,copy,
               ()=>connected&&view===client&&active()&&!document.hidden&&!screen.hidden&&Date.now()<leaseEnd,closed);
-            if(live&&document.hidden)return conceal();
+            if(document.hidden)return conceal();
+            cover(false);
             message('الإيجنت موقوف. سجّل الدخول هنا واقفل صفحات البيانات الحساسة قبل الاستئناف.',
               'Agent stopped. Sign in here and close sensitive tabs before resuming.');
           });
@@ -425,16 +450,16 @@ export function privateBrowser({request,language,owner}){
           'Status unavailable. Do not enter credentials. Check again after the running task finishes.');
       }
     }finally{
-      busy=false;
+      startingPrivate=false;busy=false;
       buttons();
     }
   }
   watch.onclick=()=>observe(null);
   async function observe(initialTask){
     if(watching){disconnect();message('اتقفلت المشاهدة.','Preview closed.');return}
-    if(view||waiting||busy||!dialog.open||currentOwner!==owner())return;
+    if(document.hidden||view||waiting||busy||taking||!dialog.open||currentOwner!==owner())return;
     disconnect();watching=true;buttons();
-    const current=generation,still=()=>watching&&current===generation&&dialog.open&&owner()===currentOwner;
+    const current=generation,still=()=>watching&&current===generation&&dialog.open&&!document.hidden&&owner()===currentOwner;
     const image=document.createElement('img');
     image.alt=copy('معاينة للقراءة فقط','Read-only desktop');
     image.className='watch-frame';
@@ -471,11 +496,18 @@ export function privateBrowser({request,language,owner}){
         const {frame,review,task,preparing,withheld,attempt:turn}=await request('/api/browser',{action:'watch',binding,
           ...(job?{task:job}:{}),...(attempt!=null?{attempt}:{})});
         if(!still())return;
-        if(job&&task!==job||attempt!=null&&turn!==attempt)throw Error('no_active_task');
-        if(Number.isSafeInteger(turn))attempt=turn;
-        job=task;
-        observedTurn={task,...(attempt!=null?{attempt}:{})};
+        if(typeof task!=='string'||!task||!Number.isSafeInteger(turn)||job&&task!==job||
+           attempt!=null&&turn!==attempt)throw Error('no_active_task');
+        attempt=turn;job=task;
+        observedTurn={task,attempt};
         clearTimeout(frameExpiry);
+        frameExpiry=setTimeout(()=>{
+          if(!still())return;
+          observedTurn=null;showReview(null);
+          image.removeAttribute('src');screen.replaceChildren();
+          if(!waitingSince)waitingSince=Date.now();
+          message('بانتظار تحديث من المتصفح…','Waiting for a fresh browser update…');
+        },4200);
         showReview(review);
         if(preparing||review||withheld){
           if(!waitingSince)waitingSince=Date.now();
@@ -491,12 +523,6 @@ export function privateBrowser({request,language,owner}){
         if(waitingSince)message('معاينة فقط. استخدم الاستلام للدخول الخاص.','Read only. Use Take over to sign in privately.');
         waitingSince=0;hadFrame=true;
         image.src='data:image/png;base64,'+frame;screen.replaceChildren(image);
-        frameExpiry=setTimeout(()=>{
-          if(!still())return;
-          image.removeAttribute('src');screen.replaceChildren();
-          waitingSince=Date.now();
-          message('بانتظار صورة حديثة…','Waiting for a fresh frame…');
-        },4200);
         watchTimer=setTimeout(next,1800);
       }catch(error){
         if(!still())return;
@@ -513,6 +539,7 @@ export function privateBrowser({request,language,owner}){
   handoff.onclick=async()=>{
     if(document.hidden||view||waiting||busy||taking||!step.hidden||deciding||!dialog.open||currentOwner!==owner()||!binding)return;
     const watched=observedTurn;
+    if(watching&&!watched)return;
     disconnect();taking=true;buttons();const current=generation,requestedBinding=binding;
     const active=()=>!document.hidden&&generation===current&&dialog.open&&owner()===currentOwner&&binding===requestedBinding;
     let action='handoff';
@@ -572,12 +599,25 @@ export function privateBrowser({request,language,owner}){
     if(watching){
       disconnect();message('اتقفلت المشاهدة.','Preview closed.');return;
     }
-    if(!connected||!live)return;
-    view.viewOnly=true;screen.inert=true;screen.hidden=true;
-    uncover.textContent=copy('عرض شاشتي الخاصة','Show private screen');uncover.hidden=false;
+    if(!connected){
+      if(waiting||startingPrivate||view){
+        disconnect();
+        message('وقفنا فتح الشاشة على الجهاز ده. راجع حالة الإيجنت قبل الدخول الخاص من جديد.',
+          'Opening interrupted on this device. Check agent status before starting private sign-in again.');
+      }
+      return;
+    }
+    cover(true);
     message('الشاشة مخفية. الإيجنت موقوف.','Screen hidden. Agent paused.');
   }
   document.addEventListener?.('visibilitychange',()=>{if(document.hidden)conceal()});
+  window.addEventListener('offline',()=>{
+    if(!dialog.open)return;
+    // A lost viewer must never reconnect or replay keyboard input by itself.
+    disconnect();
+    message('الاتصال اتقطع. راجع حالة الإيجنت بعد رجوعه قبل إعادة فتح الشاشة.',
+      'Connection lost. Check agent status after reconnecting before opening the viewer again.');
+  });
   function close(){
     disconnect();
     dialog.close();

@@ -6,6 +6,7 @@ import {platform} from '../lib/platform.mjs';
 import {studio} from '../lib/studio.mjs';
 import {connections} from '../lib/connections.mjs';
 import {agentJobs} from '../lib/agent-jobs.mjs';
+import {runtimeFor,installRuntime} from '../lib/runtime-policy.mjs';
 
 function setup(t){
   const old=process.env.AGENT_EXTENDED_PROTOCOL;
@@ -114,7 +115,12 @@ test('Project Brain pins only owned drafts, excludes stale versions and derives 
   const p1=desk.list('a').projects.find(x=>x.id===project);
   assert.equal(p1.brain.fixes,'utf8');
   const preview={action:'brainPreview',id:project,updated:p1.updated};
-  assert.equal(JSON.parse(desk.write('a',preview).content).pending[0].brief,'Continue');
+  const state=desk.write('a',preview);
+  assert.equal(JSON.parse(state.content).pending[0].brief,'Continue');
+  assert.deepEqual(state.pendingSources,[next.id]);
+  assert.equal(state.source,first.id);
+  assert.deepEqual(state.omissions,['revision']);
+  for(const key of [first.id,next.id,pin.id,'pendingSources','omissions','April unapproved'])assert.ok(!state.content.includes(key));
   assert.throws(()=>desk.write('b',preview),/not_found/);
   assert.throws(()=>desk.write('a',{...p1,action:'project',memory:'"'.repeat(5500),
     brain:Object.fromEntries(['decisions','goals','fixes','files','preferences','open','services','progress'].map(k=>[k,'想'.repeat(650)]))}),/too_large/);
@@ -144,6 +150,10 @@ test('project recap survives a full queue, guards changing work and never forwar
   assert.equal(ctx.awaitingApproval,1);
   assert.equal(ctx.pending.length,4);
   assert.equal(ctx.pending[0].state,'uncertain');
+  assert.equal(active.pendingSources.length,ctx.pending.length);
+  assert.equal(active.pendingSources[0],'item-0');
+  assert.deepEqual(active.omissions,['history']);
+  assert.equal(active.shortened,true);
   assert.equal(ctx.lastCompleted[0].role,'data');
   assert.match(ctx.lastCompleted[0].excerpt,/^Reviewed[\s\S]*Next step: check August$/);
   assert.ok(ctx.lastCompleted[0].excerpt.length<=750);
@@ -171,7 +181,10 @@ test('legacy notes, names and past answers containing credentials stay out of pr
   db.prepare("UPDATE work SET result='Done. password=excluded' WHERE id=?").run(job.id);
   db.prepare("UPDATE agent_jobs SET state='complete' WHERE id=?").run(job.id);
   const preview={action:'brainPreview',id,updated:now()};
-  assert.equal(JSON.parse(desk.write('a',preview).content).lastCompleted,undefined);
+  const snapshot=desk.write('a',preview);
+  assert.equal(JSON.parse(snapshot.content).lastCompleted,undefined);
+  assert.deepEqual(snapshot.omissions,['protected']);
+  assert.ok(!JSON.stringify(snapshot).includes('excluded'));
   db.prepare("UPDATE projects SET memory='secret=old' WHERE id=?").run(id);
   assert.throws(()=>desk.write('a',preview),/unsafe_memory/);
 });
@@ -193,4 +206,107 @@ test('repeat uses only a completed owned task, deduplicates submission and stops
  assert.throws(()=>desk.write('a',{action:'resume',id:routine.id}),{status:409});
  desk.write('a',{action:'resume',id:routine.id,checked:last});
  assert.equal(desk.list('a').routines[0].active,1);
+});
+
+test('project recap fits Arabic text into a changed byte budget and never sends preview links to the model',t=>{
+ const {desk,db,now}=setup(t);
+ const project=desk.write('a',{action:'project',name:'مشروع',memory:'',brain:{recall:true}}).id;
+ const start={action:'start',project,role:'data',title:'بيانات',request:'source-data'};
+ const source=desk.write('a',start);
+ db.prepare('UPDATE work SET result=? WHERE id=?').run('بدأنا '+('معلومات '.repeat(180))+'انتهينا',source.id);
+ db.prepare("UPDATE agent_jobs SET state='complete' WHERE id=?").run(source.id);
+ installRuntime(db);
+ const {revision,plan,...settings}=runtimeFor(db,'Starter');
+ db.prepare('UPDATE runtime_policy SET settings=?').run(JSON.stringify({...settings,contextBytes:1024}));
+ const preview=desk.write('a',{action:'brainPreview',id:project,updated:now()});
+ const item=JSON.parse(preview.content).lastCompleted[0];
+ assert.ok(Buffer.byteLength(preview.content)<=1024);
+ assert.match(item.excerpt,/^بدأنا[\s\S]*انتهينا$/);
+ assert.equal(preview.shortened,true);
+ assert.equal(preview.source,source.id);
+ const result=desk.write('a',{...start,request:'next-data',projectStamp:preview.stamp});
+ const attachment=JSON.parse(db.prepare('SELECT context FROM agent_options WHERE job=?').get(result.id).context).attachment;
+ assert.equal(attachment.content,preview.content);
+ assert.ok(!attachment.content.includes(source.id));
+});
+
+test('a denied or expired scheduled approval is not silently reissued and run history stays owner scoped',t=>{
+ const {desk,db,tick,now}=setup(t),hour=3600000;
+ const prompt={action:'routine',role:'data',period:hour,title:'Send the draft to the client',due:now()+1000};
+ const {id}=desk.write('a',prompt);
+ tick(1001);
+ const first=desk.list('a').routines[0];
+ const decision=desk.list('a').reviews.find(x=>x.job===first.last);
+ assert.equal(decision.state,'pending');
+ desk.write('a',{action:'decline',id:decision.id});
+ tick(hour);
+ const hold=desk.list('a').routines[0];
+ assert.equal(hold.active,0);
+ assert.equal(hold.review.state,'declined');
+ assert.equal(hold.last,first.last);
+ const request={action:'routineHistory',id};
+ assert.throws(()=>desk.write('b',request),{status:404});
+ assert.deepEqual(desk.write('a',request).items,[{id:first.last,created:desk.list('a').recent[0].created,state:'declined'}]);
+ const resume={action:'resume',id,checked:hold.last,stamp:hold.review.stamp};
+ assert.throws(()=>desk.write('a',{...resume,stamp:'stale'}),{status:409});
+ desk.write('a',resume);
+ assert.throws(()=>desk.write('a',resume),{status:409});
+ tick(hour);
+ const second=desk.list('a').routines[0];
+ assert.notEqual(second.last,first.last);
+ assert.deepEqual(desk.write('a',request).items.map(item=>item.state),['pending','declined']);
+ tick(25*hour);
+ assert.equal(desk.list('a').routines[0].review.state,'expired');
+ assert.deepEqual(desk.write('a',request).items.map(item=>item.state),['expired','declined']);
+ assert.equal(db.prepare('SELECT count(*) n FROM agent_jobs').get().n,0);
+});
+test('review acknowledgement is tied to one outcome and cannot hide later activity or cancellation',t=>{
+ const {desk,db,tick,now}=setup(t),hour=3600000;
+ const {id}=desk.write('a',{action:'routine',title:'Count records',role:'data',period:hour,due:now()+1000});
+ tick(1001);
+ const current=()=>desk.list('a').routines[0];
+ const first=current().last;
+ const state=value=>db.prepare('UPDATE agent_jobs SET state=?,updated=updated+1 WHERE id=?').run(value,first);
+ state('paused');tick(hour);
+ const resume={action:'resume',id,checked:first,stamp:current().review.stamp};
+ state('running');
+ assert.throws(()=>desk.write('a',resume),{status:409});
+ assert.throws(()=>desk.write('a',{...resume,stamp:current().review.stamp}),{status:409});
+ state('paused');
+ assert.throws(()=>desk.write('a',resume),{status:409});
+ desk.write('a',{...resume,stamp:current().review.stamp});
+ assert.equal(current().last,first);
+ state('queued');tick(hour);
+ assert.equal(current().reason,'overlap');
+ state('cancelled');tick(hour);
+ assert.equal(current().active,0);
+ assert.equal(current().review.state,'cancelled');
+ assert.equal(desk.write('a',{action:'routineHistory',id}).items.length,1);
+});
+test('a stale pause cannot reopen a finished one-shot',t=>{
+ const {desk,now,tick}=setup(t);
+ const {id}=desk.write('a',{action:'routine',title:'Count records',role:'data',period:0,due:now()+1000});
+ tick(1001);
+ for(const action of ['pause','resume'])assert.throws(()=>desk.write('a',{action,id}),{status:409});
+ assert.equal(desk.list('a').routines[0].reason,'done');
+});
+
+test('a separately resumed earlier scheduled run also blocks overlaps',t=>{
+ const {desk,db,now,tick}=setup(t),hour=3600000;
+ const {id}=desk.write('a',{action:'routine',title:'Read files',role:'data',period:hour,due:now()+1000});
+ const current=()=>desk.list('a').routines[0];
+ const state=(job,state)=>db.prepare('UPDATE agent_jobs SET state=?,updated=updated+1 WHERE id=?').run(state,job);
+ tick(1001);
+ const first=current().last;
+ state(first,'paused');tick(hour);
+ desk.write('a',{action:'resume',id,checked:first,stamp:current().review.stamp});
+ tick(hour);
+ const second=current().last;
+ assert.notEqual(first,second);
+ state(second,'complete');state(first,'running');
+ tick(hour);
+ assert.equal(current().last,second);
+ assert.equal(current().reason,'overlap');
+ state(first,'complete');tick(hour);
+ assert.notEqual(current().last,second);
 });

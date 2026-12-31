@@ -177,7 +177,7 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
         url:t('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات. القراءة العامة لا تدعم روابط تسجيل الدخول.','Enter a public HTTPS address without credentials or query parameters. Public reading excludes sign-in links.')
       };
       if(error.message?.startsWith('heading:')){
-        const names={invoice:'invoice_id',currency:'currency',paid:'paid',total:'total',receipt:'payment_id',status:'status'};
+        const names={invoice:'invoice_id',currency:'currency',paid:'paid',total:'total',receipt:'payment_id',credit:'credit_id',amountCredited:'credit_amount',status:'status'};
         message.textContent=t('عمود مفقود أو مكرر، راجع القالب · ','Missing or duplicate field, check template · ')+names[error.message.slice(8)];
         return;
       }

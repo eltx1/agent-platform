@@ -302,3 +302,17 @@ test('model overlap counts distinct tasks of one account only within measured ro
   assert.deepEqual(modelOverlap(db,now),{width:4,ms:546,at:now-1148});
   assert.deepEqual(modelOverlap(db,now+86400000),{width:0,ms:0,at:null});
 });
+
+test('only simultaneous capability probes are shared, and no result survives a failure or draining flag',async()=>{
+  const {sharedCapacityRead}=await import('../lib/operations.mjs');
+  let count=0;
+  const read=sharedCapacityRead({},async()=>{
+    count++;
+    if(count===2)throw Error('probe failed');
+    return {draining:count>2};
+  });
+  const responses=await Promise.all(Array.from({length:50},read));
+  assert.ok(responses.every(x=>!x.draining));assert.equal(count,1);
+  await assert.rejects(read(),/probe failed/);
+  assert.equal((await read()).draining,true);assert.equal(count,3);
+});

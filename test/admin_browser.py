@@ -181,7 +181,11 @@ with sync_playwright() as p:
     runtime.get_by_text('Save plan policy').click()
     expect(runtime.get_by_text('Changes saved',exact=True)).to_be_visible()
     expect(slots).to_have_value('5')
-    slots.fill(old_slots)
+    runtime.get_by_text('Prior versions',exact=True).click()
+    runtime.get_by_text('Preview revision 0',exact=True).click()
+    expect(slots).to_have_value(old_slots)
+    expect(runtime.get_by_text('Concurrent jobs from 5 to '+old_slots,exact=True)).to_be_visible()
+    expect(runtime.get_by_text('Current revision 1',exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith('/api/admin/runtime')) as write_policy:
         runtime.get_by_text('Save plan policy').click()
     assert write_policy.value.ok

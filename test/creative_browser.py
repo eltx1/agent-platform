@@ -210,6 +210,9 @@ def check_voice_control(browser,origin):
  assert 'الشغل' not in str(report)
  dialog.get_by_role('button',name='جملة تانية',exact=False).click()
  expect(dialog.locator('#testPhrase')).to_contain_text('ملخص الشغل')
+ dialog.locator('#voiceTestNext').click()
+ expect(dialog.locator('#testPhrase')).to_have_text('إيه آخر أخبار المهمة النهارده')
+ expect(dialog.locator('#sampleSpeaker')).to_be_focused()
  assert [p['action'] for p in page.evaluate('voicelog')]==['listen','stop']
  dialog.locator('#voiceLocale').select_option('ar-JO')
  expect(dialog.get_by_role('button',name='تنزيل قياسات الاختبار',exact=False)).to_have_count(0)

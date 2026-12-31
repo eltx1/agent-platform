@@ -191,7 +191,7 @@ test('opt-in Arabic playback is scoped to its owner, interrupts, and discards la
   await assert.rejects(say(),/stopped/);
 });
 
-import {samplePhrases,voiceMeasurements,voiceDeviceCapabilities} from '../public/voice.js';
+import {samplePhrases,voiceMeasurements,voiceDeviceCapabilities,voiceChecklist} from '../public/voice.js';
 
 test('Egyptian speech diagnostics count measured words and completed prompts only, and export no transcript or device identifiers',()=>{
   const phrases=samplePhrases('ar-EG');
@@ -255,4 +255,33 @@ test('listener feedback applies only to the latest completed playback on that ro
   assert.equal(meter.report().checks[0].lastError,undefined);
   assert.equal(meter.report().checks[0].attempts,3);
   assert.equal(meter.report().checks[0].successes,2);
+});
+
+
+test('Egyptian checklist separates server and local listening feedback, locale fallback and latest failures',()=>{
+  const meter=voiceMeasurements('ar-EG',{}),phrases=samplePhrases('ar-EG');
+  const report=server=>voiceChecklist(meter.report(),server);
+  meter.note({action:'listen',index:0,heard:phrases[0],elapsed:100});
+  meter.note({action:'speak',server:true,index:0,elapsed:100});
+  meter.ratePlayback(0,true,'clear');
+  assert.equal(report(true).clear,1);
+  assert.equal(report(false).clear,0);
+  assert.deepEqual(report(false).todo[0],{index:0,action:'speak'});
+  meter.note({action:'speak',index:0,elapsed:100,playbackLocale:'ar-SA'});
+  assert.equal(report().otherLocale,1);
+  assert.equal(report(true).otherLocale,0);
+  assert.deepEqual(report().todo[0],{index:0,action:'rate'});
+  meter.ratePlayback(0,false,'silent');
+  assert.equal(report().unclear,1);
+  assert.equal(report().clear,0);
+  for(const [index,heard] of phrases.entries()){
+    meter.note({action:'listen',index,heard,elapsed:100});
+    meter.note({action:'speak',index,elapsed:100,playbackLocale:'ar_EG'});
+    meter.ratePlayback(index,false,'clear');
+  }
+  assert.deepEqual(report(),{heard:phrases.length,clear:phrases.length,unrated:0,unclear:0,otherLocale:0,todo:[]});
+  meter.note({action:'listen',index:1,error:'silence',elapsed:1500});
+  assert.deepEqual(report().todo,[{index:1,action:'listen'}]);
+  assert.equal(report().heard,phrases.length-1);
+  assert.equal(report().clear,phrases.length);
 });

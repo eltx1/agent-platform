@@ -22,6 +22,7 @@ test.after(()=>hook.deregister());
 class Element extends EventTarget{
   constructor(tag){super();this.tag=tag;this.children=[];this.style={};this.attrs={}}
   setAttribute(name,value){this.attrs[name]=value}
+  removeAttribute(name){delete this.attrs[name]}
   querySelectorAll(){return this.controls}
   showModal(){this.open=true}
   close(){this.open=false;this.dispatchEvent(new Event('close'))}
@@ -218,4 +219,77 @@ test('local zoom, background privacy and explicit re-entry do not send keys or r
   find('Show private screen').onclick();
   assert.equal(view.viewOnly,false);assert.equal(els.privateScreen.hidden,false);
   assert.deepEqual(calls.map(c=>c.body.action),['status','private']);
+});
+
+test('manual concealment disables keyboard and screen without ending or resuming the session',async t=>{
+  const {els,actions,find,calls}=fixture(t);
+  await Promise.resolve();
+  await actions.private.onclick();
+  const view=Viewer.current;
+  view.dispatchEvent(new Event('connect'));
+  find('Hide private screen').onclick();
+  assert.equal(view.viewOnly,true);
+  assert.equal(els.privateScreen.hidden,true);
+  assert.equal(find('Keyboard').parent.parent.hidden,true);
+  find('Address bar').onclick();
+  assert.deepEqual(view.sent,[]);
+  find('Show private screen').onclick();
+  assert.equal(els.privateScreen.inert,false);
+  assert.equal(find('Keyboard').parent.parent.hidden,false);
+  assert.equal(view.viewOnly,false);
+  assert.deepEqual(calls.map(c=>c.body.action),['status','private']);
+});
+
+test('hiding withdraws a queued sign-in or late wait ID and never retries on return',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const queued={mode:'waiting',waitId:'11223344-1122-3344-5566-112233445566',position:3};
+  let defer=false,resolve;
+  const {actions,find,calls,els}=fixture(t,{respond:({action})=>{
+    if(action==='private')return defer?new Promise(r=>resolve=r):queued;
+  }});
+  const hide=value=>{document.hidden=value;document.dispatchEvent(new Event('visibilitychange'))};
+  await Promise.resolve();
+  await actions.private.onclick();
+  hide(true);hide(false);
+  assert.match(els.privateStatus.textContent,/Opening interrupted/);
+  t.mock.timers.tick(6000);
+  assert.deepEqual(calls.map(c=>c.body.action),['status','private','cancel-wait']);
+  defer=true;
+  const opening=actions.private.onclick();
+  await new Promise(r=>setImmediate(r));
+  hide(true);hide(false);resolve(queued);await opening;
+  assert.deepEqual(calls.at(-1).body,{action:'cancel-wait',binding:'binding',waitId:queued.waitId});
+  assert.equal(calls.length,5);
+  const previous=Viewer.current,late=actions.private.onclick();
+  await new Promise(r=>setImmediate(r));
+  hide(true);hide(false);
+  resolve({mode:'private',paused:true,proof:'d'.repeat(64),remainingMs:300000});
+  await late;
+  t.mock.timers.tick(31000);
+  assert.equal(Viewer.current,previous);
+  assert.equal(find('Keyboard'),undefined);
+  assert.equal(calls.length,6);
+});
+
+
+test('preview cannot authorize handoff before the first response or after its expiry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let reply;
+  const {find,calls,els}=fixture(t,{respond:({action})=>action==='watch'?new Promise(r=>reply=r):null});
+  await Promise.resolve();
+  const watch=find('Watch agent').onclick(),handoff=find('Take over after task');
+  assert.equal(handoff.disabled,true);
+  await handoff.onclick();
+  assert.equal(calls.length,2);
+  reply({task:'task',attempt:180,preparing:true});await watch;
+  assert.equal(handoff.disabled,false);
+  t.mock.timers.tick(4300);
+  assert.equal(handoff.disabled,true);
+  await handoff.onclick();
+  assert.deepEqual(calls.map(c=>c.body.action),['status','watch','watch']);
+  window.dispatchEvent(new Event('offline'));
+  reply({task:'task',attempt:180,frame:'late'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(els.privateScreen.children.length,0);
+  assert.match(els.privateStatus.textContent,/Connection lost/);
 });

@@ -312,6 +312,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   }
   async function checkBadge(){
     const user=owner(),epoch=++badgeEpoch;
+    let reminderIn=Infinity;
     clearTimeout(badgeTimer);
     if(badgeOwner!==user){unread=interventions=approvals=0;nextDeadline=null;badgeOwner=user;renderBadge()}
     if(!user||document.hidden||!rootButton)return;
@@ -320,6 +321,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       if(owner()!==user||epoch!==badgeEpoch)return;
       if(Number.isSafeInteger(r.unread)){
         unread=r.unread;
+        if(Number.isSafeInteger(r.reminderIn))reminderIn=r.reminderIn;
         interventions=Number.isSafeInteger(r.interventions)?r.interventions:0;
         approvals=Number.isSafeInteger(r.approvals)?r.approvals:0;
         nextDeadline=Number.isSafeInteger(r.nextDeadline)?r.nextDeadline:null;
@@ -328,7 +330,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     }catch{} // A badge failure cannot disrupt the active task.
     if(epoch===badgeEpoch&&user===owner()){
       const delay=nextDeadline>Date.now()?Math.min(20000,Math.max(1000,nextDeadline-Date.now()+1)):20000;
-      badgeTimer=setTimeout(checkBadge,delay);
+      badgeTimer=setTimeout(checkBadge,Math.min(delay,Math.max(1000,reminderIn)));
     }
   }
   function centerFilters(){
@@ -340,7 +342,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     for(const [key,ar,en] of [['all','الكل','All'],['attention','تحتاج تدخلك','Needs attention'],['active','جارية','Active'],['paused','متوقفة','Paused'],
         ['failed','فشلت','Failed'],
         ['complete','مكتملة','Completed'],['verified','اجتازت المراجعة','Passed review'],['draft','مسودات','Drafts'],['alerts','الإشعارات','Notifications'],
-        ['approvals','موافقات مطلوبة','Needs approval'],['unread','غير مقروءة','Unread']]){
+        ['approvals','موافقات مطلوبة','Needs approval'],['unread','غير مقروءة','Unread'],['reminders','التذكيرات','Reminders']]){
       const node=button(tr(ar,en),async()=>{
         clearTimeout(debounce);term=search.value.trim();group=key;
         for(const b of tools.children)b.setAttribute('aria-pressed',String(b.dataset.group===key));
@@ -429,7 +431,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   }
   function schedule(){
     stop();
-    const pending=selected?active(detail?.state):['alerts','unread','approvals','active','attention'].includes(group)||rows.some(row=>active(row.state)||row.review);
+    const pending=selected?active(detail?.state):['alerts','unread','approvals','active','attention','reminders'].includes(group)||rows.some(row=>active(row.state)||row.review);
     if(!dialog.open||document.hidden||!pending||(!selected&&rows.length>20))return;
     if(failedReads>=3){disconnect();return}
     timer=setTimeout(()=>refresh(),failedReads?3000*failedReads:selected?(detail?.state==='queued'&&!detail?.waitingFor?.match(/^(maintenance|capacity|privacy-wait)$/)&&Date.now()-detail.created<6000?360:2000):4000);
@@ -454,6 +456,51 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   function badge(state){
     return element('span',t(state),'run-badge is-'+state);
   }
+  // Keep the editor outside the live list. Polls can move an intervention,
+  // but saving still targets the exact notice and previous reminder shown.
+  let reminderDialog;
+  function editReminder({id,title,notice,reminderAt,reminderMinutes}){
+    if(reminderDialog||!dialog.open||selected)return;
+    const user=session,editor=reminderDialog=element('dialog');
+    const caption=element('h2',tr('تذكير داخل لورد','In-app reminder'));
+    caption.id='reminderHeading';editor.setAttribute('aria-labelledby',caption.id);
+    const task=element('strong',title);task.dir='auto';task.style.overflowWrap='anywhere';
+    const note=element('p',tr('هنفكّرك لما تفتح لورد لو حالة المهمة متغيّرتش. مفيش استئناف تلقائي.',
+      'You’ll see a reminder in Lord if this task still needs you. It won’t resume automatically.'));
+    const minutes=element('input'),label=element('label',tr('بعد كام دقيقة؟','Remind me in minutes'));
+    minutes.type='number';minutes.min='1';minutes.max=String(reminderMinutes);minutes.required=true;
+    minutes.inputMode='numeric';label.append(minutes);
+    const buttons=element('div',undefined,'actions');
+    const valid=()=>editor.open&&dialog.open&&!selected&&session===user&&owner()===user;
+    async function save(cancel){
+      if(!valid()||!cancel&&!minutes.reportValidity())return;
+      for(const b of buttons.children)b.disabled=true;
+      try{
+        const result=await request('/api/agent/center',{id,notice,reminderAt,
+          ...(cancel?{view:'cancel-reminder'}:{view:'remind',minutes:minutes.valueAsNumber})});
+        if(!valid())return;
+        editor.close();
+        await Promise.all([checkBadge(),refresh()]);
+        if(!dialog.open||selected||session!==user||owner()!==user)return;
+        status.textContent=result.cancelled?tr('اتلغى التذكير.','Reminder cancelled.'):
+          result.scheduled?tr('هنفكّرك في ','Reminder set for ')+new Date(result.scheduled).toLocaleString(lang()):
+            tr('اتغيرت حالة المهمة أو التذكير. راجع القائمة.','The task or reminder changed. Check the list.');
+      }catch{
+        if(valid()){
+          note.setAttribute('role','alert');
+          note.textContent=tr('تعذر تأكيد الحفظ. اقفل النافذة وحدّث التذكيرات قبل المحاولة تاني.',
+            'Save unconfirmed. Close this dialog and refresh Reminders before trying again.');
+        }
+      }finally{for(const b of buttons.children)b.disabled=false}
+    }
+    if(reminderMinutes>0)buttons.append(button(tr('حفظ التذكير','Save reminder'),()=>save(false)));
+    else label.hidden=true;
+    if(reminderAt)buttons.append(button(tr('إلغاء التذكير','Cancel reminder'),()=>save(true)));
+    buttons.append(button(t('close'),()=>editor.close()));
+    editor.append(caption,task,note,label,buttons);
+    editor.onclose=()=>{editor.remove();if(reminderDialog===editor)reminderDialog=null};
+    document.body.append(editor);editor.showModal();
+  }
   function drawList(){
     const list=element('ul',undefined,'run-list');
     const focusId=document.activeElement?.dataset.runId;
@@ -468,8 +515,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     let focused;
     for(const [index,row] of rows.entries()){
       const li=element('li'),link=button('',async()=>{
-        if(!link.isConnected||!rows.some(r=>r.id===row.id&&r.notice===row.notice))return;
-        if(row.unread)request('/api/agent/center',{view:'seen',id:row.id,notice:row.notice}).then(checkBadge).catch(()=>{});
+        if(!link.isConnected||!rows.some(r=>r.id===row.id&&r.notice===row.notice&&r.reminderAt===row.reminderAt))return;
+        if(row.unread)request('/api/agent/center',{view:'seen',id:row.id,notice:row.notice,...(row.reminderAt?{reminderAt:row.reminderAt}:{})}).then(checkBadge).catch(()=>{});
         if(row.review==='task'){dialog.close();return review()}
         return open(row.id);
       },'run-title');
@@ -483,6 +530,10 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       }
       else if(row.verified)state.textContent=tr('اجتازت المراجعة','Passed review');
       else if(group==='active'&&Object.hasOwn(lanes,row.lane))stamp.textContent+=' · '+lanes[row.lane];
+      if(row.reminderAt){
+        stamp.textContent=tr('تذكير · ','Reminder · ')+new Date(row.reminderAt).toLocaleString(lang());
+        stamp.dateTime=new Date(row.reminderAt).toISOString();
+      }
       if(row.unread){link.classList.add('run-unread');stamp.textContent=tr('جديد · ','New · ')+stamp.textContent}
       title.dir='auto';title.id='run-title-'+index;
       state.id='run-state-'+index;stamp.id='run-time-'+index;
@@ -491,6 +542,12 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       link.dataset.runId=row.id;
       if(row.id===focusId)focused=link;
       link.append(title,state,stamp);li.append(link);list.append(li);
+      if(!row.review&&(row.reminderMinutes>0||row.reminderAt)&&
+          ['alerts','unread','reminders','attention','paused','failed'].includes(group)){
+        const edit=button(row.reminderAt?tr('تعديل التذكير','Edit reminder'):tr('فكّرني بعدين','Remind me later'),
+          ()=>edit.isConnected&&editReminder(row),'run-open-space');
+        edit.setAttribute('aria-describedby',title.id);li.append(edit);
+      }
     }
     content.replaceChildren(rows.length?list:element('p',term||group!=='all'?tr('مفيش نتائج هنا حاليًا.','No matching tasks right now.'):t('empty'),'empty'));
     const done=rows.filter(r=>r.unread&&!r.review&&r.state==='complete').slice(0,20);
@@ -991,6 +1048,23 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
           setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         }));
         answer.append(element('small',tr('المصادر المُستشهد بها ','Sources cited ')+review.used+' / '+c.sources.length));
+        if(review.disagreements?.length){
+          const checks=element('details');
+          checks.append(element('summary',tr('أرقام مختلفة تستحق المراجعة','Figures to reconcile')+' · '+review.disagreements.length),
+            element('small',tr('قارن التعريف والفترة والنطاق. نعرض مثالًا لكل قيمة من مواقع مختلفة.','Check the definition, period and scope. One example per value from different sites.')));
+          for(const group of review.disagreements){
+            const values=element('ul');
+            for(const item of group){
+              const li=element('li'),a=element('a','['+(item.index+1)+'] '+[item.domain,item.date].filter(Boolean).join(' · '));
+              const quote=element('q',item.quote);quote.dir='auto';
+              const url=c.sources[item.index].url;
+              if(url.startsWith('https://')){a.href=url;a.rel='noopener noreferrer';a.target='_blank'}
+              li.append(a,' ',quote);values.append(li);
+            }
+            checks.append(values);
+          }
+          answer.append(checks);
+        }
         if(review.quotes.length){
           const checks=element('details');
           checks.append(element('summary',tr('اقتباسات لم نجدها في المقتطفات','Quotes absent from cited excerpts')+' · '+review.quotes.length),
@@ -1379,7 +1453,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         space.render();
       }else{
         const cursor=append?next:null;
-        const data=await request('/api/agent/center',{view:group,term,before:cursor});
+        const beforeDue=cursor&&group==='reminders'?rows.find(row=>row.id===cursor)?.reminderAt:null;
+        const data=await request('/api/agent/center',{view:group,term,before:cursor,...(beforeDue?{beforeDue}:{})});
         if(!current(ticket))return;
         queue.hidden=group!=='active'||!data.slots;
         if(!queue.hidden){
@@ -1394,7 +1469,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         }
         const changed=append||Boolean(status.textContent)||next!==data.next||rows.length!==data.items.length||
           rows.some((row,i)=>row.id!==data.items[i]?.id||row.state!==data.items[i]?.state||row.lane!==data.items[i]?.lane||row.notice!==data.items[i]?.notice||
-            row.reviewExpires!==data.items[i]?.reviewExpires||row.verified!==data.items[i]?.verified||row.unread!==data.items[i]?.unread);
+            row.reminderAt!==data.items[i]?.reminderAt||row.reviewExpires!==data.items[i]?.reviewExpires||row.verified!==data.items[i]?.verified||row.unread!==data.items[i]?.unread);
         const firstNew=rows.length;
         const shown=new Set(rows.map(row=>row.id));
         rows=append?[...rows,...data.items.filter(row=>!shown.has(row.id))]:data.items;
@@ -1414,7 +1489,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   }
   async function open(id=null,trail=[],parents=[]){
     if(!owner())return;
-    clearTimeout(debounce);clearTimeout(approvalTimer);space.close();
+    reminderDialog?.close();clearTimeout(debounce);clearTimeout(approvalTimer);space.close();
     if(!dialog.open||session!==owner()){group='all';term=''}
     failedReads=0;stop();disconnect();checkOwner();
     later=trail;earlier=parents;
@@ -1428,7 +1503,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     checkOwner();
     if(badgeOwner!==owner())void checkBadge();
     if(!dialog.open)return;
-    if(!owner()||session!==owner()){space.close();dialog.close();return;}
+    if(!owner()||session!==owner()){reminderDialog?.close();space.close();dialog.close();return;}
     if(language!==lang()){
       space.close();
       language=lang();labelHeader();
@@ -1451,7 +1526,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   window.addEventListener('afterprint',clearPaper);
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
-    clearPaper();space.close();clearTimeout(debounce);clearTimeout(approvalTimer);disconnect();search.value='';term='';group='all';
+    reminderDialog?.close();clearPaper();space.close();clearTimeout(debounce);clearTimeout(approvalTimer);disconnect();search.value='';term='';group='all';
     stop();version++;session=null;selected=null;detail=null;rows=[];next=null;
     earlier=[];later=[];footer.replaceChildren();content.replaceChildren();status.textContent='';announcement.textContent='';
   });
@@ -1462,6 +1537,22 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         content.querySelector('.work-controls')?.scrollIntoView({block:'center'});
       }
     });
+  });
+  // Losing the network invalidates pending reads and the live panel. On
+  // return fetch only the current view. Never resubmit a turn or decision.
+  window.addEventListener('offline',()=>{
+    clearTimeout(badgeTimer);badgeEpoch++;
+    if(!dialog.open||owner()!==session)return;
+    version++;stop();disconnect();space.close();
+    status.textContent=tr('الاتصال اتقطع. هنحدّث حالة المهمة لما يرجع من غير إعادة التنفيذ.',
+      'Offline. Task status will refresh when you reconnect. No actions will be replayed.');
+  });
+  window.addEventListener('online',()=>{
+    if(document.hidden)return;
+    void checkBadge();
+    if(!dialog.open||owner()!==session)return;
+    if(selected||rows.length<=20)void refresh();
+    else status.textContent=tr('رجع الاتصال. حدّث القائمة لعرض آخر التغييرات.','Reconnected. Refresh the list for recent changes.');
   });
   document.addEventListener('visibilitychange',()=>{
     void checkBadge();

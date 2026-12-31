@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHmac} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {setImmediate as next} from 'node:timers/promises';
+import {assistantChanges} from '../public/custom-agents.js';
 import {customAgents} from '../lib/custom-agents.mjs';
 import {assistantBinding} from '../lib/assistant-policy.mjs';
 import {jobAllowed,agentPolicy} from '../lib/agent-policy.mjs';
@@ -437,4 +438,17 @@ test('style revisions rotate without saving file-only edits and restoring expire
   assert.equal(task.review,true);
   await call({action:'restoreStyle',...ref,from:3,confirm:true});
   assert.equal(db.prepare('SELECT state FROM task_reviews WHERE job=?').get(task.id).state,'expired');
+});
+
+test('assistant edits compare normalized fields and permissions without copying reference data into the summary',()=>{
+  const current={...profile,tools:['web_fetch','web_search']};
+  assert.equal(assistantChanges(current,{...current,name:' '+profile.name+' ',tools:[...current.tools].reverse()}),null);
+  const changes=assistantChanges(current,{...profile,tools:['web_search'],
+    files:[{...profile.files[0],content:'PRIVATE-NEW'},{name:'different.txt',content:'NEW'}]});
+  assert.deepEqual(changes,{style:false,added:1,removed:1,replaced:1,reordered:false,granted:[],revoked:['web_fetch']});
+  assert.doesNotMatch(JSON.stringify(changes),/PRIVATE|different|csv|NEW/);
+  assert(assistantChanges(profile,{...profile,files:[...profile.files].reverse()}).reordered);
+  const edit=assistantChanges(profile,{...profile,specialty:'Company operations',tools:['web_search']});
+  assert(edit.style);
+  assert.deepEqual(edit.granted,['web_search']);
 });

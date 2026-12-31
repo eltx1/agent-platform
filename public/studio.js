@@ -227,8 +227,11 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
    tabs.classList.add('tools-navigation');
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['assistants',tr('مساعديني','My assistants')],['links',tr('الربط','Connections')],['explore',tr('البحث والفريق','Research & team')],['files','Lord Studio'],...(d.engine?.access?.skills?[['skills','Lord Skills']]:[]),['computer','Lord Computer'],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['teams',tr('مساحات الشركات','Business workspace')],['watch',tr('مراقبة المصادر','Research Watch')+(d.watchUpdates?' ('+d.watchUpdates+')':'')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['code',tr('تشغيل كود','Run code')]]){
+   const watchLabel=count=>tr('مراقبة المصادر','Research Watch')+(count?' ('+count+')':'');
+   let watchButton;
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['assistants',tr('مساعديني','My assistants')],['links',tr('الربط','Connections')],['explore',tr('البحث والفريق','Research & team')],['files','Lord Studio'],...(d.engine?.access?.skills?[['skills','Lord Skills']]:[]),['computer','Lord Computer'],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['teams',tr('مساحات الشركات','Business workspace')],['watch',watchLabel(d.watchUpdates)],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
+     if(key==='watch')watchButton=b;
    }
    if(d.engine?.access?.memory){
      const memoryTab=button(tr('الذاكرة','Memory'),()=>open('memory'));
@@ -246,7 +249,8 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      const render=tab==='watch'?(await import('./source-watch.js')).watchPanel:(await import('./collaboration.js')).teamPanel;
      if(!current())return;
      const scoped=(url,body)=>{if(!current())throw Error('stale');return request(url,{...body,expectedHandle:owner})};
-     await render({d,root:content,field,button,add,row,request:scoped,launch,open,current,tr,status});
+     const watchCount=count=>{if(current())watchButton.textContent=watchLabel(count)};
+     await render({d,root:content,field,button,add,row,request:scoped,launch,open,current,tr,status,watchCount});
      if(!current())return;
    }
    if(tab==='assistants'){
@@ -406,10 +410,10 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
        const {recall,drafts,...fields}=capture();
        const notes=Object.fromEntries(Object.entries(fields).filter(([,value])=>value.trim()).map(([key,value])=>[key,value.trim()]));
        const base={project:name.value.trim(),notes,...(memory.value.trim()?{memory:memory.value.trim()}:{})};
-       const bytes=new TextEncoder().encode(JSON.stringify(base)).length;
+       const bytes=new TextEncoder().encode(JSON.stringify(base)).length,limit=d.runtime?.contextBytes??24000;
        meter.textContent=tr('الحجم التقريبي للملاحظات قبل الملفات والسجل بالبايت ','Estimated note bytes before files and history ')+
-         bytes.toLocaleString()+' / 24,000 · '+tr('ملفات مرتبطة ','Files linked ')+drafts.length+' / 3';
-       if(bytes>24000)meter.textContent+=tr(' · اختصر الملاحظات قبل الحفظ.',' · Shorten notes before saving.');
+         bytes.toLocaleString()+' / '+limit.toLocaleString()+' · '+tr('ملفات مرتبطة ','Files linked ')+drafts.length+' / 3';
+       if(bytes>limit)meter.textContent+=tr(' · اختصر الملاحظات قبل الحفظ.',' · Shorten notes before saving.');
      };
      for(const target of [memory,name,facts])target.addEventListener('input',updateMeter);
      attachments.addEventListener('change',updateMeter);
@@ -434,6 +438,20 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
          for(const [label,value] of [[tr('التقدّم','Progress'),notes.progress],[tr('المهام المفتوحة','Open work'),notes.open]]){
            if(value)recap.append(add('small',label),add('div',value));
          }
+         for(const file of context.linkedFiles??[]){
+           const details=add('details');
+           details.append(add('summary',tr('ملف مرتبط ','Linked file ')+file.name+' · v'+file.revision),
+             add('div',file.excerpt,'resume-excerpt'));
+           recap.append(details);
+         }
+         const reasons={
+           revision:tr('ملف مرتبط تغيّر أو اتحذف. أعد ربط النسخة المطلوبة قبل استخدامها.','A linked file changed or was deleted. Relink the desired revision to use it.'),
+           protected:tr('استبعدنا محتوى محميًا أو غير صالح من الذاكرة.','Protected or invalid content was excluded from memory.'),
+           history:tr('عدد المهام المفتوحة أكبر من حد العرض في سياق الباقة.','More open tasks exist than the plan allows in context.'),
+           context:tr('بعض السجل لم يتّسع له السياق. اختصر الملاحظات أو قلّل الملفات.','Some history did not fit. Shorten notes or link fewer files.')
+         };
+         for(const reason of data.omissions??[])if(reasons[reason])recap.append(add('small',reasons[reason]));
+         if(data.shortened)recap.append(add('small',tr('النتيجة مختصرة. افتح المهمة لمراجعة النص الكامل.','This result is shortened. Open the task for the full text.')));
          if(latest&&data.source)recap.append(button(tr('افتح المهمة مصدر الملخص','Open source task'),()=>launch(data.source)));
          if(latest){
            recap.append(add('small',tr('آخر مهمة مكتملة','Last completed task')+' · '+dt(latest.at)),
@@ -448,7 +466,11 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
          }
          const states={queued:tr('في الانتظار','Queued'),running:tr('قيد التنفيذ','Running'),paused:tr('متوقفة مؤقتًا','Paused'),
            uncertain:tr('تحتاج تحقق','Check outcome'),failed:tr('تعذّر التنفيذ','Failed')};
-         for(const entry of context.pending??[])recap.append(add('div',states[entry.state]+' · '+entry.brief));
+         for(const [index,entry] of (context.pending??[]).entries()){
+           const item=add('div',states[entry.state]+' · '+entry.brief),source=data.pendingSources?.[index];
+           if(source)item.append(button(tr('افتح المهمة الأصلية','Open original task'),()=>launch(source)));
+           recap.append(item);
+         }
          if(context.pending?.length)recap.append(button(tr('أضف العناوين للمراجعة في المهام المفتوحة','Add titles to open work for review'),()=>{
            const changed=appendOpenWork(fields.open.value,context.pending);
            fields.open.value=changed.value;updateMeter();fields.open.focus();
@@ -458,7 +480,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
          }));
          if(context.awaitingApproval)recap.append(button(tr('راجع الموافقات المعلّقة','Review pending approvals')+' · '+context.awaitingApproval,()=>open('reviews')));
          const linked=context.linkedFiles?.length??0;
-         if(linked<(p.brain.drafts?.length??0))recap.append(add('small',tr('ملف مرتبط تغيّر أو اتحذف. أعد ربط النسخة المطلوبة قبل استخدامها.','A linked file changed or was deleted. Relink the desired revision to use it.')));
+         if(!data.omissions&&linked<(p.brain.drafts?.length??0))recap.append(add('small',tr('ملف مرتبط تغيّر أو اتحذف. أعد ربط النسخة المطلوبة قبل استخدامها.','A linked file changed or was deleted. Relink the desired revision to use it.')));
          if(!latest&&!notes.open&&!notes.progress&&!context.pending?.length&&!context.awaitingApproval)recap.append(
            add('small',tr('ابدأ من الملاحظات المحفوظة. لا توجد نتيجة حديثة في السياق.','Start from the saved notes. No recent result is included.')));
          if(allowedAgents.length)recap.append(button(tr('نكمل من هنا','Continue from here'),async()=>{
@@ -509,14 +531,36 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      if(!current())return;
      repeatPanel({d,root:content,field,button,add,row,send,open,current,tr,roles:allowedAgents,launch});
      content.append(button(tr('جدولة مهمة جديدة','Schedule a task'),()=>open('start')));
+     const outcomes={complete:tr('مكتملة','Complete'),running:tr('قيد التشغيل','Running'),queued:tr('في الانتظار','Queued'),
+       cancelled:tr('أُلغيت','Cancelled'),paused:tr('متوقفة','Paused'),uncertain:tr('النتيجة غير مؤكدة','Uncertain outcome'),
+       failed:tr('فشلت','Failed'),pending:tr('بانتظار الموافقة','Approval pending'),declined:tr('رُفضت','Declined'),
+       expired:tr('انتهت مهلة الموافقة','Approval expired')};
      for(const r of d.routines){
        const action=async a=>{
          const review=a==='resume'&&r.reason==='review';
          if(review&&!confirm(tr('هل راجعت أثر المهمة السابقة وتأكدت إن إعادة التنفيذ آمنة؟','Have you verified the outcome and checked that another run is safe?')))return;
-         await send(a,{id:r.id,...(review?{checked:r.last}:{})});await open(tab);
+         try{await send(a,{id:r.id,...(review?{checked:r.last,stamp:r.review?.stamp}:{})})}
+         catch(e){
+           if(e.message!=='stale'||!current())throw e;
+           await open(tab);
+           status.textContent=tr('حالة التشغيل اتغيّرت. راجع السجل قبل محاولة جديدة.','The run changed. Review its history before trying again.');
+           return;
+         }
+         if(current())await open(tab);
        };
        const group=row(add('strong',r.title),add('span',r.role+' · '+dt(r.due)+' · '+(r.period?r.period/3600000+'h':tr('مرة','Once'))+' · '+(r.reason||(r.active?tr('نشطة','Active'):tr('متوقفة','Paused')))));
-       if(r.last)group.append(button(tr('آخر مهمة','Last task'),()=>launch(r.last)));
+       if(r.review)group.append(add('small',tr('جدول متوقف للمراجعة · ','Schedule on hold · ')+(outcomes[r.review.state]??tr('راجع آخر مهمة','Check last run'))));
+       if(r.last){
+         const history=add('section');history.hidden=true;
+         group.append(button(tr('آخر مهمة','Last task'),()=>launch(r.last)),button(tr('سجل التشغيل','Run history'),async()=>{
+           if(!history.hidden){history.hidden=true;return}
+           const {items}=await send('routineHistory',{id:r.id});
+           if(!current())return;
+           history.replaceChildren(add('strong',tr('آخر ١٥ تشغيلًا','Latest 15 runs')));
+           for(const item of items)history.append(button(dt(item.created)+' · '+(outcomes[item.state]??tr('راجع المهمة','Check task')),()=>launch(item.id)));
+           history.hidden=false;
+         }),history);
+       }
        if(r.reason!=='done')group.append(button(r.active?tr('إيقاف','Pause'):tr('استئناف','Resume'),()=>action(r.active?'pause':'resume')),button(tr('للتقويم','Calendar'),()=>calendar(r)));
        group.append(button(tr('إزالة','Remove'),()=>confirm(tr('حذف الجدول؟','Remove schedule?'))&&action('remove')));content.append(group);
      }

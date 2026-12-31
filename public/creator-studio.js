@@ -266,29 +266,63 @@ export function creatorStudio({owner,live,t,field,form,el,button,preview,val,act
   const theme=field(t('ألوان العلامة','Brand palette'),[['0',t('ليلي','Night')],['1',t('نعناعي','Mint')],['2',t('برتقالي','Apricot')]]);
   const blocked=field(t('عبارات ممنوعة مفصولة بفاصلة، اختياري','Avoid these phrases, comma-separated (optional)'),'text',400);
   const fields={brand,cta,theme,blocked};
-  try{
-    const previous=brandKit(JSON.parse(localStorage.getItem(name)));
-    for(const key of Object.keys(fields))fields[key].value=previous[key];
-  }catch{}
+  const choose=el('select'),picker=el('label',t('الهويات المحفوظة على هذا الجهاز','Brands saved on this device'));
+  picker.append(choose);form.append(picker);
+  let snapshot,kits=[];
+  function show(index){
+    if(!live())return;
+    choose.value=String(index);
+    const kit=kits[index]??{brand:'',cta:'',theme:'0',blocked:''};
+    for(const key of Object.keys(fields))fields[key].value=kit[key];
+    form.dispatchEvent(new Event('input'));
+  }
+  function display(){
+    choose.replaceChildren(new Option(t('هوية جديدة','New brand'),'-1'));
+    kits.forEach(({brand},i)=>choose.add(new Option(brand,String(i))));
+    picker.hidden=!kits.length;
+    show(kits.length?0:-1);
+  }
   function profile(){return brandKit(Object.fromEntries(Object.entries(fields).map(([k,f])=>[k,f.value])))}
-  help(t('حفظ الهوية اختياري، لهذا الحساب في هذا المتصفح فقط. لا يُحفظ النص أو الفيديو. لا تستخدم معلومات سرية على جهاز مشترك.',
-    'Saving is optional and scoped to this account in this browser. Scripts and clips are not stored. Avoid private details on shared devices.'));
+  help(t('الحفظ اختياري للحساب في المتصفح ده. اسم جديد يضيف هوية، ونفس الاسم يحدّثها. النص والفيديو مش بيتحفظوا. تجنّب الأسرار على جهاز مشترك.',
+    'Save locally for this account. A new name adds a brand. The same name updates it. Scripts and clips stay unsaved. Avoid private details on shared devices.'));
   const kitStatus=el('small');kitStatus.setAttribute('aria-live','polite');
-  const controls=el('div',undefined,'apps-actions');
-  controls.append(button(t('حفظ الهوية','Save brand'),()=>{
-    if(!live())return;
-    if(!brand.value.trim()){brand.focus();return}
-    try{localStorage.setItem(name,JSON.stringify(profile()));kitStatus.textContent=t('حُفظت الهوية على هذا الجهاز','Brand saved on this device')}
-    catch{kitStatus.textContent=t('تعذر الحفظ هنا','Could not save on this device')}
-  }),button(t('نسيان الهوية','Forget brand'),()=>{
-    if(!live())return;
+  choose.onchange=()=>{kitStatus.textContent='';show(Number(choose.value))};
+  function load(){
     try{
-      localStorage.removeItem(name);
-      for(const input of [brand,cta,blocked])input.value='';
-      theme.value='0';form.dispatchEvent(new Event('input'));
-      kitStatus.textContent=t('حُذفت الهوية المحفوظة','Saved brand removed');
-    }catch{kitStatus.textContent=t('تعذر الحذف من الجهاز','Could not clear device storage')}
-  }),kitStatus);
+      snapshot=localStorage.getItem(name);
+      const value=JSON.parse(snapshot);
+      kits=value===null?[]:(Array.isArray(value)?value:[value]).map(brandKit);
+    }catch{kits=[]}
+    display();
+  }
+  load();
+  function update(remove){
+    if(!live())return;
+    if(!remove&&!brand.value.trim()){brand.focus();return}
+    try{
+      if(localStorage.getItem(name)!==snapshot){
+        kitStatus.textContent=t('اتعدّلت الهويات في تبويب تاني. حدّث القائمة وراجع اختيارك.','Brands changed in another tab. Reload the list before saving.');
+        reload.hidden=false;return;
+      }
+      const selected=Number(choose.value);
+      if(remove&&!kits[selected])return;
+      const next=remove?kits.filter((_,i)=>i!==selected):
+        [profile(),...kits.filter(kit=>kit.brand!==brand.value.trim())];
+      const value=next.length?JSON.stringify(next):null;
+      if(value===null)localStorage.removeItem(name);else localStorage.setItem(name,value);
+      kits=next;snapshot=value;
+      display();
+      kitStatus.textContent=remove?t('حُذفت الهوية المختارة','Selected brand removed'):t('حُفظت الهوية على هذا الجهاز','Brand saved on this device');
+    }catch{kitStatus.textContent=t('تعذر تعديل الهويات هنا','Could not update device storage')}
+  }
+  const controls=el('div',undefined,'apps-actions');
+  const reload=button(t('تحديث قائمة الهويات','Reload brand list'),()=>{
+    if(!live())return;
+    load();reload.hidden=true;kitStatus.textContent='';
+  });
+  reload.hidden=true;
+  controls.append(button(t('حفظ الهوية','Save brand'),()=>update(false)),reload,
+    button(t('نسيان الهوية','Forget brand'),()=>update(true)),kitStatus);
   form.append(controls);
   const hook=field(t('عنوان البداية','Opening hook'),'text',100),script=field(t('النص، سطر لكل مشهد','Script, one line per scene'),'area',3000);
   const length=field(t('المدة بالثواني','Duration in seconds'),'number');length.min='1';length.max='60';length.value='20';

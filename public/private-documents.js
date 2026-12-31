@@ -10,10 +10,13 @@ const headings={
   total:['total','gross','invoice_total','amount','الإجمالي','إجمالي','إجمالي الفاتورة','القيمة','المبلغ'],
   currency:['currency','عملة','العملة'],
   receipt:['payment_id','receipt_id','receipt','transaction_id','رقم الإيصال','رقم الدفعة','معرف الدفعة','رقم العملية','رقم السداد'],
+  credit:['credit_id','credit_note_id','credit_no','رقم الإشعار','رقم الإشعار الدائن','رقم إشعار الخصم'],
+  amountCredited:['credit_amount','قيمة الإشعار','قيمة الإشعار الدائن','قيمة الخصم'],
   paid:['paid','paid_amount','payment','amount','المدفوع','المبلغ المدفوع','المبلغ','قيمة الدفعة'],
   status:['status','payment_status','الحالة','حالة الدفع','حالة']
 };
 const settled=new Set(['verified','paid','settled','confirmed','completed','مسدد','مؤكد','مكتمل','مدفوع','تم السداد','ناجحة','تم الدفع'].map(key));
+const issued=new Set(['issued','posted','applied','صادر','تم الإصدار','مطبق','تم التطبيق','مرحل'].map(key));
 const held=new Set(['pending','cancelled','canceled','failed','void','معلق','قيد الانتظار','ملغي','ملغاة','فشل','مرفوض'].map(key));
 const fail=(message,row)=>{throw Object.assign(Error(message),{row})};
 const money=x=>{
@@ -30,10 +33,13 @@ const states={
   match:['مطابقة','Matched'],short:['متبقي','Outstanding'],over:['دفع زائد','Overpaid'],
   duplicateInvoice:['فاتورة مكررة','Duplicate invoice'],duplicatePayment:['إيصال مكرر','Duplicate receipt'],
   unknown:['حالة غير معروفة','Unknown status'],unmatched:['لا توجد فاتورة بنفس الرقم والعملة','No matching invoice and currency'],
-  pending:['دفعة غير مؤكدة','Unconfirmed payment'],invalid:['بيانات غير صالحة','Invalid data'],review:['راجع الدفعات','Check payments']
+  pending:['دفعة غير مؤكدة','Unconfirmed payment'],invalid:['بيانات غير صالحة','Invalid data'],review:['مراجعة مطلوبة','Review required'],
+  duplicateCredit:['إشعار دائن مكرر','Duplicate credit note'],pendingCredit:['إشعار غير محتسب','Unapplied credit note'],
+  excessCredit:['الخصم أكبر من قيمة الفاتورة','Credit exceeds invoice total']
 };
 
-function parseSheet(text,invoices){
+function parseSheet(text,kind){
+  const invoices=kind==='invoice',credit=kind==='credit';
   if(typeof text!=='string'||text.length>1024*1024||text.includes('\0'))fail('document_long');
   // Accept an Excel semicolon export or tab-delimited file. A comma in a
   // quoted cell, decimal or thousands group must never split a record.
@@ -52,7 +58,8 @@ function parseSheet(text,invoices){
   const [head,...rows]=sheet;
   if(head.length>64||rows.length>10000)fail('document_long');
   const names=head.map(key);
-  const columns=invoices?['invoice','currency','total']:['invoice','currency','paid','receipt','status'];
+  const columns=invoices?['invoice','currency','total']:credit?['invoice','currency','amountCredited','credit','status']:
+    ['invoice','currency','paid','receipt','status'];
   const indexes=columns.map(name=>{
     const aliases=headings[name].map(key);
     const matches=names.flatMap((v,i)=>aliases.includes(v)?[i]:[]);
@@ -62,7 +69,7 @@ function parseSheet(text,invoices){
   return rows.map((cells,i)=>{
     const [invoice,unit,amount,receipt,status]=indexes.map(j=>cells[j]);
     return {row:i+2,invoice:identifier(invoice),currency:currency(unit),amount:money(amount),
-      ...(invoices?{}:{receipt:identifier(receipt),status:status.trim()})};
+      ...(invoices?{}:{kind,receipt:identifier(receipt),status:status.trim()})};
   });
 }
 function groups(rows,by){
@@ -74,46 +81,57 @@ function groups(rows,by){
   }
   return result;
 }
-export function reconcileInvoices(invoicesCSV,paymentsCSV){
-  const invoices=parseSheet(invoicesCSV,true),payments=parseSheet(paymentsCSV,false);
-  const bills=groups(invoices,rowKey),transactions=groups(payments,rowKey),receipts=groups(payments,p=>p.receipt);
+export function reconcileInvoices(invoicesCSV,paymentsCSV,creditsCSV){
+  const hasCredits=creditsCSV!==undefined;
+  const invoices=parseSheet(invoicesCSV,'invoice'),entries=paymentsCSV===undefined&&hasCredits?[]:parseSheet(paymentsCSV,'payment');
+  if(hasCredits)entries.push(...parseSheet(creditsCSV,'credit'));
+  // A credit note adjusts the amount due. It never counts as cash. Reference
+  // IDs must be unique across invoices and currencies within each ledger.
+  const bills=groups(invoices,rowKey),transactions=groups(entries,rowKey);
+  const reference=p=>p.kind+'|'+p.receipt,refs=groups(entries,reference);
   const totals=new Map();
   const invalid=r=>!r.invoice||!r.currency||r.amount===null;
   const issues=[];
-  for(const p of payments){
+  for(const p of entries){
+    const credit=p.kind==='credit';
     let state;
     if(invalid(p)||!p.receipt||p.amount===0n)state='invalid';
-    else if(receipts.get(p.receipt).length>1)state='duplicatePayment';
+    else if(refs.get(reference(p)).length>1)state=credit?'duplicateCredit':'duplicatePayment';
     else if(!bills.has(rowKey(p)))state='unmatched';
     else if(bills.get(rowKey(p)).length!==1||invalid(bills.get(rowKey(p))[0]))state='review';
-    else if(held.has(key(p.status)))state='pending';
-    else if(!settled.has(key(p.status)))state='unknown';
+    else if(held.has(key(p.status)))state=credit?'pendingCredit':'pending';
+    else if(!(credit?issued:settled).has(key(p.status)))state='unknown';
     if(state){
       p.block=state;
-      issues.push({state,invoice:p.invoice,currency:p.currency,receipt:p.receipt,row:p.row,amount:display(p.amount)});
+      issues.push({state,kind:p.kind,invoice:p.invoice,currency:p.currency,receipt:p.receipt,row:p.row,amount:display(p.amount)});
     }
   }
   const rows=invoices.map(b=>{
     const candidates=invalid(b)||bills.get(rowKey(b)).length!==1?[]:transactions.get(rowKey(b))||[];
+    const sum=kind=>candidates.reduce((total,p)=>!p.block&&p.kind===kind?total+p.amount:total,0n);
+    const credit=sum('credit');
     let state,paid=null,remaining=null;
     if(invalid(b))state='invalid';
     else if(bills.get(rowKey(b)).length!==1)state='duplicateInvoice';
-    else if(candidates.some(p=>p.block&&p.block!=='pending'))state='review';
+    else if(candidates.some(p=>p.block&&!['pending','pendingCredit'].includes(p.block)))state='review';
+    else if(credit>b.amount)state='excessCredit';
     else{
-      paid=candidates.reduce((sum,p)=>p.block?sum:sum+p.amount,0n);
-      remaining=b.amount-paid;
+      paid=sum('payment');
+      remaining=b.amount-credit-paid;
       state=remaining===0n?'match':remaining>0n?'short':'over';
-      if(!totals.has(b.currency))totals.set(b.currency,{total:0n,paid:0n,short:0n,over:0n});
+      if(!totals.has(b.currency))totals.set(b.currency,{total:0n,credit:0n,paid:0n,short:0n,over:0n});
       const s=totals.get(b.currency);
-      s.total+=b.amount;s.paid+=paid;
+      s.total+=b.amount;s.credit+=credit;s.paid+=paid;
       if(remaining>0n)s.short+=remaining;
       if(remaining<0n)s.over-=remaining;
     }
     return {state,invoice:b.invoice,currency:b.currency,row:b.row,total:display(b.amount),paid:display(paid),
-      remaining:display(remaining),evidence:candidates.map(p=>({row:p.row,receipt:p.receipt,amount:display(p.amount),
+      ...(hasCredits?{credit:display(paid===null?null:credit),net:display(paid===null?null:b.amount-credit)}:{}),
+      remaining:display(remaining),evidence:candidates.map(p=>({kind:p.kind,row:p.row,receipt:p.receipt,amount:display(p.amount),
         included:!p.block&&paid!==null}))};
   });
-  return {rows,issues,totals:[...totals].map(([currency,s])=>({currency,total:display(s.total),paid:display(s.paid),
+  return {rows,issues,hasCredits,totals:[...totals].map(([currency,s])=>({currency,total:display(s.total),paid:display(s.paid),
+    ...(hasCredits?{credit:display(s.credit),net:display(s.total-s.credit)}:{}),
     short:display(s.short),over:display(s.over)})),excluded:rows.filter(r=>r.paid==='').length};
 }
 
@@ -141,14 +159,43 @@ function csv(rows){
   }).join(',')).join('\r\n');
 }
 export function invoiceCSV(data){
-  const records=[['invoice_record','invoice_id','currency','total','paid','remaining','result','payment_record','payment_id','payment_amount','included']];
+  const extra=data.hasCredits?['credit_total','net_due','credit_record','credit_id','credit_amount']:[];
+  const records=[['invoice_record','invoice_id','currency','total','paid','remaining','result','payment_record','payment_id','payment_amount','included',...extra]];
+  const evidence=(p,invoiceRow,state,included)=>{
+    const fields=[p.row,p.receipt,p.amount],credit=p.kind==='credit';
+    records.push([invoiceRow,p.invoice,p.currency,'','','',state,...(credit?['','','']:fields),included,
+      ...(data.hasCredits?['','',...(credit?fields:['','',''])]:[])]);
+  };
   for(const r of data.rows){
-    records.push([r.row,r.invoice,r.currency,r.total,r.paid,r.remaining,r.state,'','','','']);
-    for(const p of r.evidence)records.push([r.row,r.invoice,r.currency,'','','','evidence',p.row,p.receipt,p.amount,p.included]);
+    records.push([r.row,r.invoice,r.currency,r.total,r.paid,r.remaining,r.state,'','','','',...(data.hasCredits?[r.credit,r.net,'','','']:[])]);
+    for(const p of r.evidence)evidence({...p,invoice:r.invoice,currency:r.currency},r.row,'evidence',p.included);
   }
-  for(const p of data.issues)records.push(['',p.invoice,p.currency,'','','',p.state,p.row,p.receipt,p.amount,false]);
+  for(const p of data.issues)evidence(p,'',p.state,false);
   return csv(records);
 }
+
+const followUp={
+  short:['تحقّق من الدفعات المعلّقة وكشف التحصيل.','Check pending payments and the collections ledger.'],
+  over:['راجع الإيصالات والإشعارات قبل أي رد للمبلغ.','Check receipts and credits before a refund.'],
+  duplicateInvoice:['راجع تكرار رقم الفاتورة لنفس العملة.','Check for repeated invoice IDs in this currency.'],
+  duplicatePayment:['طابق رقم الإيصال المكرر مع كشف التحصيل.','Check the repeated receipt ID against the collections ledger.'],
+  duplicateCredit:['طابق رقم الإشعار المكرر مع سجل الإصدار.','Check the repeated credit ID against issued notes.'],
+  excessCredit:['راجع إجمالي الإشعارات والفاتورة الأصلية.','Check combined credits against the original invoice.'],
+  unmatched:['راجع رقم الفاتورة والعملة في الملفين.','Check invoice ID and currency in both files.'],
+  unknown:['راجع حالة السجل في المصدر.','Confirm the record status at source.'],
+  pending:['تحقق من تأكيد الدفع قبل احتسابه.','Confirm settlement before counting this payment.'],
+  pendingCredit:['تحقق من إصدار الإشعار قبل خصمه.','Confirm issuance before applying this credit.'],
+  invalid:['صحح المعرّفات والعملة والمبلغ في المصدر.','Check identifiers, currency and amount at source.'],
+  review:['راجع السجلات المرتبطة بنفس رقم الفاتورة والعملة.','Check related rows with this invoice ID and currency.']
+};
+export function invoiceReviewCSV(data,t=(_,en)=>en){
+  const rows=[['source','record','invoice_id','currency','reference','amount','balance','issue','next_step']];
+  for(const r of [...data.issues,...data.rows])if(r.state!=='match'){
+    rows.push([r.kind||'invoice',r.row,r.invoice,r.currency,r.receipt||'',r.amount??r.total,r.remaining||'',r.state,t(...followUp[r.state])]);
+  }
+  return csv(rows);
+}
+
 export function redactDocument(text,terms='',mask=()=> '████',names=[]){
   const words=[...new Set(terms.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))].sort((a,b)=>b.length-a.length);
   if(text.length>24000||terms.length>1200||words.length>60)fail('document_long');
@@ -209,56 +256,82 @@ export function documentIntelligence({field,help,el,button,action,preview,t,pick
   help(t('مطابقة محلية بلا رفع. يُحتسب فقط المبلغ المؤكد برقم إيصال فريد لنفس الفاتورة والعملة. استخدم رمز عملة من ثلاثة أحرف ومبلغًا حتى منزلتين.',
     'Local reconciliation without uploads. Only confirmed payments with unique receipts and matching invoice and currency count. Use three-letter currency codes and up to two decimals.'));
   const bills=field(t('الفواتير CSV أو فاتورة نصية واحدة','Invoices CSV or a single labelled document'),'.csv,.txt,.pdf,.docx');
+  help(t('اختار كشف الدفعات أو الإشعارات الدائنة أو الاتنين. الإشعار الصادر بيخصم من قيمة الفاتورة بدون زيادة المدفوع.',
+    'Choose payments, credit notes or both. Issued credits reduce the invoice amount due and leave cash received unchanged.'));
   const payments=field(t('الدفعات CSV','Payments CSV'),'.csv');
+  const credits=field(t('الإشعارات الدائنة CSV (اختياري)','Credit notes CSV (optional)'),'.csv');
   const formats=el('details',undefined,'local-report');
   formats.append(el('summary',t('شكل البيانات والقوالب','Formats and templates')),
     el('p',t('للمستند النصي، اكتب ثلاثة أسطر مثل المثال. للجدول، استخدم العناوين في القوالب بالعربي أو الإنجليزي.',
       'For a document, use three labelled lines as shown. For CSV, use the template headers in English or Arabic.')),
+    el('p',t('اكتب قيمة الإشعار موجبة برقم فريد. الحالات المحتسبة للإشعار هي صادر أو تم الإصدار أو مطبق أو تم التطبيق أو مرحل.',
+      'Enter a positive credit amount and a unique note ID. Accepted credit statuses are issued, posted and applied.')),
     el('pre',t('رقم الفاتورة: 001\nالعملة: EGP\nالإجمالي: ٢٥٠٫٥٠','Invoice ID: 001\nCurrency: EGP\nTotal: 250.50')));
   for(const [name,label,example] of [['invoices',t('قالب الفواتير','Invoice template'),
     t('رقم الفاتورة,العملة,الإجمالي\n001,EGP,250.50','invoice_id,currency,total\n001,EGP,250.50')],
     ['payments',t('قالب الدفعات','Payment template'),
     t('رقم الدفعة,رقم الفاتورة,العملة,المدفوع,الحالة\nP1,001,EGP,100,مؤكد\nP2,001,EGP,50,معلق',
-      'payment_id,invoice_id,currency,paid,status\nP1,001,EGP,100,verified\nP2,001,EGP,50,pending')]]){
+      'payment_id,invoice_id,currency,paid,status\nP1,001,EGP,100,verified\nP2,001,EGP,50,pending')],
+    ['credits',t('قالب الإشعارات الدائنة','Credit note template'),
+    t('رقم الإشعار الدائن,رقم الفاتورة,العملة,قيمة الإشعار,الحالة\nC1,001,EGP,25,صادر',
+      'credit_id,invoice_id,currency,credit_amount,status\nC1,001,EGP,25,issued')]]){
     formats.append(button(label,()=>{if(live())saveCSV(example,'Lord-'+name+'.csv')}));
   }
   form.append(formats);
   action(t('مطابقة على الجهاز','Reconcile locally'),async current=>{
-    const file=pick(bills)[0],paymentFile=pick(payments)[0];
+    const file=pick(bills)[0],creditFile=credits.files[0],paymentFile=creditFile?payments.files[0]:pick(payments)[0];
     const input=/\.csv$/i.test(file.name)?{text:await asCSV(file)}:invoiceFromText((await documentFile(file)).content);
-    const data=reconcileInvoices(input.text,await asCSV(paymentFile));
+    const data=reconcileInvoices(input.text,paymentFile&&await asCSV(paymentFile),creditFile&&await asCSV(creditFile));
     if(!current())return;
     const report=el('div',undefined,'local-report');
     report.append(el('strong',t('فواتير ','Invoices ')+data.rows.length+t(' · مستبعدة من الإجمالي ',' · Excluded from totals ')+data.excluded+
-      t(' · ملاحظات الدفعات ',' · Payment flags ')+data.issues.length));
+      t(' · ملاحظات السجلات ',' · Record flags ')+data.issues.length));
     if(input.lines)report.append(el('small',t('أسطر الرقم والعملة والإجمالي في النص المستخرج ','Extracted lines for ID, currency and total ')+input.lines.join(' / ')));
-    if(data.excluded||data.issues.length)report.append(el('p',t('نتيجة للمراجعة. افحص المستبعدات والدفعات غير المحتسبة قبل الاعتماد.',
-      'Review excluded invoices and uncounted payments before relying on these figures.')));
-    for(const r of data.totals)report.append(el('p',r.currency+' · '+t('إجمالي ','Total ')+r.total+t(' · مدفوع ',' · Paid ')+r.paid+
+    if(data.excluded||data.issues.length)report.append(el('p',t('راجع الفواتير والسجلات المستبعدة قبل اعتماد الإجماليات.',
+      'Review excluded invoices and records before relying on these figures.')));
+    const adjusted=r=>data.hasCredits?t(' · خصم ',' · Credits ')+(r.credit||'—')+t(' · صافي الفاتورة ',' · Net due ')+(r.net||'—'):'';
+    const kind=p=>p.kind==='credit'?t('إشعار دائن ','Credit note '):t('دفعة ','Payment ');
+    for(const r of data.totals)report.append(el('p',r.currency+' · '+t('إجمالي ','Total ')+r.total+adjusted(r)+t(' · مدفوع ',' · Paid ')+r.paid+
       t(' · متبقي ',' · Outstanding ')+r.short+t(' · زائد ',' · Overpaid ')+r.over));
     const list=el('div'),next=button(t('عرض المزيد','Show more'),render);
-    let cursor=0;
+    const all=[...data.issues,...data.rows],flagged=all.filter(r=>r.state!=='match');
+    let cursor=0,records=all;
     function render(){
       if(!current())return;
-      const end=Math.min(cursor+30,data.rows.length+data.issues.length);
+      const end=Math.min(cursor+30,records.length);
       while(cursor<end){
-        const r=data.issues[cursor]||data.rows[cursor-data.issues.length];
+        const r=records[cursor];
         const block=el('details');
-        block.append(el('summary',(r.evidence?t('فاتورة ','Invoice '):t('دفعة ','Payment '))+'#'+r.row+' · '+(r.invoice||'—')+' '+r.currency+' · '+t(...states[r.state])));
+        block.append(el('summary',(r.evidence?t('فاتورة ','Invoice '):kind(r))+'#'+r.row+' · '+(r.invoice||'—')+' '+r.currency+' · '+t(...states[r.state])));
         if(r.evidence){
-          block.append(el('p',t('إجمالي ','Total ')+(r.total||'—')+t(' · مدفوع ',' · Paid ')+(r.paid||'—')+t(' · الفرق ',' · Balance ')+(r.remaining||'—')));
-          for(const p of r.evidence)block.append(el('p',t('دفعة ','Payment ')+'#'+p.row+' · '+p.receipt+' · '+(p.amount||'—')+' · '+
+          block.append(el('p',t('إجمالي ','Total ')+(r.total||'—')+adjusted(r)+t(' · مدفوع ',' · Paid ')+(r.paid||'—')+t(' · الفرق ',' · Balance ')+(r.remaining||'—')));
+          for(const p of r.evidence)block.append(el('p',kind(p)+'#'+p.row+' · '+p.receipt+' · '+(p.amount||'—')+' · '+
             (p.included?t('محسوبة','Included'):t('مستبعدة','Excluded'))));
         }else block.append(el('p',(r.receipt||'—')+' · '+(r.amount||'—')));
+        if(r.state!=='match')block.append(el('small',t(...followUp[r.state])));
         list.append(block);cursor++;
       }
-      next.hidden=cursor===data.rows.length+data.issues.length;
+      next.hidden=cursor===records.length;
     }
     render();
     const save=button(t('تنزيل المطابقة والأدلة CSV','Download reconciliation and evidence CSV'),()=>{
       if(current()&&save.isConnected)saveCSV(invoiceCSV(data),'Lord-reconciliation.csv');
     });
-    report.append(save,list,next);
+    report.append(save);
+    if(flagged.length){
+      const only=t('عرض المطلوب مراجعته فقط','Show exceptions only')+' · '+flagged.length;
+      const toggle=button(only,()=>{
+        if(!current()||!toggle.isConnected)return;
+        records=records===all?flagged:all;
+        toggle.textContent=records===all?only:t('عرض الكل','Show all');
+        cursor=0;list.replaceChildren();render();
+      });
+      const saveIssues=button(t('تنزيل قائمة المراجعة CSV','Download review checklist CSV'),()=>{
+        if(current()&&saveIssues.isConnected)saveCSV(invoiceReviewCSV(data,t),'Lord-review.csv');
+      });
+      report.append(toggle,saveIssues);
+    }
+    report.append(list,next);
     preview.replaceChildren(report);
   },true);
 }

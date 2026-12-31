@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readCsv} from '../public/agent-csv.js';
-import {privateDocuments,reconcileInvoices,redactDocument,invoiceCSV,invoiceFromText} from '../public/private-documents.js';
+import {privateDocuments,reconcileInvoices,redactDocument,invoiceCSV,invoiceReviewCSV,invoiceFromText} from '../public/private-documents.js';
 import {contentKit,mediaTimeline} from '../public/creator-studio.js';
 import {businessSource,dataTemplate} from '../public/business-builder.js';
 import {appMatches,localApps} from '../public/lord-apps.js';
@@ -47,6 +47,55 @@ test('invalid and ambiguous files block calculation or mark every rejected recor
   assert.doesNotMatch(invoiceCSV(r),/SUM/);
   assert.equal(reconcileInvoices('invoice;currency;total\nA;egp;5',b).rows[0].state,'match');
   assert.equal(reconcileInvoices(bills+'A,EGP,99999999999999.98',b).rows[0].remaining,'99999999999994.98');
+});
+const credits='credit_id,invoice_id,currency,credit_amount,status\n';
+test('credit notes reduce net due independently of cash, preserving receipt evidence and per-currency totals',()=>{
+  const r=reconcileInvoices(bills+'001,EGP,10.50\n001,EUR,4.00\n002,EGP,2.10',
+    receipts+'R,001,EGP,2,paid\nP,001,EGP,1.50,paid\nZ,001,EUR,3,verified',
+    'رقم الإشعار الدائن,رقم الفاتورة,العملة,قيمة الإشعار,الحالة\nR,٠٠١,EGP,٣٫٥٠,صادر\nC,001,EGP,3.50,مطبق\nY,001,EUR,2,posted\nD,002,EGP,0.10,issued\nE,002,EGP,1,pending');
+  assert.deepEqual(r.rows.map(x=>x.state),['match','over','short']);
+  assert.deepEqual(r.totals,[{currency:'EGP',total:'12.60',paid:'3.50',credit:'7.10',net:'5.50',short:'2.00',over:'0.00'},
+    {currency:'EUR',total:'4.00',paid:'3.00',credit:'2.00',net:'2.00',short:'0.00',over:'1.00'}]);
+  assert.equal(r.issues[0].state,'pendingCredit');
+  assert.equal(r.rows[2].evidence[1].included,false);
+  const [head,...records]=readCsv(invoiceCSV(r));
+  assert.equal(records[0][head.indexOf('credit_total')],'7.00');
+  assert.equal(records[0][head.indexOf('net_due')],'3.50');
+  const proof=records.find(row=>row[head.indexOf('credit_id')]==='R');
+  assert.equal(proof[head.indexOf('payment_id')],'');
+  assert.equal(proof[head.indexOf('credit_record')],'2');
+  assert.equal(proof[head.indexOf('credit_amount')],'3.50');
+  assert.equal(proof[head.indexOf('included')],'true');
+  const [,pending,over,short]=readCsv(invoiceReviewCSV(r));
+  assert.deepEqual(pending.slice(0,8),['credit','6','002','EGP','E','1.00','','pendingCredit']);
+  assert.equal(over[6],'-1.00');
+  assert.equal(short[6],'2.00');
+  assert.match(pending[8],/issuance/);
+  assert(!invoiceReviewCSV(r).includes('"match"'));
+});
+test('credit-only batches require clear applied status and a unique positive credit ID',()=>{
+  const r=reconcileInvoices(bills+'A,EGP,1\nB,USD,2\nC,EGP,3\nD,EGP,4\nE,EGP,5\nF,EGP,6\nG,EGP,7',undefined,
+    credits+'N,A,EGP,1,issued\nN,B,USD,2,applied\nK,C,EGP,1,paid\nQ,D,EGP,0,posted\nW,E,EGP,-1,issued\nZ,F,EGP,6,issued\nT,G,USD,7,issued');
+  assert.deepEqual(r.issues.map(x=>x.state),['duplicateCredit','duplicateCredit','unknown','invalid','invalid','unmatched']);
+  assert.equal(r.excluded,5);
+  assert.equal(r.rows[5].state,'match');
+  assert.equal(r.rows[5].net,'0.00');
+  assert.equal(r.rows[6].remaining,'7.00');
+  assert.deepEqual(r.totals,[{currency:'EGP',total:'13.00',paid:'0.00',credit:'6.00',net:'7.00',short:'7.00',over:'0.00'}]);
+  assert.throws(()=>reconcileInvoices(bills+'A,EGP,1',undefined,receipts+'P,A,EGP,1,paid'),/heading:amountCredited/);
+  assert.throws(()=>reconcileInvoices(bills+'A,EGP,1',undefined,credits.replace('credit_id','credit_id,credit_id')+'N,R,A,EGP,1,issued'),/heading:credit/);
+  assert.throws(()=>reconcileInvoices(bills+'A,EGP,1',undefined,''),/shape/);
+});
+test('excess credits quarantine their invoice and the review checklist omits unsanitized untrusted data',()=>{
+  const r=reconcileInvoices(bills+'A,USD,2.00\nB,USD,5.00',receipts+'P,A,USD,1,paid',
+    credits+'X,A,USD,1.00,issued\nY,A,USD,1.01,issued\n=BAD(),B,USD,5.00,=NOW()');
+  assert.deepEqual(r.rows.map(x=>x.state),['excessCredit','review']);
+  assert.deepEqual(r.totals,[]);
+  assert(r.rows.every(b=>b.credit===''&&b.paid===''&&b.net===''&&b.evidence.every(p=>!p.included)));
+  for(const report of [invoiceReviewCSV(r),invoiceCSV(r)])assert.doesNotMatch(report,/BAD|NOW/);
+  const checklist=readCsv(invoiceReviewCSV(r,(ar)=>ar));
+  assert.equal(checklist.length,4);
+  assert.match(checklist[2][8],/الإشعارات/);
 });
 test('document mode requires one unambiguous labelled total and links to input lines',()=>{
   const single=invoiceFromText('[Page 1]\nرقم الفاتورة: 001\nالعملة: EGP\nالإجمالي: ١٠٠٫٥٠');

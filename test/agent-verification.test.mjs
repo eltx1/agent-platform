@@ -412,3 +412,30 @@ test('one edit-only fallback handles missing substitutions and requires a fresh 
     {edits:[{id:1,from:'only',to:'second'}]},audit(false))});
   assert.equal(rejected.report.passed,false);
 });
+test('further corrections require measurable progress, respect configured caps and survive resume',async()=>{
+ const task={...base,raw:'A1 B1',title:'Write two fields',repairMissing:true,corrections:2};
+ const requirements={requirements:['first','second']};
+ const audit=(a,b,edits=[])=>({covered:true,checks:[{id:0,ok:!!a,quote:a},{id:1,ok:!!b,quote:b}],edits});
+ const first=audit('','',[{id:0,from:'A1',to:'A2'}]),second=audit('A2','',[{id:1,from:'B1',to:'B2'}]);
+ const final=audit('A2','B2');
+ const checkpoints=[];
+ const input={...task,ask:scripted(requirements,first,second,final),
+   checkpoint:(stage,data)=>{if(stage==='repair')checkpoints.push(data)}};
+ const out=await verifyResult(input);
+ assert.equal(out.result,'A2 B2');
+ assert.equal(checkpoints.length,2);
+ assert.equal(checkpoints[0].raw,'A2 B1');
+ assert.equal((await verifyResult({...task,raw:checkpoints[0].raw,saved:checkpoints[0],ask:scripted(second,final)})).result,'A2 B2');
+ for(const corrections of [0,1]){
+   const no=await verifyResult({...task,corrections,ask:scripted(requirements,first,second,final)});
+   assert.equal(no.report.passed,false);assert.equal(no.report.repaired,!!corrections);
+ }
+ for(const extra of [{reference:'source'},{repairMissing:false},{browserProof:{snapshot:'only'}}]){
+   const no=await verifyResult({...task,...extra,ask:scripted(requirements,first,second,final)});
+   assert.equal(no.report.passed,false);
+ }
+ const noProgress=audit('','',[{id:1,from:'B1',to:'B2'}]);
+ assert.equal((await verifyResult({...task,ask:scripted(requirements,first,noProgress,final)})).report.passed,false);
+ const resumed=await verifyResult({...task,raw:checkpoints[1].raw,saved:checkpoints[1],ask:scripted(audit('A2','',[{id:1,from:'B2',to:'B3'}]),audit('A2','B3'))});
+ assert.equal(resumed.report.passed,false);
+});

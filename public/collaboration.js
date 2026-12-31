@@ -1,6 +1,32 @@
 import {saveFile} from './app-lab.js';
 import {replaceInDraft,revisionSpan} from './studio-preview.js';
 
+// A proposal is local and advisory. A successful save must still name the
+// head it was merged against. Never infer an ordering for competing inserts.
+export function mergeRevisions(base,local,latest){
+  const choose=(a,b,c)=>b===a?c:c===a||b===c?b:null;
+  const title=choose(base.title,local.title,latest.title);
+  if(title===null)return {reason:'title'};
+  let body=choose(base.body,local.body,latest.body);
+  if(body===null){
+    const source=base.body.split('\n');
+    const edits=[local,latest].map(draft=>{
+      const {line,earlier,current}=revisionSpan(base.body,draft.body);
+      const start=line-1,end=start+earlier.length;
+      // A repeated line can give insertions and deletions several equally
+      // valid anchors. Leave these for the editor to resolve explicitly.
+      const ambiguous=earlier.length!==current.length&&start>0&&
+        source[start-1]===(current.length?current.at(-1):source[end-1]);
+      return {start,end,current,ambiguous};
+    }).sort((a,b)=>a.start-b.start);
+    const [a,b]=edits;
+    if(a.ambiguous||b.ambiguous||a.end>b.start||a.start===b.start)return {reason:'overlap'};
+    body=source.slice(0,a.start).concat(a.current,source.slice(a.end,b.start),b.current,source.slice(b.end)).join('\n');
+  }
+  if(body.length>64000||!body.trim()||!title.trim())return {reason:'size'};
+  return {title,body};
+}
+
 export async function teamPanel({root,field,button,add,row,request,current,tr:t}){
   const panel=()=>add('div','','suite-panel team-panel'),body=panel(),feedback=add('p','','team-feedback');
   feedback.setAttribute('role','status');
@@ -21,6 +47,7 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
     conflict:t('حصل تغيير. حدّث القائمة وراجع النسخة الأخيرة.','Something changed. Refresh and review the latest version.'),
     forbidden:t('راجع صلاحيتك في المساحة.','Check your workspace permissions.'),
     not_found:t('العنصر غير متاح. نزّل أي تعديلات غير محفوظة.','No longer available. Download unsaved edits.'),
+    approval_required:t('النسخة الحالية محتاجة اعتماد من مراجع معروف.','The current revision needs approval by an identified reviewer.'),
     invalid:t('راجع الحقول المطلوبة ورقم السطر.','Check required fields and line number.')
   };
   const api=async(action,data={},url='/api/collaboration')=>{
@@ -46,7 +73,7 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
   const quota=({bytes,policy})=>note(t('التخزين في مساحاتك ','Storage in your workspaces ')+Math.ceil(bytes/1024)+' / '+policy.teamStorageKB+' KiB');
   const pager=(list,offset,go)=>{
     const nav=row();
-    if(offset)nav.append(task(t('السابقة','Previous'),()=>go(Math.max(0,offset-25))));
+    if(offset)nav.append(task(t('السابقة','Previous'),()=>go(Math.max(0,offset-list.pageSize))));
     if(list.more)nav.append(task(t('التالية','Next'),()=>go(offset+list.items.length)));
     return nav;
   };
@@ -71,8 +98,10 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
     body.append(note(t('المساحات المملوكة لك ','Your workspaces ')+owned+' / '+result.policy.workspaces),
       note(t('الأعضاء بيشوفوا مستندات المساحة وإصداراتها. ملفاتك ومحادثاتك الخاصة بتفضل خاصة.','Members can see workspace documents and versions. Your private files and chats stay private.')));
   }
-  async function spaceView(space,offset=0){
-    const s=await api('workspace',{space,offset}),refresh=()=>spaceView(space,offset);
+  let filter='all';
+  async function spaceView(space,offset=0,view='all'){
+    const s=await api('workspace',{space,offset,filter:view}),refresh=()=>spaceView(space,offset,view);
+    filter=view;
     const admin=s.role==='owner',write=admin||s.role==='editor';
     const change=async(action,props)=>{await api(action,{space,...props});await refresh()};
     show(row(back(),head(s.name),task(t('تحديث','Refresh'),refresh)),note('@'+s.owner+' · '+roles[s.role]));
@@ -97,12 +126,17 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
     body.append(members);
     const docs=row(head(t('المستندات','Documents')));
     if(write)docs.append(task(t('مستند جديد','New document'),()=>editor(space,s.name),'primary'));
+    const filters=[['all',t('كل المستندات','All documents')],['pending',state(null)],['changes',state('changes')],['approved',state('approved')]];
+    if(admin||s.role==='reviewer')filters.splice(1,0,['mine',t('مطلوب مني مراجعتها','For my review')]);
+    else if(view==='mine')return spaceView(space);
+    const menu=field(docs,t('حالة المراجعة','Review status'),view,filters);
+    docs.append(task(t('تصفية','Filter'),()=>spaceView(space,0,menu.value)));
     body.append(docs);
     for(const doc of s.docs.items){
       body.append(row(task(doc.title,()=>edit(space,s.name,doc.id)),note('v'+doc.head+' · @'+(doc.author||'—')+' · '+state(doc.decision))));
     }
     if(!s.docs.items.length)body.append(note(t('لا توجد مستندات هنا.','No documents here.')));
-    if(offset||s.docs.more)body.append(pager(s.docs,offset,n=>spaceView(space,n)));
+    if(offset||s.docs.more)body.append(pager(s.docs,offset,n=>spaceView(space,n,view)));
     const leave=details(admin?t('حذف المساحة','Delete workspace'):t('مغادرة المساحة','Leave workspace'));
     if(admin){
       const name=field(leave,t('اكتب اسم المساحة لحذفها نهائيًا مع كل الإصدارات.','Type the workspace name to permanently erase it and all versions.'),'','text',100);
@@ -121,6 +155,7 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
     const block=panel();block.append(attribution(v));
     if(v.decision)block.append(add('strong','@'+(v.reviewer||'—')+' · '+new Date(v.reviewed).toLocaleString()+
       (v.line?t(' · سطر ',' · Line ')+v.line:'')),add('p',v.comment));
+    if(v.decision&&v.line)block.append(add('pre',v.body.split('\n')[v.line-1]));
     return block;
   }
   function compare(saved,working){
@@ -131,25 +166,29 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
       add('strong',t('في المحرر','In editor')),add('pre',diff.current.join('\n')));
     return block;
   }
-  function editor(space,name,doc,result){
-    const canEdit=result?.canEdit??true,initial=result?.version??{title:'',body:'',rev:0};
-    let base=initial,conflicted=false;
+  function editor(space,name,doc,result,draft){
+    const canEdit=result?.canEdit??true,base=result?.version??{title:'',body:'',rev:0};
+    let conflicted=false;
     const controls=row(),form=panel(),history=details(t('الإصدارات السابقة','Version history')),conflict=panel();
-    const title=field(form,t('عنوان المستند','Document title'),base.title,'text',160);
-    const text=field(form,t('نص المستند','Document text'),base.body,'area',64000);
+    const title=field(form,t('عنوان المستند','Document title'),draft?.title??base.title,'text',160);
+    const text=field(form,t('نص المستند','Document text'),draft?.body??base.body,'area',64000);
     title.dir=text.dir='auto';text.rows=10;text.readOnly=title.readOnly=!canEdit;
     text.autocomplete='off';title.autocomplete='off';text.spellcheck=false;
     const dirty=()=>title.value!==base.title||text.value!==base.body;
     const stats=note('');
+    let approvalButton;
+    const snapshot=()=>({title:title.value,body:text.value});
     const count=()=>{
+      if(approvalButton)approvalButton.hidden=dirty()||conflicted;
       const words=text.value.trim().split(/\s+/u).filter(Boolean).length;
       stats.textContent=t('كلمات ','Words ')+words+' · '+text.value.length+' / 64000 · '+t('سطور ','Lines ')+text.value.split('\n').length+
         (dirty()?t(' · غير محفوظ',' · Unsaved'):'');
     };
     title.oninput=count;text.oninput=count;count();
     const check=()=>!dirty()||confirm(t('مغادرة المحرر بدون حفظ التغييرات؟','Discard unsaved changes?'));
-    show(row(task(name,()=>check()&&spaceView(space)),head(t('محرر الفريق','Team editor'))));
-    if(doc)body.append(review(initial));
+    show(row(task(name,()=>check()&&spaceView(space,0,filter)),head(t('محرر الفريق','Team editor'))));
+    if(doc)body.append(review(base));
+    if(draft)body.append(note(t('راجع المسودة المدمجة ثم احفظها لنشرها فوق ','Review the merged draft, then save to publish over ')+'v'+base.rev));
     // A modal close, keyboard Escape or a different Studio tab can bypass the
     // editor's Back button. Detach all listeners as soon as this form leaves.
     const dialog=body.closest('dialog'),scope=new AbortController();
@@ -169,13 +208,22 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
     if(canEdit)body.append(note(t('بعد الحفظ كل الأعضاء يقدروا يقرأوا هذه النسخة. نزّل مسودتك قبل إغلاق المحرر لو مش هتحفظها.','Saved versions are visible to all members. Download unsaved drafts before leaving.')));
     body.append(form,stats,controls,conflict);
     controls.append(task(t('تنزيل النص','Download text'),()=>saveFile(new Blob([text.value],{type:'text/plain;charset=utf-8'}),'document.txt')));
+    if(base.decision==='approved'&&base.reviewer){
+      approvalButton=task(t('تنزيل النسخة المعتمدة وسجل المراجعة','Export approved revision'),async()=>{
+        if(dirty()||conflicted)throw Error('conflict');
+        const packet=await api('exportApproval',{space,doc,base:base.rev});
+        saveFile(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),'approval-v'+base.rev+'.json');
+      });
+      controls.append(approvalButton);
+      count();
+    }
     async function write(action,values){
       let saved;
       try{saved=await api(action,{space,doc,base:base.rev,...values})}
       catch(e){
         if(e.message!=='conflict'||!doc)throw e;
         const latest=await api('read',{space,doc}),v=latest.version;
-        conflicted=true;
+        conflicted=true;count();
         // A review button is valid only for the exact revision first read.
         // A manual merge must never re-target an old approval to a new head.
         decisionPanel?.remove();
@@ -184,10 +232,31 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
         conflict.replaceChildren(head(t('النسخة اتغيّرت. تعديلاتك لسه في المحرر.','Version changed. Your edits are still in the editor.')),
           add('strong',v.title),review(v),add('pre',v.body),diff,task(t('تحديث المقارنة','Refresh comparison'),refresh),
           task(t('فتح النسخة الحالية','Open latest'),()=>check()&&edit(space,name,doc)));
-        if(action!=='review'&&latest.canEdit)conflict.append(task(t('راجعت ودمجت التغييرات يدويًا، تابع من ','I merged the edits manually. Continue from ')+'v'+v.rev,()=>{
-          base=v;conflicted=false;count();
-          conflict.replaceChildren(note(t('اضغط الحفظ لنشر النسخة المدمجة فوق ','Save to publish the merged version over ')+'v'+base.rev));
-        }));
+        if(action!=='review'&&latest.canEdit){
+          const manual=task(t('راجعت ودمجت التغييرات يدويًا، تابع من ','I merged the edits manually. Continue from ')+'v'+v.rev,
+            ()=>editor(space,name,doc,latest,snapshot()));
+          if(action==='save'){
+            const preview=panel();
+            const propose=()=>{
+              const local=snapshot(),merged=mergeRevisions(base,local,v);
+              if(merged.reason){
+                const help=merged.reason==='title'?t('العنوان اتعدّل من الطرفين.','Both editors changed the title.'):
+                  merged.reason==='size'?t('راجع طول المسودة والعنوان.','Check the draft length and title.'):
+                  t('نفس السطور اتغيّرت أو مكان التغيير غير واضح. ادمج يدويًا.','Edits overlap or have ambiguous locations. Merge manually.');
+                return preview.replaceChildren(note(help));
+              }
+              preview.replaceChildren(head(merged.title),add('pre',merged.body),
+                task(t('استخدم المسودة المدمجة','Use combined draft'),()=>{
+                  if(text.value!==local.body||title.value!==local.title){
+                    propose();return report(t('اتغيّرت المسودة. راجع المعاينة تاني.','Draft changed. Review the new preview.'));
+                  }
+                  editor(space,name,doc,latest,merged);
+                },'primary'));
+            };
+            conflict.append(task(t('معاينة دمج التعديلات','Preview combined edits'),propose),preview);
+          }
+          conflict.append(manual);
+        }
         conflict.scrollIntoView({block:'nearest'});
         return;
       }
@@ -239,7 +308,7 @@ export async function teamPanel({root,field,button,add,row,request,current,tr:t}
       const line=field(box,t('رقم السطر (اختياري)','Line number (optional)'),'','number');
       line.min=1;line.max=text.value.split('\n').length;
       const decide=decision=>{
-        if(dirty()||conflicted||base.rev!==initial.rev)return report(t('افتح النسخة المحفوظة قبل المراجعة.','Open the saved version before reviewing.'));
+        if(dirty()||conflicted)return report(t('افتح النسخة المحفوظة قبل المراجعة.','Open the saved version before reviewing.'));
         return write('review',{decision,comment:comment.value,line:line.value?Number(line.value):null});
       };
       box.append(row(task(t('اعتماد ','Approve ')+rev,()=>decide('approved'),'primary'),

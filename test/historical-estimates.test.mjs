@@ -296,3 +296,39 @@ test('overfull windows shrink with no guessed costs, then a signed receipt resol
   assert.doesNotMatch(JSON.stringify(report),/account-secret|connection-secret|correlation-X|synthetic-gateway-key|owner/);
   assert.equal(read().length,1);
 });
+
+test('signed archive chains at most four leases, never advances a replay or the live stream, and respects cooldown',async t=>{
+  const {sendHistory}=await import('../lib/model-evals.mjs');
+  const {db,omni,read}=nativeFixture(t);
+  let clock=now;
+  t.mock.method(Date,'now',()=>clock);
+  historicalSchema(db);
+  const key=process.env.CHAT_GATEWAY_KEY;
+  const link=evaluationLink(db,key,()=>[],()=>assert.fail('unexpected live ingest'));
+  for(let i=1;i<=5;i++){
+    const ts=at-i*600000;
+    db.prepare("INSERT INTO ai_ledger VALUES(?,'owner','tier','chat','Gateway','dynamic-route',12,8,NULL,?)").run('task'+i,ts);
+    db.prepare("INSERT INTO token_calls VALUES(?,'owner','tier','chat',?,20,'actual')").run('task'+i,ts-1200);
+  }
+  queueHistorical(db,{action:'rescanCosts',month:'2026-11',confirm:true},now);
+  const packets=[];
+  const send=async(_,opts)=>{
+    const body=JSON.parse(opts.body);
+    packets.push(body);
+    return Response.json(link.accept(body));
+  };
+  const run=()=>db.prepare('SELECT * FROM historical_rescan WHERE id=1').get();
+  await sendHistory(omni,key,historicalRequest(db,clock,2),send);
+  assert.equal(packets.length,4);assert.equal(new Set(packets.map(x=>x.request.nonce)).size,4);
+  assert.equal(run().windows,4);assert.equal(run().answered,4);
+  assert.equal(read().length,1);
+  assert.equal(link.accept(packets[0]).reply.history,undefined);
+  assert.equal(historicalRequest(db,clock+59000,2),null);
+  assert.equal(historicalRequest(db,clock,2,true),null);
+  clock+=60001;
+  await sendHistory(omni,key,historicalRequest(db,clock,2),send);
+  assert.equal(run().windows,6);assert.equal(run().answered,6);
+  assert.equal(run().state,'finished');assert.equal(run().matched,1);
+  assert.equal(read().length,1);
+  assert.equal(historyCoverage(db,at-4000000,now,clock).sources.missing,5);
+});

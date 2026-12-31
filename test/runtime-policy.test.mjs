@@ -64,3 +64,26 @@ test('source monitoring checks permissions, rejects private URLs, notifies only 
  allowed=true;runtimeAdmin(db,'admin',update(db,{watchLimit:0}));await next();assert.equal(calls,4);
  w.action(u,{...receipt,action:'remove',version:v2.version});assert.equal(w.action(u,{action:'list'}).items.length,0);
 });
+test('operator previews earlier plan values, restores as a new revision and cannot overwrite intervening changes',t=>{
+ const db=setup(t);
+ const view=(before)=>runtimeAdmin(db,'a',{action:'history',plan:'Future',before});
+ assert.equal(view().versions.length,0);
+ const original=update(db,{}).settings;
+ for(const changes of [{corrections:4},{reviewSeconds:0},{reviewTokens:9000},{laneReserve:0}])
+   assert.throws(()=>runtimeAdmin(db,'a',update(db,changes)),{status:400});
+ for(let n=1;n<=22;n++)runtimeAdmin(db,'admin',update(db,{reviewSeconds:15+n,corrections:2,laneReserve:13200,reviewTokens:800}));
+ const page=view();assert.equal(page.versions.length,20);assert.equal(page.more,true);
+ assert.equal(page.versions[0].settings.reviewSeconds,36);
+ const more=view(page.versions.at(-1).revision);
+ assert.deepEqual(more.versions.map(x=>x.revision),[1,0]);assert.equal(more.more,false);
+ assert.deepEqual(more.versions[1].settings,original);
+ const restore=update(db,more.versions[1].settings);
+ runtimeAdmin(db,'b',restore);
+ assert.equal(view().revision,23);
+ assert.equal(view().versions[0].settings.reviewTokens,800);
+ assert.deepEqual(update(db,{}).settings,original);
+ assert.throws(()=>runtimeAdmin(db,'a',restore),{status:409});
+ assert.throws(()=>view(-1),{status:400});
+ db.exec("INSERT INTO plans VALUES('other')");
+ assert.deepEqual(runtimeAdmin(db,'a',{action:'history',plan:'other'}).versions,[]);
+});

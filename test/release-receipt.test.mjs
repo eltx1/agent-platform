@@ -313,3 +313,30 @@ test('CI retries readiness once per rollout, signs each read, redacts arbitrary 
   await assert.rejects(run({challenge:true}),/Cloudflare challenge/);
   assert.deepEqual(logs,[]);
 });
+
+test('an isolated decline retains operator detail while the monitor gets only a fixed diagnostic category',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {releaseReadiness,safeReadiness,operatorRollout}=await import('../lib/release-readiness.mjs');
+  const db=new DatabaseSync(':memory:'),web='c'.repeat(40),now=1700000000000;
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE finance_web_release(id INTEGER PRIMARY KEY,revision,observed);
+    CREATE TABLE evaluation_status(id INTEGER PRIMARY KEY,at,report);
+    INSERT INTO finance_web_release VALUES(1,'${web}',${now-10000})`);
+  const issue={kind:'reasoning',round:2,reason:'http-503',text:'secret body'};
+  const summary={...routingSample,secondary:'failed',trials:24,passed:23,graded:23,issues:[issue]};
+  const project=r=>{
+    db.prepare('INSERT OR REPLACE INTO evaluation_status VALUES(1,?,?)').run(now,JSON.stringify({lab:{rollout:r}}));
+    return safeReadiness(releaseReadiness(db,web,now)).routing;
+  };
+  assert.deepEqual(operatorRollout(summary).issues,[{kind:'reasoning',round:2,reason:'http-503'}]);
+  assert.equal(project(summary).secondary,'failed-reasoning-http');
+  assert.doesNotMatch(JSON.stringify(project(summary)),/503|secret|issues|round|graded/);
+  assert.equal(project({...summary,graded:24,issues:[{...issue,reason:'answer'}]}).secondary,'failed-reasoning-answer');
+  for(const bad of [{kind:'private-name'},{reason:'http-502 secret'},{round:4},{reason:'answer'}]){
+    const mutated={...summary,issues:[{...issue,...bad}]};
+    assert.equal(project(mutated).secondary,'failed');assert.equal(operatorRollout(mutated).issues,undefined);
+  }
+  assert.equal(operatorRollout({...summary,trials:12,passed:11,graded:11}).issues,undefined);
+  assert.equal(operatorRollout({...summary,passed:22,graded:22,issues:[issue,issue]}).issues,undefined);
+  assert.equal(safeReadiness({revision:1,routing:{...summary,secondary:'failed-unknown-http'}}).routing,null);
+});

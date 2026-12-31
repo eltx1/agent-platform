@@ -37,7 +37,7 @@ function setup(t){
   return signed;
  }
  const status=()=>labReport(db).rollout;
- return {db,web,read,pulse,api,status,put};
+ return {db,web,read,pulse,api,status,put,advance:ms=>{when+=ms}};
 }
 test('one signed local rollout clones only the named Chat step and respects a later pause',async t=>{
  const {db,read,status,pulse}=setup(t);
@@ -327,4 +327,114 @@ test('a lost supplemental lease records a stop and never dispatches another requ
  assert.equal(reserveLab(db),undefined);applyRouteOrder(db,new Set());
  await pulse();assert.equal(status().recheck.state,'stopped');
  assert.equal(status().secondaryAgent,false);assert.equal(reserveLab(db),undefined);
+});
+
+async function repeatedReasoningFailure(t,first='http-502',last='http-502'){
+ const s=await missingEvidence(t,{error:first});
+ const {db,pulse,advance}=s;
+ await pulse();await pulse();
+ const job=reserveLab(db);
+ assert.equal(job.kind,'reasoning');assert.equal(job.round,2);
+ finishLab(db,job,{kind:job.kind,round:job.round,score:null,error:last,calls:1,ms:2,metered:0,priced:0,nanoUSD:0,input:0,output:0});
+ applyRouteOrder(db,new Set());
+ assert.equal(s.status().secondary,'failed');
+ assert.equal(s.status().recheck.state,'completed');
+ advance(9*3600000);
+ return s;
+}
+test('a fresh signed requalification after both 502s remeasures every trial and adds only the verified Agent binding once',async t=>{
+ const {db,web,pulse,status,read,advance,api,put}=await repeatedReasoningFailure(t);
+ const original=db.prepare('SELECT * FROM lord_lab ORDER BY rowid').all();
+ const oldChat=read('chat'),agent=read('agent');
+ assert.equal(original.length,2);
+ const before=db.prepare('SELECT count(*) n FROM lord_budget').get().n;
+ await pulse();
+ assert.equal(status().secondary,'queued');assert.equal(status().trials,0);
+ assert.equal(status().recheck,undefined);assert.equal(reserveLab(db),undefined);
+ const r=await pulse();
+ assert.equal(r.permits.length,1);
+ assert.equal(status().secondary,'testing');
+ const requalification=db.prepare('SELECT * FROM lord_lab_requalification').get();
+ const isolated=db.prepare('SELECT * FROM lord_test_pool').get();
+ assert.equal(requalification.previous,original[1].id);
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   if(i%5===4){advance(98000);init(db);await pulse()}
+   const job=reserveLab(db);
+   assert.ok(job);assert.equal(job.id,requalification.run);
+   assert.equal(job.round,Math.floor(i/Object.keys(labLimits).length)+1);
+   assert.equal(job.kind,Object.keys(labLimits)[i%Object.keys(labLimits).length]);
+   assert.equal(status().secondaryAgent,false);
+   let trial={kind:job.kind,round:job.round,score:1,ms:5,input:10,output:2,calls:labLimits[job.kind],
+     metered:labLimits[job.kind],priced:0,nanoUSD:0};
+   if(job.kind==='reasoning'){
+     let seen;
+     trial=await labAttempt(job.m,job.kind,job.round,async(url,opts)=>{
+       seen=qualificationRequest(db,job,opts);
+       return Response.json({model:candidate,choices:[{message:{content:job.round===1?'714':'840'}}],
+          usage:{prompt_tokens:10,completion_tokens:3}},
+          {headers:{'X-OmniRoute-Provider':'cf','X-OmniRoute-Selected-Connection-Id':'pin3'}});
+     });
+     assert.equal(seen.headers['X-Route-Model'],isolated.name);
+     assert.equal(seen.headers.Connection,'close');assert.equal(seen.headers['X-OmniRoute-Connection'],'pin3');
+     const body=JSON.parse(seen.body);
+     assert.equal(body.model,isolated.name);assert.equal(body.max_tokens,1536);
+     assert.match(body.messages[0].content,/Exactly 2 artists/);assert.equal(trial.score,1);
+   }
+   assert.equal(finishLab(db,job,trial),true);
+   applyRouteOrder(db,new Set());
+ }
+ await pulse();
+ assert.equal(api.status().lab.rollout.secondary,'passed');
+ assert.equal(status().secondaryAgent,true);assert.equal(status().passed,24);assert.equal(status().trials,24);
+ assert.equal(status().recheck,undefined);
+ assert.deepEqual(db.prepare('SELECT * FROM lord_lab ORDER BY rowid LIMIT 2').all(),original);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_budget').get().n,before+2*Object.values(labLimits).reduce((a,b)=>a+b));
+ assert.equal(web.prepare('SELECT count(*) n FROM ai_tariffs').get().n,0);
+ assert.deepEqual(read('chat'),oldChat);
+ assert.deepEqual(read('agent').models.slice(0,-1),agent.models);
+ assert.deepEqual(read('agent').models.at(-1).allowedConnectionIds,['pin3']);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_test_pool').get().n,0);
+ put('agent',agent.models);
+ init(db);await pulse();
+ assert.equal(status().secondaryAgent,false);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_lab').get().n,3);
+ assert.equal(reserveLab(db),undefined);
+});
+test('a failed fresh run cannot request a second follow-up or reuse the first grade',async t=>{
+ const {db,pulse,status}=await repeatedReasoningFailure(t);
+ await pulse();await pulse();
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   const job=reserveLab(db);
+   const gap=job.kind==='reasoning'&&job.round===2;
+   finishLab(db,job,{kind:job.kind,round:job.round,score:gap?null:1,ms:2,calls:1,metered:1,priced:0,nanoUSD:0,input:4,output:1,
+     ...(gap?{error:'http-502'}:{})});
+   applyRouteOrder(db,new Set());
+ }
+ for(let i=0;i<3;i++){init(db);await pulse()}
+ assert.equal(status().secondary,'failed');assert.equal(status().secondaryAgent,false);
+ assert.equal(status().passed,23);assert.equal(status().recheck,undefined);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_lab').get().n,3);assert.equal(reserveLab(db),undefined);
+});
+test('a different initial transient cannot trigger the separately requested full test',async t=>{
+ const {db,pulse,status}=await repeatedReasoningFailure(t,'http-503');
+ await pulse();await pulse();
+ assert.equal(status().secondary,'failed');
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_lab_requalification').get().n,0);
+ assert.equal(reserveLab(db),undefined);
+});
+test('the fresh trial waits for rolling allowance and never dispatches after withdrawal of Chat',async t=>{
+ const {db,pulse,read,put,status}=await repeatedReasoningFailure(t);
+ await pulse();
+ const fill=db.prepare('INSERT INTO lord_budget(at) VALUES(?)');
+ for(let i=0;i<400;i++)fill.run(Date.now());
+ await pulse();assert.equal(status().secondary,'budget');assert.equal(reserveLab(db),undefined);
+ db.exec('DELETE FROM lord_budget');
+ await pulse();await pulse();
+ const job=reserveLab(db);
+ assert.equal(job.kind,'arabic');
+ put('chat',read('chat').models.filter(m=>m.model!==candidate));
+ assert.throws(()=>qualificationRequest(db,job,{headers:{'X-OmniRoute-Connection':'pin3'},body:JSON.stringify({model:candidate})}));
+ await pulse();
+ assert.equal(status().secondary,'blocked');assert.equal(status().secondaryChat,false);assert.equal(status().secondaryAgent,false);
+ assert.equal(reserveLab(db),undefined);
 });

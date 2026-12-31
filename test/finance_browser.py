@@ -45,6 +45,7 @@ def check(origin, db_path, billing_secret):
         assert user.post("/api/admin/finance", data={"action": "strict"}).status == 403
         assert user.get("/api/admin/finance?view=statement").status == 403
         assert user.get("/api/admin/finance?view=verification").status == 403
+        assert user.get("/api/admin/finance?view=operationsSnapshot").status == 403
         assert user.post("/api/admin/finance", data={"action": "previewFees"}).status == 403
         browser = p.chromium.launch(executable_path=os.environ["CHROME_BIN"], args=["--no-sandbox"])
         page = browser.new_page(ignore_https_errors=True, service_workers="block", locale="en-US", viewport={"width": 360, "height": 790})
@@ -60,6 +61,39 @@ def check(origin, db_path, billing_secret):
         page.locator("#adminNav").click()
         section = page.locator("#center")
         section.get_by_role("button", name="AI & costs", exact=True).click()
+        review = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Operating review"))
+        with page.expect_response(lambda r: r.url.endswith("/api/admin/finance?view=operationsSnapshot")) as reading:
+            review.locator("summary").click()
+        assert reading.value.ok
+        data = reading.value.json()
+        assert len(data["months"]) == 2 and data["months"][1]["gaps"]["missingFees"] == 1
+        assert data["timing"]["week"]["chat"]["count"] == 2
+        assert data["acceptance"]["physicalVoice"] is None
+        assert all(v not in json.dumps(data) for v in (owner,"demo-sub","demo-sale","private-handle","job/1","sample/direct"))
+        expect(review).to_contain_text("Read at")
+        expect(review).to_contain_text("Undetermined")
+        expect(review).to_contain_text("$12.50")
+        expect(review).to_contain_text("1.250")
+        expect(review).to_contain_text("Free plan restricted to free calls")
+        expect(review).to_contain_text("Peak concurrent users")
+        expect(review).to_contain_text("Handoffs")
+        expect(review).to_contain_text("Returns to agent")
+        expect(review).to_contain_text("On-device evidence required")
+        expect(review).to_contain_text("Access then disconnect")
+        expect(review).to_contain_text("Awaiting a signed reading")
+        with sqlite3.connect(db_path) as db:
+            sample = {"count":3,"failed":0,"priced":2,"zeros":1,"provider":1,"estimate":1,
+                      "unpriced":1,"usd":"0.0000000297","providerUSD":"0.0000000000"}
+            db.execute('INSERT INTO gateway_spend VALUES(1,?,?)',(now,json.dumps([{
+              "month":datetime.now(timezone.utc).strftime("%Y-%m"),"history":sample,"ledger":None,"logs":None}])))
+        with page.expect_response(lambda r: r.url.endswith("/api/admin/finance?view=operationsSnapshot")) as refreshed:
+            review.get_by_role("button", name="Refresh operating review").click()
+        assert refreshed.value.ok
+        expect(review).to_contain_text("$0.0000000297")
+        expect(review).to_contain_text("Read at")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        review.locator("summary").click()
+        expect(review.locator("table")).to_have_count(0)
         costs, profit, quota = [section.locator(".ai-box > details").filter(has=page.locator("summary", has_text=name))
                                 for name in ["Real cost · accounts", "Profit monitor · subscriptions", "Free quota manager"]]
         costs.locator("summary").click()
@@ -162,6 +196,14 @@ def check(origin, db_path, billing_secret):
         # Arabic labels are also exercised via the same authenticated UI.
         if not section.get_by_text("الحصص المجانية وحدود المزوّدين", exact=True).count():
             section.get_by_role("button", name="الذكاء والتكلفة", exact=True).click()
+        review = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="مراجعة التشغيل"))
+        review.locator("summary").click()
+        expect(review).to_contain_text("التكلفة والتحصيل بالدولار")
+        expect(review).to_contain_text("تنفيذ غير مؤكد")
+        expect(review).to_contain_text("إعادة التحكم للإيجنت")
+        expect(review).to_contain_text("يحتاج قياسًا على الجهاز")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        review.locator("summary").click()
         section.get_by_text("الحصص المجانية وحدود المزوّدين", exact=True).click()
         expect(section.get_by_text("trial · متوقفة · طلبات", exact=True)).to_be_visible()
         section.get_by_text("ربحية الباقات بالسعر الحالي", exact=True).click()

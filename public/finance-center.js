@@ -84,6 +84,168 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     root.append(el('summary',title),...tools,status,output);box.append(root);
     return {root,status,output};
   }
+  function routerBreakdown(output,router){
+    output.append(el('h4',t('إجماليات مفتاح لورد داخل OmniRoute','Independent OmniRoute key totals')));
+    if(!router?.months?.length){
+      output.append(note(t('في انتظار قراءة موقّعة من الموجّه.','Awaiting a signed reading from the router.')));
+      return;
+    }
+    output.append(note(t('توقيت الموجّه ','Router as of ')+new Date(router.at).toISOString().slice(0,19).replace('T',' ')+' UTC'));
+    output.append(note(t('تشمل السجلات المتاحة لهذا المفتاح، وقد يدخل فيها الاختبار. سجل الاستخدام وسجل التكلفة مصدران متداخلان. لا تجمعهما أو تضفهما إلى تكلفة لورد.',
+      'Retained records for this key may include tests. Usage history and the cost ledger overlap. Do not add them together or to Lord costs.')));
+    const rows=[],logs=[];
+    for(const x of router.months){
+      for(const [label,s] of [[t('الاستخدام','Usage history'),x.history],[t('التكلفة','Cost ledger'),x.ledger]]){
+        rows.push([x.month,label,...(s?[n(s.count),n(s.failed),n(s.priced),n(s.unpriced),n(s.zeros),
+          n(s.provider),exact(s.providerUSD),n(s.estimate),exact(s.usd)]:Array(9).fill('—'))]);
+      }
+      if(x.logs)logs.push([x.month,...['count','reported','upstream','linked','chat'].map(k=>n(x.logs[k]))]);
+    }
+    table(output,[t('الشهر','Month'),t('المصدر','Source'),t('الكل','Total'),t('غير ناجح','Unsuccessful'),t('له سعر','Priced'),
+      t('بلا سعر','Unpriced'),t('صفر صريح','Explicit zero'),t('رسوم مزود','Provider charges'),t('مبلغ المزود','Provider subtotal'),
+      t('أسعار أخرى','Other prices'),t('إجمالي المسعّر','Priced subtotal')],rows);
+    if(logs.length)table(output,[t('الشهر','Month'),t('طلبات ٢٠٠','HTTP 200'),t('توكِنات مُبلّغة','Reported tokens'),
+      t('من المصدر','Upstream'),t('بمرجع','With reference'),t('نوع شات أو قديم','Chat or legacy')],logs);
+    output.append(note(t('رسوم المزود ضمن الإجمالي. الأسعار المحسوبة تقديرية. المجموع يخص السجلات الناجحة المسعّرة فقط. الصفر الافتراضي في سجل التكلفة لا يثبت المجانية. الشرطة تعني عدم وجود قيمة موثقة.',
+      'Provider subtotals are included. Calculated prices are estimates. Only priced successes contribute. Default ledger zeros cannot prove free access. A dash means unavailable.')));
+  }
+  function operatingPanel(){
+    const refresh=button(t('إعادة قراءة السجلات','Refresh operating review'),load);
+    const {root,status,output}=panel(t('مراجعة التشغيل','Operating review'),refresh);
+    const when=x=>new Date(x).toISOString().slice(0,19).replace('T',' ');
+    const count=x=>x==null?'—':n(x);
+    const seconds=x=>x==null?'—':(x/1000).toFixed(3);
+    const metric=t('القياس','Measure');
+    const heading=(ar,en)=>output.append(el('h4',t(ar,en)));
+    const pairs=rows=>table(output,[metric,t('القيمة','Value')],rows);
+    function books(months){
+      heading('التكلفة والتحصيل بالدولار','Cost and cash in USD');
+      output.append(note(t('الشهر السابق والشهر الجاري بتوقيت UTC، مستقلان عن اختيار الشهر. الشرطة تعني غياب القياس. التقديرات خارج حساب الصافي.',
+        'Previous and current UTC months, independent of the month picker. A dash means unavailable. Estimates are excluded from net.')));
+      const heads=[metric,...months.map(x=>x.month+(x.closed?'':t(' · حتى الآن',' · to date')))];
+      const grid=rows=>table(output,heads,rows.map(([label,read])=>[label,...months.map(read)]));
+      const amount=key=>x=>exact(x.cash[key]);
+      grid([
+        [t('المبيعات','Gross income'),amount('salesUSD')],
+        [t('المبالغ المستردة','Refunds'),amount('refundsUSD')],
+        [t('رسوم مسجلة','Recorded fees'),amount('feesUSD')],
+        [t('المصروفات الأخرى','Other expenses'),amount('operatingUSD')],
+        [t('مطابقات OmniRoute فقط','OmniRoute matches only'),x=>exact(x.ledger.matchedUSD)],
+        [t('التكلفة المسعّرة شاملة المطابقات','Priced subtotal including matches'),x=>exact(x.ledger.pricedUSD)],
+        [t('فاتورة الموديلات البديلة للإجمالي','Model invoice override'),amount('invoiceUSD')],
+        [t('الصافي حسب السجلات','Recorded net'),x=>x.cash.netUSD==null?t('غير محسوم','Undetermined'):exact(x.cash.netUSD)],
+        [t('تقدير الموجّه وحده','Router estimate only'),x=>exact(x.ledger.routerEstimateUSD)],
+        [t('تقدير التعريفة وحده','Tariff estimate only'),x=>exact(x.ledger.tariffEstimateUSD)]
+      ]);
+      output.append(note(t('فاتورة الموديلات عند تسجيلها تحل محل إجمالي تكلفة الموديلات. الصافي يعكس القيود المتوفرة، ولا يثبت تسجيل كل المصروفات الخارجية.',
+        'An entered model invoice replaces the aggregate model bill. Net reflects the recorded books. External expenses may be absent.')));
+      heading('تغطية التكلفة وفجوات التسوية','Cost coverage and settlement gaps');
+      grid([
+        [t('قيود التنفيذ','Ledger calls'),x=>n(x.ledger.calls)],
+        [t('مطابقات الموجّه','Router matches'),x=>n(x.ledger.matched)],
+        [t('المزوّد / الحساب / السجل','Provider / calculated / ledger'),x=>[x.ledger.provider,x.ledger.calculated,x.ledger.ledger].map(n).join(' / ')],
+        [t('منها صفر مؤكّد','Explicit router zeros'),x=>n(x.ledger.confirmedZero)],
+        [t('بسعر القبول','Admission prices'),x=>n(x.ledger.admission)],
+        [t('تقدير موجّه / تعريفة','Router / tariff estimates'),x=>[n(x.ledger.quote),n(x.ledger.tariff)].join(' / ')],
+        [t('بلا سعر أو تقدير','No price or estimate'),x=>n(x.ledger.missing)],
+        [t('مؤهل للفحص المحلي','Locally eligible for matching'),x=>n(x.gaps.eligible)],
+        [t('حجوزات بلا قيد','Unmatched reservations'),x=>n(x.gaps.unmatched)],
+        [t('مهام بلا قياس','Unmetered tasks'),x=>n(x.gaps.unmetered)],
+        [t('تنفيذ غير مؤكد','Unconfirmed execution'),x=>n(x.gaps.unconfirmed)],
+        [t('رسوم ناقصة / اختلافات','Missing fees / broken records'),x=>[n(x.gaps.missingFees),n(x.gaps.broken)].join(' / ')],
+        [t('حركات نقدية','Cash entries'),x=>n(x.cash.entries)]
+      ]);
+      output.append(note(t('فجوات التسوية ممكن تتداخل. راجع تفاصيل أسباب غياب السعر في قسم مطابقة التكلفة.',
+        'Settlement gaps can overlap. Inspect missing-price reasons in Verify costs.')));
+    }
+    function performance({week,previous,release},cap){
+      heading('السرعة بالثواني','Latency in seconds');
+      const periods=[[t('آخر ٧ أيام','Last 7 days'),week],[t('الإصدار السابق','Previous release'),previous],[t('الإصدار الحالي','Current release'),release]];
+      for(const [title,row] of periods)if(row)output.append(note(title+' · '+when(row.start)+' – '+when(row.end)+' UTC'));
+      const grid=rows=>table(output,[metric,...periods.map(([label])=>label)],
+        rows.map(([label,read,format=seconds])=>[label,...periods.map(([,row])=>row?format(read(row)):'—')]));
+      grid([
+        [t('ردود الشات','Chat samples'),x=>x.chat?.count,count],
+        [t('الردود المستبعدة','Chat excluded'),x=>x.chat?.excluded,count],
+        [t('وسيط أول نص','Median first text'),x=>x.chat?.median],
+        [t('أول نص P95','First text P95'),x=>x.chat?.p95],
+        [t('الرد الكامل P95','Complete reply P95'),x=>x.chat?.totalP95],
+        [t('قياسات الموجّه','Gateway samples'),x=>x.chat?.gatewayCount,count],
+        [t('أول نص من الموجّه P95','Gateway first text P95'),x=>x.chat?.gatewayP95],
+        [t('مهام الإيجنت','Agent samples'),x=>x.agent?.count,count],
+        [t('المهام المستبعدة','Agent excluded'),x=>x.agent?.excluded,count],
+        [t('الطابور P95','Queue P95'),x=>x.agent?.waitP95],
+        [t('التحضير P95','Dispatch P95'),x=>x.agent?.dispatchP95],
+        [t('عينات أول طلب','First model request samples'),x=>x.agent?.modelCount,count],
+        [t('حتى أول طلب موديل P95','To first model request P95'),x=>x.agent?.modelP95],
+        [t('التنفيذ P95','Execution P95'),x=>x.agent?.executionP95],
+        [t('المراجعة P95','Review P95'),x=>x.agent?.reviewP95],
+        [t('إجمالي المحاولة P95','Agent total P95'),x=>x.agent?.totalP95]
+      ]);
+      output.append(note(t('فترات الإصدارات قد تختلف في المدة وحجم العمل. كل مرحلة محسوبة وحدها. في عينة أقل من ٢٠، المئين ٩٥ يساوي أبطأ حالة.',
+        'Release windows can differ in length and workload. Stages are measured separately. With fewer than 20 samples P95 is the slowest case.')));
+      heading('السعة المرصودة في آخر ٢٤ ساعة','Observed capacity over 24 hours');
+      if(!cap){output.append(note(t('لا توجد قراءة للسعة.','Capacity unavailable.')));return}
+      pairs([[t('ذروة المهام المتزامنة','Peak concurrent tasks'),count(cap.peakJobs)],
+        [t('ذروة المستخدمين المتزامنين','Peak concurrent users'),count(cap.peakUsers)],
+        [t('مكتملة / عينات مدة التنفيذ','Completions / duration samples'),[count(cap.completed),count(cap.samples)].join(' / ')],
+        [t('مدة التشغيل P95 بالثواني','Runtime P95 in seconds'),seconds(cap.p95)],
+        [t('قيد التشغيل / الانتظار الآن','Running / queued now'),[count(cap.running),count(cap.queued)].join(' / ')],
+        [t('سقف العامل الحالي','Current worker limit'),count(cap.workerLimit)],
+        [t('تداخل استدعاءات مهام لحساب واحد','Overlapping tasks for one account'),count(cap.overlap?.width)]]);
+      output.append(note(t('ذروة الاستخدام المرصودة لا تحدد الحد الآمن للسيرفر.','Observed peaks cannot establish the safe server limit.')));
+      if(cap.partial)output.append(note(t('سجل التزامن جزئي.','Concurrency history is partial.'),true));
+    }
+    function checks({quota:q,browser:b,connections}){
+      heading('حماية المجاني','Free-plan coverage');
+      const flag=v=>v==null?'—':v?t('مفعّل','Enabled'):t('غير مفعّل','Disabled');
+      const ratio=(...values)=>values.map(count).join(' / ');
+      pairs([[t('تقييد الباقة المجانية بالمجاني فقط','Free plan restricted to free calls'),flag(q?.freePlanStrict)],
+        [t('خطط مقيّدة / الكل','Restricted plans / total'),ratio(q?.strictPlans,q?.plans)],
+        [t('مجموعات الحصص','Quota pools'),count(q?.pools)],
+        [t('مسارات مرتبطة / مؤهلة حاليًا','Bound / eligible routes'),ratio(q?.protectedRoutes,q?.eligibleRoutes)],
+        [t('حوادث تحويل / تكلفة','Fallback / charge incidents'),ratio(q?.routeIncidents,q?.chargeIncidents)],
+        [t('حجوزات مقيّدة خلال ٧ أيام','Restricted holds in 7 days'),count(q?.strictHolds)],
+        [t('مسعّرة / موجبة / بلا سعر','Priced / positive / unpriced'),ratio(q?.strictPriced,q?.strictPositive,q?.strictNoPrice)],
+        [t('استدعاءات الباقة المجانية خلال ٧ أيام','Free-plan calls in 7 days'),count(q?.freePlanCalls)],
+        [t('لها دليل حماية / موجبة / بلا سعر','Protected evidence / positive / unpriced'),ratio(q?.freePlanProtected,q?.freePlanPositive,q?.freePlanNoPrice)]]);
+      output.append(note(t('المبالغ الموجبة تشير لتكلفة مسجّلة في الموجّه. غياب السعر لا يثبت المجانية. تحقّق من حدود الحساب عند المزوّد.',
+        'Positive amounts refer to router costs. Missing prices do not establish free use. Verify limits at the provider.'),!!(q?.strictPositive||q?.chargeIncidents||q?.freePlanPositive)));
+      heading('الحسابات المتصلة خلال ٧ أيام','Connected accounts over 7 days');
+      table(output,[t('الخدمة','Service'),t('مرتبط الآن','Linked now'),t('وصول','Accessed'),t('فصل','Disconnected'),t('وصول ثم فصل','Access then disconnect')],
+        [['gmail','Gmail'],['drive','Drive'],['github','GitHub']].map(([key,label])=>[label,...['linked','accessed','disconnected','accessThenDisconnect'].map(k=>count(connections?.[key]?.[k]))]));
+      output.append(note(t('الوصول يشمل فحص الهوية. الفصل المحلي لا يثبت إلغاء الإذن عند المزوّد.',
+        'Access includes identity checks. Local disconnect does not confirm provider revocation.')));
+      heading('استلام المتصفح والصوت','Browser handoff and voice');
+      pairs([[t('تبويبات مفتوحة / محمّلة خلال ٧ أيام','Tabs opened / loaded in 7 days'),ratio(b?.tabOpened,b?.tabLoaded)],
+        [t('استلام التحكم','Handoffs'),count(b?.handoffs)],[t('فتح العرض الخاص','Private views opened'),count(b?.privateOpened)],
+        [t('إعادة التحكم للإيجنت','Returns to agent'),count(b?.returns)],[t('أخطاء التحكم','Control errors'),count(b?.controlErrors)],
+        [t('اختبار الصوت على جهاز فعلي','Physical voice test'),t('يحتاج قياسًا على الجهاز','On-device evidence required')]]);
+      output.append(note(t('عدادات التحكم تجمع ردود الخدمة في اليوم الحالي وآخر ستة أيام UTC منذ تفعيل التسجيل. لا تثبت تسجيل الدخول أو رفع ملف.',
+        'Control counters cover service replies since tracking began, within today and the prior six UTC days. They do not verify a login or upload.')));
+    }
+    let serial=0;
+    async function load(){
+      if(!valid()||!root.open)return;
+      const ticket=++serial;
+      output.replaceChildren();refresh.disabled=true;
+      status.textContent=t('جارٍ قراءة القياسات…','Reading measurements…');
+      try{
+        const data=await request(endpoint+'?view=operationsSnapshot');
+        if(!valid()||serial!==ticket||!root.open)return;
+        books(data.months);performance(data.timing,data.capacity);checks(data.acceptance);
+        routerBreakdown(output,data.router);
+        status.textContent=t('آخر قراءة ','Read at ')+when(data.asOf)+' UTC';
+      }catch{
+        if(valid()&&serial===ticket){output.replaceChildren();status.textContent=problem}
+      }finally{if(serial===ticket)refresh.disabled=false}
+    }
+    root.ontoggle=()=>{
+      if(root.open)load();
+      else{serial++;output.replaceChildren();status.textContent='';refresh.disabled=false}
+    };
+  }
+  operatingPanel();
   let inspectIssue;
   function report(profit){
     const form=el('form');

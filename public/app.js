@@ -372,6 +372,10 @@ function mayReplace(){
 function openChatSource(thread,entry){
  if(!mayReplace())return false;
  resetForm();currentThread=thread;focusEntry=entry;mode='chat';location.hash='#agent';composer();
+ // Studio closes its modal after this callback returns. Recheck the source
+ // before scheduling the same guarded warmup as a sidebar selection.
+ const owner=state.user?.handle;
+ requestAnimationFrame(()=>{if(readingChat(owner,thread))prepareConversation()});
  return true;
 }
 function stageTask(title,format,file){
@@ -624,13 +628,21 @@ function onWorkspaceEntry(){
    workspaceRoute(location.hash)&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
    !navigator.connection?.saveData&&!preparation&&!lastChat(owner)&&
    (intent==='chat'?state.inference:state.agentReady)&&state.user.membership?.tokens?.remaining!==0;
- chatWarmup.plan(eligible,()=>prepareWorkspace(),intent,thread);
+ chatWarmup.plan(eligible,intent==='chat'?prepareSelectedChat:()=>prepareWorkspace(),intent,thread);
+}
+function readingChat(owner,thread){
+ return mode==='chat'&&thread===currentThread&&owner===state.user?.handle&&state.inference&&
+   workspaceRoute(location.hash)&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
+   !navigator.connection?.saveData&&navigator.onLine!==false&&!lastChat(owner)&&state.user.membership?.tokens?.remaining!==0;
+}
+function prepareSelectedChat(){
+ if(readingChat(state.user?.handle,currentThread))return prepareWorkspace({intent:'chat',selected:true});
 }
 function prepareConversation(){
- if(!state.talk||!state.voice)return prepareWorkspace();
+ if(!state.talk||!state.voice)return prepareSelectedChat();
  const owner=state.user?.handle,thread=currentThread;
  chatWarmup.plan(()=>mode==='chat'&&owner===state.user?.handle&&thread===currentThread&&
-   !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),()=>prepareWorkspace(),'chat',thread);
+   !document.querySelector('dialog[open]')&&mayPrepareWorkspace(),prepareSelectedChat,'chat',thread);
 }
 // Keep only a weak association between a task control and its current
 // preparation. Dialog retries must never follow focus to unrelated forms.
@@ -641,21 +653,22 @@ function mayPrepareTask(){
 function prepareTask(event,researchTicket){
  const target=event.currentTarget;
  if(!target?.isConnected||!target.closest('dialog[open]')||!mayPrepareTask())return;
- return prepareWorkspace(false,'agent',researchTicket,researchTicket?null:target);
+ return prepareWorkspace({intent:'agent',researchTicket,taskTarget:researchTicket?null:target});
 }
-async function prepareWorkspace(retried=false,intent=mode,researchTicket,taskTarget){
+async function prepareWorkspace({retried=false,intent=mode,researchTicket,taskTarget,selected=false}={}){
  chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
  const thread=intent==='chat'?currentThread:null,owner=state.user.handle;
  if(sharesPreparation(preparation,owner,intent,thread)){
    preparation.mode=intent;
+   if(selected)preparation.selected=true;
    if(taskTarget)taskComposers.set(taskTarget,preparation.prepareId);
    preparationView();
    preparation.wake?.();
    return;
  }
  const prepareId=crypto.randomUUID();
- const x=preparation={owner,mode:intent,thread,prepareId,until:Date.now()+150000};
+ const x=preparation={owner,mode:intent,thread,prepareId,selected,until:Date.now()+150000};
  if(taskTarget)taskComposers.set(taskTarget,prepareId);
  preparationView();
  setTimeout(()=>{if(preparation===x){preparation=null;preparationView()}},150000);
@@ -673,9 +686,12 @@ async function prepareWorkspace(retried=false,intent=mode,researchTicket,taskTar
  x.wake=retryPreparation(result,{retried,
    composing:focusedTask()||document.activeElement===$('prompt')&&Boolean($('prompt').value.trim()),
    eligible:()=>preparation===x&&owner===state.user?.handle&&x.until>Date.now()&&mayPrepareWorkspace()&&
-     (focusedTask()||x.mode===mode&&(mode==='agent'||thread===currentThread)&&
+     (focusedTask()||
+      // A reader can still be waiting for a deferred launch without typing.
+      x.selected&&x.mode==='chat'&&!researchTicket&&!taskTarget&&readingChat(owner,thread)||
+      x.mode===mode&&(mode==='agent'||thread===currentThread)&&
       document.activeElement===$('prompt')&&!document.querySelector('dialog[open]')),
-   run:()=>{preparation=null;prepareWorkspace(true,x.mode)}
+   run:()=>{preparation=null;prepareWorkspace({retried:true,intent:x.mode})}
  });
 }
 $('prompt').addEventListener('focus',()=>prepareWorkspace());

@@ -2,6 +2,15 @@
 from playwright.sync_api import expect
 
 
+def only_local(page, origin, errors):
+    def guard(route):
+        if route.request.url.startswith(origin + '/'):
+            return route.continue_()
+        errors.append('Unexpected off-host request')
+        route.abort()
+    page.route('**/*',guard)
+
+
 def check_local_apps(page):
     app = page.locator("dialog.lord-apps")
     page.locator("#launchApps").click()
@@ -66,6 +75,7 @@ def check_local_apps(page):
             app.locator(".apps-form + .apps-actions button").last.click()
             expect(preview.locator("video")).to_be_visible(timeout=20000)
             assert download(preview.locator("button"))[:4] == bytes.fromhex("1a45dfa3")
+            check_mixed_video(page, app, preview, download)
         back()
         enter("Creator Studio")
         expect(inputs.first).to_have_value("Local brand")
@@ -80,12 +90,99 @@ def check_local_apps(page):
         primary.click()
         project = download(preview.locator("button"))
         assert b"node:sqlite" in project and b"My shop" in project
-        assert not any(b"PRIVATE-MARKER" in x or b"PAYMENT-MARKER" in x or b"CREATOR-MARKER" in x for x in sent)
+        app.locator('[data-template]').select_option('appointments')
+        expect(app.locator('[data-column]')).to_have_count(5)
+        first = app.locator('[data-column="0"]')
+        first.locator('summary').click()
+        first.locator('input').first.fill('Client-MARKER')
+        primary.click()
+        booking = download(preview.locator("button"))
+        assert b'Client-MARKER' in booking and b'CREATE TABLE IF NOT EXISTS reservations' in booking
+        assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        check_generated_bookings(page, booking)
+        assert not any(b"Client-MARKER" in x or b"PRIVATE-MARKER" in x or b"PAYMENT-MARKER" in x or b"CREATOR-MARKER" in x for x in sent)
         expect(page.locator("#prompt")).to_have_value("")
     finally:
         page.remove_listener("request", inspect)
         page.keyboard.press("Escape")
         expect(app).not_to_be_visible()
+
+
+def check_mixed_video(page, app, preview, download):
+    import json
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
+        print("Mixed-media fixture skipped (requires FFmpeg)")
+        return
+    with tempfile.TemporaryDirectory(prefix="lord-media-") as tmp:
+        paths = [Path(tmp) / f for f in ['red.png', 'green.webm', 'fixture.wav']]
+        for path, src, args in zip(paths, ['color=red:s=160x240', 'color=lime:s=160x240', 'anoisesrc=color=white:amplitude=0.03:r=22050:d=3:seed=42'],
+                                    [['-frames:v', '1'], ['-t', '2', '-c:v', 'libvpx'], ['-t', '3']]):
+            subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', src, *args, '-threads', '1', str(path)], check=True)
+        app.locator('input[type=number]').fill('8')
+        box = app.locator('[data-timeline]')
+        box.locator('summary').first.click()
+        box.locator('input[type=file]').first.set_input_files(paths[:2])
+        box.locator('input[type=file]').last.set_input_files(paths[2])
+        expect(box.locator('details')).to_have_count(2)
+        expect(box.locator('details').first).to_contain_text('4 s')
+        assert app.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        app.locator(".apps-form + .apps-actions button").last.click()
+        expect(preview.locator("video")).to_be_visible(timeout=40000)
+        path = Path(tmp) / 'mixed.webm'
+        path.write_bytes(download(preview.locator("button")))
+        info = subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',str(path)])
+        assert {s['codec_type'] for s in json.loads(info)['streams']} == {'audio','video'}
+        pcm = subprocess.check_output(['ffmpeg','-loglevel','error','-i',str(path),'-map','0:a:0','-t','2','-f','u8','-ac','1','-'])
+        assert len(pcm)>8000 and max(pcm)-min(pcm)>3
+        # Capture streams use variable frame rates. Decode frames in order,
+        # avoiding timestamp seeks on WebM downloads without an index.
+        data=subprocess.check_output(['ffmpeg','-loglevel','error','-threads','1','-i',str(path),
+            '-map','0:v:0','-vf','crop=32:32:340:480,scale=1:1','-pix_fmt','rgb24','-threads','1',
+            '-vsync','0','-f','rawvideo','-'])
+        samples=[(data[i],data[i+1]) for i in range(0,len(data),3)]
+        red=[i for i,(r,g) in enumerate(samples) if r>180 and g<50]
+        green=[i for i,(r,g) in enumerate(samples) if g>180 and r<50]
+        assert red and green and max(red)<min(green),samples[:50]
+        print('Mixed video verified with user-file path, image, clip and separate audio track')
+
+
+def check_generated_bookings(page, code):
+    from pathlib import Path
+    import tempfile
+    import subprocess
+    with tempfile.TemporaryDirectory(prefix='lord-booking-') as tmp:
+        path=Path(tmp)/'booking.mjs'
+        path.write_bytes(code)
+        import os
+        process=subprocess.Popen(['node',str(path)],stdout=subprocess.PIPE,text=True,
+            env={'PATH':os.environ['PATH'],'HOME':tmp})
+        try:
+            url=process.stdout.readline().strip()
+            keys=dict(process.stdout.readline().split() for _ in range(3))
+            assert url.startswith('http://127.0.0.1:')
+            browser=page.context.browser.new_page(viewport={'width':390,'height':844},service_workers='block')
+            errors=[]
+            only_local(browser,url,errors)
+            browser.goto(url)
+            browser.locator('[name=code]').fill(keys['editor'])
+            browser.locator('form[action="/login"] button').click()
+            form=browser.locator('form[action="/new"]')
+            for i,value in enumerate(['Layla','01001234567','2027-05-01T10:15','order','memo']):
+                form.locator('[name=c'+str(i)+']').fill(value)
+            form.locator('button').click()
+            expect(browser.locator('article')).to_contain_text('Layla')
+            expect(browser.locator('article')).to_contain_text('Client-MARKER')
+            expect(browser.locator('[action="/archive"]')).to_have_count(0)
+            assert browser.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+            assert not errors,errors
+            browser.close()
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
 
 
 def check_collaboration(owner, peer):
@@ -172,8 +269,8 @@ if __name__ == "__main__":
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         origin = "http://127.0.0.1:" + str(port)
-        env = {**os.environ, "PORT": str(port), "APP_ORIGIN": origin, "DB_PATH": str(Path(tmp) / "db.sqlite"),
-               "CHAT_GATEWAY_KEY": "", "CHAT_MODEL": ""}
+        env = {"PATH":os.environ["PATH"],"HOME":tmp,"PORT": str(port), "APP_ORIGIN": origin,
+               "DB_PATH": str(Path(tmp) / "db.sqlite")}
         server = subprocess.Popen(["node", "server.mjs"], env=env)
         try:
             for _ in range(150):
@@ -187,8 +284,9 @@ if __name__ == "__main__":
             with sync_playwright() as p:
                 b = p.chromium.launch(executable_path=os.environ.get("CHROME_BIN", "/usr/bin/chromium"),
                     args=["--no-sandbox", "--disable-gpu", "--disable-software-rasterizer", "--no-zygote"])
-                page = b.new_page(viewport={"width":390,"height":844}, locale="ar-EG", accept_downloads=True)
+                page = b.new_page(viewport={"width":390,"height":844}, locale="ar-EG", accept_downloads=True,service_workers='block')
                 errors = []
+                only_local(page,origin,errors)
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(origin + "/#signup")
                 page.locator("#handle").fill("browser_local_apps")
@@ -216,7 +314,8 @@ if __name__ == "__main__":
                 expect(tools.locator('strong').filter(has_text='Check invoices')).to_be_visible()
                 tools.get_by_role('button',name='إغلاق',exact=True).click()
                 check_local_apps(page)
-                peer = b.new_page(viewport={"width":390,"height":844}, locale="ar-EG")
+                peer = b.new_page(viewport={"width":390,"height":844}, locale="ar-EG",service_workers='block')
+                only_local(peer,origin,errors)
                 peer.on("pageerror", lambda error: errors.append(str(error)))
                 peer.goto(origin + "/#signup")
                 peer.locator("#handle").fill("browser_team_peer")

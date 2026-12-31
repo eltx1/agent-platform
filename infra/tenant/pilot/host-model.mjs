@@ -375,7 +375,9 @@ export function routerStats(headers){
   const version=headers.get('x-omniroute-version');
   const strategy=headers.get('x-omniroute-decision')?.match(/(?:^|;\s*)strategy=([a-z0-9-]{1,36})(?:;|$)/)?.[1];
   const provider=headers.get('x-omniroute-provider'),model=headers.get('x-omniroute-model');
-  const valid=/^[a-z0-9][a-z0-9._:+/-]{0,159}$/i;
+  // OmniRoute reports the provider separately from the resolved backend.
+  // Keep Workers AI's @cf namespace intact, without allowing arbitrary @ text.
+  const valid=/^(?:@cf\/)?[a-z0-9][a-z0-9._:+/-]{0,159}$/i;
   const identity=provider&&model&&/^[a-z0-9][a-z0-9._-]{0,62}$/i.test(provider)&&valid.test(model)&&
     !/^(?:chat|agent|lord-ir-[a-z]+)$/i.test(model)&&!/^(?:true|1)$/i.test(headers.get('x-omniroute-cache-hit'));
   const retries=Number(headers.get('x-omniroute-fallback-attempts'));

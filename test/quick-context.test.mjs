@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compactMessages,extractEvidence,routerStats} from '../infra/tenant/pilot/host-model.mjs';
+import {backend} from '../lib/model-performance.mjs';
 import {teamDigest} from '../infra/tenant/native-work.mjs';
 import {prepareTogether} from '../infra/tenant/docker.mjs';
 import {configFor} from '../infra/tenant/live/network.mjs';
@@ -40,4 +41,19 @@ test('router samples ignore route aliases, cache hits and incomplete headers',()
  assert.equal(routerStats(h).fallbacks,2);
  h.set('x-omniroute-cache-hit','true');assert.equal(routerStats(h).model,undefined);
  h.delete('x-omniroute-cache-hit');h.set('x-omniroute-model','lord-ir-summary');assert.equal(routerStats(h).model,undefined);
+});
+test('tenant telemetry keeps a namespaced Workers AI model through the performance sink without forwarding account identifiers',()=>{
+ const h=new Headers({'x-omniroute-provider':'cf','x-omniroute-model':'@cf/example/next-1.2',
+   'x-omniroute-selected-connection-id':'private-account','x-omniroute-response-cost':'0.0000001'});
+ const sample=routerStats(h);
+ assert.equal(backend(sample),'cf/@cf/example/next-1.2');
+ assert.equal(sample.nanoUSD,100);
+ assert.doesNotMatch(JSON.stringify(sample),/private-account/);
+ for(const invalid of ['@cf/','@other/publisher/model','cf/@cf/example/model','user@example.org','@cf/acme/pkg@1','@cf/'+'a'.repeat(161)]){
+   h.set('x-omniroute-model',invalid);
+   assert.equal(backend(routerStats(h)),undefined,invalid);
+ }
+ h.set('x-omniroute-model','@cf/example/next-1.2');
+ h.set('x-omniroute-cache-hit','1');
+ assert.equal(backend(routerStats(h)),undefined);
 });

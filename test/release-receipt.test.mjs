@@ -208,3 +208,108 @@ test('monitor scopes optional service credentials and fails closed on an edge ch
   await assert.rejects(result({status:403,headers:{'cf-ray':ray,'cf-mitigated':'challenge'}}),
     e=>e.ray===ray&&/challenged/.test(e.message));
 });
+
+const routingSample={revision:1,chat:true,agent:false,primary:'present',secondary:'testing',
+  secondaryChat:false,secondaryAgent:false,trials:12,passed:7};
+
+test('release projection exposes only fixed status fields from fresh, post-release evidence',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {releaseReadiness,safeReadiness}=await import('../lib/release-readiness.mjs');
+  const db=new DatabaseSync(':memory:'),web='a'.repeat(40),now=1700000000000,start=now-30000;
+  t.after(()=>db.close());
+  const get=()=>releaseReadiness(db,web,now);
+  assert.deepEqual(get(),{revision:1,routing:null,retry:false,latency:false,backfill:'pending'});
+  db.exec(`CREATE TABLE finance_web_release(id INTEGER PRIMARY KEY,revision,observed);
+    CREATE TABLE evaluation_status(id INTEGER PRIMARY KEY,at,report);
+    CREATE TABLE historical_rescan(id INTEGER PRIMARY KEY,started,state,windows,answered,dense);
+    CREATE TABLE historical_probes(returned,outcome);
+    CREATE TABLE chat_latency(created,first_ms,total_ms);
+    INSERT INTO finance_web_release VALUES(1,'${web}',${start});
+    INSERT INTO chat_latency VALUES(${start+1},10,500);
+    INSERT INTO chat_latency VALUES(${now},100,50);
+    INSERT INTO historical_probes VALUES(${start-1},'answered')`);
+  const post=(at,fields={})=>db.prepare('INSERT OR REPLACE INTO evaluation_status VALUES(1,?,?)').run(at,JSON.stringify({
+    account:'private-identifier',lab:{token:'private-token',rollout:{...routingSample,provider:'https://private.example',...fields}}}));
+  assert.equal(get().retry,true);
+  for(const stale of [start-1,now+1]){post(stale);assert.equal(get().routing,null)}
+  post(now);
+  assert.deepEqual(get(),{revision:1,routing:routingSample,retry:false,follow:true,latency:false,backfill:'pending'});
+  assert.equal(releaseReadiness(db,web,now+96000).follow,undefined);
+  assert.equal(releaseReadiness(db,'c'.repeat(40),now).routing,null);
+  assert.equal(releaseReadiness(db,web,now+600001).routing,null);
+  assert.equal(releaseReadiness(db,web,now+600001).retry,false);
+  db.exec(`INSERT INTO chat_latency VALUES(${now},0,500);
+    INSERT INTO historical_probes VALUES(${now},'answered')`);
+  assert.equal(get().latency,true);assert.equal(get().backfill,'partial');
+  db.exec(`INSERT INTO historical_rescan VALUES(1,${start},'finished',2,1,0)`);
+  assert.equal(get().backfill,'partial');
+  db.exec("UPDATE historical_rescan SET answered=2");
+  assert.equal(get().backfill,'complete');
+  db.exec("UPDATE historical_rescan SET dense=1");
+  assert.equal(get().backfill,'partial');
+  for(const field of [{primary:'private-model'},{secondary:'http-422'},{trials:1e9},{revision:3},
+       {trials:3.1},{passed:-1},{passed:15},{chat:1},{secondaryChat:'false'}]){
+    post(now,field);
+    assert.equal(get().routing,null);
+    assert.equal(safeReadiness({revision:1,routing:{...routingSample,...field}}).routing,null);
+  }
+  db.exec("UPDATE evaluation_status SET report='invalid'");
+  assert.equal(get().routing,null);
+  assert.equal(safeReadiness({revision:2,routing:routingSample}),undefined);
+});
+
+test('CI retries readiness once per rollout, signs each read, redacts arbitrary fields and verifies the ref after polling',async t=>{
+  const {confirmPromotedRelease}=await import('../infra/check-release-receipt.mjs');
+  const sha='5'.repeat(40),newer='6'.repeat(40);
+  const logs=[];
+  t.mock.method(console,'log',(...args)=>logs.push(args.join(' ')));
+  async function run({on=2,changed=false,malformed=false,challenge=false,workerLag=false,follow=false}={}){
+    const authSet=new Set(),pauses=[];
+    let refs=0,checks=0,replies=0;
+    const transport=async(url,options)=>{
+      if(url.startsWith('https://api.github.com/')){
+        refs++;
+        return Response.json({object:{sha:refs===2&&changed?newer:sha}});
+      }
+      assert.equal(url,liveReceiptOrigin+receiptPath);
+      assert.equal(options.redirect,'error');
+      assert(!authSet.has(options.headers.Authorization));authSet.add(options.headers.Authorization);
+      replies++;
+      if(replies===2&&challenge)return new Response(null,{status:403,headers:{'cf-mitigated':'challenge'}});
+      const worker=replies===2&&workerLag?newer:sha;
+      const readiness={revision:1,routing:replies>=on?{...routingSample,provider:'sensitive',
+        ...(malformed?{secondary:'sensitive',passed:99999999}:{})}:null,retry:replies<on,
+        follow,backfill:'sensitive',latency:'sensitive',secret:'sensitive'};
+      return Response.json({web:sha,worker,aligned:worker===sha,readiness,creative:{engine:'sensitive'}},
+        {headers:{'cache-control':'no-store'}});
+    };
+    await confirmPromotedRelease({gitToken:'test-token',trigger:sha,authorize,transport,
+      pause:async ms=>pauses.push(ms),verifyInterface:async current=>{assert.equal(current,sha);checks++}});
+    assert.equal(refs,2);assert.equal(checks,1);
+    return {pauses,replies};
+  }
+  assert.deepEqual(await run(),{pauses:[15000],replies:2});
+  assert.equal(logs.filter(line=>line.startsWith('Media readiness')).length,1);
+  assert.match(logs.join(' '),/primary present · chat yes · agent no/);
+  assert.match(logs.join(' '),/qualification 7\/12/);
+  assert.match(logs.join(' '),/backfill scan pending · latency samples absent/);
+  assert.doesNotMatch(logs.join(' '),/sensitive|https:|LordReceipt|test-token|[0-9a-f]{40}/);
+  logs.length=0;
+  assert.deepEqual(await run({on:1,malformed:true}),{pauses:[],replies:1});
+  assert.match(logs.join(' '),/Routing readiness · unavailable/);
+  assert.doesNotMatch(logs.join(' '),/sensitive|99999999/);
+  logs.length=0;
+  const timed=await run({on:99});
+  assert.equal(timed.replies,4);assert.ok(timed.pauses.reduce((a,b)=>a+b,0)<=95000);
+  assert.equal(logs.filter(line=>line.startsWith('Routing readiness')).length,1);
+  assert.deepEqual(await run({on:99,workerLag:true}),{pauses:[15000,15000],replies:3});
+  logs.length=0;
+  assert.deepEqual(await run({on:1,follow:true}),{pauses:[60000],replies:2});
+  assert.equal(logs.filter(line=>line.startsWith('Qualification progress')).length,1);
+  assert.match(logs.join(' '),/Qualification progress · testing · 7\/12/);
+  assert.equal(logs.filter(line=>line.startsWith('Routing readiness')).length,1);
+  logs.length=0;
+  await assert.rejects(run({changed:true}),/changed during/);
+  await assert.rejects(run({challenge:true}),/Cloudflare challenge/);
+  assert.deepEqual(logs,[]);
+});

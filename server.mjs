@@ -9,6 +9,7 @@ import {checkAllowance} from './lib/token-budget.mjs';
 import {release,serviceBuild,releaseBuild,hostReleaseProbe} from './lib/worker-release.mjs';
 import {interfaceDigest,linkedHomes,viewSignals} from './lib/interface-delivery.mjs';
 import {receiptAccess,receiptPath} from './lib/release-receipt.mjs';
+import {releaseReadiness} from './lib/release-readiness.mjs';
 import {releaseReceiptPublicKey} from './lib/release-receipt-pin.mjs';
 import {memberSessions} from './lib/member-sessions.mjs';
 import {stageTimings,routeAudit,receiptSeparation} from './lib/stage-timings.mjs';
@@ -429,8 +430,6 @@ async function performTalk(req,user,d){
 }
 async function chat(req,res,user,data,transient=false) {
   if (!chatEnabled) throw fail(503,'offline');
-  // Reject a stale editor when another tab has changed accounts.
-  if(data.expectedHandle!==undefined&&data.expectedHandle!==user.handle)throw fail(401,'login');
   const id=field(data.requestId,36).toLowerCase();
   if (!requestPattern.test(id)) throw fail(400,'invalid');
   const prompt=field(data.title,2000);
@@ -688,6 +687,7 @@ async function api(req,res,path) {
     if(build?.aligned&&routing.live){
       const {engine,selected}=await creative.status();
       reply.creative={engine,image:!!selected.image,video:!!selected.video};
+      reply.readiness=releaseReadiness(db,build.web);
     }
     return json(res,200,reply);
   }
@@ -1157,6 +1157,11 @@ async function api(req,res,path) {
   }
   if(path==='/api/ad-event'){limit('ad:'+req.socket.remoteAddress,240,60000);return json(res,200,ads.enabled(data.surface)?product.adEvent(user,data):{ok:true});}
   if(!user)throw fail(401,'login');
+  // Reject stale editors before renewing another tab's session or storing
+  // an approved copy. Reconciliation does not use the session-touch block.
+  if(['/api/chat','/api/private-chat','/api/work','/api/agent/reconcile'].includes(path)&&
+     data.expectedHandle!==undefined&&data.expectedHandle!==user.handle)throw fail(401,'login');
+  if(path==='/api/agent/reconcile'&&principal(req)?.id!==user.id)throw fail(401,'login');
   // Keep active long-lived mobile views and editors signed in without
   // renewing via idle polling, public links or requests that set viewer cookies.
   if(['/api/chat','/api/private-chat','/api/work','/api/work-tools','/api/collaboration','/api/watch','/api/studio','/api/lord','/api/custom-agents','/api/account/sessions','/api/skill-library','/api/talk','/api/posts'].includes(path)){

@@ -703,3 +703,64 @@ test('34 a positive signed cost on a strict route stops further free-only dispat
   save({...edit,rebind:true});
   assert.equal(budget.hold('reviewed','a',basic,30,3,now),30);
 });
+
+test('administrators see only aggregate real costs and missing reasons. A month rescan is scoped, confirmed, bounded and audited',async t=>{
+  const {db,finance,call,read,save}=fixture(t);
+  const month=new Date(now).toISOString().slice(0,7);
+  const later=now+3600000;
+  const command={action:'rescanCosts',month,confirm:true};
+  assert.throws(()=>finance.read(outsider,{view:'verification'}),{status:403});
+  assert.throws(()=>finance.write(outsider,command,later),{status:403});
+  for(const d of [{confirm:false},{month:'2026-13'},{url:'private'},{days:500}]){
+    assert.throws(()=>save({...command,...d},later),{status:400});
+  }
+  for(const [work,rate] of [['private-priced',100],['private-gap',null],['private-quote',null],['private-stale',null]]){
+    call(work,'a',{...paid,input:rate});
+  }
+  db.exec("UPDATE token_calls SET status='estimated' WHERE id='private-stale'; INSERT INTO relay_timings VALUES('private-quote',5)");
+  const summary=read('verification',{month},later);
+  assert.equal(summary.history.calls,4);assert.equal(summary.history.matchedUSD,null);
+  assert.equal(summary.history.sources.quote,1);assert.equal(summary.history.sources.admission,1);
+  assert.equal(summary.history.sources.missing,2);assert.equal(summary.history.eligibleNow,1);
+  assert.deepEqual(summary.history.missingReasons,[{reason:'receipt',count:1},{reason:'waiting',count:1}]);
+  assert.equal(summary.latency.before,null);assert.equal(summary.latency.delta,null);
+  assert.doesNotMatch(JSON.stringify(summary),/private-|salma|omar|agent|Starter|Plus/);
+  save(command,later);
+  assert.throws(()=>save(command,later+1),{code:'scan_busy'});
+  assert.equal(db.prepare("SELECT target FROM audit WHERE action='finance-rescanCosts'").get().target,month);
+  assert.equal(read('verification',{month},later).history.run.state,'running');
+  assert.equal(read('verification',{month},later+86400001).history.run.state,'expired');
+});
+
+test('verification compares equal elapsed windows at the actual web release or explicit UTC cutoff and excludes straddlers',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'finance-check-'));
+  t.after(()=>rmSync(dir,{force:true,recursive:true}));
+  const {db,finance,read}=fixture(t,join(dir,'check.sqlite'));
+  const cutoff=Date.UTC(2026,10,20),end=cutoff+3600000;
+  db.prepare('INSERT INTO finance_web_release VALUES(1,?,?)').run('a'.repeat(40),cutoff);
+  const write=db.prepare('INSERT INTO chat_latency VALUES(?,?,?,?,?)');
+  for(let i=1;i<=20;i++){
+    write.run('secret-old-'+i,cutoff-1500000+i,1000*i,1100*i,i%2);
+    write.run('secret-new-'+i,cutoff+1500000+i,500*i,600*i,i%2);
+    db.prepare('INSERT INTO chat_latency_ingress VALUES(?,?)').run('secret-new-'+i,400*i);
+  }
+  write.run('crossed',cutoff+50,10,100,1);
+  write.run('malformed',cutoff+50,1000,500,0);
+  write.run('outside',cutoff-3700000,55000,65000,0);
+  const q={month:'2026-11',view:'verification',days:'2'};
+  const {latency:l}=await finance.readAsync(op,q,end);
+  assert.equal(l.source,'web');assert.equal(l.cutoff,cutoff);assert.equal(l.web.revision,'aaaaaaaaaa');
+  assert.equal(l.before.start,cutoff-3600000);assert.equal(l.after.end,end);
+  assert.equal(l.before.count,20);assert.equal(l.after.count,20);
+  assert.equal(l.before.p95,19000);assert.equal(l.after.p95,9500);
+  assert.equal(l.before.totalP95,20900);assert.equal(l.after.totalP95,11400);
+  assert.equal(l.before.gatewayP95,null);assert.equal(l.after.gatewayP95,7600);
+  assert.equal(l.after.excluded,2);assert.equal(l.after.preparation[1].count,10);
+  assert.equal(l.delta,-9500);assert.equal(l.month.count,42);
+  assert.doesNotMatch(JSON.stringify(l),/secret-/);
+  const manual=read('verification',{...q,cutoff:String(end-1000)},end).latency;
+  assert.equal(manual.source,'manual');assert.equal(manual.delta,null);assert.equal(manual.after.p95,null);
+  for(const args of [{cutoff:'123'},{cutoff:end+1},{cutoff:'not-a-date'},{days:0},{days:31}]){
+    assert.throws(()=>read('verification',{...q,...args},end),{status:400});
+  }
+});

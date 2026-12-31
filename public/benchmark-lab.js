@@ -48,6 +48,14 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
       routing.append(el('strong',tr('الاتصالات النشطة من إجمالي المسجلة، بما فيها خارج الكومبوهات','Enabled / configured connections, including outside combos')),
         el('p',lab.providers.map(p=>p.name+' '+p.active+'/'+p.total).join(' · ')||'—'));
     }
+    if(lab.rollout){
+      const r=lab.rollout;
+      const pools=(chat,agent)=>channel([...(chat?['chat']:[]),...(agent?['agent']:[])]);
+      routing.append(el('strong',tr('آخر فحص للتوجيه بعد النشر','Latest deployment routing check')),
+        el('p',tr('نقل مسار الشات','Chat extension')+' · '+r.primary+' · '+pools(r.chat,r.agent)),
+        el('p',tr('اختبار المزوّد الإضافي','Additional provider test')+' · '+r.secondary+' · '+pools(r.secondaryChat,r.secondaryAgent)+
+          ' · '+r.passed+'/'+r.trials+' '+tr('محاولة ناجحة','trials passed')));
+    }
     function control(item,restore){
       const b=el('button',restore?tr('استعادة في الكومبو','Restore to combos'):tr('إيقاف مؤقت في الكومبو','Pause in combos'));
       b.type='button';

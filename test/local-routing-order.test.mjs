@@ -253,3 +253,78 @@ test('the prior qualification survives removal of an isolated candidate without 
  assert.equal(reserveLab(db),undefined);
  assert.equal(status().secondaryAgent,false);
 });
+
+async function missingEvidence(t,{kind='reasoning',error='http-503',score=null}={}){
+ const env=existingChatCheck(t,false),{db,pulse,status}=env;
+ await pulse();await pulse();
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   const job=reserveLab(db);
+   const gap=job.kind===kind&&job.round===2;
+   const value={kind:job.kind,round:job.round,score:gap?score:1,ms:20,input:30,output:1,calls:1,priced:0,nanoUSD:0,metered:1};
+   if(gap&&error)value.error=error;
+   finishLab(db,job,value);applyRouteOrder(db,new Set());
+ }
+ return env;
+}
+test('re-measure a single missing read-only HTTP outcome without superseding the original run or extending grants',async t=>{
+ const {db,pulse,read,status}=await missingEvidence(t);
+ const original=db.prepare('SELECT * FROM lord_lab').get();
+ const until=db.prepare('SELECT until FROM lord_lab_grant').get().until;
+ assert.equal(status().secondary,'failed');
+ const chat=read('chat');
+ await pulse();
+ assert.equal(status().recheck.state,'pending');
+ assert.equal(reserveLab(db),undefined);
+ await pulse();
+ const job=reserveLab(db);
+ assert.equal(job.kind,'reasoning');assert.equal(job.round,2);assert.equal(job.slots.length,1);
+ assert.equal(reserveLab(db),undefined);
+ assert.equal(finishLab(db,job,{kind:job.kind,round:job.round,score:1,calls:1,ms:2,metered:1,priced:0,nanoUSD:0,input:4,output:1}),true);
+ applyRouteOrder(db,new Set());
+ assert.equal(status().secondary,'passed');assert.equal(status().secondaryAgent,true);
+ assert.equal(status().passed,24);assert.equal(status().graded,24);
+ assert.equal(status().recheck.originalPassed,23);assert.equal(status().recheck.state,'completed');
+ assert.deepEqual(read('chat'),chat);
+ assert.equal(read('agent').models.filter(m=>m.model===candidate).length,1);
+ assert.deepEqual(db.prepare('SELECT * FROM lord_lab WHERE id=?').get(original.id),original);
+ assert.equal(db.prepare('SELECT until FROM lord_lab_grant').get().until,until);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_budget').get().n,25);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_test_pool').get().n,0);
+ await pulse();assert.equal(reserveLab(db),undefined);
+});
+for(const [name,opts] of [
+ ['bad score',{error:null,score:0}],['tool turn',{kind:'delegate'}],['unknown delivery',{error:'transport'}],
+ ['timeout',{error:'timeout'}],['unexpected status',{error:'http-501'}]
+])test('no supplemental request for '+name,async t=>{
+ const {db,pulse,status}=await missingEvidence(t,opts);await pulse();await pulse();
+ assert.equal(status().recheck,undefined);assert.equal(reserveLab(db),undefined);
+ assert.equal(db.prepare("SELECT count(*) n FROM lord_test_pool").get().n,0);
+});
+test('a second HTTP failure remains visible and cannot re-arm the request',async t=>{
+ const {db,pulse,status}=await missingEvidence(t);
+ await pulse();await pulse();
+ const job=reserveLab(db);
+ finishLab(db,job,{kind:job.kind,round:job.round,score:null,error:'http-502',calls:1,ms:2,metered:0,priced:0,nanoUSD:0,input:0,output:0});
+ applyRouteOrder(db,new Set());
+ assert.equal(status().secondary,'failed');assert.equal(status().recheck.reason,'http-503');
+ assert.equal(status().issues[0].reason,'http-502');
+ for(let i=0;i<3;i++)await pulse();
+ assert.equal(status().secondaryAgent,false);assert.equal(reserveLab(db),undefined);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_lab').get().n,2);
+});
+test('a changed account or missing permit cannot pick up the original evidence',async t=>{
+ const {db,pulse,status}=await missingEvidence(t);
+ db.exec("UPDATE provider_connections SET is_active=0 WHERE id='pin3'");
+ await pulse();await pulse();
+ assert.equal(status().recheck,undefined);assert.equal(reserveLab(db),undefined);
+ assert.equal(status().secondaryAgent,false);
+});
+test('a lost supplemental lease records a stop and never dispatches another request',async t=>{
+ const {db,pulse,status}=await missingEvidence(t);
+ await pulse();await pulse();
+ const job=reserveLab(db);assert.ok(job);
+ db.prepare('UPDATE lord_lab SET lease=? WHERE id=?').run(Date.now()-1,job.id);
+ assert.equal(reserveLab(db),undefined);applyRouteOrder(db,new Set());
+ await pulse();assert.equal(status().recheck.state,'stopped');
+ assert.equal(status().secondaryAgent,false);assert.equal(reserveLab(db),undefined);
+});

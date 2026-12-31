@@ -340,3 +340,74 @@ test('an isolated decline retains operator detail while the monitor gets only a 
   assert.equal(operatorRollout({...summary,passed:22,graded:22,issues:[issue,issue]}).issues,undefined);
   assert.equal(safeReadiness({revision:1,routing:{...summary,secondary:'failed-unknown-http'}}).routing,null);
 });
+
+test('a supplemental single-turn attempt preserves the original gap for operators only',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {operatorRollout,releaseReadiness,safeReadiness}=await import('../lib/release-readiness.mjs');
+  const {readLab}=await import('../lib/evaluation-link.mjs');
+  const db=new DatabaseSync(':memory:'),web='c'.repeat(40),now=1700000000000;
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE finance_web_release(id INTEGER PRIMARY KEY,revision,observed);
+    CREATE TABLE evaluation_status(id INTEGER PRIMARY KEY,at,report);
+    INSERT INTO finance_web_release VALUES(1,'${web}',${now-10000})`);
+  const project=rollout=>{
+    const lab=readLab({version:1,token:'a'.repeat(64),total:0,remaining:0,candidates:[],rollout},now);
+    assert.deepEqual(lab.rollout,operatorRollout(rollout));
+    db.prepare('INSERT OR REPLACE INTO evaluation_status VALUES(1,?,?)').run(now,JSON.stringify({lab}));
+    const result=releaseReadiness(db,web,now);
+    assert.deepEqual(safeReadiness(result),result);
+    assert.doesNotMatch(JSON.stringify(result),/http-503|original|issues|graded|round|"reason"|"kind"|private|"recheck"/);
+    return result.routing;
+  };
+  const issue={kind:'reasoning',round:2,reason:'http-503'};
+  const original={...issue,originalPassed:23,originalTrials:24,originalGraded:23};
+  const before={...routingSample,trials:24,passed:23,graded:23,issues:[issue]};
+  for(const [state,secondary] of [['pending','testing'],['stopped','blocked']]){
+    const report={...before,secondary,recheck:{...original,state}};
+    assert.deepEqual(operatorRollout(report).recheck,report.recheck);
+    assert.equal(project(report).secondary,secondary);
+  }
+  const recheck={...original,state:'completed'};
+  const after={...before,secondary:'passed',passed:24,graded:24,issues:[],recheck,debug:'private'};
+  assert.deepEqual(operatorRollout(after).recheck,recheck);
+  const published=project(after);
+  assert.deepEqual(published,{...routingSample,secondary:'passed-recheck',passed:24,trials:24});
+  assert.equal(project({...after,recheck:undefined}).secondary,'passed');
+  assert.equal(project({...after,secondary:'partial'}).secondary,'partial');
+  assert.equal(project({...before,secondary:'failed',recheck}).secondary,'failed-reasoning-http');
+  assert.equal(project({...before,graded:24,secondary:'failed',issues:[{...issue,reason:'answer'}],recheck}).secondary,
+    'failed-reasoning-answer');
+  assert.equal(operatorRollout(published),null);
+  assert.equal(safeReadiness({revision:1,routing:{...published,recheck}}).routing.recheck,undefined);
+  for(const bad of [{passed:23},{trials:12,passed:12},{trials:25,passed:25},{trials:48,passed:48},
+    {primary:'passed-recheck'},{secondary:'passed-recheck-http-503'}])
+    assert.equal(safeReadiness({revision:1,routing:{...published,...bad}}).routing,null);
+});
+
+test('supplemental evidence requires an exact transient failure and a single valid missing slot',async()=>{
+  const {operatorRollout}=await import('../lib/release-readiness.mjs');
+  const report={...routingSample,trials:24,passed:24,graded:24,issues:[],secondary:'passed'};
+  const retry={kind:'json',round:2,reason:'http-502',originalPassed:23,originalGraded:23,originalTrials:24,state:'completed'};
+  const read=(input,patch={})=>operatorRollout({...report,...patch,recheck:input})?.recheck;
+  for(const kind of ['arabic','egyptian','reasoning','coding','json'])
+    for(const reason of ['http-408','http-500','http-502','http-503','http-504']){
+      const valid={...retry,kind,reason,round:3,originalTrials:36,originalPassed:35,originalGraded:35};
+      assert.deepEqual(read(valid,{trials:36,passed:36,graded:36}),valid);
+    }
+  for(const bad of [null,[],[retry],'private',{},...Object.keys(retry).map(key=>{
+    const copy={...retry};delete copy[key];return copy;
+  }),...[{state:'skipped'},{state:'pending'},{state:'stopped'},{kind:'sites'},{kind:'tools'},{kind:'delegate'},
+    {round:'2'},{round:0},{round:3},{reason:'timeout'},{reason:'answer'},{reason:'http-429'},{reason:'http-501'},
+    {reason:'http-403'},{reason:'http-502 private'},{raw:'private'},{originalPassed:22},{originalGraded:24},
+    {originalTrials:'24'},{originalTrials:36,originalPassed:35,originalGraded:35}].map(b=>({...retry,...b}))])
+    assert.equal(read(bad),undefined);
+  for(const n of [12,21,25,35,37])
+    assert.equal(read({...retry,round:1,originalTrials:n,originalGraded:n-1,originalPassed:n-1},
+      {trials:n,passed:n,graded:n}),undefined);
+  const issue={kind:'json',round:2,reason:'http-502'};
+  const missing={passed:23,graded:23,secondary:'testing'};
+  for(const different of [{kind:'arabic'},{round:1}])
+    assert.equal(read(retry,{...missing,issues:[{...issue,...different}]}),undefined);
+  assert.equal(read({...retry,state:'pending'},{...missing,issues:[{...issue,reason:'http-503'}]}),undefined);
+  assert.equal(read(retry,{...missing,passed:22,graded:22,issues:[issue,{...issue,round:1}]}),undefined);
+});

@@ -1004,7 +1004,9 @@ async function api(req,res,path) {
       }
       // Same owner, source, exporter and rate limits as the actual download.
       // A fingerprint describes the current bytes, not the review status.
-      const manifest=(body,format)=>json(res,200,{format,bytes:body.length,sha256:hash(body),resultSha256:hash(out.result)});
+      const manifest=(body,format)=>json(res,200,{format,bytes:body.length,sha256:hash(body),
+        resultSha256:hash(out.beforeReferences??out.result),
+        ...(out.beforeReferences!=null?{appendix:'references'}:{})});
       const compare=q.get('manifest')==='1';
       if(q.has('as')){
         const as=q.get('as');

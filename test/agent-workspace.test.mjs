@@ -106,8 +106,28 @@ async function workspace(t,{brokerEnabled=true,paused=false,cap=5,mode='inline'}
     const mismatch=await api(a,'/api/agent/artifact?id='+id+'&as='+(format==='xlsx'?'docx':'xlsx'));
     assert.ok([400,404].includes(mismatch.status));
   }
-  return {a,b,api,json,calls,complete,office};
+  return {a,b,api,json,calls,complete,office,dbPath:path};
 }
+
+test('research compares the complete TXT and DOCX with references but binds review to the answer alone',async t=>{
+  const {a,b,api,json,complete,dbPath}=await workspace(t);
+  const {id}=await json(a,'/api/work',{mode:'agent',title:'Research note',run:true,format:'txt',requestId:randomUUID()});
+  const {result}=await complete(a,id);
+  const db=new DatabaseSync(dbPath);
+  try{
+    const plan={source:'research',sources:[{title:'Original source',url:'https://example.org/'}]};
+    db.prepare('INSERT INTO task_controls(job,plan) VALUES(?,?) ON CONFLICT(job) DO UPDATE SET plan=excluded.plan').run(id,JSON.stringify(plan));
+  }finally{db.close()}
+  const sha=data=>createHash('sha256').update(data).digest('hex');
+  for(const format of ['txt','docx']){
+    const path='/api/agent/artifact?id='+id+(format==='docx'?'&as=docx':'');
+    const file=Buffer.from(await (await api(a,path)).arrayBuffer());
+    if(format==='txt')assert.ok(file.toString().includes(result+'\n\nالمصادر\n[1] Original source'));
+    assert.equal((await api(b,path+'&manifest=1')).status,404);
+    const meta=await json(a,path+'&manifest=1');
+    assert.deepEqual(meta,{format,bytes:file.length,sha256:sha(file),resultSha256:sha(result),appendix:'references'});
+  }
+});
 
 test('direct runs deduplicate submissions, send only selected references and export owner-only files',async t=>{
   const {a,b,api,json,calls,complete,office}=await workspace(t);

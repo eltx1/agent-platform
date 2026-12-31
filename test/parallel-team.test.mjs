@@ -562,3 +562,71 @@ test('old signed child receipts are pinned on first reuse and a pending stop nev
   assert.throws(()=>f.ctl.claim({id:'j',updated:3}),{status:409});
   assert.equal(f.db.prepare('SELECT count(*) n FROM task_team_turns').get().n,3);
 });
+
+test('lower automatic role budgets constrain the complete input and output at each signed reservation',async t=>{
+  const plan=make();
+  for(const p of plan.parts)p.limit=32768;
+  const f=fixture(t,plan);
+  f.db.exec(`CREATE TABLE IF NOT EXISTS agent_adaptive(job TEXT PRIMARY KEY,level TEXT);
+    INSERT INTO agent_adaptive(job,level) VALUES('j','extended');
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',8192,'$.lead',16384)`);
+  const [first,second,leader]=f.grants;
+  const denied=await f.select(first.ticket,9000);
+  assert.equal(denied.quota,true);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM token_calls').get().n,0);
+  assert.equal(f.ctl.info('j').control.parts[0].available,8192);
+  const child=await f.select(second.ticket,8100);
+  assert.equal(child.limit,92);
+  await f.settle(child.call);
+  finishPart(f.db,'j',2,plan,{attempt:2,ticket:second.ticket,text:'note'});
+  // A completed sibling is reusable. Simulate a separate lead reservation
+  // by explicitly excluding the blocked part on a fresh attempt.
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true});
+  f.db.exec("UPDATE agent_jobs SET state='running',updated=3 WHERE id='j'");
+  const retry=f.ctl.claim({id:'j',updated:3});
+  assert.deepEqual(retry.map(r=>r.role),[first.role,leader.role]);
+  await f.ctl.act('a',{id:'j',attempt:3,action:'stop',part:first.role});
+  const synthesis=await f.select(retry[1].ticket,16300);
+  assert.equal(synthesis.limit,84);
+  assert.equal(f.db.prepare("SELECT reserved FROM token_calls WHERE status='held'").get().reserved,16384);
+});
+
+test('automatic role budgets keep earlier usage across a downgrade and reject an oversized lead without a hold',async t=>{
+  const plan=make();
+  for(const p of plan.parts)p.limit=16384;
+  const f=fixture(t,plan);
+  f.db.exec(`CREATE TABLE IF NOT EXISTS agent_adaptive(job TEXT PRIMARY KEY,level TEXT);
+    INSERT INTO agent_adaptive(job,level) VALUES('j','complex');
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',16384,'$.lead',16384)`);
+  for(const [i,{ticket}] of f.grants.slice(0,2).entries()){
+    const child=await f.select(ticket,500);
+    await f.settle(child.call); // 120 actual tokens per specialist
+    finishPart(f.db,'j',2,plan,{attempt:2,ticket,text:i?'saved':''});
+  }
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true});
+  f.db.exec(`UPDATE agent_jobs SET state='running',updated=3 WHERE id='j';
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',8192,'$.lead',8192)`);
+  const [retry,leader]=f.ctl.claim({id:'j',updated:3});
+  const child=await f.select(retry.ticket,8000);
+  assert.equal(child.limit,72);
+  await f.settle(child.call);
+  finishPart(f.db,'j',3,f.ctl.plan('j'),{attempt:3,ticket:retry.ticket,text:'retried'});
+  assert.equal((await f.select(leader.ticket,8192)).quota,true);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM token_calls WHERE status='held'").get().n,0);
+  assert.equal(f.ctl.info('j').control.parts.at(-1).available,8192);
+});
+
+test('manual role budgets stay independent and auto upgrades cannot enlarge a planned grant',async t=>{
+  const plan=make();
+  plan.parts[0].limit=16384;
+  const manual=fixture(t,plan);
+  manual.db.exec("UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',8192)");
+  assert.equal((await manual.select(manual.grants[0].ticket,9000)).limit,512);
+  const auto=fixture(t);
+  auto.db.exec(`CREATE TABLE IF NOT EXISTS agent_adaptive(job TEXT PRIMARY KEY,level TEXT);
+    INSERT INTO agent_adaptive(job,level) VALUES('j','extended');
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',32768)`);
+  assert.equal((await auto.select(auto.grants[1].ticket,8100)).limit,92);
+});

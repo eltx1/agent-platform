@@ -1257,14 +1257,17 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
           if(meta?.format!==format||meta.resultSha256!==receipt.sha256||!Number.isSafeInteger(meta.bytes)||
             meta.bytes<1||!/^[a-f0-9]{64}$/.test(meta.sha256))throw Error('unbound');
           const match=file.size===meta.bytes&&await sha256(await file.arrayBuffer())===meta.sha256;
-          if(current())output.textContent=match?
-            tr('الملف مطابق للتنزيل الحالي من النص المُراجع.','File matches the current export of the reviewed text.'):
-            tr('الملف مختلف عن التنزيل الحالي.','File differs from the current download.');
+          if(!current())return;
+          if(!match)output.textContent=tr('الملف مختلف عن التنزيل الحالي.','File differs from the current download.');
+          else if(meta.appendix==='references')output.textContent=tr(
+            'الملف مطابق للتنزيل الحالي بمراجعه. الإيصال يخص نص الإجابة قبل إرفاق المصادر.',
+            'File matches the current download with references. The receipt covers the answer before references were added.');
+          else output.textContent=tr('الملف مطابق للتنزيل الحالي من النص المُراجع.','File matches the current export of the reviewed text.');
         }catch{
           if(current())output.textContent=tr('تعذّرت مطابقة التنزيل مع النص المُراجع.','Cannot bind this download to the reviewed text.');
         }
       };
-      proof.append(element('p',tr('المقارنة على جهازك دون رفع الملف.','The comparison stays on your device. No upload.')),
+      proof.append(element('p',tr('اختار تنزيل المهمة الأصلي. المقارنة على جهازك دون رفع الملف.','Choose the original task download. The comparison stays on your device. No upload.')),
         button(label,()=>{if(visible())picker.click()}),picker,output);
     }
     section.append(proof);

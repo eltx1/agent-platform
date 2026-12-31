@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {evaluationLink} from '../lib/evaluation-link.mjs';
-import {historicalQuotes,exchange} from '../lib/model-evals.mjs';
+import {historicalQuotes,exchange,gatewaySpend} from '../lib/model-evals.mjs';
+import {setupGatewaySpend,noteGatewaySpend} from '../lib/gateway-spend.mjs';
 import {historicalRequest,acceptHistorical,historicalSchema,historyCoverage,queueHistorical} from '../lib/historical-estimates.mjs';
 import {performanceSchema} from '../lib/model-performance.mjs';
 import {priceEvidenceSQL} from '../lib/price-evidence.mjs';
@@ -161,6 +162,226 @@ function nativeFixture(t){
   const read=()=>db.prepare('SELECT * FROM ai_omni_costs').all();
   return {db,omni,report,read};
 }
+
+function unlinkedFixture(t){
+  const prior=process.env.LORD_ARCHIVE_LEDGER_ESTIMATES;
+  delete process.env.LORD_ARCHIVE_LEDGER_ESTIMATES;
+  t.after(()=>{
+    if(prior===undefined)delete process.env.LORD_ARCHIVE_LEDGER_ESTIMATES;
+    else process.env.LORD_ARCHIVE_LEDGER_ESTIMATES=prior;
+  });
+  const data=nativeFixture(t);
+  data.omni.exec(`CREATE INDEX ledger_time ON request_cost_ledger(api_key_id,timestamp);
+    UPDATE usage_history SET provider_cost_usd=NULL,calculated_cost_usd=NULL;
+    ALTER TABLE call_logs ADD COLUMN tokens_cache_read INTEGER;
+    ALTER TABLE request_cost_ledger ADD COLUMN tokens_cache_read INTEGER NOT NULL DEFAULT 0;
+    UPDATE request_cost_ledger SET request_id='private-trace',amount_usd=.0012345678;`);
+  setupGatewaySpend(data.db);
+  noteGatewaySpend(data.db,gatewaySpend(data.omni,now),now);
+  return data;
+}
+
+test('only fresh positive gateway ledger totals for the unpriced month enable archive estimates on an existing lease',t=>{
+  const {db,omni}=unlinkedFixture(t);
+  const lease=(enabled,time=now)=>{
+    db.exec('SAVEPOINT lease');
+    const req=historicalRequest(db,time,2);
+    assert.ok(req);
+    assert.equal(req.ledgerEstimates,enabled?true:undefined);
+    assert.equal(historicalRequest(db,time,2),null);
+    db.exec('ROLLBACK TO lease;RELEASE lease');
+  };
+  lease(true);
+  lease(false,now+86400001);
+  process.env.LORD_ARCHIVE_LEDGER_ESTIMATES='0';
+  lease(false);
+  delete process.env.LORD_ARCHIVE_LEDGER_ESTIMATES;
+  db.exec("INSERT INTO relay_timings VALUES('one',123)");
+  lease(false);
+  db.exec('DELETE FROM relay_timings;DELETE FROM gateway_spend');
+  lease(false);
+  // A different month and a zero placeholder are both unusable.
+  omni.exec("UPDATE request_cost_ledger SET timestamp='2026-10-31T23:00:00.000Z'");
+  noteGatewaySpend(db,gatewaySpend(omni,now),now);
+  lease(false);
+  omni.exec(`UPDATE request_cost_ledger SET timestamp='${new Date(at-100).toISOString()}',amount_usd=0`);
+  noteGatewaySpend(db,gatewaySpend(omni,now+1),now+1);
+  lease(false,now+1);
+  // This is the prior month in the fresh signed snapshot across rollover.
+  const rollover=Date.UTC(2026,11,1,0,1);
+  omni.exec('UPDATE request_cost_ledger SET amount_usd=.01');
+  noteGatewaySpend(db,gatewaySpend(omni,rollover),rollover);
+  lease(true,rollover);
+  db.exec('DROP TABLE gateway_spend');
+  lease(false);
+});
+
+test('signed archive can recover an unlinked trace as a forecast only and later promote an exact receipt',async t=>{
+  const {db,omni,read}=unlinkedFixture(t);
+  let clock=now;
+  t.mock.method(Date,'now',()=>clock);
+  const key=process.env.CHAT_GATEWAY_KEY;
+  const link=evaluationLink(db,key,()=>[],()=>assert.fail('unexpected live ingest'));
+  const send=async(_,opts)=>Response.json(link.accept(JSON.parse(opts.body)));
+  const request=historicalRequest(db,clock,2);
+  assert.equal(request.ledgerEstimates,true);
+  const historical=historicalQuotes(omni,request,clock);
+  assert.equal(historical.records[0].length,4);
+  assert.deepEqual(historical.estimates[0].slice(0,3),[0,'provider/model',1234568]);
+  assert.doesNotMatch(JSON.stringify(historical),/private-trace|account-secret|connection-secret|correlation-X|synthetic-gateway-key/);
+  await assert.rejects(exchange('wrong-key',{historical},send));
+  const coverage=()=>historyCoverage(db,at-1000,now,clock);
+  assert.equal(coverage().sources.missing,1);
+  await exchange(key,{historical},send);
+  await exchange(key,{historical},send);
+  assert.equal(read().length,0);
+  assert.equal(coverage().matched,0);
+  assert.equal(coverage().matchedUSD,null);
+  assert.equal(coverage().sources.quote,1);
+  assert.deepEqual(coverage().ledgerEstimates,{count:1,usd:'0.001234568'});
+  assert.equal(db.prepare('SELECT cost FROM ai_ledger').get().cost,null);
+  assert.equal(db.prepare('SELECT charged FROM token_calls').get().charged,20);
+  const {joins,cost,quote}=priceEvidenceSQL(db);
+  const amounts=()=>({...db.prepare(`SELECT ${cost} cost,${quote} quote FROM ai_ledger l ${joins}`).get()});
+  assert.deepEqual(amounts(),{cost:null,quote:1234568});
+  db.exec("INSERT INTO relay_timings VALUES('one',456)");
+  assert.deepEqual(amounts(),{cost:null,quote:456});
+  assert.equal(coverage().ledgerEstimates.count,0);
+  db.exec('DELETE FROM relay_timings');
+  // The archive cursor wraps after reaching the start of the recording period.
+  clock+=60001;
+  assert.equal(historicalRequest(db,clock,2),null);
+  clock+=3600001;
+  omni.exec('UPDATE usage_history SET provider_cost_usd=0');
+  const next=historicalRequest(db,clock,2);
+  assert.equal(next.ledgerEstimates,undefined);
+  const exact=historicalQuotes(omni,next,clock);
+  assert.equal(exact.estimates,undefined);
+  await exchange(key,{historical:exact},send);
+  assert.equal(read()[0].source,'provider');
+  assert.deepEqual(amounts(),{cost:0,quote:null});
+  assert.equal(coverage().ledgerEstimates.count,0);
+  assert.equal(coverage().confirmedZero,1);
+});
+
+test('archive trace estimates need two-way uniqueness, split agreement, trusted positive price and independent IDs',t=>{
+  const {db,omni}=unlinkedFixture(t);
+  const request=historicalRequest(db,now,2);
+  const estimate=()=>historicalQuotes(omni,request,now)?.estimates;
+  assert.equal(estimate().length,1);
+  const late=new Date(at+2100).toISOString(),edge=new Date(at+4300).toISOString();
+  for(const sql of [
+    'DROP INDEX ledger_time',
+    'UPDATE request_cost_ledger SET amount_usd=0',
+    'UPDATE request_cost_ledger SET amount_usd=0.0000000001',
+    'UPDATE request_cost_ledger SET success=0',
+    'UPDATE request_cost_ledger SET tokens_cache_read=1',
+    'UPDATE call_logs SET tokens_cache_read=1',
+    "UPDATE request_cost_ledger SET usage_evidence='malformed'",
+    "UPDATE request_cost_ledger SET usage_evidence='{\"input\":{\"source\":\"estimated\"}}'",
+    "UPDATE request_cost_ledger SET api_key_id='foreign'",
+    "UPDATE request_cost_ledger SET provider='other'",
+    "UPDATE request_cost_ledger SET model='other'",
+    "UPDATE request_cost_ledger SET tokens_input=1",
+    "UPDATE request_cost_ledger SET request_id=''",
+    "UPDATE request_cost_ledger SET request_id='correlation-X'",
+    "UPDATE usage_history SET provider_cost_usd=0",
+    "INSERT INTO request_cost_ledger SELECT * FROM request_cost_ledger;UPDATE request_cost_ledger SET request_id='other',success=0 WHERE rowid=2",
+    "INSERT INTO request_cost_ledger SELECT * FROM request_cost_ledger;UPDATE request_cost_ledger SET timestamp='2020-01-01' WHERE rowid=2",
+    "INSERT INTO request_cost_ledger SELECT * FROM request_cost_ledger;UPDATE request_cost_ledger SET request_id='correlation-X',model='other' WHERE rowid=2",
+    "INSERT INTO call_logs SELECT * FROM call_logs; UPDATE call_logs SET correlation_id='private-trace',model='other' WHERE rowid=2",
+    `UPDATE request_cost_ledger SET timestamp='${late}';INSERT INTO call_logs SELECT * FROM call_logs;
+      UPDATE call_logs SET correlation_id='other',timestamp='${edge}',connection_id='other',status=500 WHERE rowid=2`,
+  ]){
+    omni.exec('SAVEPOINT trial');omni.exec(sql);
+    assert.equal(estimate(),undefined,sql);
+    assert.ok(historicalQuotes(omni,request,now)?.count>0,sql);
+    omni.exec('ROLLBACK TO trial; RELEASE trial');
+  }
+  assert.equal(historicalQuotes(omni,{...request,recent:true},now).estimates,undefined);
+  assert.equal(historicalQuotes(omni,{...request,ledgerEstimates:false},now).estimates,undefined);
+  assert.equal(historicalQuotes(omni,{...request,version:1},now).estimates,undefined);
+});
+
+test('archive estimate validation rejects duplicate and malformed hints before consuming the signed lease',t=>{
+  const {db,report}=unlinkedFixture(t);
+  const r=report(),[index,name,amount,digest,trace]=r.estimates[0];
+  for(const estimates of [null,{},[[]],[r.estimates[0],r.estimates[0]],[[index+1,name,amount,digest,trace]],
+    [[index,name,amount,digest,digest]],[[index,name,amount,digest,'unhashed']],[[index,name,0,digest,trace]],
+    [[index,name,1.5,digest,trace]],[[index,'unknown',amount,digest,trace]]]){
+    acceptHistorical(db,{...r,estimates},now);
+    assert.equal(db.prepare('SELECT used FROM historical_scan WHERE id=2').get().used,0);
+  }
+  db.exec('SAVEPOINT disabled');
+  process.env.LORD_ARCHIVE_LEDGER_ESTIMATES='0';
+  acceptHistorical(db,r,now);
+  assert.equal(db.prepare('SELECT used FROM historical_scan WHERE id=2').get().used,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM historical_ledger_estimates').get().n,0);
+  db.exec('ROLLBACK TO disabled; RELEASE disabled');
+  delete process.env.LORD_ARCHIVE_LEDGER_ESTIMATES;
+  db.prepare("INSERT INTO historical_receipts VALUES(?,'one',?,?)").run(trace,at,amount);
+  acceptHistorical(db,r,now);
+  assert.equal(db.prepare('SELECT count(*) n FROM historical_ledger_estimates').get().n,0);
+  assert.deepEqual(historyCoverage(db,at-1000,now,now).missingReasons,[{reason:'duplicate',count:1}]);
+});
+
+test('provider charge in micro-dollars is exact on a signed v2 call log, behind nullable usage snapshots',t=>{
+  const {db,omni,read}=unlinkedFixture(t);
+  const evidence=JSON.stringify({input:{source:'reported'},output:{source:'reported'}});
+  omni.exec(`ALTER TABLE call_logs ADD COLUMN buyer_cost_micro INTEGER DEFAULT NULL;
+    UPDATE call_logs SET buyer_cost_micro=17155,usage_evidence='${evidence}'`);
+  const lease=historicalRequest(db,now,2);
+  const report=()=>historicalQuotes(omni,lease,now);
+  const value=()=>{const r=report().records[0];return [r[5],r[7]]};
+  assert.deepEqual(value(),[171550000,'provider']);
+  assert.equal(report().estimates,undefined);
+  omni.exec('UPDATE usage_history SET provider_cost_usd=0');
+  assert.deepEqual(value(),[0,'provider']);
+  omni.exec('UPDATE usage_history SET provider_cost_usd=NULL,calculated_cost_usd=.000002');
+  assert.deepEqual(value(),[20000,'calculated']);
+  omni.exec('DROP TABLE usage_history');
+  assert.equal(historicalQuotes(omni,{...lease,version:1},now).records[0].length,4);
+  omni.exec('DROP TABLE request_cost_ledger');
+  assert.deepEqual(value(),[171550000,'provider']);
+  acceptHistorical(db,report(),now);
+  assert.equal(read()[0].source,'provider');
+  assert.equal(read()[0].units,171550000);
+  const summary=historyCoverage(db,at-1000,now,now);
+  assert.equal(summary.matchedUSD,'0.0171550000');
+  assert.equal(summary.confirmedZero,0);
+  assert.equal(summary.ledgerEstimates.count,0);
+});
+
+test('untrusted, incomplete, zero, unsuccessful and ambiguous buyer cost records are not provider receipts',t=>{
+  const {db,omni}=unlinkedFixture(t);
+  omni.exec(`ALTER TABLE call_logs ADD COLUMN buyer_cost_micro INTEGER DEFAULT NULL;
+    UPDATE call_logs SET buyer_cost_micro=1,usage_evidence='{"input":{"source":"reported"},"output":{"source":"reported"}}';
+    DELETE FROM request_cost_ledger`);
+  const lease=historicalRequest(db,now,2);
+  for(const sql of [
+    ...['0','NULL','-1','1.5','10000000001',"'invalid'"].map(x=>'UPDATE call_logs SET buyer_cost_micro='+x),
+    'UPDATE call_logs SET usage_evidence=NULL',
+    "UPDATE call_logs SET usage_evidence='malformed'",
+    "UPDATE call_logs SET usage_evidence='{\"input\":{\"source\":\"reported\"},\"output\":{\"source\":\"estimated\"}}'",
+    "UPDATE call_logs SET usage_provenance='estimated'",
+    "UPDATE call_logs SET cache_source='semantic'",
+    'UPDATE call_logs SET status=500',
+    "UPDATE call_logs SET request_type='tool'",
+    "UPDATE call_logs SET correlation_id=NULL",
+    "UPDATE call_logs SET api_key_id='foreign'",
+    'INSERT INTO call_logs SELECT * FROM call_logs',
+    'INSERT INTO usage_history SELECT * FROM usage_history',
+    'UPDATE usage_history SET success=0',
+    "UPDATE usage_history SET usage_provenance='estimated'",
+    "INSERT INTO call_logs SELECT * FROM call_logs;UPDATE call_logs SET correlation_id='other' WHERE rowid=2"
+  ]){
+    omni.exec('SAVEPOINT trial');omni.exec(sql);
+    const r=historicalQuotes(omni,lease,now);
+    assert.ok(r.records.every(x=>x.length===4),sql);
+    assert.equal(r.estimates,undefined,sql);
+    omni.exec('ROLLBACK TO trial; RELEASE trial');
+  }
+});
 
 test('v2 signed bridge prices explicit provider zero, overrides stale quotes and preserves the original charge',async t=>{
   const {db,omni,read}=nativeFixture(t);

@@ -197,6 +197,8 @@ function principal(req) {
 import {setupBrowserEvidence,trackedBrowserControl} from './lib/acceptance-evidence.mjs';
 const routing=tenantRouting(db);
 if(routing.live)setupBrowserEvidence(db);
+import {setupSpeechFeedback,shareSpeechFeedback} from './lib/speech-feedback.mjs';
+setupSpeechFeedback(db);
 const effectiveParallel=e=>!e.agent?0:routing.live&&routing.all&&e.tokens?.enabled?jobLimit(e.code,db):1;
 const chatCapacity=sharedCapacityRead(routing);
 const browser=browserAccess({principal,token,origin,enabled:routing.enabled,allowed:routing.allowed,
@@ -1092,6 +1094,15 @@ async function api(req,res,path) {
     if(value!==undefined)return json(res,200,['/api/posts','/api/thread'].includes(path)?extras.decorate(value,user):value);
   }
   if(req.method!=='POST')throw fail(404,'not_found');
+  if(path==='/api/voice-feedback'){
+    if(!user)throw fail(401,'login');
+    limit('voice-feedback:'+user.id,8,60000);
+    limit('voice-feedback:total',180,60000);
+    const report=await readBody(req,2048);
+    if(principal(req)?.id!==user.id)throw fail(401,'login');
+    if(!chatEnabled||!creative.voice(product.entitlement(user.id,Date.now(),false).code))throw fail(403,'service_disabled');
+    return json(res,200,shareSpeechFeedback(db,report));
+  }
   const data=await readBody(req,user&&path==='/api/collaboration'?420000:user&&path==='/api/chat'?2150000:user&&path==='/api/lord'?320000:path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
   if(path==='/api/admin/registration'){
     if(!product.admin(user)||principal(req)?.id!==user.id)throw fail(403,'forbidden');

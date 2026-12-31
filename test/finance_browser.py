@@ -79,6 +79,7 @@ def check(origin, db_path, billing_secret):
         expect(review).to_contain_text("Handoffs")
         expect(review).to_contain_text("Returns to agent")
         expect(review).to_contain_text("On-device evidence required")
+        expect(review).to_contain_text("No voluntary reports in this period.")
         expect(review).to_contain_text("Access then disconnect")
         expect(review).to_contain_text("Awaiting a signed reading")
         with sqlite3.connect(db_path) as db:
@@ -86,10 +87,15 @@ def check(origin, db_path, billing_secret):
                       "unpriced":1,"usd":"0.0000000297","providerUSD":"0.0000000000"}
             db.execute('INSERT INTO gateway_spend VALUES(1,?,?)',(now,json.dumps([{
               "month":datetime.now(timezone.utc).strftime("%Y-%m"),"history":sample,"ledger":None,"logs":None}])))
+            db.execute("INSERT INTO speech_totals VALUES(?,'ios-web',1,2,1,1700,5,1,1,1,1,1,1,1040,0,0,0,0,0)", (now//86400000,))
         with page.expect_response(lambda r: r.url.endswith("/api/admin/finance?view=operationsSnapshot")) as refreshed:
             review.get_by_role("button", name="Refresh operating review").click()
         assert refreshed.value.ok
         expect(review).to_contain_text("$0.0000000297")
+        expect(review).to_contain_text("iOS browser")
+        expect(review).to_contain_text("20.0%")
+        expect(review).to_contain_text("Device clear / rated")
+        expect(review).to_contain_text("On-device evidence required")
         expect(review).to_contain_text("Read at")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         review.locator("summary").click()
@@ -202,6 +208,8 @@ def check(origin, db_path, billing_secret):
         expect(review).to_contain_text("تنفيذ غير مؤكد")
         expect(review).to_contain_text("إعادة التحكم للإيجنت")
         expect(review).to_contain_text("يحتاج قياسًا على الجهاز")
+        expect(review).to_contain_text("متصفح iOS")
+        expect(review).to_contain_text("تقارير المصري الاختيارية")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         review.locator("summary").click()
         section.get_by_text("الحصص المجانية وحدود المزوّدين", exact=True).click()

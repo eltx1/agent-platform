@@ -74,6 +74,18 @@ test('trusted relay binds usage and exact actions to one owner and one live task
   assert.equal(await release(structuredAction),true);
   assert.equal(await release('[ { "action":"click", "target":{"a":1, "b":2} } ]'),false);
   assert.equal(await release('[{"target":{"b":"2","a":1},"action":"click"}]'),true);
+  // Stop wins both before and after review, including a blank direction.
+  db.exec("CREATE TABLE task_controls(job,attempt,plan,pending);INSERT INTO task_controls VALUES('j',7,NULL,NULL)");
+  const firstStop=await signed({action:'select'});
+  const stopTicket=await signed({action:'result',call:firstStop.call,detail:'read headings'});
+  db.exec("UPDATE task_controls SET pending=''");
+  assert.throws(()=>desk.write('a',{action:'approve',id:stopTicket.ticket}),/stale/);
+  assert.equal((await signed({action:'select'})).stopped,true);
+  db.exec("UPDATE task_controls SET pending=NULL");
+  desk.write('a',{action:'approve',id:stopTicket.ticket});
+  db.exec("UPDATE task_controls SET pending='redirect'");
+  assert.equal((await signed({action:'decision',call:firstStop.call,ticket:stopTicket.ticket})).stopped,true);
+  db.exec("DROP TABLE task_controls");
   // Legacy raw detail hashes must not bypass canonical idempotency.
   db.prepare("UPDATE agent_action_releases SET fingerprint=? WHERE ticket=(SELECT id FROM task_reviews WHERE detail=?)").run('legacy',structuredAction);
   assert.equal(await release('[{"action":"click","target":{"a":1,"b":2}}]'),false);

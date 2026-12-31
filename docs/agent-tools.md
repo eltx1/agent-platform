@@ -42,3 +42,9 @@ Signed settlements retain the plan supplied on each payment event. Manual entrie
 - WebRTC uses a single in-memory web process. Restarting it ends active rooms. Direct connections use STUN, may disclose peer addresses and can fail on restrictive networks. For relay-only media, configure LIVE_TURN_URL and a matching LIVE_TURN_SECRET of at least 32 characters. Verify relay connectivity from separate networks. No server-side recording is enabled.
 - Confirm the R2 CORS rule for https://lordai.net using Work tools → Connections → Test private upload. Verify the processing result. The sample remains private and is subject to the orphan cleanup job. Do not make the bucket public or add wildcard origins.
 - Run the Node test suite under Node 24. Browser acceptance covers document import, sandbox restrictions, live video and voice. The isolated runtime workflow exercises the disposable host, tenant and viewer. Retain the separate production checks for the gateway, browser and signed uploads.
+
+### Single public page and stop behavior
+
+For eligible public reading questions the composer can prepare an editable one-page request. It opens nothing until submission. Interactive browsing has its own history for token estimates. A read of a public document does not establish private browser access.
+
+A pending review is visible across workspace tabs. When a stop or redirect is pending, the viewer hides the approval action. The service rejects approvals and prevents release of browser actions while a stop is pending. A model response that already incurred usage can still settle. Check external effects before resuming a paused task.

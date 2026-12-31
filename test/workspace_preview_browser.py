@@ -58,6 +58,12 @@ def check_live_workspace(browser, origin):
     assert frame.get_attribute("src") is None
     expect(take).to_be_disabled()
     button("Team").click()
+    expect(button("Review action")).to_be_visible()
+    expect(dialog).to_contain_text("Approval needed")
+    page.evaluate("job.control.stopping=true;space.render()")
+    expect(button("Review action")).to_be_hidden()
+    expect(dialog).to_contain_text("Stopping")
+    page.evaluate("delete job.control.stopping;space.render()")
     expect(dialog).to_contain_text("1 / 2")
     expect(dialog).to_contain_text("6 tokens")
     expect(dialog).to_contain_text("35 tokens")
@@ -140,6 +146,10 @@ def check_review_receipt(browser, origin):
     expect(approve).to_be_enabled()
     expect(approve).to_be_disabled()
     expect(dialog.get_by_text("Decision expired",exact=True)).to_be_visible()
+    page.evaluate('''async()=>{task.control={attempt:123,stopping:true};task.review.expires=Date.now()+30000;
+        task.estimate={low:100,high:200};task.effort="balanced";task.tokenUsage={tokens:420};await runs.open(task.id)}''')
+    expect(approve).to_have_count(0)
+    expect(dialog.get_by_text("Usage exceeded",exact=False)).to_be_visible()
     dialog.get_by_role("button",name="Live workspace",exact=True).click()
     expect(page.locator("dialog.task-space")).to_be_visible()
     page.evaluate("window.dispatchEvent(new Event('offline'))")

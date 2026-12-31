@@ -1315,6 +1315,9 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     if(job.estimate&&job.effort){
       const mode=job.effort[0].toUpperCase()+job.effort.slice(1);
       const {low,high}=job.estimate;
+      if(job.tokenUsage?.tokens>high)answer.append(element('small',
+        tr('تجاوز الاستهلاك التقدير الأولي. كل طلب للنموذج ممكن يحسب السياق من جديد، بما فيه نتائج الأدوات.',
+           'Usage exceeded the initial estimate. Each model call can count context again, including tool results.'),'usage-note'));
       answer.append(element('small',mode+tr(' · التقدير قبل التشغيل ',' · Preflight ')+
         '\u2066'+low.toLocaleString(lang())+'–'+high.toLocaleString(lang())+'\u2069'+tr(' توكن',' tokens'),'usage-note'));
     }
@@ -1339,11 +1342,11 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       preview.hidden=true;preview.dir='auto';preview.setAttribute('aria-live','off');
       answer.append(preview);
     }
-    if(job.review){
+    if(job.review&&!job.control?.stopping){
       const item=job.review;
       const panel=element('fieldset',undefined,'run-approval');
       const info=element('pre',item.detail,'file-text');info.dir='auto';
-      const relevant=()=>panel.isConnected&&dialog.open&&selected===job.id&&owner()===session&&detail?.review?.id===item.id;
+      const relevant=()=>panel.isConnected&&dialog.open&&selected===job.id&&owner()===session&&detail?.review?.id===item.id&&!detail?.control?.stopping;
       const deadline=element('small');
       const update=()=>{
         const expired=Date.now()>=item.expires;

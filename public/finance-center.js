@@ -196,7 +196,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       output.append(note(t('ذروة الاستخدام المرصودة لا تحدد الحد الآمن للسيرفر.','Observed peaks cannot establish the safe server limit.')));
       if(cap.partial)output.append(note(t('سجل التزامن جزئي.','Concurrency history is partial.'),true));
     }
-    function checks({quota:q,browser:b,connections}){
+    function checks({quota:q,browser:b,connections,reportedVoice}){
       heading('حماية المجاني','Free-plan coverage');
       const flag=v=>v==null?'—':v?t('مفعّل','Enabled'):t('غير مفعّل','Disabled');
       const ratio=(...values)=>values.map(count).join(' / ');
@@ -223,6 +223,23 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         [t('اختبار الصوت على جهاز فعلي','Physical voice test'),t('يحتاج قياسًا على الجهاز','On-device evidence required')]]);
       output.append(note(t('عدادات التحكم تجمع ردود الخدمة في اليوم الحالي وآخر ستة أيام UTC منذ تفعيل التسجيل. لا تثبت تسجيل الدخول أو رفع ملف.',
         'Control counters cover service replies since tracking began, within today and the prior six UTC days. They do not verify a login or upload.')));
+      heading('تقارير المصري الاختيارية','Opt-in Egyptian Arabic checks');
+      output.append(note(t('آخر ٧ أيام تقويمية UTC. التقارير اختيارية ومصدرها المستخدم. نوع الجهاز غير موثّق. نجاح التشغيل وحده لا يؤكد وضوح الصوت.',
+        'Seven UTC calendar days. Voluntary client reports cannot verify physical devices. Playback completion alone cannot establish clarity.')));
+      const families=[['android-bridge',t('تطبيق Android','Android app')],['ios-bridge',t('تطبيق iOS','iOS app')],
+        ['android-web',t('متصفح Android','Android browser')],['ios-web',t('متصفح iOS','iOS browser')],['browser',t('متصفح آخر','Other browser')]];
+      const rows=families.flatMap(([key,label])=>{
+        const r=reportedVoice?.[key];
+        return r?[[label,n(r.reports),ratio(r.heard,r.mic),r.words?(r.errors*100/r.words).toFixed(1)+'%':'—',
+          r.mic?seconds(r.listenMs/r.mic):'—',ratio(r.devicePlayed,r.device),ratio(r.deviceClear,r.deviceRated),
+          ratio(r.serverPlayed,r.server),ratio(r.serverClear,r.serverRated)]]:[];
+      });
+      if(rows.length)table(output,[t('المسار','Route'),t('تقارير','Reports'),t('تعرف / محاولات','Recognized / attempts'),
+        t('أخطاء الكلمات','Word error rate'),t('متوسط مدة المحاولة بالثواني','Mean listen duration (s)'),
+        t('اكتمال / محاولات الجهاز','Device played / attempts'),t('وضوح / تقييمات الجهاز','Device clear / rated'),
+        t('اكتمال / محاولات الخادم','Server played / attempts'),t('وضوح / تقييمات الخادم','Server clear / rated')],rows);
+      else output.append(note(reportedVoice?t('لم تصل تقارير اختيارية في الفترة.','No voluntary reports in this period.'):
+        t('قراءة التقارير غير متاحة.','Report data unavailable.')));
     }
     let serial=0;
     async function load(){
@@ -432,6 +449,10 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
           ledger:t('سجل تكلفة الموجّه','Router cost ledger'),admission:t('سعر القبول','Admission rate'),
           quote:t('تقدير الموجّه','Router estimate'),tariff:t('تقدير التعريفة','Tariff estimate'),missing:t('بلا سعر أو تقدير','No price or estimate')};
         table(output,[t('المصدر','Source'),t('العدد','Count')],Object.entries(h.sources).map(([key,count])=>[sources[key],n(count)]));
+        if(h.ledgerEstimates?.count)output.append(note(
+          t('ضمن تقدير الموجّه، تطابق الوقت والتوكنات بدون مرجع مشترك في ','Router estimates include time and token matches without a shared ID for ')+
+          n(h.ledgerEstimates.count)+t(' استدعاء بقيمة ',' calls totalling ')+exact(h.ledgerEstimates.usd)+
+          t('. مستبعدة من صافي الربح والخصم.','. Excluded from net and charges.')));
         if(h.missingReasons.length)table(output,[t('أسباب غياب التكلفة والتقدير','Missing cost and estimate'),t('العدد','Count')],
           h.missingReasons.map(x=>[causes[x.reason]||'—',n(x.count)]));
         output.append(el('h4',t('متابعة الفحص الموقّع','Signed scan progress')));

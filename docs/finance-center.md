@@ -160,3 +160,9 @@ The dashboard reads no credentials, prompts or voice recordings. Its aggregates 
 In usage history, provider-reported USD takes precedence over a calculated snapshot, including explicit zero. The cost ledger has zero defaults. Only a positive amount is included there. Never add the two sources together, or add them to the per-user ledger. A record may occur in all three. The provider subtotal is part of the usage subtotal. Retention may be incomplete, some tests share a key and failed requests may still incur charges. No subtotal proves cash settlement.
 
 A missing table, oversized query, ambiguous key or expired reading means unavailable. A retained row count of zero does not establish zero spend. No model call, repricing, balance mutation or change to routing occurs when the panel is opened.
+
+### Archive estimates and provider amounts
+
+For successful calls with explicit reported token evidence, a positive provider charge on the OmniRoute call log can recover a missing usage receipt. A reported usage snapshot takes precedence, including an explicit zero. Existing admission and request checks still apply. Attributions require an exact connection or a unique signed call in the matching interval.
+
+The cost ledger can use an attempt identifier separate from the call's reference. Only an archive window with positive recent gateway ledger evidence for the same month can seek a secondary match. The key, provider, model, input and output tokens, available split counts and times must match in both directions without competing rows. These are estimates only. An exact receipt supersedes an estimate. Estimates never settle a charge, establish free usage or determine net profit. Set LORD_ARCHIVE_LEDGER_ESTIMATES=0 to disable this supplementary check.

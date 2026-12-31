@@ -252,3 +252,24 @@ test('review receipt binds to the exact visible answer, allowlists metadata and 
     {verification:{...verification,passed:false}},{verification:{...verification,resultSha256:undefined}}])
     assert.equal(await verifiedReceipt({...task,...change}),undefined);
 });
+
+import {pageReadDraft} from '../public/agent-intent.js';
+test('single public read is only an editable suggestion and has independent effort history',()=>{
+  for(const prompt of ['Read only https://example.org/ using the browser. Report only the page heading.',
+    'هات عنوان الصفحة https://example.org/','لخصلي مقال https://example.org/news']){
+    const draft=pageReadDraft(prompt);
+    assert.ok(draft.endsWith('\n'+prompt));
+    assert.equal(taskShape(prompt,'txt',false),'browser');
+    assert.equal(taskShape(draft,'txt',false),'reader');
+    assert.equal(pageReadDraft(draft),undefined);
+  }
+  for(const text of ['Read only https://example.org/login and get title','Read article http://example.org/',
+    'Read only https://example.org/?code=private heading','Read heading https://example.org/#secret',
+    'Read heading https://localhost/','Read title https://example.org/ and https://example.com/',
+    'Read https://example.org/ and submit article','Do not read https://example.org/ heading',
+    'Read title https://example.org/\nUpload files'])assert.equal(pageReadDraft(text),undefined,text);
+  const history=Array.from({length:6},()=>({effort:'balanced',tokens:444,shape:'reader'}));
+  history.push({effort:'balanced',tokens:60000,shape:'browser'});
+  assert.equal(effortRange('browser','balanced',100,history).samples,1);
+  assert.ok(effortRange('browser','balanced',100,history).high>=60000);
+});

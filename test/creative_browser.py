@@ -184,7 +184,8 @@ def check_voice_control(browser,origin):
        setTimeout(()=>emit('done',words),60)
      }else setTimeout(()=>emit('done',''),30);
    }};""")
- sent=[]
+ sent=[];feedback=[]
+ page.on('request',lambda req:feedback.append(req.post_data_json) if req.url==origin+'/api/voice-feedback' else None)
  page.on('request',lambda req:sent.append(req.post_data_json) if req.url in [origin+'/api/chat',origin+'/api/talk'] else None)
  page.goto(origin)
  page.locator('#handle').fill('dialectfixture')
@@ -208,6 +209,16 @@ def check_voice_control(browser,origin):
  report=json.loads(download.value.path().read_text())
  assert report['locale']=='ar-EG' and report['wordErrorPercent']==20 and report['phrasesTested']==1
  assert 'الشغل' not in str(report)
+ assert not feedback
+ expect(dialog.locator('#voiceShare')).to_be_disabled()
+ dialog.locator('#voiceOptIn').check()
+ assert not feedback
+ dialog.locator('#voiceShare').click()
+ expect(dialog).to_contain_text('تم إرسال الملخص مرة واحدة')
+ expect(dialog.locator('#voiceShare')).to_be_hidden()
+ assert len(feedback)==1 and feedback[0]['route']=='android-bridge'
+ assert feedback[0]['metrics']['errors']==1 and 'الشغل' not in str(feedback) and 'dialectfixture' not in str(feedback)
+ assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
  dialog.get_by_role('button',name='جملة تانية',exact=False).click()
  expect(dialog.locator('#testPhrase')).to_contain_text('ملخص الشغل')
  dialog.locator('#voiceTestNext').click()
@@ -219,6 +230,7 @@ def check_voice_control(browser,origin):
  dialog.locator('#sampleSpeaker').click()
  expect(dialog.locator('#sampleSpeaker')).to_be_enabled()
  assert page.evaluate("voicelog.at(-2).lang")=='ar-JO'
+ expect(dialog.locator('#voiceOptIn')).to_be_hidden()
  assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
  dialog.locator('#voiceLocale').select_option('ar-EG')
  expect(dialog.locator('#voiceReview')).to_be_checked()

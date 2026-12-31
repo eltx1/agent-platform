@@ -97,6 +97,35 @@ export function voiceChecklist(report,server=false){
   }
   return {heard,clear,unrated,unclear,otherLocale,todo};
 }
+// Project only numeric session totals. Browser family is a self-report, never
+// a device identifier or hardware attestation. No raw UA or phrases leave here.
+export function speechFeedbackMetrics(report,client){
+  if(report?.version!==2||report.locale!=='ar-EG'||!report.checks.length)return;
+  let route=report.capabilities.route;
+  if(route==='browser'){
+    const ua=client.navigator?.userAgent||'';
+    if(/Android/i.test(ua))route='android-web';
+    else if(/iPad|iPhone|iPod/i.test(ua)||/Macintosh/i.test(ua)&&client.navigator?.maxTouchPoints>1)route='ios-web';
+  }
+  const m={mic:0,heard:0,listenMs:0,words:0,errors:0,phrases:0,
+    device:0,devicePlayed:0,deviceRated:0,deviceClear:0,deviceMs:0,
+    server:0,serverPlayed:0,serverRated:0,serverClear:0,serverMs:0};
+  for(const check of report.checks){
+    if(check.action==='listen'){
+      m.mic+=check.attempts;m.heard+=check.successes;m.listenMs+=check.elapsedMs;
+      m.words+=check.words||0;m.errors+=check.errors||0;
+      if(check.successes&&!check.lastError)m.phrases++;
+    }else if(check.action==='speak'){
+      const k=check.channel==='server'?'server':'device';
+      m[k]+=check.attempts;m[k+'Played']+=check.successes;m[k+'Ms']+=check.elapsedMs;
+      if(check.listenerFeedback&&!check.lastError){
+        m[k+'Rated']++;
+        if(check.listenerFeedback==='clear')m[k+'Clear']++;
+      }
+    }
+  }
+  return {route,metrics:m};
+}
 export function voiceChoices(client){
   // Older wrappers hardcode en-US for every tag other than ar-EG.
   const version=Number(/(?:^|\s)LordVoice\/(\d+)(?:\s|$)/.exec(client.navigator?.userAgent||'')?.[1]);
@@ -561,12 +590,58 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   saveCheck.hidden=selectCheck.hidden=reportText.hidden=nextSample.hidden=rating.hidden=true;
   mic.parentNode.append(nextSample);
   sample.before(routeInfo);
-  test.append(rating,stats,guide,saveCheck,selectCheck,reportText);
+  const permit=document.createElement('label'),approveShare=document.createElement('input');
+  const description=document.createElement('span'),share=document.createElement('button'),notice=document.createElement('p');
+  approveShare.type='checkbox';approveShare.autocomplete='off';approveShare.id='voiceOptIn';
+  permit.append(approveShare,description);share.type='button';share.id='voiceShare';
+  notice.setAttribute('role','status');permit.hidden=share.hidden=notice.hidden=true;
+  test.append(rating,stats,guide,saveCheck,selectCheck,reportText,permit,share,notice);
+  let shared=false,sending=false,pending,feedbackAbort;
+  function resetSharing(){
+    feedbackAbort?.abort();feedbackAbort=null;
+    pending=null;shared=sending=approveShare.checked=false;
+    share.disabled=true;approveShare.disabled=false;
+    permit.hidden=share.hidden=notice.hidden=true;notice.textContent='';
+  }
+  approveShare.onchange=()=>{share.disabled=!approveShare.checked||shared||sending||!!session};
+  share.onclick=async()=>{
+    if(shared||sending||!approveShare.checked||share.hidden||!currentReport()||locale.value!=='ar-EG')return;
+    const source=measurements,active=()=>source===measurements&&measurementOwner===owner()&&dialog.open&&test.open;
+    // A lost response may have already been committed. Retry the identical
+    // aggregate only, even when a later local test changed its counters.
+    pending??={version:2,locale:'ar-EG',approved:true,nonce:crypto.randomUUID(),
+      day:Math.floor(Date.now()/86400000),...speechFeedbackMetrics(source.report(),window)};
+    sending=share.disabled=approveShare.disabled=true;
+    notice.hidden=false;notice.textContent=tr('جارٍ إرسال القياسات…','Sharing measurements…');
+    const ctrl=feedbackAbort=new AbortController();
+    const timer=setTimeout(()=>ctrl.abort(),12000);
+    try{
+      const saved=await request('/api/voice-feedback',pending,ctrl.signal);
+      if(!active())return;
+      if(!saved?.ok)throw Error('failed');
+      shared=true;permit.hidden=share.hidden=true;
+      notice.textContent=tr('تم إرسال الملخص مرة واحدة. أي قياسات لاحقة تفضل على الجهاز.',
+        'Summary shared once. Later checks stay on this device.');
+    }catch{
+      if(!active())return;
+      approveShare.checked=false;
+      notice.textContent=tr('لم يتأكد الاستلام. إعادة المحاولة ترسل نفس الملخص السابق فقط.',
+        'Receipt unconfirmed. Retrying sends only the earlier summary.');
+      share.textContent=tr('إعادة إرسال الملخص السابق','Retry earlier summary');
+    }finally{
+      clearTimeout(timer);
+      if(active()){sending=approveShare.disabled=false;feedbackAbort=null}
+    }
+  };
   let sampleIndex=0,measurements,measurementOwner,lastPlayback;
   function clearRating(){
     lastPlayback=null;rating.hidden=true;rating.value='';
   }
   function clearMeasurements(){
+    resetSharing();
+    description.textContent=tr(' أوافق على مشاركة ملخص اختبار المصري مع إدارة لورد. نوع التطبيق أو المتصفح، وأعداد المحاولات والأخطاء والأزمنة وتقييماتي للسماعة. بدون تسجيل أو نص أو اسم حساب في التقرير.',
+      ' I agree to share an Egyptian Arabic test summary with Lord administrators. It includes the app or browser family, counts, errors, timing and playback ratings. No audio, transcript or account name in the report.');
+    share.textContent=tr('مشاركة قياسات الاختبار','Share test summary');
     measurements=measurementOwner=null;
     sampleIndex=0;stats.textContent='';saveCheck.hidden=guide.hidden=true;
     clearRating();selectCheck.hidden=reportText.hidden=true;reportText.value='';
@@ -594,6 +669,11 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     stats.textContent=parts.join(' · ');
     reportText.value=JSON.stringify(summary,null,2);
     saveCheck.hidden=selectCheck.hidden=false;
+    if(!shared&&!sending){
+      permit.hidden=share.hidden=summary.locale!=='ar-EG'||typeof globalThis.crypto?.randomUUID!=='function';
+      // A rating or retry may have changed the summary since the last choice.
+      approveShare.checked=false;share.disabled=true;
+    }
   }
   function currentReport(){
     if(session||document.hidden||!dialog.open||!test.open||!owner()||measurementOwner!==owner())return;

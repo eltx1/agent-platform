@@ -55,6 +55,8 @@ dialog.creation-dialog{width:min(94vw,540px);max-height:90dvh;overflow-y:auto;ov
 #voiceDialog #voiceTest{margin-top:15px;padding-top:8px;border-top:1px solid var(--line)}
 #voiceDialog #voiceTest summary{padding:10px 0;color:var(--teal);cursor:pointer}
 #voiceDialog #voiceTest output{font-size:.93rem;overflow-wrap:anywhere}
+#voiceDialog #voiceTest>label:not([hidden]){display:flex;gap:10px;align-items:flex-start;text-align:start;margin-block:12px;font-size:.91rem;line-height:1.55;cursor:pointer}
+#voiceDialog #voiceOptIn{width:22px;height:22px;flex-shrink:0;accent-color:var(--teal)}
 #voiceDialog #voiceRoute{color:var(--muted);font-size:.9rem;max-height:none}
 #voiceDialog #speakerFeedback:not([hidden]){display:block;min-height:44px;margin:10px auto}
 #voiceDialog #voiceReportText{box-sizing:border-box;width:100%;margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--soft);color:inherit;font-size:1rem;resize:vertical}

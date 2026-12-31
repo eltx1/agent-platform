@@ -1,6 +1,6 @@
 import {appRequest,targetOptions,targetFor} from './studio-targets.js';
 import {studioBrief} from './studio-preview.js';
-import {resolveAgentFormat,effortRange,taskShape} from './agent-intent.js';
+import {resolveAgentFormat,effortRange,taskShape,pageReadDraft} from './agent-intent.js';
 import {documentFile} from './documents.js';
 import {privateAttachment,redactDocument} from './private-documents.js';
 import {readCsv} from './agent-csv.js';
@@ -33,6 +33,23 @@ export function agentComposer({state,lang,changeTool,translate,readChat,privacy}
   // A chat transfer is editable. Users can also keep the typed brief while
   // removing its origin link and both optional context fields from the job.
   let detached=false;
+  const guided=document.createElement('button');
+  guided.type='button';guided.id='offerPageRead';guided.hidden=true;
+  $('offerReconcile').after(guided);
+  function suggestion(){
+    if(!view.agent||view.tool||previous||view.source||files.length||failedFile||loading||
+       !state().agentReady||!state().privateBrowserLive||!['txt','auto'].includes($('agentFormat').value)||
+       !['fast','balanced'].includes($('taskEffort').value))return;
+    const prompt=$('prompt').value;
+    if(appMode(prompt)||resolveAgentFormat(prompt,$('agentFormat').value,state().agentExtended)!=='txt')return;
+    return pageReadDraft(prompt);
+  }
+  guided.onclick=()=>{
+    const draft=suggestion();
+    if(!draft)return;
+    const input=$('prompt');
+    input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();
+  };
   const sourceInfo=document.createElement('small'),detach=document.createElement('button');
   sourceInfo.setAttribute('role','status');
   detach.type='button';detach.className='agent-detach';
@@ -145,6 +162,8 @@ export function agentComposer({state,lang,changeTool,translate,readChat,privacy}
       const choices=targetOptions(tr),suggested=targetFor(prompt);
       select.options[0].textContent=choices[0][1]+' · '+choices.find(([type])=>type===suggested)[1];
     }
+    guided.hidden=!suggestion();
+    guided.textContent=tr('جهّز قراءة صفحة عامة واحدة بدون تفاعل','Prepare a single public page read without interaction');
     if(!view.agent||view.tool)return;
     const requested=$('agentFormat').value;
     const auto=resolveAgentFormat(prompt,'auto',state().agentExtended,previous?.format);
@@ -164,6 +183,7 @@ export function agentComposer({state,lang,changeTool,translate,readChat,privacy}
     range.textContent=!prompt.trim()&&!files.length?desc[effort]:
       tr('تقدير ','Est. ')+'\u2066'+fmt(r.low)+'–'+fmt(r.high)+'\u2069'+tr(' توكن',' tokens')+(r.samples>=5?tr(' · من سجلك',' · history'):'')+
       (warn?tr(' · قد لا يكفي الرصيد لحجز توكنات الإدخال أو إكمال المهمة',' · balance may not cover the input reservation or the full task'):'');
+    if(shape==='browser')range.textContent+=tr(' · خطوات التصفح المتكررة ممكن تزود الاستهلاك',' · Additional browser steps may increase usage');
     const slots=state().runtime?.parallel;
     if(Number.isSafeInteger(slots)&&slots>1&&!prompt.trim()&&!files.length)range.textContent+=tr(' · حتى ',' · Up to ')+fmt(slots)+tr(' مهام نصية مستقلة حسب السعة',' independent text tasks as capacity allows');
     range.title=desc[effort]+tr(' · الاستهلاك المتوقع. حجز الإدخال المؤقت قد يزيد عن الاستهلاك. المحاسبة على الاستخدام الفعلي.',' · Estimated usage. The temporary input reservation can be larger. Only actual usage is charged.');

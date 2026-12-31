@@ -101,7 +101,12 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
   const label=el('small'),foot=el('div','','space-foot'),speech=el('p','','muted');
   title.id='taskSpaceHeading';dialog.setAttribute('aria-labelledby',title.id);
   label.setAttribute('role','status');speech.setAttribute('role','status');
-  head.append(title,label,dismiss);dialog.append(head,bar,body,foot,speech);document.body.append(dialog);
+  const review=action('',()=>{
+    if(!valid()||get()?.control?.stopping||!get()?.review)return;
+    close();document.querySelector('.run-approval')?.scrollIntoView({block:'center'});
+  });
+  review.className='space-review';review.hidden=true;
+  head.append(title,label,dismiss);dialog.append(head,bar,review,body,foot,speech);document.body.append(dialog);
   let selected,id,attempt,watchTimer,clearWatch,generation=0,lastShape='',speaking=false,covered=false;
   const device=speechDevice();
   let locale,cutIn,local;
@@ -390,7 +395,6 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
     });
     take.disabled=true;
     tools.append(take,zoom,cover,retry);
-    if(job.review)tools.append(action(tr('راجع الخطوة','Review action'),()=>{close();document.querySelector('.run-approval')?.scrollIntoView({block:'center'})}));
     body.append(viewport,info,tools,el('small',job.review?tr('راجع الخطوة المعلقة أولًا.','Review the pending step first.'):
       job.control?.attempt?tr('هنطلب إيقاف الدور ونفتح نفس الملف الشخصي في شاشة خاصة بعد تأكيد العزل. قد تحتاج تفتح الرابط من جديد.','Stops the current turn and opens your profile on a private desktop once isolated. You may need to reopen the page.'):
       tr('هنستنى انتهاء القراءة وبعدين نفتح متصفحك الخاص. قراءات الصفحات العامة بتستخدم جلسة مستقلة.','Your private browser opens once the current read ends. Public reads use an isolated session.')));
@@ -410,7 +414,10 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
     if(capabilities().voice&&Boolean(question)!==canAsk(job)){
       stop();configure(selected);return;
     }
-    label.textContent=state(job.state);
+    review.hidden=!job.review||!!job.control?.stopping;
+    review.textContent=tr('راجع الخطوة','Review action');
+    label.textContent=job.control?.stopping?tr('جاري الإيقاف','Stopping'):
+      job.review?tr('موافقتك مطلوبة','Approval needed'):state(job.state);
     if(!capabilities().voice&&foot.childElementCount){stopVoice();turns=[];question=submit=repeat=listen=locale=cutIn=local=null;foot.replaceChildren()}
     const shape=JSON.stringify([selected,job.state,job.review?.id,job.control?.stopping,job.independent,selected==='browser'?[capabilities().browserBinding,capabilities().privateBrowserLive,job.phases?.attempt]:
       [job.activity,job.commands,savedPythonCheck(job),job.office,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,
@@ -431,7 +438,6 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
         checked:tr('حفظنا نتيجة الفحص','Output checks saved'),repair:tr('حفظنا التصحيح','Correction saved')}[last?.stage];
       const steps=[...job.events.map(e=>[e.created,state(e.state)]),...(job.activity||[]).map(e=>[e.created,milestone(e)])]
         .filter(x=>x[1]).sort((a,b)=>b[0]-a[0]);
-      if(job.review)body.append(action(tr('راجع الخطوة','Review action'),()=>{close();document.querySelector('.run-approval')?.scrollIntoView({block:'center'})}));
       if(stage)row(stage,new Date(last.saved).toLocaleTimeString(lang()));
       if(job.state==='running'&&job.phases?.returned&&!job.review)
         note(tr('وصل الرد. بنراجع النتيجة قبل تسليمها.','Response received. Reviewing the result before delivery.'));

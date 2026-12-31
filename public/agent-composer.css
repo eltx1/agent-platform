@@ -135,7 +135,7 @@ html[data-theme=dark] #desk .recent-task [data-state=complete]{background:#23403
 #desk .format-control:hover{background:var(--soft)}
 #desk #agentFormat{position:absolute;inset:0;opacity:0;width:100%;height:100%;font-size:16px}
 #desk #attachTask{padding-inline:8px;border-color:transparent}
-#desk #offerReconcile{padding:9px 13px;text-align:start;color:var(--ws-key);background:var(--ws-selected);border:0;margin-block-end:10px}
+#desk #offerPageRead,#desk #offerReconcile{padding:9px 13px;text-align:start;color:var(--ws-key);background:var(--ws-selected);border:0;margin-block-end:10px}
 #desk :is(.format-control,#saveTask) svg{stroke:currentColor;fill:none;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
 #desk #saveTask{display:flex;align-items:center;gap:6px}
 #desk #prompt:placeholder-shown{direction:inherit}

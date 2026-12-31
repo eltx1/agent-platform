@@ -1,3 +1,4 @@
+import {checkpoints} from '../lib/agent-checkpoints.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -10,7 +11,7 @@ import {agentPolicy} from '../lib/agent-policy.mjs';
 import {aiControl} from '../lib/ai-control.mjs';
 import {studio} from '../lib/studio.mjs';
 import {controls,validatePlan} from '../lib/task-controls.mjs';
-import {teamBrief} from '../lib/team-turns.mjs';
+import {finishPart,installTeam,teamBrief} from '../lib/team-turns.mjs';
 import {keyOf} from '../infra/tenant/pool.mjs';
 import {runRegistry,parallelTeam,teamReporter,subagentOperation,teamChild} from '../infra/tenant/native-work.mjs';
 import {validRequest,teamObservation} from '../infra/tenant/native.mjs';
@@ -499,4 +500,65 @@ test('team timing and proof failures expose only allowlisted stages and bounded 
   assert.equal(samples[0].lag,'session_pending');
   assert.equal(samples[2].describes,undefined);
   assert.ok(samples.every(s=>Number.isSafeInteger(s.elapsedMs)));
+});
+
+test('concurrent sibling callbacks merge against the current plan and reject altered checkpoints before resume',async t=>{
+  const f=fixture(t),original=f.ctl.plan('j');
+  for(const {role,ticket} of f.grants.slice(0,2)){
+    const {call}=await f.select(ticket);await f.settle(call);
+    assert.equal(finishPart(f.db,'j',2,original,{attempt:2,ticket,text:role}).outcome,'done');
+  }
+  const saved=f.ctl.plan('j');
+  assert.deepEqual(saved.checkpoint.map(x=>x.role),team);
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  const request={id:'j',attempt:2,action:'resume',reviewed:true};
+  const change=plan=>f.db.prepare("UPDATE task_controls SET plan=? WHERE job='j'").run(JSON.stringify(plan));
+  const [one,two]=saved.checkpoint;
+  for(const checkpoint of [[],[one],[one,one],[one,{...two,text:'edited'}],[one,{...two,role:lead}]]){
+    change({...saved,checkpoint});
+    await assert.rejects(f.ctl.act('a',request),{status:409});
+  }
+  change(null);
+  await assert.rejects(f.ctl.act('a',request),{status:409});
+  change(saved);
+  await f.ctl.act('a',request);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM task_team_turns').get().n,3);
+  assert.deepEqual(f.ctl.claim({id:'j',updated:3}).map(g=>g.role),[lead]);
+});
+test('a metered signed lead delivery survives a lost main response, with no partial or cross-owner reuse',async t=>{
+  for(const text of ['verified result','x'.repeat(3600),'y'.repeat(3601)]){
+    const f=fixture(t),points=checkpoints(f.db);
+    const result=await f.invoke(async(role,user,msgs)=>{
+      const {call}=await f.select(teamTicketOf(msgs));await f.settle(call);
+      return role===lead?text:role;
+    });
+    assert.deepEqual(result,{result:text});
+    assert.equal(points.read('j','b'),undefined);
+    assert.deepEqual(points.read('j','a'),text.length<3600?{raw:text}:undefined);
+    assert.equal(f.db.prepare('SELECT count(*) n FROM token_calls').get().n,3);
+    f.db.exec("UPDATE agent_jobs SET state='complete'");
+    assert.equal(points.read('j','a'),undefined);
+  }
+});
+
+test('old signed child receipts are pinned on first reuse and a pending stop never stores a lead draft',async t=>{
+  const f=fixture(t),points=checkpoints(f.db);
+  await f.invoke(async(role,_,msgs)=>{
+    const {call}=await f.select(teamTicketOf(msgs));await f.settle(call);
+    if(role===lead)f.db.exec("UPDATE task_controls SET pending='stop' WHERE job='j'");
+    return role;
+  });
+  assert.equal(points.read('j','a'),undefined);
+  assert.deepEqual(f.statuses(),['done','done','done']);
+  f.db.exec("ALTER TABLE task_team_turns DROP COLUMN digest");
+  installTeam(f.db);installTeam(f.db);
+  f.db.exec("UPDATE task_controls SET pending=NULL WHERE job='j'");
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true});
+  assert.equal(f.db.prepare('SELECT count(*) n FROM task_team_turns WHERE length(digest)=64').get().n,2);
+  const altered=f.ctl.plan('j');
+  altered.checkpoint[0].text='different';
+  f.db.prepare('UPDATE task_controls SET plan=?').run(JSON.stringify(altered));
+  assert.throws(()=>f.ctl.claim({id:'j',updated:3}),{status:409});
+  assert.equal(f.db.prepare('SELECT count(*) n FROM task_team_turns').get().n,3);
 });

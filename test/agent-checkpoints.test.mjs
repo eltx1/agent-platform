@@ -11,6 +11,11 @@ import {tenantRouting} from '../lib/tenant-routing.mjs';
 import {verifyResult,reopen} from '../lib/agent-verification.mjs';
 import {renderSitePage,siteSourceZip} from '../lib/agent-site-artifact.mjs';
 import {checkpoints} from '../lib/agent-checkpoints.mjs';
+import {agentPolicy} from '../lib/agent-policy.mjs';
+import {createHmac} from 'node:crypto';
+import {Readable} from 'node:stream';
+import {keyOf} from '../infra/tenant/pool.mjs';
+import {teamReporter} from '../infra/tenant/native-work.mjs';
 
 function reviewWorker(t,result,ask,openSite){
   const db=new DatabaseSync(':memory:');
@@ -37,6 +42,7 @@ function reviewWorker(t,result,ask,openSite){
       agents:0,privateSessions:0,starting:0,availableMiB:32000,canStartAgent:true,canStartPrivate:true,draining:false});
     count++;
     const r=JSON.parse(opts.body);
+    if(typeof result==='function')return result({db,owner,product,ai},r);
     return Response.json({taskId:r.taskId,workspaceId:owner,result});
   });
   return {db,owner,jobs,dispatches:()=>count,reload:()=>jobs=start()};
@@ -273,4 +279,53 @@ test('a missing or changed review snapshot can never fall through to dispatch on
  assert.equal(checkpoints(db).read(id,'another'),undefined);
  db.prepare("UPDATE agent_jobs SET state='cancelled' WHERE id=?").run(id);
  assert.equal(db.prepare('SELECT count(*) n FROM agent_review_intent').get().n,0);
+});
+
+test('lost broker acknowledgement after signed lead delivery resumes verification without reissuing paid team turns',async t=>{
+  const title='Compare the two proposed product strategies, calculate the break-even point for 300 customers.';
+  const result='Both choices break even at 300 customers.';
+  const limits=[];
+  const receive=async({db,owner,product,ai},r)=>{
+    const key=crypto.randomUUID(),readerKey=crypto.randomUUID();
+    const policy=agentPolicy(db,{product,live:true,key,readerKey,ai,canUse:()=>true});
+    const send=(body,headers)=>{
+      const req=Readable.from([Buffer.from(body)]);
+      req.socket={remoteAddress:'127.0.0.1'};req.headers={host:'127.0.0.1:24417',...headers};
+      return policy.serve(req);
+    };
+    const relay=fields=>{
+      const body=JSON.stringify({owner:keyOf(owner),nonce:crypto.randomUUID(),at:Date.now(),...fields});
+      return send(body,{'x-lord-signature':createHmac('sha256',key).update('lord-ai-relay/1\n'+body).digest('hex')});
+    };
+    const finish=teamReporter(owner,r.taskId,r.attempt,readerKey,async(_,o)=>Response.json(await send(o.body,o.headers)));
+    // The administrator tightens both caps after dispatch but before the holds.
+    db.exec("UPDATE runtime_policy SET settings=json_set(settings,'$.autoSpecialistOutput',256,'$.autoLeadOutput',1024)");
+    for(const {ticket,role} of r.grants){
+      const {call,limit}=await relay({action:'select',teamTicket:ticket,estimatedInput:500});
+      limits.push(limit);
+      await relay({action:'result',call,usage:{prompt_tokens:100,completion_tokens:20},detail:''});
+      const lead=role===r.specialist;
+      await finish(ticket,lead?result:'300 customers',{mode:lead?'lead':'session',elapsedMs:20});
+    }
+    throw Error('lost broker response');
+  };
+  const worker=reviewWorker(t,receive,async(_,d,phase)=>phase==='plan'?
+    '{"requirements":["Break even comparison"]}':'{"covered":true,"checks":[{"id":0,"ok":true,"quote":"300 customers"}]}');
+  const {db,owner,jobs}=worker;
+  const {id}=jobs.draft(owner,title,null,{requestId:'lead-recovery',run:true});
+  t.mock.timers.tick(1000);await turn();
+  const first=jobs.detail(owner,id);
+  assert.equal(first.state,'uncertain');
+  assert.deepEqual(limits,[256,1024]);
+  assert.equal(first.control.checkpoint?.stage,'draft');
+  assert.equal(first.result,'');
+  await jobs.stop();
+  const resumed=worker.reload();
+  await resumed.control(owner,{id,attempt:first.control.attempt,action:'resume',reviewed:true});
+  t.mock.timers.tick(1000);await turn();
+  assert.equal(resumed.detail(owner,id).result,result);
+  assert.equal(worker.dispatches(),1);
+  assert.equal(db.prepare('SELECT count(*) n FROM task_team_turns').get().n,2);
+  assert.equal(db.prepare("SELECT count(*) n FROM token_calls WHERE status='actual'").get().n,2);
+  assert.equal(checkpoints(db).read(id,owner),undefined);
 });

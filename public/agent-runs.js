@@ -77,6 +77,11 @@ const milestones={
   expired:['انتهت مهلة الموافقة','Approval window closed']
 };
 
+async function sha256(input){
+  const bytes=await crypto.subtle.digest('SHA-256',input);
+  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
 // Bind a portable receipt to the exact UTF-8 answer the owner can see. A
 // cleaned, edited or truncated result cannot inherit an earlier receipt.
 // Export no answer, quotes, model identifiers, tool details or private IDs.
@@ -86,8 +91,7 @@ export async function verifiedReceipt(job){
      !Array.isArray(v.checks)||!v.checks.length||!v.checks.every(x=>x===true)||
      !Number.isSafeInteger(v.checkedAt)||v.checkedAt<1||v.checkedAt>8640000000000000||
      !/^[a-f0-9]{64}$/.test(v.resultSha256)||!globalThis.crypto?.subtle)return;
-  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(job.result));
-  const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+  const hash=await sha256(new TextEncoder().encode(job.result));
   if(hash!==v.resultSha256)return;
   const evidence={},e=v.evidence||{};
   for(const key of ['json','arithmetic','browser','viewport','responsiveGrid','internalButton','reusedCell','noTools','agentNoTools'])
@@ -1225,6 +1229,44 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         link.download='lord-verification.json';link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),30000);
       }));
+    if(['site','txt','csv'].includes(job.format)){
+      const formats=[job.format==='site'?'zip':job.format];
+      if(job.office&&job.format!=='site')formats.push(job.format==='csv'?'xlsx':'docx');
+      const picker=element('input'),label=tr('مقارنة ملف نزّلته','Compare a downloaded file');
+      picker.type='file';picker.accept=formats.map(f=>'.'+f).join(',');picker.hidden=true;
+      picker.setAttribute('aria-label',label);
+      const output=element('p');output.setAttribute('role','status');
+      let version=0;
+      picker.onchange=async()=>{
+        const file=picker.files[0],v=++version;
+        picker.value='';output.textContent='';
+        if(!file||!visible())return;
+        const current=()=>v===version&&visible();
+        const format=file.name.split('.').pop().toLowerCase();
+        if(!formats.includes(format)){
+          output.textContent=tr('اختار ملف بصيغة ','Choose a file in one of these formats ')+picker.accept;
+          return;
+        }
+        const params=new URLSearchParams({id:job.id,manifest:'1'});
+        if(format===formats[1])params.set('as',format);
+        output.textContent=tr('جارٍ فحص الملف على جهازك…','Checking on this device…');
+        try{
+          // No file, name, size or local digest leaves this browser.
+          const meta=await request('/api/agent/artifact?'+params);
+          if(!current())return;
+          if(meta?.format!==format||meta.resultSha256!==receipt.sha256||!Number.isSafeInteger(meta.bytes)||
+            meta.bytes<1||!/^[a-f0-9]{64}$/.test(meta.sha256))throw Error('unbound');
+          const match=file.size===meta.bytes&&await sha256(await file.arrayBuffer())===meta.sha256;
+          if(current())output.textContent=match?
+            tr('الملف مطابق للتنزيل الحالي من النص المُراجع.','File matches the current export of the reviewed text.'):
+            tr('الملف مختلف عن التنزيل الحالي.','File differs from the current download.');
+        }catch{
+          if(current())output.textContent=tr('تعذّرت مطابقة التنزيل مع النص المُراجع.','Cannot bind this download to the reviewed text.');
+        }
+      };
+      proof.append(element('p',tr('المقارنة على جهازك دون رفع الملف.','The comparison stays on your device. No upload.')),
+        button(label,()=>{if(visible())picker.click()}),picker,output);
+    }
     section.append(proof);
   }
   const decisions=new Set();

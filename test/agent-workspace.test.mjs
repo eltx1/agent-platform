@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -93,7 +93,16 @@ async function workspace(t,{brokerEnabled=true,paused=false,cap=5,mode='inline'}
     assert.match(download.headers.get('content-disposition'),/^attachment;/);
     const type=format==='xlsx'?'spreadsheetml.sheet':'wordprocessingml.document';
     assert.equal(download.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.'+type);
-    assert.equal(Buffer.from(await download.arrayBuffer()).readUInt32LE(0),0x04034b50);
+    const file=Buffer.from(await download.arrayBuffer());
+    assert.equal(file.readUInt32LE(0),0x04034b50);
+    const manifest=route+'&manifest=1';
+    assert.equal((await api('',manifest)).status,401);
+    assert.equal((await api(b,manifest)).status,404);
+    const proof=await api(a,manifest);
+    assert.match(proof.headers.get('cache-control'),/no-store/);
+    const text=await (await api(a,'/api/agent/artifact?id='+id)).text();
+    const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+    assert.deepEqual(await proof.json(),{format,bytes:file.length,sha256:sha(file),resultSha256:sha(text)});
     const mismatch=await api(a,'/api/agent/artifact?id='+id+'&as='+(format==='xlsx'?'docx':'xlsx'));
     assert.ok([400,404].includes(mismatch.status));
   }

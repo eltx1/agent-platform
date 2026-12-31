@@ -1,9 +1,11 @@
 export function runtimePanel({section,el,tr,request,active}){
  const pane=section(tr('سياسة التشغيل لكل باقة','Runtime policy by plan'));
  const msg=el('p'),body=el('div');msg.setAttribute('role','status');
- pane.append(el('p',tr('التغيير للطلبات التالية. حدود الخادم والصلاحيات ورصيد الحساب تظل سارية.','Changes apply to new work. Server limits, permissions and account balances still apply.')),body,msg);
+ pane.append(el('p',tr('التغيير للطلبات التالية. تخفيض حدود الفريق يشمل الأدوار التي لم تحجز رصيدها بعد. تظل حدود الخادم والصلاحيات والرصيد سارية.','Changes apply to new work. Lower team caps also apply to turns awaiting a reservation. Server limits, permissions and balances still apply.')),body,msg);
  const labels={parallel:['المهام المتزامنة','Concurrent jobs'],contextBytes:['حجم سياق المشروع بالبايت','Project context bytes'],
  reply:['توكنات الرد','Reply tokens'],attachmentReply:['الرد مع مرفق','Reply with file'],maxTeam:['أعضاء الفريق بمن فيهم القائد','Team including lead'],
+ autoLeadOutput:['رد قائد الفريق التلقائي بالتوكنات','Automatic team lead reply tokens'],
+ autoSpecialistOutput:['رد كل متخصص تلقائي بالتوكنات','Automatic specialist reply tokens'],
  lead:['رصيد القائد','Lead budget'],specialist:['رصيد المتخصص','Specialist budget'],reserve:['احتياطي المراجعة','Review reserve'],
  history:['المهام المفتوحة في السياق','Pending tasks in context'],watchLimit:['عدد المصادر المتابَعة', 'Watched sources'],
  chatTurns:['عدد الردود المنقولة للمحادثة','Imported chat turns'],chatContextBytes:['سياق المحادثة المنقول بالبايت','Imported chat context in bytes'],

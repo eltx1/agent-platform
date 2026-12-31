@@ -372,3 +372,37 @@ test('a live worker with a ready backlog probes on startup, still obeys pause an
   await turn();
   assert.equal(f.state(id),'complete');
 });
+
+test('an old capacity wait wakes on fresh spare capacity without another completion or extra receipt',async t=>{
+  const f=fixture(t),id=f.submit(0);
+  await f.tick();
+  f.tasks[0].refuse();await turn();await f.tick(31000);
+  f.tasks[1].refuse();await turn();
+  const fresh={...snapshot,shared:true,native:1,work:1,cpuPressure:false};
+  for(const condition of [{cpuPressure:true},{starting:1},{canStartAgent:false},{shared:false}]){
+    f.setProbe(()=>Response.json({...fresh,...condition}));
+    await f.tick(5000);
+    const count=f.probes();
+    await f.tick(250);
+    assert.equal(f.probes(),count);
+    assert.equal(f.tasks.length,2);
+  }
+  f.setProbe(()=>Response.json(fresh));
+  await f.tick(5000);
+  assert.equal(f.tasks.length,3);
+  assert.equal(f.tasks[2].id,id);
+  assert.equal(f.receipts(),1);
+});
+test('a parallel lane retries capacity early but never shortens a privacy wait',async t=>{
+  const f=subscriber(t,'Plus');
+  f.submit(0,'Write a poem');
+  const id=f.submit(0,'Translate the word sky');
+  f.probe({cpuPressure:false});
+  await f.tick();await f.tick();
+  f.tasks[1].refuse();await turn();await f.tick(5000);
+  assert.equal(f.tasks[2].id,id);
+  f.tasks[2].refuse(409,'privacy-wait');await turn();await f.tick(5000);
+  assert.equal(f.tasks.length,3);
+  assert.equal(f.state(id),'queued');
+  assert.equal(f.receipts(),2);
+});

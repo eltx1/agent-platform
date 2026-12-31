@@ -64,6 +64,18 @@ with tempfile.TemporaryDirectory(prefix="skills-ui-") as temp:
             consent = tools.get_by_label("ضمّ النص الحالي عند تشغيل البطاقة", exact=True)
             consent.check()
             expect(consent).to_be_checked()
+            brief = tools.get_by_label("أدخل طلبك ثم اضغط تشغيل بجوار المهارة", exact=True)
+            original = "عايز أحسب نقطة التعادل للمشروع الجديد"
+            brief.fill(original)
+            tools.get_by_role("button", name="اقترح مهارة لطلبي", exact=True).click()
+            proposed = tools.get_by_role("button", name="نقطة التعادل · Lord AI")
+            expect(proposed).to_be_visible()
+            proposed.click()
+            expect(brief).to_have_value(original)
+            expect(consent).not_to_be_checked()
+            assert [r["action"] for r in requests] == ["catalog"]
+            brief.fill("")
+            consent.check()
             query = tools.get_by_label("تصفية المهارات", exact=True)
             query.fill("مُصَاريف التعادل")
             expect(cards).to_have_count(1)

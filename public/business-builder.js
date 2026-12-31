@@ -49,7 +49,7 @@ function schema(fields){
 
 // A model is pure data. Every SQL statement and HTML control is supplied
 // by this program, including for user-defined labels, lists and types.
-function recordsApp({db,model,escape,tr,run,get}){
+function recordsApp({db,model,escape,tr,run,get,names}){
   const {fields,permissions}=model;
   const read=(q,...args)=>db.prepare(q).all(...args);
   db.exec(`
@@ -61,6 +61,10 @@ function recordsApp({db,model,escape,tr,run,get}){
       entry INTEGER NOT NULL REFERENCES entries(id), rev INTEGER NOT NULL,
       actor TEXT NOT NULL, event TEXT NOT NULL, payload TEXT NOT NULL, nonce TEXT UNIQUE NOT NULL,
       stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(entry,rev));
+    CREATE TABLE IF NOT EXISTS record_restores(
+      entry INTEGER NOT NULL, rev INTEGER NOT NULL, source INTEGER NOT NULL,
+      PRIMARY KEY(entry,rev), FOREIGN KEY(entry,rev) REFERENCES changes(entry,rev),
+      FOREIGN KEY(entry,source) REFERENCES changes(entry,rev));
     CREATE TABLE IF NOT EXISTS reservations(
       entry INTEGER NOT NULL REFERENCES entries(id), columnNo INTEGER NOT NULL,
       value TEXT NOT NULL, PRIMARY KEY(columnNo,value));
@@ -94,12 +98,12 @@ function recordsApp({db,model,escape,tr,run,get}){
   }
   const can=(role,event)=>role==='owner'||(role==='editor'&&(event==='new'||(permissions==='edit'&&event==='edit')));
   function apply(role,event,body){
-    if(!['new','edit','archive','restore'].includes(event)||!can(role,event))return 403;
+    if(!['new','edit','archive','restore','revert'].includes(event)||!can(role,event))return 403;
     const nonce=body.get('nonce');
     if(!/^[a-f0-9]{48}$/.test(nonce))return 400;
     db.exec('BEGIN IMMEDIATE');
     try{
-      let id=Number(body.get('entry')),rev=1,payload;
+      let id=Number(body.get('entry')),rev=1,payload,source;
       const archived=Number(event==='archive');
       if(event==='new'){
         payload=JSON.stringify(values(body));
@@ -109,7 +113,17 @@ function recordsApp({db,model,escape,tr,run,get}){
         if(!prior||prior.rev!==Number(body.get('base'))||prior.archived!==Number(event==='restore'))throw Error('stale');
         rev=prior.rev+1;
         payload=event==='edit'?JSON.stringify(values(body)):prior.payload;
-        if(event==='edit'&&payload===prior.payload)throw Error('unchanged');
+        if(event==='revert'){
+          source=Number(body.get('source'));
+          if(!Number.isSafeInteger(source)||source<1||source>=prior.rev)throw Error('source');
+          // Only an owner can restore a local record. Read the requested
+          // revision here. Form fields never supply the historical values.
+          const row=get('SELECT payload FROM changes WHERE entry=? AND rev=?',id,source);
+          const cells=JSON.parse(row.payload);
+          if(!Array.isArray(cells)||cells.length!==fields.length||cells.some(v=>typeof v!=='string'))throw Error('source');
+          payload=JSON.stringify(values(new URLSearchParams(cells.map((v,i)=>['c'+i,v]))));
+        }
+        if((event==='edit'||event==='revert')&&payload===prior.payload)throw Error('unchanged');
         if(!run('UPDATE entries SET rev=?,archived=?,payload=?,stamp=CURRENT_TIMESTAMP WHERE id=? AND rev=?',
           rev,archived,payload,id,prior.rev).changes)throw Error('stale');
         run('DELETE FROM reservations WHERE entry=?',id);
@@ -122,6 +136,7 @@ function recordsApp({db,model,escape,tr,run,get}){
         run('INSERT INTO reservations VALUES(?,?,?)',id,i,key);
       });
       run('INSERT INTO changes(entry,rev,actor,event,payload,nonce) VALUES(?,?,?,?,?,?)',id,rev,role,event,payload,nonce);
+      if(source)run('INSERT INTO record_restores VALUES(?,?,?)',id,rev,source);
       db.exec('COMMIT');
       return 303;
     }catch{db.exec('ROLLBACK');return 409}
@@ -129,7 +144,8 @@ function recordsApp({db,model,escape,tr,run,get}){
   const backup=()=>{
     const json=row=>({...row,payload:JSON.parse(row.payload)});
     return {model,entries:read('SELECT * FROM entries ORDER BY id').map(json),
-      changes:read('SELECT entry,rev,actor,event,payload,stamp FROM changes ORDER BY rowid').map(json)};
+      changes:read(`SELECT c.entry,c.rev,c.actor,c.event,c.payload,c.stamp,r.source FROM changes c
+        LEFT JOIN record_restores r USING(entry,rev) ORDER BY c.rowid`).map(({source,...row})=>({...json(row),...(source?{source}:{})}))};
   };
   function render(role,form,query){
     const controls=cells=>fields.map((f,i)=>{
@@ -141,6 +157,38 @@ function recordsApp({db,model,escape,tr,run,get}){
       return '<label>'+escape(f.label)+(f.required?' *':'')+(f.unique?tr(' (فريد)',' (Unique)'):'')+input+'</label>';
     }).join('');
     const hidden=e=>'<input type="hidden" name="entry" value="'+e.id+'"><input type="hidden" name="base" value="'+e.rev+'">';
+    const target=Number(query.get('history'));
+    if(role==='owner'&&Number.isSafeInteger(target)&&target>0){
+      const current=get('SELECT * FROM entries WHERE id=?',target);
+      let html='<p><a href="/">'+tr('رجوع للسجلات','Back to records')+'</a></p>';
+      if(!current)return html+tr('السجل غير متاح','Record unavailable');
+      const before=Number(query.get('before')),head=JSON.parse(current.payload);
+      const versions=read(`SELECT c.rev,c.event,c.actor,c.stamp,c.payload,r.source FROM changes c
+        LEFT JOIN record_restores r USING(entry,rev)
+        WHERE c.entry=? AND c.rev<? ORDER BY c.rev DESC LIMIT 11`,target,
+        Number.isSafeInteger(before)&&before>0?Math.min(before,current.rev+1):current.rev+1);
+      const events={new:tr('إضافة','Added'),edit:tr('تعديل','Edited'),archive:tr('أرشفة','Archived'),
+        restore:tr('استعادة من الأرشيف','Unarchived'),revert:tr('استرجاع من','Restored from')};
+      html+='<h2>'+tr('سجل التعديلات','Revision history')+' #'+current.id+'</h2><p>'+
+        tr('المقارنة مع الإصدار الحالي','Compared with current version')+' v'+current.rev+'</p>';
+      if(current.archived)html+='<p>'+tr('أعد السجل من الأرشيف قبل استرجاع القيم.','Unarchive this record before restoring values.')+'</p>';
+      else html+='<p>'+tr('استرجاع القيم يحفظ إصدارًا جديدًا.','Restoring values creates a new revision.')+'</p>';
+      for(const row of versions.slice(0,10)){
+        const changes=JSON.parse(row.payload).flatMap((v,i)=>v===head[i]?[]:[i]);
+        html+='<article><strong>v'+row.rev+' · '+escape(events[row.event]??row.event)+(row.source?' v'+row.source:'')+
+          '</strong> · '+escape(names[row.actor]??row.actor)+' · '+escape(row.stamp)+' UTC';
+        if(changes.length){
+          const cells=JSON.parse(row.payload);
+          html+='<dl>'+changes.map(i=>'<dt>'+escape(fields[i].label)+'</dt><dd>'+tr('حاليًا','Current')+
+            ' <bdi>'+escape(head[i]||'—')+'</bdi><br>'+tr('سابقًا','Earlier')+' <bdi>'+escape(cells[i]||'—')+'</bdi></dd>').join('')+'</dl>';
+          if(!current.archived)html+=form('revert',tr('استرجاع قيم','Restore values from')+' v'+row.rev,
+            hidden(current)+'<input name="source" type="hidden" value="'+row.rev+'">');
+        }else html+='<p>'+tr('القيم مطابقة للإصدار الحالي','Values match current revision')+'</p>';
+        html+='</article>';
+      }
+      if(versions.length>10)html+='<a href="/?history='+current.id+'&amp;before='+versions[9].rev+'">'+tr('إصدارات أقدم','Older revisions')+'</a>';
+      return html;
+    }
     const archived=Number(query.get('archived')==='1'),term=(query.get('q')||'').slice(0,100);
     const index=Number(query.get('page')),page=Number.isSafeInteger(index)&&index>0&&index<1000000?index:0;
     const entries=read(`SELECT * FROM entries WHERE archived=? AND EXISTS(
@@ -158,7 +206,7 @@ function recordsApp({db,model,escape,tr,run,get}){
         cells.map((v,i)=>'<dt>'+escape(fields[i].label)+'</dt><dd>'+escape(v)+'</dd>').join('')+'</dl>';
       if(!archived&&can(role,'edit'))html+='<details><summary>'+tr('تعديل','Edit')+'</summary>'+
         form('edit',tr('حفظ التعديل','Save changes'),hidden(entry)+controls(cells))+'</details>';
-      if(role==='owner')html+=form(archived?'restore':'archive',archived?tr('استعادة','Restore'):tr('أرشفة','Archive'),hidden(entry));
+      if(role==='owner')html+='<a href="/?history='+entry.id+'">'+tr('سجل التعديلات','Revision history')+'</a>'+form(archived?'restore':'archive',archived?tr('استعادة','Restore'):tr('أرشفة','Archive'),hidden(entry));
       html+='</article>';
     }
     const link=(n,label)=>'<a href="/?'+escape(new URLSearchParams({page:n,archived,q:term}).toString())+'">'+label+'</a> ';

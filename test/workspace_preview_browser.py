@@ -102,6 +102,8 @@ def check_review_receipt(browser, origin):
         window.runs=agentRuns({lang:()=>'en',owner:()=>'member',enabled:()=>true,
           report:e=>{throw e},capabilities:()=>({user:{handle:'member'}}),
           request:async(path,data)=>{
+            if(path==='/api/agent/artifact?id=test&manifest=1'&&data===undefined)
+              return {resultSha256:window.otherSource?'0'.repeat(64):hash,sha256:hash,format:'txt',bytes:new TextEncoder().encode(result).length};
             if(path.startsWith('/api/agent/run'))return structuredClone(task);
             if(path==='/api/agent/center')return {items:[],unread:0};
             actions.push({path,data});
@@ -115,6 +117,15 @@ def check_review_receipt(browser, origin):
         dialog.get_by_role("button", name="Download review receipt").click()
     data=json.loads(result.value.path().read_text())
     assert data["checkSpansUtf16"]==[[0,3]] and "خاص" not in str(data)
+    private_file={"name":"private-name.txt","mimeType":"text/plain","buffer":"خاص للإختبار".encode()}
+    picker=dialog.get_by_label("Compare a downloaded file",exact=True)
+    picker.set_input_files(private_file)
+    expect(dialog.get_by_text("File matches the current",exact=False)).to_be_visible()
+    picker.set_input_files({**private_file,"buffer":"خاص للإختباج".encode()})
+    expect(dialog.get_by_text("File differs",exact=False)).to_be_visible()
+    page.evaluate("window.otherSource=true")
+    picker.set_input_files(private_file)
+    expect(dialog.get_by_text("Cannot bind",exact=False)).to_be_visible()
     page.evaluate("task.result='Changed';runs.open(task.id)")
     expect(dialog.get_by_text("Review evidence", exact=True)).to_have_count(0)
     page.evaluate("""async()=>{

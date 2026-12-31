@@ -263,3 +263,36 @@ test('CRM and custom fields execute normalized uniqueness independently of the b
     assert.equal((await post('new',staff,duplicate)).status,409);
   }
 });
+
+test('owner-only history compares saved revisions, detects unique and stale collisions and never trusts posted cells',async t=>{
+ const {login,post,backup,url,restart}=await runProject(t,config('appointments'));
+ const staff=await login('editor'),owner=await login('owner'),viewer=await login('viewer');
+ const get=async(user,path='/?history=1')=>(await fetch(url+path,{headers:{Cookie:user.cookie}})).text();
+ const original={c0:'<aside>original</aside>',c1:'01000000000',c2:'2027-02-01T11:00',c3:'review',c4:''};
+ const edit={...original,c0:'second',c2:'2027-02-01T12:00',entry:1,base:1};
+ const body={entry:1,base:2,source:1,c0:'not an original'};
+ assert.equal((await post('new',staff,original)).status,303);
+ assert.equal((await post('edit',staff,edit)).status,303);
+ const history=await get(owner);
+ assert.match(history,/Restore values from v1/);assert.match(history,/&lt;aside&gt;original/);
+ assert.doesNotMatch(history,/<aside>/);
+ for(const user of [staff,viewer]){
+   assert.doesNotMatch(await get(user),/Revision history|original/);
+   assert.equal((await post('revert',user,body)).status,403);
+ }
+ assert.equal((await post('new',staff,original)).status,303);
+ assert.equal((await post('revert',owner,body)).status,409);
+ assert.equal((await post('archive',owner,{entry:2,base:1})).status,303);
+ assert.equal((await post('revert',owner,{...body,source:3})).status,409);
+ assert.equal((await post('revert',owner,body)).status,303);
+ assert.equal((await post('revert',owner,body)).status,409);
+ assert.match(await get(owner),/Restored from v1/);
+ assert.equal((await post('archive',owner,{entry:1,base:3})).status,303);
+ assert.equal((await post('revert',owner,{entry:1,base:4,source:2})).status,409);
+ assert.doesNotMatch(await get(owner),/Restore values from v2/);
+ await restart();
+ const stored=await (await backup(await login('owner'))).json();
+ assert.equal(stored.entries[0].payload[0],original.c0);
+ assert.equal(stored.changes.find(x=>x.event==='revert').source,1);
+ assert.equal(stored.changes.length,6);
+});

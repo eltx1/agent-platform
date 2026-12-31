@@ -158,7 +158,8 @@ test('preview is owner/session bound and becomes only a selected context attachm
 test('search filters origins, never follows results, preserves evidence despite one provider failure',async()=>{
   const rows=['https://a.org/main','https://a.org/main#top','https://b.org/item','http://bad.org','https://x:y@bad.org','https://a.org.evil.test'].map(url=>({url,text:'<b>text</b>',title:'Title'}));
   assert.equal(sources(rows).length,2);
-  const r=await research({query:'topic',domains:'a.org, b.org'},async()=>rows,{key:'fake',transport:async()=>{throw Error()}});
+  const r=await research({query:'topic',domains:'a.org, b.org'},async()=>rows,{key:'fake',allowMetered:()=>true,transport:async()=>{throw Error()}});
+  assert.deepEqual(r.failed,['brave']);
   assert.equal(r.items.length,2);assert.equal(r.items[0].text,'text');
 });
 test('research excerpts come only from the selected source snapshot for the task owner',t=>{

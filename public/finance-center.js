@@ -10,8 +10,13 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
   const money=new Intl.NumberFormat('en',{style:'currency',currency:'USD',maximumFractionDigits:10});
   const usd=micro=>micro==null?'—':money.format(micro/1e6);
   const cents=n=>money.format(n/100);
+  const exact=value=>value==null?'—':money.format(value);
+  const basis=x=>x.basis==='routerEstimate'?t('يشمل تقديرات OmniRoute','Includes OmniRoute estimates'):
+    x.basis==='priced'?t('تكاليف مسعّرة','Priced costs'):'—';
   const n=v=>v.toLocaleString();
+  const coverage=x=>n(x.omni)+' / '+n(x.calls);
   const estimate=(amount,count)=>count?usd(amount)+' ('+n(count)+')':'—';
+  const routerEstimate=x=>x.quoted?exact(x.routerUSD)+' ('+n(x.quoted)+')':'—';
   const valid=()=>active()&&box.isConnected;
   const note=(text,alert=false)=>el('p',text,alert?'attention':'muted');
   const problem=t('تعذر تحميل البيانات. أعد المحاولة.','Could not load this report. Try again.');
@@ -99,18 +104,25 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     function subscriptionRows(data){
       output.append(note(t('المساهمات المباشرة تخصم المرتجعات والرسوم المثبتة وتكلفة الموديلات المعروفة من المتحصلات. علامة — تعني أن صافي الربح غير متاح. لا تعتبر الاشتراكات اليدوية مبيعات.',
         'Direct contribution deducts refunds, recorded fees and known model costs from receipts. A dash means net profit is unavailable. Manual grants do not count as sales.')));
+      output.append(note(t('اضغط اسم المستخدم لمراجعة كل استدعاءاته. التوقع يخصم من سعر الشهر الحالي تكلفة نفس الاستخدام ونصيب المصروفات قبل الرسوم والمرتجعات. تقديرات OmniRoute لا تدخل في الصافي المسجّل.',
+        'Select an account to inspect all its calls. Projected contribution uses today’s monthly price less the same usage and allocated costs, before fees and refunds. OmniRoute estimates never enter recorded net.')));
       if(data.shared.length)output.append(note(t('المصروفات المشتركة للشهر ','Shared costs this month ')+
         data.shared.map(x=>(x.plan||t('عام','General'))+' '+cents(x.cents)).join(' · ')));
       if(data.allocate)output.append(note(t('المحاكاة تقسم مصاريف الباقة على توكناتها والمصاريف العامة على كل التوكنات، دون تعديل الحسابات.',
         'The scenario splits plan expenses within a plan and general expenses across all tokens. Ledger entries stay unchanged.')));
       table(output,[labels.account,t('الاشتراك','Subscription'),t('الباقة','Plan'),
         data.allocate?t('الصافي المتوقع','Simulated net'):t('صافي الربح المسجّل','Recorded net'),
-        t('البيانات الناقصة','Pending'),t('المتحصلات','Gross'),t('المرتجعات','Refunds'),t('الرسوم المسجّلة','Known fees'),
-        t('تكلفة الموديلات المسعّرة','Priced cost'),t('مساهمة جزئية','Partial contribution'),t('نصيب المصاريف','Cost share'),t('التوكنات','Tokens'),
-        t('رسوم ناقصة','Missing fees'),t('استدعاءات غير مسعرة','Unpriced calls'),t('تقدير الموجّه','Router estimate'),t('تقدير التعريفة','Tariff estimate')],
-        data.items.map(x=>[account(x),x.ref?x.provider+' · '+x.ref:'—',x.plan,usd(x.net),
-          x.reasons.map(r=>reasons[r]).join(' · ')||'—',cents(x.sales),cents(x.refunds),cents(x.fees),usd(x.cost),
-          usd(x.partial),usd(x.overhead),n(x.tokens),n(x.unknownFees),n(x.unknown),estimate(x.estimate,x.quoted),estimate(x.tariffEstimate,x.tariffed)]));
+        t('البيانات الناقصة','Pending'),t('تكلفة الموديلات المسعّرة','Priced cost'),t('من OmniRoute / كل الاستدعاءات','OmniRoute costs / all calls'),
+        t('السعر الشهري الحالي','Current monthly price'),t('المساهمة المتوقعة','Projected contribution'),t('أساس التوقع','Projection basis'),
+        t('المتحصلات','Gross'),t('المرتجعات','Refunds'),t('الرسوم المسجّلة','Known fees'),
+        t('مساهمة جزئية','Partial contribution'),t('نصيب المصاريف','Cost share'),t('التوكنات','Tokens'),
+        t('رسوم ناقصة','Missing fees'),t('استدعاءات غير مسعرة','Unpriced calls'),t('بلا سعر أو تقدير','No price or estimate'),
+        t('تقدير الموجّه','Router estimate'),t('تقدير التعريفة','Tariff estimate')],
+        data.items.map(x=>[x.handle&&x.calls?button(account(x),()=>inspectIssue('',x.handle)):account(x),x.ref?x.provider+' · '+x.ref:'—',x.plan,exact(x.amountsUSD.net),
+          x.reasons.map(r=>reasons[r]).join(' · ')||'—',exact(x.amountsUSD.priced),coverage(x),
+          x.price==null?'—':cents(x.price),exact(x.scenario.contributionUSD),basis(x.scenario),
+          cents(x.sales),cents(x.refunds),cents(x.fees),exact(x.amountsUSD.partial),exact(x.amountsUSD.overhead),
+          n(x.tokens),n(x.unknownFees),n(x.unknown),n(x.noPrice),routerEstimate(x),estimate(x.tariffEstimate,x.tariffed)]));
     }
     function costRows(data){
       const view=data.view;
@@ -144,11 +156,11 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         t('التوكنات','Tokens'),t('قراءات الكاش المسجلة','Recorded cache reads'),t('قيود بتفاصيل الكاش / كل القيود','Cache reports / ledger entries'),t('تقدير الموجّه','Router estimate'),
         t('تقدير التعريفة','Tariff estimate'),t('بلا سعر أو تقدير','No price or estimate'),
         t('فجوات القياس','Receipt gaps'),t('موديل غير مؤكد','Unresolved model')],
-        data.items.map(x=>[...fields(x),x.priced?usd(x.cost):'—',n(x.priced)+' / '+n(x.calls),
+        data.items.map(x=>[...fields(x),exact(x.pricedUSD),n(x.priced)+' / '+n(x.calls),
           view==='call'?(x.costSource?'OmniRoute · '+sources[x.costSource]:x.priced?t('سعر القبول','Admission rate'):'—'):n(x.omni??0),
           x.measured?n(x.tokens):'—',
           x.cacheReported?n(x.cached):'—',x.ledger?n(x.cacheReported)+' / '+n(x.ledger):'—',
-          estimate(x.estimate,x.quoted),estimate(x.tariffEstimate,x.tariffed),n(x.noPrice),n(x.gaps),n(x.unresolved)]));
+          routerEstimate(x),estimate(x.tariffEstimate,x.tariffed),n(x.noPrice),n(x.gaps),n(x.unresolved)]));
     }
     async function load(offset=0){
       const id=++sequence;
@@ -172,8 +184,8 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     if(group)group.onchange=()=>load();
     if(issue){
       issue.onchange=()=>load();
-      inspectIssue=reason=>{
-        form.reset();group.value='call';issue.value=reason;
+      inspectIssue=(reason,owner='')=>{
+        form.reset();group.value='call';issue.value=reason;handle.value=owner;
         if(root.open)load();else root.open=true;
         issue.focus();
       };
@@ -301,33 +313,50 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
   }
   verificationPanel();
   function planPanel(){
-    const {root,status,output}=panel(t('ربحية الباقات بالسعر الحالي','Plan margins at current prices'));
+    const form=el('form');
+    const target=field(form,t('الهامش المستهدف ٪','Target margin (%)'),'number',0);
+    target.max='99.99';target.step='0.01';
+    const recalculate=el('button',t('إعادة حساب الباقات','Recalculate plans'));
+    recalculate.type='submit';form.append(recalculate);
+    const {root,status,output}=panel(t('ربحية الباقات بالسعر الحالي','Plan margins at current prices'),form);
     const pending={
       sample:t('لا يوجد استخدام','No sample'),price:t('السعر لم يُحدد','No price set'),
       cost:t('القياس ناقص','Metering incomplete'),invoice:t('فاتورة مجمعة','Combined invoice'),
       allocation:t('تعذر توزيع المصروف العام','Shared expense unallocated')
     };
-    let serial=0;
+    let serial=0,page=0;
+    form.onsubmit=event=>{event.preventDefault();load(page)};
+    target.oninput=()=>{
+      ++serial;output.replaceChildren();
+      status.textContent=t('أعد الحساب لعرض السعر المطلوب.','Recalculate to see the required price.');
+    };
     async function load(offset=0){
-      const id=++serial;
+      if(!target.reportValidity())return;
+      const id=++serial,targetBps=Math.round(target.valueAsNumber*100);
+      page=offset;
       output.replaceChildren();
       status.textContent=t('جار التحميل…','Loading…');
       try{
-        const data=await request(endpoint+'?'+new URLSearchParams({view:'plans',month,offset}));
+        const data=await request(endpoint+'?'+new URLSearchParams({view:'plans',month,offset,targetBps}));
         if(id!==serial||!valid())return;
-        status.textContent=month+' UTC · '+t('سيناريو بالسعر الشهري الحالي','Scenario at today’s monthly price');
+        status.textContent=month+' UTC · '+t('سيناريو بالسعر الشهري الحالي','Scenario at today’s monthly price')+' · '+t('هامش مستهدف ','Target margin ')+(data.targetBps/100)+'%';
         output.append(note(t('نحسب سعر شهر واحد لكل حساب له استخدام في الباقة خلال الفترة المختارة، بما فيه الحساب اليدوي. نخصم تكاليف الموديلات ومصروفات الباقة ونوزع المصروفات العامة حسب التوكنات. لا يشمل التوقع رسوم التحصيل أو المرتجعات. تغيير السعر يعيد الحساب تلقائيًا عند فتح اللوحة، ولا يغيّر المتحصلات أو القيود السابقة.',
           'One current monthly price per account with usage on this plan in the selected month, including manual grants. Costs include measured models, plan expenses and shared expenses by token share. Before payment fees and refunds. Each view uses the latest price without changing past payments.')));
-        table(output,[t('الباقة','Plan'),t('السعر الشهري','Monthly price'),t('الحسابات النشطة','Accounts with usage'),
-          t('تكلفة التعادل للحساب','Break-even per account'),t('المساهمة المتوقعة للحساب','Projected contribution per account'),
-          t('الهامش','Margin'),t('ما ينقص','Pending'),t('تكلفة الموديلات المسعّرة','Priced model costs'),
-          t('نصيب المصروفات','Allocated expenses'),t('الاستدعاءات بلا سعر','Unpriced calls')],
-          data.items.map(x=>[x.plan,x.price==null?'—':cents(x.price),n(x.accounts),usd(x.unitCost),usd(x.contribution),
+        output.append(note(t('نقرّب أقل سعر يحقق الهامش لأعلى لأقرب سنت. إذا كانت كل التكاليف الناقصة لها تقديرات من OmniRoute، نستخدمها في التوقع فقط وتبقى الربحية الفعلية معلّقة.',
+          'Minimum price rounds up to the next cent. If OmniRoute estimates cover every missing cost, only the projection uses them. Actual profit stays pending.')));
+        table(output,[t('الباقة','Plan'),t('السعر الشهري','Monthly price'),t('أقل سعر للهامش المستهدف','Minimum price for target'),
+          t('أساس التوقع','Projection basis'),t('السعر الحالي والهدف','Current price vs target'),t('تكلفة التعادل للحساب','Break-even per account'),
+          t('المساهمة المتوقعة للحساب','Projected contribution per account'),t('الهامش المسعّر','Margin on priced costs'),
+          t('ما ينقص','Pending'),t('الحسابات النشطة','Accounts with usage'),t('من OmniRoute / كل الاستدعاءات','OmniRoute costs / all calls'),
+          t('تكلفة الموديلات المسعّرة','Priced model costs'),t('نصيب المصروفات','Allocated expenses'),
+          t('الاستدعاءات بلا سعر','Unpriced calls'),t('بلا سعر أو تقدير','No price or estimate')],
+          data.items.map(x=>[x.plan,x.price==null?'—':cents(x.price),exact(x.scenario.minimumUSD),basis(x.scenario),
+            x.scenario.meetsTarget==null?'—':x.scenario.meetsTarget?t('يحقق الهدف','Meets target'):t('أقل من المطلوب','Below target'),
+            exact(x.scenario.unitUSD),exact(x.scenario.contributionUSD),
             x.ratio==null?'—':(x.ratio*100).toFixed(2)+'%',x.reasons.map(k=>pending[k]).join(' · ')||'—',
-            x.cost==null||x.unknown===x.calls?'—':usd(x.cost),usd(x.overhead),n(x.unknown)]));
+            n(x.accounts),coverage(x),exact(x.pricedUSD),exact(x.overheadUSD),n(x.unknown),n(x.noPrice)]));
         if(offset>0)output.append(button(t('السابق','Previous'),()=>load(offset-data.pageSize)));
         if(data.more)output.append(button(t('التالي','Next'),()=>load(offset+data.pageSize)));
-        output.append(button(t('إعادة حساب الباقات','Recalculate plans'),()=>load(offset)));
       }catch{if(id===serial&&valid())status.textContent=problem}
     }
     root.ontoggle=()=>{if(root.open)load()};
@@ -338,7 +367,6 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     const kinds={income:t('تحصيل','Income'),refund:t('رد مبلغ','Refund'),expense:t('مصروف','Expense')};
     const sources={settlement:t('تسوية موثّقة','Signed settlement'),fee:t('خصم رسوم','Fee debit'),manual:t('قيد يدوي','Manual')};
     const fees=t('رسوم التحصيل','Processing fee'),missing=t('غير معروفة','Unknown');
-    const exact=value=>value==null?'—':money.format(value);
     let sequence=0;
     output.className='ops-view';
     function upload(ticket){

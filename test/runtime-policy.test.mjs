@@ -1,3 +1,4 @@
+import {adaptivePlan} from '../lib/adaptive-team.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -86,4 +87,19 @@ test('operator previews earlier plan values, restores as a new revision and cann
  assert.throws(()=>view(-1),{status:400});
  db.exec("INSERT INTO plans VALUES('other')");
  assert.deepEqual(runtimeAdmin(db,'a',{action:'history',plan:'other'}).versions,[]);
+});
+
+test('automatic team reply budgets follow plan revisions and old settings inherit protocol defaults',t=>{
+ const db=setup(t);
+ db.exec("UPDATE runtime_policy SET settings=json_remove(settings,'$.autoLeadOutput','$.autoSpecialistOutput')");
+ const pair='Compare the two proposed product strategies, calculate the break-even point for 300 customers.';
+ const decide=()=>adaptivePlan(pair,{ready:true,remaining:100000,access:{team:true,research:true,data:true},
+   policy:runtimeFor(db,'Future')}).plan.parts.map(p=>p.output);
+ assert.deepEqual(decide(),[512,2048]);
+ runtimeAdmin(db,'admin',update(db,{autoLeadOutput:4096,autoSpecialistOutput:1024}));
+ assert.deepEqual(decide(),[1024,4096]);
+ assert.throws(()=>runtimeAdmin(db,'admin',update(db,{autoLeadOutput:1200})),{status:400});
+ const initial=runtimeAdmin(db,'admin',{action:'history',plan:'Future'}).versions[0].settings;
+ assert.equal(initial.autoLeadOutput,2048);
+ assert.equal(initial.autoSpecialistOutput,512);
 });

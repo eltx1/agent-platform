@@ -268,7 +268,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
           fetchers.push(read);
           controls.append(read,progress,row(
             button(t('نوّع التواريخ والنطاقات','Balance dates and domains'),()=>setPicks(diverseSelection(r.items,true))),
-            button(t('فضّل النصوص المقروءة دون تكرار','Prioritize distinct passages'),()=>setPicks(passageSelection(r.items))),
+            button(t('فضّل النصوص المقروءة دون تكرار','Prioritize distinct passages'),()=>setPicks(passageSelection(r.items,contextBytes))),
             button(t('إلغاء اختيارات المصادر','Clear source selection'),()=>setPicks(new Set()))));
           controls.append(add('small',t('نفضّل النصوص المقروءة ثم الملخصات مع تنويع النطاقات وتجاهل النص المطابق. راجع المصادر للتحقق من استقلالها.',
             'Favor fetched passages, then abstracts across domains. Exact duplicate text is excluded. Check publisher independence separately.')));
@@ -615,6 +615,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
             a.href=url;a.target='_blank';a.rel='noopener noreferrer';
             connect.replaceChildren(a);
             const code=field(connect,t('كود الربط','Link code'),'','text',12);
+            code.autocomplete='off';code.dataset.linkCode='';
             connect.append(button(t('تأكيد الربط','Confirm link'),async()=>{await call({action:'confirm',receipt:code.value});await open('links')}));
           }),connect);
       }else if(!account.configured)box.append(add('small',t('ربط الحساب يحتاج إعداد التفويض على الخادم.','Account linking needs server configuration.')));
@@ -636,11 +637,13 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
         box.append(task);
       }
       let seq=0;
-      query.oninput=()=>{seq++;results.replaceChildren();preview.replaceChildren()};
+      const clearPreview=()=>{seq++;results.replaceChildren();preview.replaceChildren()};
+      query.oninput=clearPreview;
+      card.addEventListener('toggle',()=>{if(!card.open)clearPreview()});
       async function load(action,id,installation,page=1){
         const rev=++seq;
         const r=await call({action,id,query:query.value,repo:query.value.trim(),...(action==='list'&&gh?{installation,page}:{})});
-        if(rev!==seq)return;
+        if(rev!==seq||!current()||!card.open)return;
         preview.replaceChildren();
         if(r.items){
           results.replaceChildren();

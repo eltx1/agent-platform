@@ -52,12 +52,12 @@ export function evidenceProfile(items){
 // User-selected alternative to chronological balancing. Preserve the original
 // result order and source identities. A high rank here concerns the available
 // excerpt only, never the authority or independence of its publisher.
-export function passageSelection(items){
+export function passageSelection(items,contextBytes=24000){
   const ranked=items.map((item,i)=>({i,host:sourceHost(item),key:passageKey(item),
     rank:item.fetched?3:item.kind==='abstract'?2:item.kind==='metadata'?0:1}))
     .filter(row=>row.key).sort((a,b)=>b.rank-a.rank||a.i-b.i);
   const picks=new Set(),hosts=new Set(),keys=new Set();
-  const fits=indices=>evidence([...indices].sort((a,b)=>a-b).map(i=>items[i])).bytes<=24000;
+  const fits=indices=>evidence([...indices].sort((a,b)=>a-b).map(i=>items[i])).bytes<=contextBytes;
   function add(row){picks.add(row.i);hosts.add(row.host);keys.add(row.key)}
   // Start with a feasible pair to avoid one long passage crowding out
   // all corroboration. Comparisons still require two distinct hosts.
@@ -152,7 +152,7 @@ export function citationReview(answer,sources){
       for(const n of ids)if(hits[n-1].length<8)hits[n-1].push({line:i+1,text:part.slice(0,240)});
     }
   }
-  return {count,tagged,missing,invalid,pages,hits,numbers,quotes,used:hits.filter(x=>x.length).length};
+  return {count,tagged,missing,invalid,pages,hits,numbers,quotes,used:hits.filter(x=>x.length).length,disagreements:possibleDisagreements(sources)};
 }
 
 // A local plain-text export cannot run source markup or load tracking media.
@@ -175,30 +175,61 @@ export function reportText(answer,sources,review,ar=false){
   for(const h of review.pages)note(h,t('راجع صفحة المصدر','Check source page'),'['+h.id+'] '+h.expected);
   for(const h of review.numbers)note(h,t('أرقام غائبة عن المقتطف','Figures absent from excerpt'),h.values.join(', '));
   for(const h of review.quotes)note(h,t('اقتباس لم نجده في المقتطفات','Quote absent from cited excerpts'),'['+h.ids.join(', ')+'] '+h.text);
+  if(review.disagreements?.length){
+    lines.push('',t('أرقام مختلفة تستحق المراجعة','Figures to reconcile'),
+      t('راجع الفترة والتعريف والنطاق، ولا تفترض أن المصدر الأكثر تكرارًا أدق.','Check periods, definitions and scope. Repetition does not establish accuracy.'));
+    for(const group of review.disagreements){
+      lines.push('');
+      for(const item of group)lines.push('['+(item.index+1)+'] '+[item.domain,item.date,item.quote].filter(Boolean).join(' · '));
+    }
+  }
   return lines.join('\n').replace(/[\u202a-\u202e\u2066-\u2069]/gu,'');
 }
 
-// Candidate disagreements require the same nearby subject and unit on two
-// domains. Keep the quotes, dates and source positions for human review.
+// Compare a single measurement in a short statement. Keep both the subject
+// and the trailing scope, so "in Cairo" and "in Giza" cannot silently merge.
+const unitAliases=new Map([['percent','%'],['بالمئة','%'],['بالمائة','%'],['كجم','kg'],['يورو','eur'],['جنيه مصري','egp'],['دولار أمريكي','usd']]);
+const multipliers=new Map([['thousand',3],['ألف',3],['million',6],['مليون',6],['billion',9],['مليار',9]]);
+function measurement(raw){
+ const line=raw.normalize('NFKC').toLowerCase().replace(/[٠-٩۰-۹]/gu,c=>String(c.charCodeAt(0)&15))
+  .replace(/(\d)[,٬](?=\d{3}(?:\D|$))/gu,'$1').replace(/٫/gu,'.').replace(/٪/gu,'%')
+  .replace(/−/gu,'-').replace(/[\u0640\u064b-\u065f]/gu,'').replace(/\s+/gu,' ').trim();
+ const m=/^(.{3,110}?)\s*(?<![\d.,٬])([+-]?\d+(?:\.\d+)?)\s*(?=[%\p{L}])(?:(thousand|ألف|million|مليون|billion|مليار)(?= |$|[.,،])\s*)?(%|percent|بالمئة|بالمائة|usd|eur|egp|gbp|gb|kg|دولار أمريكي|جنيه مصري|دولار|جنيه|يورو|كجم)?(?=$|[ ,،.])(.*)$/u.exec(line);
+ if(!m||(!m[3]&&!m[4]))return;
+ const subject=m[1].replace(/(?:\bis|\bwas|بلغت?|تبلغ|يساوي|يعادل)\s*$/u,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const qualifier=m[5].replace(/^[ ,،]+|[.,، ]+$/gu,'');
+ if(subject.length<3||!/[\p{L}]/u.test(subject)||/[\d.,٬][+-]?$/.test(m[1])||qualifier.length>90)return;
+ const unit=unitAliases.get(m[4])??m[4]??'';
+ const value=Number(m[2]+'e'+(multipliers.get(m[3])??0));
+ if(!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)return;
+ return {key:JSON.stringify([subject,unit,qualifier]),value};
+}
 export function possibleDisagreements(rows){
- const seen=new Map(),flags=[],used=new Set();
+ const claims=new Map(),flags=[];
  for(const [index,r] of rows.slice(0,24).entries()){
-  const url=URL.parse(r.url);
-  if(!url||!/^https?:$/.test(url.protocol)||typeof r.text!=='string')continue;
-  const domain=url.hostname.replace(/^www\./,'');
-  for(const raw of r.text.slice(0,9000).split(/[\n!؟;؛]+|\.\s+/u)){
-   const line=raw.trim().normalize('NFKC').replace(/[٠-٩]/gu,x=>x.charCodeAt(0)-1632).replace(/[٫]/g,'.').replace(/[٪]/g,'%');
-   const m=/^(.{3,110}?)\s*([+-]?\d+(?:\.\d+)?)\s*(%|usd|eur|egp|gb|kg|دولار|جنيه|كجم|مليون|billion|million)(?=$|[\s,،.])/iu.exec(line);
-   if(!m)continue;
-   const subject=m[1].toLowerCase().replace(/(?:\bis|\bwas|بلغت?|تبلغ|يساوي|يعادل)\s*$/u,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-   if(subject.length<3||!/\p{L}/u.test(subject)||!Number.isFinite(+m[2]))continue;
-   const key=subject+'|'+m[3].toLowerCase(),v={domain,index,value:+m[2],quote:raw.trim().slice(0,190),date:r.date||''};
-   const old=seen.get(key);
-   if(old&&old.domain!==domain&&old.value!==v.value&&!used.has(key)){
-    used.add(key);flags.push([old,v]);if(flags.length===5)return flags;
-   }
-   if(!old)seen.set(key,v);
+  const text=r.excerpt??r.text;
+  if(!/^https?:\/\//iu.test(r.url)||typeof text!=='string'||r.kind==='metadata'&&!r.fetched)continue;
+  let domain;
+  try{domain=sourceHost(r)}catch{continue}
+  for(const raw of text.slice(0,9000).split(/[\n!؟;؛]+|\.\s+/u)){
+   const quote=raw.trim();
+   if(quote.length>260)continue;
+   const claim=measurement(quote);
+   if(!claim)continue;
+   const {key,value}=claim;
+   if(!claims.has(key))claims.set(key,new Map());
+   const byDomain=claims.get(key);
+   // Multiple values on the same host may be a time series or range.
+   // Don't select an arbitrary one to contradict an outside source.
+   if(!byDomain.has(domain))byDomain.set(domain,{domain,index,value,quote,date:r.date||''});
+   else if(byDomain.get(domain)?.value!==value)byDomain.set(domain,null);
   }
+ }
+ for(const byDomain of claims.values()){
+  const distinct=new Map();
+  for(const item of byDomain.values())if(item&&!distinct.has(item.value))distinct.set(item.value,item);
+  if(distinct.size>1)flags.push([...distinct.values()]);
+  if(flags.length===5)break;
  }
  return flags;
 }

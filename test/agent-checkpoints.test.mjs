@@ -247,3 +247,30 @@ test('live plan changes control recovery across web and worker without duplicate
   assert.equal(jobs.detail(owner,id).result,'value');
   assert.equal(worker.dispatches(),1);
 });
+
+test('a missing or changed review snapshot can never fall through to dispatch on resume',async t=>{
+ const worker=reviewWorker(t,'42',async(_,d,phase)=>{
+   if(phase==='plan')return '{"requirements":["Answer"]}';
+   throw Object.assign(Error(),{code:'token_cap'});
+ });
+ const {owner,jobs,db}=worker;
+ const {id}=jobs.draft(owner,'Verify the number 42.',null,{requestId:'pin',run:true});
+ t.mock.timers.tick(1000);await turn();
+ const first=jobs.detail(owner,id);
+ assert.equal(first.state,'paused');assert.equal(worker.dispatches(),1);
+ const data={id,attempt:first.control.attempt,action:'resume',reviewed:true};
+ const snapshot=db.prepare('SELECT * FROM agent_checkpoints WHERE job=?').get(id);
+ db.prepare('UPDATE agent_checkpoints SET body=? WHERE job=?').run('{"raw":"changed"}',id);
+ await assert.rejects(jobs.control(owner,data),{code:'conflict'});
+ db.prepare('UPDATE agent_checkpoints SET body=? WHERE job=?').run(snapshot.body,id);
+ db.prepare('DELETE FROM agent_review_intent WHERE job=?').run(id); // existing upgrade
+ await jobs.control(owner,data);
+ db.prepare('DELETE FROM agent_checkpoints WHERE job=?').run(id);
+ t.mock.timers.tick(1000);await turn();
+ assert.equal(jobs.detail(owner,id).state,'uncertain');
+ assert.equal(worker.dispatches(),1);
+ assert.throws(()=>checkpoints(db).read(id,owner),{code:'conflict'});
+ assert.equal(checkpoints(db).read(id,'another'),undefined);
+ db.prepare("UPDATE agent_jobs SET state='cancelled' WHERE id=?").run(id);
+ assert.equal(db.prepare('SELECT count(*) n FROM agent_review_intent').get().n,0);
+});

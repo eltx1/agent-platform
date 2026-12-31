@@ -14,6 +14,18 @@ Extended agents can return CSV or a structured landing page. An entire Markdown 
 
 **Edit my images & videos** reads the owner's seven-day media history on demand. Only the selected ready item loads into the editor. PNG crops, rotations, flips and still frames are local copies. Supported browsers can record a segment of the original video lasting 0.25 to 60 seconds at playback speed. Clip boundaries are approximate. Changing files or leaving Studio releases the active editor. No new generation is submitted when editing a copy.
 
+## Business workspace reviews
+
+Choose **Work tools → Business workspace** and enter a workspace. Use **Review status → For my review → Filter** to find current drafts you can review. Owners and reviewers see this option. The server checks the full workspace before paging and excludes drafts you wrote or restored, including your own original work restored by someone else. Members can also filter by pending review, requested changes or approval. A numbered comment shows the saved line in its original context.
+
+When two editors save the same revision, the second editor keeps their local text. **Preview combined edits** compares both drafts with the common base in the browser. It can combine independent title and body edits or a single disjoint line range on each side. Competing titles, overlapping changes, uncertain repeated-line boundaries and oversized results need manual review. **Use combined draft** updates the local editor only. Editing the draft after preview requires a fresh review of the proposal. **Save to workspace** checks the revision again before publishing. You can still download the local text or use the manual merge path.
+
+**Export approved revision** downloads JSON with the workspace name, saved title and text, revision, attribution, restoration information, reviewer, decision, numbered comment and timestamps in Unix milliseconds. Members can export only an unchanged approved head with an identifiable reviewer. The server rechecks access and the revision at download. A new save or restore requires a fresh decision. The checksum `contentSha256` covers the UTF-8 bytes of JavaScript `JSON.stringify([title, body])`. It detects content differences against a trusted copy. It cannot authenticate the reviewer or protect an edited file from forgery. Downloads contain team information and stay on the receiving device after revocation.
+
+### مراجعة الفريق
+
+من «حالة المراجعة» اختار «مطلوب مني مراجعتها» واضغط «تصفية». لو محرر تاني حفظ قبلك، اختار «معاينة دمج التعديلات» وراجع النص كامل. «استخدم المسودة المدمجة» ينقلها للمحرر عندك. النشر بيتم عند «حفظ للفريق». لو التعديلات متداخلة، قارن النسختين وادمج يدويًا. «تنزيل النسخة المعتمدة وسجل المراجعة» بيحفظ النص وأسماء المشاركين والتعليق وبصمة المحتوى في ملف JSON محلي. كل نسخة جديدة بتحتاج مراجعة جديدة.
+
 ## Sharing and revocation
 
 - **Share the original result** requires an owned reply or completed job and an exact match to the reviewed result. Private draft edits and separately appended research references stay out of the original snapshot.
@@ -24,4 +36,4 @@ Extended agents can return CSV or a structured landing page. An entire Markdown 
 
 ## Checks
 
-Run `node --test test/studio-sharing.test.mjs test/lord-workspace.test.mjs test/workspace.test.mjs test/media-editor.test.mjs`. The local Chromium journeys in `test/chat_browser.py` and `test/agent_browser.py` use isolated fixture services. Check separately that an actual provider follows the requested format before claiming production generation quality.
+Run `node --test test/collaboration.test.mjs test/studio-sharing.test.mjs test/lord-workspace.test.mjs test/workspace.test.mjs test/media-editor.test.mjs`. Run `python test/local_apps_browser.py` for the two-account workspace journey. The local Chromium journeys in `test/chat_browser.py` and `test/agent_browser.py` use isolated fixture services. Check separately that an actual provider follows the requested format before claiming production generation quality.

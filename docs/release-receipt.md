@@ -65,6 +65,9 @@ credential, amount, latency measurement or observation timestamp is included.
 - Backfill status describes signed scan replies. Complete requires a finished
   priority scan with every window answered and no overfull response. Partial
   means some scan evidence is available. Pending means none is confirmed.
+  For up to 24 hours a priority scan can survive a new web revision if the
+  scan time, month, signed order and release audit agree and the scan has
+  not expired. Unrelated old probes cannot establish completion.
   Only the administrator's finance panel establishes actual cost coverage.
 - A latency sample is present when at least one valid completed native chat
   was measured entirely after this release started. That flag cannot establish

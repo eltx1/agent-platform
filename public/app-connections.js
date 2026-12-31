@@ -53,12 +53,25 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
   const search=field(section,t('ابحث عن تطبيق','Find an app'),'','search',70);
   search.placeholder='Gmail, Sheets, Shopify…';search.autocomplete='off';
   section.prepend(heading);
+  // A linked Drive account supplies three app views. Count one grant.
+  // Channel pairing and temporary browser grants are separate, transient flows.
+  const provider=id=>id==='docs'||id==='sheets'?'drive':id;
+  const account=id=>d.accounts?.[provider(id)]??d.applications?.[provider(id)];
+  const access=field(section,t('التفويضات عند آخر تحديث','Access at last refresh'),'all',[
+    ['all',t('كل التطبيقات','All apps')],['linked',t('تفويضات محفوظة','Saved connections')],
+    ['unused',t('بدون وصول ناجح مسجل','No successful access recorded')],
+    ['disconnected',t('مفصولة من لورد','Disconnected from Lord')] ]);
+  access.dataset.connectionFilter='';
+  section.append(button(t('تحديث حالة الربط','Refresh saved connections'),()=>current()&&open('links')));
   const count=add('small');count.setAttribute('role','status');section.append(count);root.append(section);
   function register(id,card){
     cards.set(id,card);card.dataset.connection=id;
     card.addEventListener('toggle',()=>{
       if(card.open)for(const other of cards.values())if(card!==other)other.open=false;
-      if(!card.open)for(const input of card.querySelectorAll('input[type=password]'))input.value='';
+      if(!card.open){
+        for(const input of card.querySelectorAll('input[type=password],input[data-link-code]'))input.value='';
+        for(const input of card.querySelectorAll('input[data-grant-consent]'))input.checked=false;
+      }
     });
   }
   function application(id,name){
@@ -121,7 +134,7 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
       };
       const key=woo?secret('Consumer key'):null;
       const access=secret(woo?'Consumer secret':t('رمز وصول للقراءة فقط','Read-only access token'));
-      const consent=add('input');consent.type='checkbox';
+      const consent=add('input');consent.type='checkbox';consent.dataset.grantConsent='';
       const check=add('label','','work-choice');
       check.append(consent,add('span',t('أوافق على اختبار القراءة وحفظ الرمز مشفّرًا في حسابي.','Test read access and save the encrypted token in my account.')));
       box.append(add('small',t('استخدم رمزًا مقيّدًا فقط. لا تكتب كلمة مرور أو رمزًا في المحادثة. افصل الحساب هنا واسحب الرمز من الخدمة لإلغائه.','Use a scoped token only. Never enter passwords or tokens in chat. Disconnect here and revoke at the provider to cancel access.')),check,
@@ -138,7 +151,7 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
         const link=add('a',t('افتح صفحة التفويض','Open authorization page'));
         link.href=result.url;link.target='_blank';link.rel='noopener noreferrer';
         panel.replaceChildren(link,add('small',t('بعد الموافقة ارجع هنا بالكود. صلاحيته ١٠ دقائق من بدء الربط.','Return with the code after authorization. Expires 10 minutes after starting.')));
-        const code=field(panel,t('كود الربط','Link code'),'','text',12);code.autocomplete='off';
+        const code=field(panel,t('كود الربط','Link code'),'','text',12);code.autocomplete='off';code.dataset.linkCode='';
         panel.append(control(t('تأكيد الربط','Confirm link'),async()=>{
           await call({action:'confirm',receipt:code.value.trim()});if(current())await open('links');
         }));
@@ -147,11 +160,13 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
       const param=state.token?null:resource(),manager=id==='googleads'?field(box,t('رقم الحساب الإداري إن لزم','Manager ID if required'),'','text',10):null;
       const query=id==='notion'?field(box,t('ابحث بالعنوان','Find by title'),'','text',100):null;
       const output=add('div','','suite-panel');let revision=0;
-      for(const f of [param,manager,query])if(f)f.oninput=()=>{revision++;output.replaceChildren()};
+      const clear=()=>{revision++;output.replaceChildren()};
+      for(const f of [param,manager,query])if(f)f.oninput=clear;
+      card.addEventListener('toggle',()=>{if(!card.open)clear()});
       box.append(control(t('قراءة ومعاينة','Read and preview'),async()=>{
         const stamp=++revision;output.replaceChildren();
         const r=await call({action:'snapshot',resource:param?.value.trim(),manager:manager?.value.trim(),query:query?.value.trim()});
-        if(stamp!==revision||!current())return;
+        if(stamp!==revision||!current()||!card.open)return;
         if(r.empty){output.append(add('small',t('نجح الاتصال، مفيش نتائج.','Connected. No results.')));return}
         const preview=add('pre',r.content,'work-preview');preview.dir='auto';
         output.append(add('strong',r.name),preview);
@@ -178,14 +193,24 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
     function filter(){
       const q=search.value.trim().toLowerCase();
       let found=0;
-      for(const card of cards.values()){
-        card.hidden=!card.dataset.label.includes(q);
-        if(card.hidden)card.open=false;else found++;
+      const linked=new Set();
+      for(const [id,card] of cards){
+        const state=account(id);
+        const match=access.value==='all'||access.value==='linked'&&state?.linked||
+          access.value==='unused'&&state?.linked&&!state.accessed||
+          access.value==='disconnected'&&!state?.linked&&state?.disconnected;
+        card.hidden=!match||!card.dataset.label.includes(q);
+        if(card.hidden)card.open=false;
+        else{
+          found++;
+          if(state?.linked)linked.add(provider(id));
+        }
       }
       for(const group of groups)group.hidden=![...group.querySelectorAll('details')].some(el=>!el.hidden);
-      count.textContent=found?t('عدد التطبيقات المعروضة ','Apps shown ')+found:t('مفيش تطبيق مطابق.','No matching app.');
+      count.textContent=found?t('عدد التطبيقات المعروضة ','Apps shown ')+found+
+        t(' · تفويضات محفوظة ',' · Saved connections ')+linked.size:t('مفيش تطبيق مطابق.','No matching app.');
     }
-    search.oninput=filter;filter();
+    search.oninput=access.onchange=filter;filter();
   }
   return {register,finish};
 }

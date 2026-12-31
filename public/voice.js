@@ -77,6 +77,26 @@ export function voiceMeasurements(locale,client){
   }
   return {note,report,ratePlayback};
 }
+// A completed playback callback proves neither audibility nor dialect. Track
+// the selected output independently, including the latest failed retry.
+export function voiceChecklist(report,server=false){
+  const {checks,locale,capabilities:{route}}=report;
+  const phrases=samplePhrases(locale),channel=server?'server':route;
+  let heard=0,clear=0,unrated=0,unclear=0,otherLocale=0;
+  const todo=[];
+  for(let index=0;index<phrases.length;index++){
+    const trial=(action,path)=>checks.find(e=>e.phrase===index+1&&e.action===action&&e.channel===path);
+    const mic=trial('listen',route),speaker=trial('speak',channel);
+    if(mic?.successes&&!mic.lastError)heard++;
+    else todo.push({index,action:'listen'});
+    if(speaker?.playbackLocale&&speaker.playbackLocale.replace('_','-').toLowerCase()!==locale.toLowerCase())otherLocale++;
+    if(!speaker?.successes||speaker.lastError)todo.push({index,action:'speak'});
+    else if(!speaker.listenerFeedback){unrated++;todo.push({index,action:'rate'})}
+    else if(speaker.listenerFeedback==='clear')clear++;
+    else{unclear++;todo.push({index,action:'speak'})}
+  }
+  return {heard,clear,unrated,unclear,otherLocale,todo};
+}
 export function voiceChoices(client){
   // Older wrappers hardcode en-US for every tag other than ar-EG.
   const version=Number(/(?:^|\s)LordVoice\/(\d+)(?:\s|$)/.exec(client.navigator?.userAgent||'')?.[1]);
@@ -529,6 +549,8 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   const test=$('voiceTest'),sample=$('testPhrase'),result=$('sampleResult'),mic=$('sampleMic'),speaker=$('sampleSpeaker');
   const nextSample=document.createElement('button'),saveCheck=document.createElement('button'),stats=document.createElement('p');
   const routeInfo=document.createElement('p'),rating=document.createElement('select');
+  const guide=document.createElement('button');
+  guide.id='voiceTestNext';guide.type='button';guide.hidden=true;
   const selectCheck=document.createElement('button'),reportText=document.createElement('textarea');
   nextSample.type=saveCheck.type=selectCheck.type='button';
   reportText.readOnly=true;reportText.dir='ltr';reportText.wrap='soft';reportText.rows=6;
@@ -539,20 +561,35 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   saveCheck.hidden=selectCheck.hidden=reportText.hidden=nextSample.hidden=rating.hidden=true;
   mic.parentNode.append(nextSample);
   sample.before(routeInfo);
-  test.append(rating,stats,saveCheck,selectCheck,reportText);
+  test.append(rating,stats,guide,saveCheck,selectCheck,reportText);
   let sampleIndex=0,measurements,measurementOwner,lastPlayback;
   function clearRating(){
     lastPlayback=null;rating.hidden=true;rating.value='';
   }
   function clearMeasurements(){
     measurements=measurementOwner=null;
-    sampleIndex=0;stats.textContent='';saveCheck.hidden=true;
+    sampleIndex=0;stats.textContent='';saveCheck.hidden=guide.hidden=true;
     clearRating();selectCheck.hidden=reportText.hidden=true;reportText.value='';
   }
   function updateMeasurements(){
     const summary=measurements?.report();
     if(!summary)return;
-    const parts=[tr('اختبارات الجمل على جهازك ','Phrases checked on this device ')+summary.phrasesTested+' / '+summary.phrasesAvailable];
+    const {heard,clear,unrated,unclear,otherLocale,todo}=voiceChecklist(summary,useServer());
+    const total=summary.phrasesAvailable;
+    const parts=[tr('تم التعرف على ','Speech recognized ')+heard+' / '+total,
+      (useServer()?tr('صوت الخادم','Server playback'):tr('صوت الجهاز','Device playback'))+
+        tr(' · سمعت بوضوح ',' · Heard clearly ')+clear+' / '+total];
+    if(unrated)parts.push(tr('بدون تقييم للسماعة ','Unrated playback ')+unrated);
+    if(unclear)parts.push(tr('لم يُسمع بوضوح ','Not heard clearly ')+unclear);
+    if(otherLocale)parts.push(tr('الجهاز أبلغ عن إعداد لغة مختلف.','The device reported a different voice locale.'));
+    const next=todo[0];
+    guide.hidden=!next;
+    if(next){
+      const rate=next.action==='rate'&&lastPlayback?.index===next.index&&lastPlayback.server===useServer();
+      guide.textContent=(next.action==='listen'?tr('راجع الميكروفون','Review microphone'):
+        rate?tr('قيّم وضوح الصوت','Rate playback'):tr('راجع السماعة','Review speaker'))+
+        tr(' · جملة ',' · Phrase ')+(next.index+1);
+    }
     if(summary.words)parts.push(tr('نسبة أخطاء الكلمات المجمعة ','Combined word error rate ')+summary.wordErrorPercent+'%');
     stats.textContent=parts.join(' · ');
     reportText.value=JSON.stringify(summary,null,2);
@@ -575,7 +612,19 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     if(!currentReport()||lastPlayback?.index!==sampleIndex||lastPlayback.server!==useServer())return clearRating();
     if(measurements.ratePlayback(sampleIndex,lastPlayback.server,rating.value))updateMeasurements();
   };
-  serverVoice.addEventListener('change',clearRating);
+  serverVoice.addEventListener('change',()=>{clearRating();updateMeasurements()});
+  // Navigating to the next missing check never starts a recording, plays
+  // audio or opens a network connection. The next action stays explicit.
+  guide.onclick=()=>{
+    if(!currentReport())return;
+    const next=voiceChecklist(measurements.report(),useServer()).todo[0];
+    if(!next)return;
+    if(sampleIndex!==next.index){
+      sampleIndex=next.index;user.textContent='';prepareSample(false);
+    }
+    const target=next.action==='listen'?mic:next.action==='rate'&&!rating.hidden?rating:speaker;
+    target.focus();target.scrollIntoView({block:'nearest'});
+  };
   saveCheck.onclick=()=>{
     const data=currentReport();if(!data)return;
     const link=document.createElement('a');
@@ -629,7 +678,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     device.stop();
     if(s.connected||s.connecting)closing=control(s,'close').catch(()=>{});
     check.hidden=!liveTalk();
-    test.hidden=mic.disabled=speaker.disabled=review.disabled=barge.disabled=nextSample.disabled=saveCheck.disabled=false;
+    test.hidden=mic.disabled=speaker.disabled=review.disabled=barge.disabled=nextSample.disabled=guide.disabled=saveCheck.disabled=false;
     if(s.sample&&dialog.dataset.phase==='testing')show('idle',errors.stopped());
     start.hidden=false;
     pause.hidden=skip.hidden=true;locale.disabled=false;
@@ -673,6 +722,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     sample.lang=locale.value;
     nextSample.hidden=phrases.length<2;
     nextSample.textContent=tr('جملة تانية','Next phrase')+' · '+(sampleIndex+1)+' / '+phrases.length;
+    if(!reset)updateMeasurements();
   }
   nextSample.onclick=()=>{
     if(session||!test.open||!dialog.open||document.hidden||!owner())return;
@@ -692,7 +742,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     const live=()=>session===s&&dialog.open&&test.open&&!document.hidden&&s.account===owner()&&s.lang===locale.value;
     start.hidden=check.hidden=locale.disabled=barge.disabled=review.disabled=true;
     pause.hidden=false;
-    mic.disabled=speaker.disabled=nextSample.disabled=saveCheck.disabled=true;
+    mic.disabled=speaker.disabled=nextSample.disabled=guide.disabled=saveCheck.disabled=true;
     user.textContent=text.textContent=result.textContent='';
     const before=performance.now();
     const listening=action==='listen';
@@ -707,7 +757,6 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
       if(!live())return;
       if(listening&&!heard?.trim())throw Error('silence');
       const score=measurements.note({...trial,elapsed:performance.now()-before,heard,playbackLocale});
-      updateMeasurements();
       if(listening){
         user.textContent=heard;
         const {errors,words}=score;
@@ -717,6 +766,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         result.textContent=tr('اكتمل التشغيل. لو ما سمعتش الجملة، راجع السماعة.','Playback finished. Check your speaker if you heard nothing.');
         lastPlayback=trial;rating.hidden=false;
       }
+      updateMeasurements();
       result.textContent+=' · '+((performance.now()-before)/1000).toFixed(1)+tr(' ث','s');
       if(playbackLocale)result.textContent+=' · '+tr('لغة صوت الجهاز ','Device voice ')+playbackLocale;
       show('idle',tr('انتهى الاختبار. الميكروفون مغلق.','Check finished. Microphone off.'));

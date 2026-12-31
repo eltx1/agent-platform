@@ -116,11 +116,29 @@ with tempfile.TemporaryDirectory(prefix="assistant-ui-") as temp:
                 query.fill("fixture")
                 area.locator(".assistant-card").filter(has_text="Fixture").click()
                 button("تعديل", "Edit").click()
+                edits = []
+                page.on("request", lambda r: edits.append(True) if r.url.endswith("/api/custom-agents") and r.post_data_json.get("action") == "update" else None)
+                button("حفظ المساعد", "Save assistant").click()
+                expect(page.get_by_text(t("مفيش تغييرات للحفظ. المهام والموافقات زي ما هي.", "No changes to save. Tasks and approvals are unchanged."), exact=True)).to_be_visible()
+                assert not edits
                 area.get_by_role("button", name=t("إزالة ", "Remove ") + "notes.txt").click()
                 area.get_by_label(t("الاسم", "Name"), exact=True).fill("Fixture edited")
+                area.get_by_label(t("قراءة صفحة عامة", "Read a public page")).check()
+                summaries = []
+                def cancel_edit(dialog):
+                    summaries.append(dialog.message)
+                    dialog.dismiss()
+                page.once("dialog", cancel_edit)
+                button("حفظ المساعد", "Save assistant").click()
+                assert not edits
+                assert t("مراجع محذوفة 1", "References removed 1") in summaries[0]
+                assert t("قراءة صفحة عامة", "Read a public page") in summaries[0]
+                assert "PRIVATE" not in summaries[0] and "notes.txt" not in summaries[0]
+                area.get_by_label(t("قراءة صفحة عامة", "Read a public page")).uncheck()
                 page.once("dialog", lambda dialog: dialog.accept())
                 button("حفظ المساعد", "Save assistant").click()
                 expect(area.locator("h3")).to_have_text("Fixture edited")
+                assert len(edits) == 1
                 button("سجل الأسلوب", "Style history").click()
                 area.locator("summary").filter(has_text="Fixture <img>").click()
                 check_width()

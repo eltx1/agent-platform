@@ -224,3 +224,91 @@ test('approval queue ranks active decisions by deadline before recency, across c
     assert.doesNotMatch(JSON.stringify(items),/SECRET/);
   }
 });
+
+test('reminders wake read interventions once and ignore stale receipts, edits and different owners',t=>{
+  const db=sandbox(t);
+  let now=500;
+  db.exec("UPDATE agent_jobs SET state='uncertain' WHERE id='two'");
+  const list=taskCenter(db,()=>now),event={id:'two',notice:'uncertain.222'};
+  const badge=()=>list('a',{view:'badge'});
+  const remind={...event,view:'remind',minutes:7};
+  const seen={...event,view:'seen'};
+  const reminders=()=>list('a',{view:'reminders'}).items;
+  assert.equal(list('a',seen).read,true);
+  assert.equal(badge().interventions,0);
+  assert.equal(list('b',remind).scheduled,null);
+  const due=list('a',remind).scheduled;
+  assert.equal(due,now+420000);
+  assert.equal(list('a',remind).scheduled,null);
+  assert.equal(badge().reminderIn,420000);
+  assert.equal(list('b',{view:'reminders'}).items.length,0);
+  assert.equal(reminders()[0].reminderAt,due);
+  assert.equal(list('a',{view:'attention'}).items[0].id,'two');
+  assert.equal(list('a',{view:'unread'}).items.some(r=>r.id==='two'),false);
+  const revised=list('a',{...remind,reminderAt:due,minutes:12}).scheduled;
+  assert.equal(revised,now+720000);
+  const cancel={view:'cancel-reminder',...event,reminderAt:due};
+  assert.equal(list('a',cancel).cancelled,false);
+  now=revised-1;
+  assert.equal(badge().interventions,0);
+  now++;
+  assert.equal(badge().reminderIn,null);
+  assert.equal(badge().interventions,1);
+  assert.equal(list('a',{view:'unread'}).items[0].id,'two');
+  list('a',seen);
+  list('a',{...seen,reminderAt:due});
+  assert.equal(badge().interventions,1);
+  assert.equal(list('a',{...seen,reminderAt:revised}).read,true);
+  assert.equal(badge().interventions,0);
+  assert.equal(reminders().length,0);
+  const next=list('a',remind).scheduled;
+  assert.equal(list('b',{...cancel,reminderAt:next}).cancelled,false);
+  assert.equal(list('a',{...cancel,reminderAt:next}).cancelled,true);
+  assert.equal(reminders().length,0);
+  assert.equal(badge().interventions,0);
+});
+
+test('approvals, later failures and notice retention take priority over a scheduled reminder',t=>{
+  const db=sandbox(t);
+  let now=250;
+  const list=taskCenter(db,()=>now);
+  const remind={view:'remind',id:'two',notice:'review.r1',minutes:10};
+  assert.equal(list('a',remind).scheduled,null);
+  assert.equal(list('a',{...remind,id:'one',notice:'complete.111'}).scheduled,null);
+  db.exec("UPDATE agent_jobs SET state='paused' WHERE id='two'");
+  now=350;
+  remind.notice='paused.222';
+  for(const minutes of [NaN,0,-3,'10',0.5,43200])assert.throws(()=>list('a',{...remind,minutes}),/invalid/);
+  assert.ok(list('a',remind).scheduled);
+  assert.equal(list('a',{view:'badge'}).interventions,0);
+  db.exec("UPDATE task_reviews SET expires=500 WHERE job='two'");
+  assert.equal(list('a',{view:'badge'}).interventions,1);
+  assert.equal(list('a',{view:'badge'}).approvals,1);
+  assert.equal(list('a',{view:'reminders'}).items.length,0);
+  assert.equal(list('a',{...remind,notice:'review.r1'}).scheduled,null);
+  now=550;
+  db.exec("UPDATE agent_jobs SET state='failed',updated=501 WHERE id='two'");
+  assert.equal(list('a',{view:'badge'}).interventions,1);
+  assert.equal(list('a',{view:'unread'}).items[0].notice,'failed.501');
+  assert.equal(list('a',{view:'reminders'}).items.length,0);
+  now=501+30*86400000-60000;
+  assert.equal(list('a',{view:'attention'}).items[0].reminderMinutes,0);
+  assert.equal(list('a',{...remind,minutes:1,notice:'failed.501'}).scheduled,null);
+});
+
+test('reminder pagination retains the visible deadline across cancellation and enforces owner boundaries',t=>{
+  const db=sandbox(t),list=taskCenter(db,()=>1000);
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<23)
+      INSERT INTO work SELECT 'wait'||i,'a','agent','Issue',i FROM n;
+    INSERT INTO agent_jobs SELECT id,user,'paused',created FROM work WHERE title='Issue';
+    INSERT INTO task_notice_reminders SELECT id,'paused.'||created,10000-created FROM work WHERE title='Issue'`);
+  const first=list('a',{view:'reminders'}),last=first.items.at(-1);
+  assert.equal(first.items[0].id,'wait23');
+  assert.equal(last.id,'wait4');
+  assert.equal(list('a',{view:'cancel-reminder',id:last.id,notice:last.notice,reminderAt:last.reminderAt}).cancelled,true);
+  const cursor={view:'reminders',before:first.next,beforeDue:last.reminderAt};
+  assert.deepEqual(list('a',cursor).items.map(row=>row.id),['wait3','wait2','wait1']);
+  assert.deepEqual(list('a',{...cursor,before:'other'}).items,[]);
+  assert.throws(()=>list('a',{...cursor,beforeDue:NaN}),/invalid/);
+  assert.throws(()=>list('a',{...cursor,view:'unread'}),/invalid/);
+});

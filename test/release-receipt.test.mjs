@@ -411,3 +411,23 @@ test('supplemental evidence requires an exact transient failure and a single val
   assert.equal(read({...retry,state:'pending'},{...missing,issues:[{...issue,reason:'http-503'}]}),undefined);
   assert.equal(read(retry,{...missing,passed:22,graded:22,issues:[issue,{...issue,round:1}]}),undefined);
 });
+
+test('a redeploy can show a recent complete scan only when the signed order and release audit agree',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {releaseReadiness}=await import('../lib/release-readiness.mjs');
+  const db=new DatabaseSync(':memory:'),web='b'.repeat(40),now=1700000000000,start=now-30000,prior=now-600000;
+  t.after(()=>db.close());
+  const status=()=>releaseReadiness(db,web,now).backfill;
+  db.exec(`CREATE TABLE finance_web_release(id,revision,observed);
+    CREATE TABLE historical_rescan(id,started,month,state,windows,answered,dense,expires);
+    CREATE TABLE release_check_order(checked,scan);
+    CREATE TABLE audit(actor,action,target,created);
+    INSERT INTO finance_web_release VALUES(1,'${web}',${start});
+    INSERT INTO historical_rescan VALUES(1,${prior},'2023-11','finished',4,4,0,${now+1000});
+    INSERT INTO release_check_order VALUES(${prior},1)`);
+  assert.equal(status(),'pending');
+  db.exec(`INSERT INTO audit VALUES('release','finance-rescanCosts','2023-11',${prior})`);
+  assert.equal(status(),'complete');
+  db.exec('UPDATE historical_rescan SET answered=3');assert.equal(status(),'partial');
+  db.exec('UPDATE historical_rescan SET expires=started');assert.equal(status(),'pending');
+});

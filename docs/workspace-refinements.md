@@ -14,6 +14,19 @@ These changes use the existing Lord task queue, private browser, Studio, OpenCla
 
 The browser follows the [Page Visibility API](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API) when a tab is hidden. The counts use an [ARIA status region](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Roles/status_role) so updates need no focus change.
 
+### Recovery and privacy checks
+
+| Surface | Risk | Behavior to check |
+| --- | --- | --- |
+| Live workspace | A network interruption can leave stale browser controls on screen. | Disconnect during an approval. The live panel closes and private input stops. Reconnection refreshes task state without sending a decision, resuming a task or reopening private control. Expanded lists keep their current position and offer manual refresh. |
+| Private browser | A member can leave the tab while waiting for a private desktop. | Hiding the tab withdraws a known queue position and discards late viewer replies. An active session keeps its deadline and hides the screen and touch controls until the member explicitly shows them. **Hide private screen** does the same without leaving the tab. A previously accepted handoff may still leave the agent paused. Check its status before continuing. |
+| Task center and notifications | A member may have read a failure but still need to follow up later. | In **Needs attention**, choose **Remind me later** for a recent paused, uncertain or failed task and enter whole minutes. **Reminders** lists these by time. Edit or cancel from there. At the chosen time the matching event becomes unread again. Opening a due reminder clears it. New failures and approvals bypass the older reminder. No task launches or external notifications are triggered. |
+| Chat to agent | Detaching a link alone leaves sensitive text in the copied instructions. | **Mask text locally and detach chat** appears for a supported match. It runs the local pattern matcher, removes optional chat and source-file context, then returns focus to the edited draft. Review it for missed data and any separate attachments. The original chat stays unchanged. The parallel task hint uses the effective server limit. |
+| Connected accounts | Multiple app cards can represent one grant. A closed card could retain a private preview. | Filter by saved access, no recorded success or disconnection. Drive, Docs and Sheets count as one saved connection. Refresh the directory to read the latest recorded metadata. Closing a saved-account card clears its preview, code and credential inputs, and late previews stay hidden. This does not revoke grants or remove previously saved tasks. |
+| Egyptian speech | An API callback cannot confirm that the listener heard the phrase clearly. | In the speech check, choose Egyptian Arabic. The next-check button focuses a missing microphone, playback or listener step without starting it. Record and play each phrase explicitly. Device and server feedback remain separate. A reported fallback locale raises a warning. Repeat on physical Android and iOS devices to assess the actual microphone, audio and dialect. |
+
+The task center creates the additive `task_notice_reminders` table on startup. It retains one job ID, matching notice and due timestamp per task. The existing 30-day notification window bounds scheduling. Switching owners, new events and stale edit or cancel requests cannot redirect a reminder. Delivery is in-app when Lord is visible or reopened. No background timer or push subscription is required.
+
 ## Green – handle larger tasks
 
 | Surface | Finding | Change and acceptance check |
@@ -39,12 +52,18 @@ Run from the repository root using the project's Node version, Python Playwright
 
 ```sh
 node --test test/{workspace-refinements,task-center,lord-apps,tenant-parallel,parallel-team,research-audit,studio-projects,work-tools}.test.mjs
+node --test test/{browser-access,tenant-browser-wait,tenant-privacy-ui,voice}.test.mjs
 python3 test/agent_browser.py
+python3 test/task_reminders_browser.py
+python3 test/app_connections_browser.py
+python3 test/chat_browser.py
 python3 test/custom_agents_browser.py
 python3 test/skill_marketplace_browser.py
 python3 test/interactive_studio_browser.py
 ```
 
+With an isolated local web process running, set `LORD_TEST_ORIGIN` to its origin and run `python3 test/private_browser_ui.py`. Its default origin is `http://127.0.0.1:4173`.
+
 The agent browser test imports the isolated preview and Lord Apps fixtures. It checks delayed responses, team usage, document undo, mobile downloads, Arabic and English controls, handoffs and prior selectors. The local tests use synthetic accounts, services and SQLite data. They do not verify production tenant isolation, provider availability, native builds, assistive-device output or the accuracy of caption timing on real recordings.
 
-For a staged rollout, begin with internal members. Confirm a real private-browser handoff, a delayed approval across tabs and the active task labels under load. Compare approval wait times, duplicate launches and abandoned queued tasks against the prior period without retaining screenshots or prompts. Roll back the UI and task-center code together if ownership checks, pending approvals or task selection regress. No database migration is required for these changes.
+For a staged rollout, begin with internal members. Confirm a real private-browser handoff, a delayed approval across tabs and the active task labels under load. Compare approval wait times, duplicate launches and abandoned queued tasks against the prior period without retaining screenshots or prompts. Roll back the UI and task-center code together if ownership checks, pending approvals or task selection regress. The previous task center ignores the new reminder table. Keep it in place during rollback so saved reminders survive.

@@ -9,6 +9,24 @@ export function duplicateStyle(profile,suffix){
     specialty:profile.specialty,personality:profile.personality};
 }
 
+// A real update invalidates outstanding work. Compare the same trimmed
+// fields stored by the API, preserving reference order but ignoring grant order.
+// No private names, file text or prompt values leave this comparison.
+export function assistantChanges(before,after){
+  const source=before.files,next=after.files;
+  const previous=new Map(source.map(f=>[f.name,f.content]));
+  const names=new Set(next.map(f=>f.name.trim()));
+  const added=next.filter(f=>!previous.has(f.name.trim())).length;
+  const removed=source.filter(f=>!names.has(f.name)).length;
+  const replaced=next.filter(f=>previous.has(f.name.trim())&&previous.get(f.name.trim())!==f.content).length;
+  const reordered=!added&&!removed&&source.some((f,i)=>next[i].name.trim()!==f.name);
+  const style=['name','specialty','personality'].some(k=>before[k]!==after[k].trim());
+  const granted=after.tools.filter(k=>!before.tools.includes(k));
+  const revoked=before.tools.filter(k=>!after.tools.includes(k));
+  if(!style&&!added&&!removed&&!replaced&&!reordered&&!granted.length&&!revoked.length)return null;
+  return {style,added,removed,replaced,reordered,granted,revoked};
+}
+
 export async function assistantPanel({prepareTask,root,field,button,add,row,request,launch,open,current,tr:t,status,d}){
   const templates=[
     [t('إدارة الشركة','Company operations'),t('تنظيم العمل ومتابعة القرارات','Operations and decision tracking'),
@@ -158,7 +176,25 @@ export async function assistantPanel({prepareTask,root,field,button,add,row,requ
       for(const el of [name,specialty,personality])if(!el.value.trim()){el.focus();throw Error('invalid')}
       const profile={name:name.value,specialty:specialty.value,personality:personality.value,
         tools:[...tools].filter(([,check])=>check.checked).map(([key])=>key),files};
-      if(a.id&&!confirm(t('هنحتفظ بالأسلوب السابق في سجله، ونلغي المهام المنتظرة ونوقف استئناف النسخة القديمة. تحفظ؟','Previous styles remain in your history. Editing cancels queued tasks and prevents resuming older runs. Save changes?')))return;
+      if(a.id){
+        const delta=assistantChanges(a,profile);
+        if(!delta){
+          status.textContent=t('مفيش تغييرات للحفظ. المهام والموافقات زي ما هي.','No changes to save. Tasks and approvals are unchanged.');
+          status.scrollIntoView({block:'nearest'});return;
+        }
+        const summary=[];
+        if(delta.style)summary.push(t('الأسلوب السابق هيفضل في السجل.','The previous style will stay in history.'));
+        const toolsText=keys=>keys.map(key=>labels[key]||key).join(' · ');
+        if(delta.granted.length)summary.push(t('سماح جديد باستخدام ','Allow ')+toolsText(delta.granted));
+        if(delta.revoked.length)summary.push(t('إلغاء السماح باستخدام ','Revoke ')+toolsText(delta.revoked));
+        if(delta.added)summary.push(t('مراجع جديدة ','References added ')+delta.added);
+        if(delta.removed)summary.push(t('مراجع محذوفة ','References removed ')+delta.removed);
+        if(delta.replaced)summary.push(t('مراجع تغيّر محتواها ','Reference contents changed ')+delta.replaced);
+        if(delta.reordered)summary.push(t('اتغير ترتيب المراجع.','Reference order changed.'));
+        summary.push(t('الحفظ هيلغي المهام المنتظرة والموافقات المعلقة ويمنع استئناف النسخة القديمة. تحفظ؟',
+          'Saving cancels queued tasks, expires pending approvals and prevents resuming older runs. Save changes?'));
+        if(!confirm(summary.join('\n')))return;
+      }
       const signature=JSON.stringify(profile);
       if(signature!==last){receipt=crypto.randomUUID();last=signature}
       const result=await api({...profile,...(a.id?{action:'update',id:a.id,revision:a.revision}:{action:'create',request:receipt})});

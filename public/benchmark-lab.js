@@ -44,6 +44,10 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
         tr(' · تحويل الطوارئ للطلبات المباشرة ',' · Emergency fallback for direct calls ')+(lab.fallbackOff?no:yes)),
       el('small',tr('اسم المسار وسعر الموجّه لا يثبتان خصمًا أو مجانية الحساب. راجع كشف المزوّد لتأكيد المبلغ.',
         'A route name or router quote cannot confirm billing or free access. Check the provider statement for charges.')));
+    if(lab.providers){
+      routing.append(el('strong',tr('الاتصالات النشطة من إجمالي المسجلة، بما فيها خارج الكومبوهات','Enabled / configured connections, including outside combos')),
+        el('p',lab.providers.map(p=>p.name+' '+p.active+'/'+p.total).join(' · ')||'—'));
+    }
     function control(item,restore){
       const b=el('button',restore?tr('استعادة في الكومبو','Restore to combos'):tr('إيقاف مؤقت في الكومبو','Pause in combos'));
       b.type='button';

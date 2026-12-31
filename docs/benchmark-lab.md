@@ -155,8 +155,18 @@ For example, 23 full marks in 24 trials can mean either 24 graded answers with o
 
 While testing is in progress, counts cover recorded trials only. Older snapshots and inconsistent breakdowns retain the routing summary without the detailed list. The diagnostics contain no account identifiers, prompts or answers. Viewing them makes no model call and starts no retry.
 
+### Read a supplemental check
+
+A signed deployment can authorize one extra attempt for a single ungraded, read-only text check when the original request returned HTTP 408, 500, 502, 503 or 504. Eligible checks are Arabic, Egyptian Arabic, reasoning, coding and JSON. All other checks must have full marks. The original round and error remain visible. A scored answer keeps its grade, including a zero. Tool sequences, customer actions and requests without an eligible HTTP response are excluded.
+
+**Pending** and **Stopped** show the original counts only. **Completed** shows the original counts and the combined result separately. For example, an initial 23 full marks and 23 graded trials out of 24 can become 24 full marks out of 24 checks after one successful supplemental attempt. That took 25 attempts in total. Each check contributes once to the combined result. Qualification thresholds and admission rules stay unchanged. Refreshing the panel only reads the latest report.
+
 ### قراءة آخر اختبار تأهيل معزول
 
 تحت **آخر فحص للتوجيه بعد النشر** راجع قرار الفحص وعضوية الشات والإيجنت الحالية. تفاصيل الاختبار المعزول تخص المزوّد الإضافي. لو ٢٣ من ٢٤ محاولة جابت الدرجة الكاملة، راجع عدد المحاولات اللي لها تقييم. لو اتقيّمت الـ٢٤ كلها، يبقى فيه إجابة أقل من الدرجة الكاملة. لو اتقيّمت ٢٣ فقط، يبقى فيه محاولة من غير تقييم. هتلاقي اسم الاختبار والجولة والسبب لكل حالة.
 
 انتهاء المهلة أو انقطاع الاتصال ما يثبتش إن الإجابة غلط. قرار القبول بيتحدد حسب شروط القناة والمهارات المطلوبة وضوابط التوجيه. لو البيانات التفصيلية قديمة أو غير متسقة، هيفضل ملخص التوجيه ظاهر. فتح التفاصيل ما بيشغّلش الاختبار من جديد.
+
+لو بند نصّي واحد ما اتقيّمش بسبب عطل HTTP مؤقت ومؤهل، وكل البنود التانية جابت الدرجة الكاملة، ممكن النشر المعتمد يسمح بفحص تكميلي واحد لنفس البند. أي إجابة اتقيّمت بتحتفظ بدرجتها حتى لو كانت صفر. الفحص ما بيكررش إجراءات عملاء أو خطوات أدوات.
+
+في حالة **قيد الانتظار** أو **توقّف** هتشوف أرقام الاختبار الأصلي بس. بعد **اكتمل** هتشوف النتيجة المجمّعة كمان. مثلًا، لو في الأصل ٢٣ بند من ٢٤ اتقيّموا وجابوا الدرجة الكاملة والبند الأخير رجع HTTP 503، نجاح الفحص التكميلي ممكن يخلّي النتيجة المجمّعة ٢٤ من ٢٤ بند بعد ٢٥ محاولة إجمالًا. كل بند بيتحسب مرة واحدة وشروط النجاح ثابتة.

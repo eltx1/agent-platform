@@ -80,7 +80,34 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
   }
   // Deployment diagnostics describe the isolated qualification, independent
   // of the selected inventory row, live membership and admission controls.
-  function qualification({trials,passed,graded,issues,secondary}){
+  function supplemental({trials,passed,graded,issues,recheck}){
+    if(!recheck)return;
+    const {kind,round,reason,originalPassed,originalTrials,originalGraded,state}=recheck;
+    const rounds=trials/Object.keys(label).length,issue=issues[0];
+    if(!['arabic','egyptian','reasoning','coding','json'].includes(kind)||![1,2,3].includes(round)||
+      !['http-408','http-500','http-502','http-503','http-504'].includes(reason)||
+      !['pending','completed','stopped'].includes(state)||originalTrials!==trials||
+      ![2,3].includes(rounds)||round>rounds||originalGraded!==originalTrials-1||
+      originalPassed!==originalGraded||passed<originalPassed||graded<originalGraded||
+      (issue&&(issue.kind!==kind||issue.round!==round))||(state!=='completed'&&issue?.reason!==reason))return;
+    const summary=el('div',null,'suite-panel');
+    summary.dataset.recheck=state;
+    const progress={pending:tr('قيد الانتظار','Pending'),completed:tr('اكتمل','Completed'),stopped:tr('توقّف','Stopped')};
+    summary.append(
+      el('p',tr('الاختبار الأصلي · الدرجة الكاملة ','Original run · Full marks ')+originalPassed+'/'+originalTrials+
+        tr(' · محاولات لها تقييم ',' · Graded ')+originalGraded+'/'+originalTrials),
+      el('p',label[kind]+' · '+tr('الجولة ','Round ')+round+tr(' · بدون تقييم · ',' · Ungraded · ')+'HTTP '+reason.slice(5)),
+      el('strong',tr('فحص تكميلي واحد · ','Single supplemental check · ')+progress[state]));
+    if(state==='completed'){
+      summary.append(el('small',tr('كل بند بيتحسب مرة واحدة في النتيجة المجمّعة. اتعملت محاولة تكميلية واحدة للبند اللي ما اتقيّمش. إجمالي المحاولات ',
+        'The combined result counts each check once, including the single supplemental attempt for the missing grade. Total attempts ')+(originalTrials+1)));
+    }
+    summary.append(el('small',tr('شروط النجاح كما هي. الفحص التكميلي يخص عطلًا مؤقتًا فقط. الإجابات اللي اتقيّمت بتحتفظ بدرجاتها.',
+      'Thresholds are unchanged. Only the transient failure qualifies for this check. Every scored answer keeps its grade.')));
+    return summary;
+  }
+  function qualification(result){
+    const {trials,passed,graded,issues,secondary}=result;
     if(![trials,passed,graded].every(Number.isSafeInteger)||trials<=0||passed<0||
        graded<passed||graded>trials||!Array.isArray(issues)||issues.length!==trials-passed||
        graded!==passed+issues.filter(x=>x?.reason==='answer').length)return;
@@ -110,10 +137,15 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     }
     const report=el('div',null,'suite-panel');
     report.dataset.qualification='';
-    report.append(el('strong',tr('آخر اختبار تأهيل معزول','Last isolated qualification')),
-      el('p',tr('الدرجة الكاملة ','Full marks ')+passed+'/'+trials+' · '+tr('محاولات لها تقييم ','Graded ')+graded+'/'+trials+
+    report.append(el('strong',tr('آخر اختبار تأهيل معزول','Last isolated qualification')));
+    const original=supplemental(result);
+    if(original)report.append(original);
+    if(!original||original.dataset.recheck==='completed'){
+      report.append(el('p',(original?tr('النتيجة المجمّعة · ','Combined result · '):'')+
+        tr('الدرجة الكاملة ','Full marks ')+passed+'/'+trials+' · '+tr('محاولات لها تقييم ','Graded ')+graded+'/'+trials+
         ' · '+tr('أقل من الدرجة الكاملة ','Below full marks ')+(graded-passed)+' · '+tr('بدون تقييم ','Ungraded ')+(trials-graded)));
-    if(issues.length)report.append(list);
+      if(issues.length)report.append(list);
+    }
     if(['queued','testing','pending'].includes(secondary))
       report.append(el('small',tr('الاختبار لسه مستمر. الأرقام تخص المحاولات المسجّلة حتى الآن.','Qualification in progress. Counts cover recorded trials so far.')));
     else{
@@ -149,7 +181,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
       routing.append(el('strong',tr('آخر فحص للتوجيه بعد النشر','Latest deployment routing check')),
         el('p',tr('نقل مسار الشات','Chat extension')+' · '+r.primary+' · '+pools(r.chat,r.agent)),
         el('p',tr('اختبار المزوّد الإضافي','Additional provider test')+' · '+r.secondary+' · '+pools(r.secondaryChat,r.secondaryAgent)+
-          ' · '+r.passed+'/'+r.trials+' '+tr('محاولة ناجحة','trials passed')));
+          (r.recheck?'':' · '+r.passed+'/'+r.trials+' '+tr('محاولة ناجحة','trials passed'))));
       qualification(r);
     }
     function control(item,restore){

@@ -122,7 +122,11 @@ test('work tools through real web policy and broker selection to scoped research
 
 test('no hidden X request, owner-specific confirmation and persistent daily attempt limit',async t=>{
   const db=setup(t);let count=0;
-  const e={canUse:()=>true,request:async(_u,d)=>d.action==='research.xcheck'?{configured:true}:{text:'ok '+(++count)}};
+  const e={canUse:()=>true,allowsMeteredResearch:()=>true,request:async(_u,d,_kind,_valid,reserve)=>{
+    if(d.action==='research.xcheck')return {configured:true};
+    reserve();
+    return {text:'ok '+(++count)};
+  }};
   const call=props=>lookup(db,e,member,{...userLookup('x',query),...props},()=>true,assert.fail);
   for(const patch of [{},{consent:false},{consent:true,workspaceId:uid}])await assert.rejects(call(patch),e=>e.status===400);
   assert.equal(count,0);

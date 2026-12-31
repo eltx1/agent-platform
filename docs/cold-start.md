@@ -12,6 +12,12 @@ Studio starts the same private preparation when a member expands the Python edit
 
 The broker checks the actual grant set again at dispatch. It can join a matching startup or retire an incompatible speculative launch. Opening the ACP panel does not start an ACP process or session. Those still start on submission, so panel dwell time can hide some gateway startup while ACP initialization can still contribute to latency.
 
+## Recovering spare capacity
+
+A live broker can refuse a dispatch before it starts and release capacity later without completing a queued job. Examples include closing an idle workspace or ending a private session. For older waits the worker can recheck the entire backlog with one additional capacity read every five seconds. An early claim requires both an explicit `not-started` capacity refusal and a fresh, shared native broker reporting spare memory, measured CPU headroom, permission to start and no launch or drain in progress.
+
+The ordinary wait is 30 seconds for older jobs and 10 seconds for parallel lanes. The early path can admit eligible work after five seconds. Maintenance, privacy, missing measurements and ambiguous dispatch responses keep their prior handling. The broker still authorizes admission under its own lock. This changes the queue interval only. Measure live queue and inference percentiles separately after deployment.
+
 ## Reading a completed task
 
 The member view separates the most recent attempt into non-overlapping intervals. Queue ends when a worker claims the task. Preparation runs from claim to broker dispatch. Before model admission runs from dispatch to the first accepted relay policy request. This includes any remaining workspace startup, agent setup and waits before that request. Execution then runs until the broker result, including any additional model or tool turns. Checks run from the result to the end of verification. Missing admissions leave a single broker round trip. Recovery from a saved reply may have no dispatch measurement.

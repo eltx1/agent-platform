@@ -1,3 +1,4 @@
+import {checkpoints} from '../lib/agent-checkpoints.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -10,7 +11,7 @@ import {agentPolicy} from '../lib/agent-policy.mjs';
 import {aiControl} from '../lib/ai-control.mjs';
 import {studio} from '../lib/studio.mjs';
 import {controls,validatePlan} from '../lib/task-controls.mjs';
-import {teamBrief} from '../lib/team-turns.mjs';
+import {finishPart,installTeam,teamBrief} from '../lib/team-turns.mjs';
 import {keyOf} from '../infra/tenant/pool.mjs';
 import {runRegistry,parallelTeam,teamReporter,subagentOperation,teamChild} from '../infra/tenant/native-work.mjs';
 import {validRequest,teamObservation} from '../infra/tenant/native.mjs';
@@ -499,4 +500,133 @@ test('team timing and proof failures expose only allowlisted stages and bounded 
   assert.equal(samples[0].lag,'session_pending');
   assert.equal(samples[2].describes,undefined);
   assert.ok(samples.every(s=>Number.isSafeInteger(s.elapsedMs)));
+});
+
+test('concurrent sibling callbacks merge against the current plan and reject altered checkpoints before resume',async t=>{
+  const f=fixture(t),original=f.ctl.plan('j');
+  for(const {role,ticket} of f.grants.slice(0,2)){
+    const {call}=await f.select(ticket);await f.settle(call);
+    assert.equal(finishPart(f.db,'j',2,original,{attempt:2,ticket,text:role}).outcome,'done');
+  }
+  const saved=f.ctl.plan('j');
+  assert.deepEqual(saved.checkpoint.map(x=>x.role),team);
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  const request={id:'j',attempt:2,action:'resume',reviewed:true};
+  const change=plan=>f.db.prepare("UPDATE task_controls SET plan=? WHERE job='j'").run(JSON.stringify(plan));
+  const [one,two]=saved.checkpoint;
+  for(const checkpoint of [[],[one],[one,one],[one,{...two,text:'edited'}],[one,{...two,role:lead}]]){
+    change({...saved,checkpoint});
+    await assert.rejects(f.ctl.act('a',request),{status:409});
+  }
+  change(null);
+  await assert.rejects(f.ctl.act('a',request),{status:409});
+  change(saved);
+  await f.ctl.act('a',request);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM task_team_turns').get().n,3);
+  assert.deepEqual(f.ctl.claim({id:'j',updated:3}).map(g=>g.role),[lead]);
+});
+test('a metered signed lead delivery survives a lost main response, with no partial or cross-owner reuse',async t=>{
+  for(const text of ['verified result','x'.repeat(3600),'y'.repeat(3601)]){
+    const f=fixture(t),points=checkpoints(f.db);
+    const result=await f.invoke(async(role,user,msgs)=>{
+      const {call}=await f.select(teamTicketOf(msgs));await f.settle(call);
+      return role===lead?text:role;
+    });
+    assert.deepEqual(result,{result:text});
+    assert.equal(points.read('j','b'),undefined);
+    assert.deepEqual(points.read('j','a'),text.length<3600?{raw:text}:undefined);
+    assert.equal(f.db.prepare('SELECT count(*) n FROM token_calls').get().n,3);
+    f.db.exec("UPDATE agent_jobs SET state='complete'");
+    assert.equal(points.read('j','a'),undefined);
+  }
+});
+
+test('old signed child receipts are pinned on first reuse and a pending stop never stores a lead draft',async t=>{
+  const f=fixture(t),points=checkpoints(f.db);
+  await f.invoke(async(role,_,msgs)=>{
+    const {call}=await f.select(teamTicketOf(msgs));await f.settle(call);
+    if(role===lead)f.db.exec("UPDATE task_controls SET pending='stop' WHERE job='j'");
+    return role;
+  });
+  assert.equal(points.read('j','a'),undefined);
+  assert.deepEqual(f.statuses(),['done','done','done']);
+  f.db.exec("ALTER TABLE task_team_turns DROP COLUMN digest");
+  installTeam(f.db);installTeam(f.db);
+  f.db.exec("UPDATE task_controls SET pending=NULL WHERE job='j'");
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true});
+  assert.equal(f.db.prepare('SELECT count(*) n FROM task_team_turns WHERE length(digest)=64').get().n,2);
+  const altered=f.ctl.plan('j');
+  altered.checkpoint[0].text='different';
+  f.db.prepare('UPDATE task_controls SET plan=?').run(JSON.stringify(altered));
+  assert.throws(()=>f.ctl.claim({id:'j',updated:3}),{status:409});
+  assert.equal(f.db.prepare('SELECT count(*) n FROM task_team_turns').get().n,3);
+});
+
+test('lower automatic role budgets constrain the complete input and output at each signed reservation',async t=>{
+  const plan=make();
+  for(const p of plan.parts)p.limit=32768;
+  const f=fixture(t,plan);
+  f.db.exec(`CREATE TABLE IF NOT EXISTS agent_adaptive(job TEXT PRIMARY KEY,level TEXT);
+    INSERT INTO agent_adaptive(job,level) VALUES('j','extended');
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',8192,'$.lead',16384)`);
+  const [first,second,leader]=f.grants;
+  const denied=await f.select(first.ticket,9000);
+  assert.equal(denied.quota,true);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM token_calls').get().n,0);
+  assert.equal(f.ctl.info('j').control.parts[0].available,8192);
+  const child=await f.select(second.ticket,8100);
+  assert.equal(child.limit,92);
+  await f.settle(child.call);
+  finishPart(f.db,'j',2,plan,{attempt:2,ticket:second.ticket,text:'note'});
+  // A completed sibling is reusable. Simulate a separate lead reservation
+  // by explicitly excluding the blocked part on a fresh attempt.
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true});
+  f.db.exec("UPDATE agent_jobs SET state='running',updated=3 WHERE id='j'");
+  const retry=f.ctl.claim({id:'j',updated:3});
+  assert.deepEqual(retry.map(r=>r.role),[first.role,leader.role]);
+  await f.ctl.act('a',{id:'j',attempt:3,action:'stop',part:first.role});
+  const synthesis=await f.select(retry[1].ticket,16300);
+  assert.equal(synthesis.limit,84);
+  assert.equal(f.db.prepare("SELECT reserved FROM token_calls WHERE status='held'").get().reserved,16384);
+});
+
+test('automatic role budgets keep earlier usage across a downgrade and reject an oversized lead without a hold',async t=>{
+  const plan=make();
+  for(const p of plan.parts)p.limit=16384;
+  const f=fixture(t,plan);
+  f.db.exec(`CREATE TABLE IF NOT EXISTS agent_adaptive(job TEXT PRIMARY KEY,level TEXT);
+    INSERT INTO agent_adaptive(job,level) VALUES('j','complex');
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',16384,'$.lead',16384)`);
+  for(const [i,{ticket}] of f.grants.slice(0,2).entries()){
+    const child=await f.select(ticket,500);
+    await f.settle(child.call); // 120 actual tokens per specialist
+    finishPart(f.db,'j',2,plan,{attempt:2,ticket,text:i?'saved':''});
+  }
+  f.ctl.paused({id:'j',owner:'a',updated:2});
+  await f.ctl.act('a',{id:'j',attempt:2,action:'resume',reviewed:true});
+  f.db.exec(`UPDATE agent_jobs SET state='running',updated=3 WHERE id='j';
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',8192,'$.lead',8192)`);
+  const [retry,leader]=f.ctl.claim({id:'j',updated:3});
+  const child=await f.select(retry.ticket,8000);
+  assert.equal(child.limit,72);
+  await f.settle(child.call);
+  finishPart(f.db,'j',3,f.ctl.plan('j'),{attempt:3,ticket:retry.ticket,text:'retried'});
+  assert.equal((await f.select(leader.ticket,8192)).quota,true);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM token_calls WHERE status='held'").get().n,0);
+  assert.equal(f.ctl.info('j').control.parts.at(-1).available,8192);
+});
+
+test('manual role budgets stay independent and auto upgrades cannot enlarge a planned grant',async t=>{
+  const plan=make();
+  plan.parts[0].limit=16384;
+  const manual=fixture(t,plan);
+  manual.db.exec("UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',8192)");
+  assert.equal((await manual.select(manual.grants[0].ticket,9000)).limit,512);
+  const auto=fixture(t);
+  auto.db.exec(`CREATE TABLE IF NOT EXISTS agent_adaptive(job TEXT PRIMARY KEY,level TEXT);
+    INSERT INTO agent_adaptive(job,level) VALUES('j','extended');
+    UPDATE runtime_policy SET settings=json_set(settings,'$.specialist',32768)`);
+  assert.equal((await auto.select(auto.grants[1].ticket,8100)).limit,92);
 });

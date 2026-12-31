@@ -398,6 +398,29 @@ function skillRating({x,add,button,field,row,t,call,changed}){
   return box;
 }
 
+// Rank only the currently visible catalog. Use local labels and authored
+// examples, never uploaded text, skill instructions or remote descriptions.
+export function suggestGuides(brief,items,labels){
+  const ignore=new Set(['the','with','and','for','this','that','from','please','write','show','make',
+    'عايز','عاوز','اكتب','اعمل','ممكن','علي','بين','احسب','عندي','محتاج','اعرض','طلب']);
+  const words=value=>new Set(skillSearch(value).split(/[^\p{L}\p{N}]+/u)
+    .map(x=>x.replace(/^و?ال(?=.{3})/u,'')).filter(x=>x.length>=3&&!ignore.has(x)&&/\p{L}/u.test(x)));
+  const tokens=words(brief);
+  if(!tokens.size)return [];
+  const seen=new Set();
+  return items.map(item=>{
+    const names=words(labels(item).join(' ')),example=words(skillExample(item).slice(0,2).join(' '));
+    let weight=0;
+    for(const word of tokens)weight+=names.has(word)?3:example.has(word)?1:0;
+    return {item,weight};
+  }).filter(row=>row.weight>=2).sort((a,b)=>b.weight-a.weight)
+    .filter(({item})=>{
+      const key=item.sha||item.id;
+      if(seen.has(key))return false;
+      seen.add(key);return true;
+    }).slice(0,3).map(row=>row.item);
+}
+
 export function skillMarketplace({panel,items,add,field,button,row,t,current,run,call,access,guideLabels,text,extract,budget}){
   const filters=add('div','','skill-filters'),count=add('small'),grid=add('div','','lord-grid skill-grid');
   count.setAttribute('role','status');
@@ -416,7 +439,31 @@ export function skillMarketplace({panel,items,add,field,button,row,t,current,run
   panel.append(filters,count,grid);
   const picked=row();
   picked.classList.add('skill-picked');
+  const suggestions=add('div','','suite-row');
+  suggestions.setAttribute('aria-live','polite');
+  const propose=button(t('اقترح مهارة لطلبي','Suggest a skill for my brief'),()=>{
+    if(!current()||!text.value.trim())return text.focus();
+    suggestions.replaceChildren();
+    const matches=suggestGuides(text.value,items,guideLabels);
+    if(!matches.length){
+      suggestions.append(add('small',t('مفيش تطابق واضح. جرّب تصفية المهارات.','No clear match. Try the catalog filters.')));
+      return;
+    }
+    suggestions.append(add('small',t('ترشيح من العناوين والأمثلة على جهازك. الاختيار يحافظ على نصك ويُلغي إذن المرفق.',
+      'Matched locally from titles and examples. Picking a skill keeps your brief and clears file consent.')));
+    for(const item of matches){
+      const name=t(...guideLabels(item));
+      const label=name+' · '+(item.en?'Lord AI':'@'+item.publisher)+' · '+item.version;
+      suggestions.append(button(label,()=>{
+        if(!current())return;
+        suggestions.replaceChildren();
+        choose(item,label,text.value);
+      }));
+    }
+  });
   text.parentElement.after(picked);
+  if(access.executeSkills)picked.before(row(propose),suggestions);
+  text.addEventListener('input',()=>suggestions.replaceChildren());
   function choose(x,name,example){
     if(!current())return;
     if(text.value.trim()&&text.value!==example&&!confirm(t('استبدال طلبك الحالي بهذا المثال؟','Replace your current brief with this example?')))return;

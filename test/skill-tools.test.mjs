@@ -114,3 +114,15 @@ test('reviewed examples cover every Lord skill in both languages and default to 
   assert.equal(skillSearch('  إِعْـلانات  ٣٤۲ '),'اعلانات 342');
   assert.equal(skillSearch('Break_Even-Analysis'),'break even analysis');
 });
+
+test('local suggestions adapt to new catalog entries, collapse identical guides, ignore untrusted bodies and never auto-select',async()=>{
+  const {suggestGuides}=await import('../public/skill-tools.js');
+  const budget={id:'current',sha:'a',slug:'break-even',en:'Break-even analysis',ar:'نقطة التعادل',publisher:'Lord AI'};
+  const other={id:'future',sha:'b',slug:'other',ar:'صياغة قانونية',en:'Documents',summary:'نقطة التعادل',body:'نقطة التعادل'};
+  const labels=x=>[x.ar,x.en],list=[other,budget,{...budget,id:'copy'}];
+  assert.deepEqual(suggestGuides('عايز أعرف نُقطة التعادل',list,labels),[budget]);
+  assert.deepEqual(suggestGuides('Calculate break-even',list,labels),[budget]);
+  assert.deepEqual(suggestGuides('صياغة قانونية',list,labels),[other]);
+  assert.deepEqual(suggestGuides('نقطة التعادل',[other],labels),[]);
+  assert.deepEqual(suggestGuides('اكتب طلب',list,labels),[]);
+});

@@ -1002,11 +1002,18 @@ async function api(req,res,path) {
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','Content-Length':Buffer.byteLength(preview)});
         return res.end(preview);
       }
+      // Same owner, source, exporter and rate limits as the actual download.
+      // A fingerprint describes the current bytes, not the review status.
+      const manifest=(body,format)=>json(res,200,{format,bytes:body.length,sha256:hash(body),
+        resultSha256:hash(out.beforeReferences??out.result),
+        ...(out.beforeReferences!=null?{appendix:'references'}:{})});
+      const compare=q.get('manifest')==='1';
       if(q.has('as')){
         const as=q.get('as');
         if(!((as==='docx'&&out.format==='txt')||(as==='xlsx'&&out.format==='csv')))throw fail(400,'invalid');
         limit('export:'+user.id,30,60000);
         const body=as==='docx'?asDocx(out.result):asXlsx(readCsv(out.result));
+        if(compare)return manifest(body,as);
         const type=as==='docx'?'wordprocessingml.document':'spreadsheetml.sheet';
         res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.'+type,
           'Content-Disposition':'attachment; filename="lord-ai-result.'+as+'"','Cache-Control':'private, no-store','Content-Length':body.length});
@@ -1014,10 +1021,12 @@ async function api(req,res,path) {
       }
       if(out.format==='site'){
         const body=siteSourceZip(renderSitePage(out.result));
+        if(compare)return manifest(body,'zip');
         res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="lord-ai-site.zip"','Cache-Control':'private, no-store','Content-Length':body.length});
         return res.end(body);
       }
       const body=Buffer.from((out.format==='csv'?'\uFEFF':'')+out.result,'utf8');
+      if(compare)return manifest(body,out.format);
       res.writeHead(200,{'Content-Type':out.format==='csv'?'text/csv; charset=utf-8':'text/plain; charset=utf-8',
         'Content-Disposition':'attachment; filename="lord-ai-result.'+out.format+'"','Cache-Control':'private, no-store','Content-Length':body.length});
       return res.end(body);

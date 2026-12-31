@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -93,12 +93,41 @@ async function workspace(t,{brokerEnabled=true,paused=false,cap=5,mode='inline'}
     assert.match(download.headers.get('content-disposition'),/^attachment;/);
     const type=format==='xlsx'?'spreadsheetml.sheet':'wordprocessingml.document';
     assert.equal(download.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.'+type);
-    assert.equal(Buffer.from(await download.arrayBuffer()).readUInt32LE(0),0x04034b50);
+    const file=Buffer.from(await download.arrayBuffer());
+    assert.equal(file.readUInt32LE(0),0x04034b50);
+    const manifest=route+'&manifest=1';
+    assert.equal((await api('',manifest)).status,401);
+    assert.equal((await api(b,manifest)).status,404);
+    const proof=await api(a,manifest);
+    assert.match(proof.headers.get('cache-control'),/no-store/);
+    const text=await (await api(a,'/api/agent/artifact?id='+id)).text();
+    const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+    assert.deepEqual(await proof.json(),{format,bytes:file.length,sha256:sha(file),resultSha256:sha(text)});
     const mismatch=await api(a,'/api/agent/artifact?id='+id+'&as='+(format==='xlsx'?'docx':'xlsx'));
     assert.ok([400,404].includes(mismatch.status));
   }
-  return {a,b,api,json,calls,complete,office};
+  return {a,b,api,json,calls,complete,office,dbPath:path};
 }
+
+test('research compares the complete TXT and DOCX with references but binds review to the answer alone',async t=>{
+  const {a,b,api,json,complete,dbPath}=await workspace(t);
+  const {id}=await json(a,'/api/work',{mode:'agent',title:'Research note',run:true,format:'txt',requestId:randomUUID()});
+  const {result}=await complete(a,id);
+  const db=new DatabaseSync(dbPath);
+  try{
+    const plan={source:'research',sources:[{title:'Original source',url:'https://example.org/'}]};
+    db.prepare('INSERT INTO task_controls(job,plan) VALUES(?,?) ON CONFLICT(job) DO UPDATE SET plan=excluded.plan').run(id,JSON.stringify(plan));
+  }finally{db.close()}
+  const sha=data=>createHash('sha256').update(data).digest('hex');
+  for(const format of ['txt','docx']){
+    const path='/api/agent/artifact?id='+id+(format==='docx'?'&as=docx':'');
+    const file=Buffer.from(await (await api(a,path)).arrayBuffer());
+    if(format==='txt')assert.ok(file.toString().includes(result+'\n\nالمصادر\n[1] Original source'));
+    assert.equal((await api(b,path+'&manifest=1')).status,404);
+    const meta=await json(a,path+'&manifest=1');
+    assert.deepEqual(meta,{format,bytes:file.length,sha256:sha(file),resultSha256:sha(result),appendix:'references'});
+  }
+});
 
 test('direct runs deduplicate submissions, send only selected references and export owner-only files',async t=>{
   const {a,b,api,json,calls,complete,office}=await workspace(t);

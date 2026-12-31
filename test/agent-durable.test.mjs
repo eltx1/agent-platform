@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
@@ -72,6 +73,10 @@ test('isolated HTTP workspace keeps one durable run across web restart and scope
   assert.equal(download.headers.get('content-type'),'text/csv; charset=utf-8');
   assert.match(download.headers.get('content-disposition'),/^attachment;/);
   assert.equal(download.headers.get('cache-control'),'private, no-store');
+  const csv=Buffer.from(await download.clone().arrayBuffer());
+  const digest=input=>createHash('sha256').update(input).digest('hex');
+  const manifest=await (await api(path+'&manifest=1',a)).json();
+  assert.deepEqual(manifest,{format:'csv',bytes:csv.length,sha256:digest(csv),resultSha256:digest(csv.subarray(3))});
   assert.equal(await download.text(),'"name","amount"\r\n"\'+1+1","-12"\r\n"Coffee, milk","7"\r\n');
   assert.equal((await api('/api/agent/submit',a,{id:csvDraft})).status,200);
   await delay(1100);assert.equal(calls.length,2);
@@ -93,6 +98,10 @@ test('isolated HTTP workspace keeps one durable run across web restart and scope
   const zipResponse=await api(zipPath,a);
   assert.equal(zipResponse.headers.get('content-type'),'application/zip');
   const zip=Buffer.from(await zipResponse.arrayBuffer());
+  const site=await (await api(zipPath+'&manifest=1',a)).json();
+  assert.equal(site.format,'zip');
+  assert.equal(site.sha256,digest(zip));
+  assert.equal(site.bytes,zip.length);
   assert.equal(zip.readUInt32LE(0),0x04034b50);
   assert.equal(zip.subarray(40,40+zip.readUInt32LE(22)).toString(),html);
   assert.equal(worker.exitCode,null);

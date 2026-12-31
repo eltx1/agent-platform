@@ -35,6 +35,7 @@ async function setup(t,{legacy=false,experiment=false}={}){
   const report={chat:2,agent:1,remaining:0,connected:1,removedChat:0,removedAgent:0,removedAccounts:0,lab,targets:[inventory]};
   if(experiment){
     report.orderVersion=routeOrder.revision;
+    row.ordered=true;
     lab.rollout={revision:1,primary:'present',secondary:'testing',chat:true,agent:true,
       secondaryChat:false,secondaryAgent:false,trials:1,passed:1};
   }

@@ -112,3 +112,30 @@ evaluation. Qualification uses the current lab policy separately for each
 pool. A failed tools category cannot qualify Agent. An empty result is not a
 pass. The admin panel distinguishes the last decision from current pool
 membership. The release check only reports aggregate outcomes.
+
+### Rechecking a pinned active member
+
+The reviewed release initially returned a blocked primary and ambiguous
+secondary with zero attempts. One follow-up can address only this exact
+refusal. Never repeat an addition, a completed or interrupted test, or an
+operator pause. An explicitly authorized existing credited member can join
+the other combo only on its own native account when the global combo
+fallback is off. The direct-request emergency switch is a different setting
+and remains untouched.
+
+For the separately confirmed free installation, count enabled native
+accounts, then verify the actual Chat binding. Without explicit plan
+metadata the attestation requires the pre-existing named free connection,
+the approved setup interval, one older disabled account with a different
+account ID, the current Chat member and an unchanged credential generation.
+Do not infer a free plan from the daily allowance display. An inconclusive
+match leaves the request untested. No account, ID, key or credential is
+transferred to the web service.
+
+When direct emergency switching is enabled, a qualified active Chat member
+can be checked using an isolated single-step priority combo. The evaluator
+checks its stored definition, exact account allowlist, test lease and
+identity on each dispatch, stops on mismatch, and removes only the unchanged
+temporary entry. A disallowed API key is never expanded. A test of an
+existing member leaves its Chat assignment intact. An Agent addition needs
+its own passing grades.

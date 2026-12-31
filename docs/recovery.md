@@ -22,3 +22,13 @@ Run `node --test test/agent-checkpoints.test.mjs test/agent-policy.test.mjs test
 The signed page reader supplies a temporary snapshot scoped to the approved job, owner and URL. The worker gives this untrusted evidence to the read-only audit and drops the snapshot on leaving the running state. Guided reader tasks have no resumable snapshot checkpoint. An expired proof cannot be reconstructed from an older answer. A CSV audit uses a parsed round-trip representation with the serialized export conventions disclosed. Formula escaping stays in the delivered file.
 
 On approved Google writes, the database claims the owner, connector, Google account and normalized title/body before sending. An identical confirmation is always read-only, even after a restart. A missing remote ID triggers a search by Message-ID (Gmail drafts) or private app property (Drive). Missing, ambiguous, deleted or inaccessible results remain unconfirmed. To recheck, preview and confirm the same content. Identical content cannot be recreated automatically even after deletion. A draft receipt does not establish email delivery. Generic browser posts and sends still require checking the destination.
+
+## Review decisions and interrupted takeovers
+
+The task center sorts each task’s latest active approval by the time left to decide. Opening a notification clears its unread count, while the approval remains visible until decided or expired. The task button keeps a separate attention marker while decisions are outstanding. Expired decisions are disabled on the client and enforced by the server.
+
+For reviewed browser operations, JSON object key order and whitespace outside strings no longer allow a second release. Array order, literal text and typed values remain significant. Old approvals for the same task are compared using their retained details. A release record alone still forces an outcome check even after removal of a corresponding approval. A successful resume saves the owner's observation against the original attempt in the same transaction. An observation is self-reported and grants no execution permission.
+
+Closing the browser preview or hiding the tab during a handoff invalidates the client request. Check the private browser’s current status when returning. A server-side pause might already be in effect. Expired preview frames and old preparation replies cannot initiate a new transfer. Reconnect to obtain current state.
+
+The active plan controls resume count, team size and per-role token ceilings. Resume requests are checked again inside the claim transaction. Stopping a task remains available even at a zero-resume limit.

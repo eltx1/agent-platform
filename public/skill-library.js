@@ -38,6 +38,7 @@ function helpers({request,tr:t,active},section,admin=false){
       }catch(e){
         if(!current())return;
         const errors={
+          skill_republished:t('تغيّر محتوى نفس الإصدار المحفوظ. احتفظ بنسختك واطلب إصدارًا جديدًا من الناشر.','The publisher changed a saved version. Your copy is unchanged. Check for a new version.'),
           skill_ineligible_license:t('تغيّر ترخيص الإصدار أو تعذر التحقق منه.','This release license changed or could not be verified.'),
           skill_ineligible_files:t('تعذّر تحديد ملف SKILL.md واحد في المجلد الرئيسي للإصدار.','Could not identify a single SKILL.md at the top level of this release.'),
           skill_ineligible_attachments:t('الإصدار فيه ملفات إضافية غير مدعومة. اختار مهارة نصية مستقلة.','This release includes unsupported files. Choose a standalone text skill.'),
@@ -64,8 +65,34 @@ function helpers({request,tr:t,active},section,admin=false){
   }
   return {button,api};
 }
-function preview(area,item){
+function preview(area,item,t){
   area.replaceChildren();
+  if(item.changed){
+    area.append(el('strong',t('النص المحفوظ لا يطابق البصمة. المراجعة متاحة للرفض أو سحب الإذن فقط.',
+      'The saved text no longer matches its digest. Only decline or revoke is available.')));
+    return;
+  }
+  const diff=item.comparison;
+  if(diff?.invalid)area.append(el('small',t('تعذرت مطابقة بصمة النسخة السابقة. راجع النص الكامل.',
+    'Previous digest mismatch. Review the full text.')));
+  else if(diff){
+    const label=diff.scope==='installed'?t('مقارنة مع نسختك المثبّتة','Compare with your installed version'):
+      t('مقارنة مع الإصدار المنشور','Compare with the published version');
+    const details=el('details');
+    details.append(el('summary',label+' · '+diff.version),el('small','SHA-256 · '+diff.sha));
+    if(diff.identical)details.append(el('small',t('النص متطابق بالكامل.','The text is identical.')));
+    else{
+      details.append(el('small',t('من أول اختلاف لآخر اختلاف، بداية من سطر ','Span from first to last change, starting on line ')+diff.line));
+      for(const [title,version,body,count] of [[t('قبل','Before'),diff.version,diff.before,diff.beforeLines],
+        [t('بعد','After'),item.version,diff.after,diff.afterLines]]){
+        const name=title+' · '+version+' · '+count+t(' سطر',' lines');
+        const text=el('textarea');text.readOnly=true;text.dir='auto';text.rows=Math.min(9,Math.max(2,count));
+        text.value=body;text.setAttribute('aria-label',name);
+        details.append(el('strong',name),text);
+      }
+    }
+    area.append(details);
+  }
   const code=el('textarea');
   code.readOnly=true;code.rows=9;code.dir='auto';code.value=item.body;code.setAttribute('aria-label','SKILL.md');
   area.append(el('strong','@'+item.publisher+'/'+item.slug+' · '+item.version),
@@ -126,7 +153,7 @@ export function skillPanels(opts){
     for(const item of response.items){
       const pane=box(list,'@'+item.publisher+'/'+item.slug+' · '+item.version+' · '+state[item.state]);
       const details=el('div','','suite-panel');
-      pane.append(button(t('اعرض الملف','View file'),async()=>preview(details,await api({action:'read',id:item.id}))),details);
+      pane.append(button(t('اعرض الملف','View file'),async()=>preview(details,await api({action:'read',id:item.id}),t)),details);
       if(access.executeSkills&&item.state==='approved')pane.append(button(t('تثبيت هذا الإصدار','Install this version'),async()=>{
         await api({action:'install',id:item.id,sha:item.sha});await refresh();
         return t('تم التثبيت في مكتبتك الخاصة.','Installed in your private library.');
@@ -171,7 +198,7 @@ export function skillPanels(opts){
             throw error;
           }
           if(pass!==rev)return;
-          preview(details,item);
+          preview(details,item,t);
           if(item.omitted)details.prepend(el('small',t(
             'هنستخدم نص المهارة بس. استبعدنا ملفات التوثيق والبيانات وعددها '+item.omitted+'.',
             'Only the guide will be used. We excluded '+item.omitted+(item.omitted===1?' supporting file.':' supporting files.'))));
@@ -200,14 +227,15 @@ export function skillApprovals(opts){
       pane.append(el('small',row.state==='pending'?t('طلب جديد','New request'):t('سبق اعتماده','Previously approved')),
         button('@'+row.publisher+'/'+row.slug+' · '+row.version,async()=>{
           const item=await api({action:'review',id:row.id});
-          preview(details,item);
-          if(['approved','installed'].includes(item.state))details.append(button(t('إتاحة هذا النص لكل المشتركين','Publish guide to all eligible members'),async()=>{
+          preview(details,item,t);
+          if(!item.changed&&['approved','installed'].includes(item.state))details.append(button(t('إتاحة هذا النص لكل المشتركين','Publish guide to all eligible members'),async()=>{
             if(!confirm(t('إتاحة النسخة المعروضة للجميع بعد مراجعتها؟','Make this reviewed text available to all eligible members?')))return;
             await api({action:'publish',id:item.id,sha:item.sha});await page(after);
             return t('أُضيف لمكتبة لورد','Published to Lord Skills');
           }));
           for(const [action,label] of item.state==='pending'?[['approve',t('اعتماد','Approve')],['decline',t('رفض','Decline')]]:
             ['approved','installed'].includes(item.state)?[['revoke',t('سحب الإذن','Revoke')]]:[]){
+            if(item.changed&&action==='approve')continue;
             details.append(button(label,async()=>{
               if(!confirm(label+' · @'+item.publisher+'/'+item.slug+' · '+item.version+'?'))return;
               await api({action,id:item.id,sha:item.sha});await page(after);
@@ -229,7 +257,7 @@ export function skillApprovals(opts){
       panel.append(button(name,async()=>{
         details.replaceChildren();
         const item=await api({action:'inspectCandidate',sha:row.sha});
-        preview(details,item);
+        preview(details,item,t);
         if(item.active)return t('متاحة بالفعل','Already published');
         details.append(button(t('اعتماد ونشر هذا النص','Approve & publish this guide'),async()=>{
           if(!confirm(t('إتاحة النسخة المعروضة لكل المشتركين المؤهّلين؟','Publish the displayed version to all eligible members?')+' '+name))return;

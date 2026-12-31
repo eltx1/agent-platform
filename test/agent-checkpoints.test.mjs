@@ -69,8 +69,12 @@ test('review recovery survives a worker restart, owner checks and quota exhausti
   await assert.rejects(jobs.control(owner,data),{code:'review_required'});
   await jobs.control(owner,{...data,effect:'unknown'});
   await assert.rejects(jobs.control(owner,{...data,effect:'confirmed'}));
+  assert.equal(jobs.detail(owner,id).control.externalObservation.effect,'unknown');
+  assert.equal(db.prepare('SELECT count(*) n FROM task_external_checks WHERE job=?').get(id).n,1);
   t.mock.timers.tick(1000);await turn();
   assert.equal(jobs.detail(owner,id).result,'42');
+  assert.equal(jobs.detail(owner,id).control.externalObservation.effect,'unknown');
+  assert.match(jobs.detail(owner,id).verification.resultSha256,/^[0-9a-f]{64}$/);
   assert.equal(worker.dispatches(),1);
   assert.equal(plans,1);
   assert.equal(reviews,2);
@@ -215,4 +219,31 @@ test('a verified Python receipt survives a failed audit without re-running uncha
   assert.equal(calls,2);
   assert.equal((await verifyResult({...input,saved:before,raw:code.replace('x*2','x+x'),ask})).report.passed,true);
   assert.equal(calls,3);
+});
+
+import {installRuntime} from '../lib/runtime-policy.mjs';
+
+test('live plan changes control recovery across web and worker without duplicate dispatch',async t=>{
+  let blocked=true;
+  const worker=reviewWorker(t,'value',async(s,d,phase)=>{
+    if(phase==='plan')return '{"requirements":["One value"]}';
+    if(blocked)throw Object.assign(Error(),{code:'token_cap'});
+    return '{"covered":true,"checks":[{"id":0,"ok":true,"quote":"value"}]}';
+  });
+  const {db,owner,jobs}=worker;
+  installRuntime(db);
+  const set=n=>db.prepare("UPDATE runtime_policy SET settings=json_set(settings,'$.resumes',?)").run(n);
+  const {id}=jobs.draft(owner,'Verify the result.',null,{requestId:'limit',run:true});
+  t.mock.timers.tick(1000);await turn();
+  set(0);
+  const task=jobs.detail(owner,id);
+  assert.equal(task.control.resumeLimit,0);
+  const data={id,attempt:task.control.attempt,action:'resume',reviewed:true};
+  await assert.rejects(jobs.control(owner,data),{code:'conflict'});
+  assert.equal(jobs.detail(owner,id).state,'paused');
+  set(1);blocked=false;
+  await jobs.control(owner,data);
+  t.mock.timers.tick(1000);await turn();
+  assert.equal(jobs.detail(owner,id).result,'value');
+  assert.equal(worker.dispatches(),1);
 });

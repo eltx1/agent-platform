@@ -55,16 +55,22 @@ The registry accepts two sources.
 The single-request calculator uses currently active connection tariffs.
 Historical forecasts apply the following precedence once per ledger key.
 
-1. Use the original admission cost, including any residual and explicit zero.
-2. Otherwise use one positive OmniRoute quote in nanodollars from the relay,
+1. Use a signed, uniquely matched OmniRoute operating cost. Prefer provider
+   USD snapshots, then calculated USD snapshots, then the positive amount
+   on the matching successful request ledger receipt. A zero needs an explicit
+   nullable snapshot. A streaming response can include zero before generation.
+2. When a matched cost is absent, use the original admission cost, including
+   its fractional residual and any explicit zero. The original proof remains
+   available for audit even after a router match.
+3. Otherwise use one positive OmniRoute quote in nanodollars from the relay,
    native receipt or retained archive. An absent or non-unique telemetry table
    cannot multiply calls.
-3. Otherwise estimate from the matching connection tariff. The exact model,
+4. Otherwise estimate from the matching connection tariff. The exact model,
    connection fingerprint and unique routed receipt must agree. Both the
    receipt and settlement timestamps must fall inside the tariff interval.
    A discounted cache rate requires an explicit split. Retained evidence
    outlives the short-lived model observations.
-4. Leave the remainder unknown. A session pin or token counters alone cannot
+5. Leave the remainder unknown. A session pin or token counters alone cannot
    identify the billing connection. Historical calls lacking evidence stay
    incomplete even after the registry gains a new price.
 

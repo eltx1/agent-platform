@@ -6,6 +6,16 @@ import {translationSource} from './translate-doc.js';
 import {studioBrief} from './studio-preview.js';
 import {appRequest} from './studio-targets.js';
 import {documentFile} from './documents.js';
+import {privateDocuments,documentIntelligence} from './private-documents.js';
+import {creatorStudio} from './creator-studio.js';
+import {businessBuilder} from './business-builder.js';
+
+export const localApps=[
+  ['Private Mode',privateDocuments,'data','Mask sensitive text','الوضع الخاص · إخفاء بيانات حساسة'],
+  ['Document Intelligence',documentIntelligence,'data','Check invoices against payments','مطابقة الفواتير والدفعات'],
+  ['Creator Studio',creatorStudio,'create','Brand kits, captions & video','استوديو المحتوى والفيديو'],
+  ['App Builder Pro',businessBuilder,'create','Inventory app with roles & SQLite','تطبيق مخزون ومبيعات بصلاحيات']
+];
 
 export const catalog=[
   ['Research','01','research','Evidence, citations & reports','بحث وتقارير بالمراجع'],
@@ -30,6 +40,10 @@ const icons=['M5 3h10l4 4v4M5 3v18h5M8 8h4M8 12h2M19 18l3 3M20 15a4 4 0 1 1-8 0 
  'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3Q3 12 12 21Q21 12 12 3',
  'M2 5h12M8 2v3m3 0Q10 13 3 16M5 9l6 6M12 22l5-13 5 13m-8-5h6'];
 const appTerms={
+  'Private Mode':'خصوصية تنقيح مستند ملفات mask redact pdf docx',
+  'Document Intelligence':'فاتورة مدفوعات تحصيل دفعة سداد تحليل ملف invoice receipt csv reconciliation',
+  'Creator Studio':'هوية ريلز مونتاج ترجمة كابشن shorts captions subtitles reel cover',
+  'App Builder Pro':'صانع برامج قاعدة بيانات مرتجعات مدير محلات مبيعات البيع مخزون roles database cashier stock sales',
   Research:'مصادر مراجع بحث ورقة domain citations evidence',
   Developer:'تطبيق تطبيقات برمجة مبرمج app application code debug apk ios android',
   Excel:'اكسل إكسل جداول كشف تقرير csv xlsx spreadsheet',
@@ -88,8 +102,17 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
     search.placeholder=t('ابحث باسم الأداة أو وظيفتها','Search by name or task');
     search.setAttribute('aria-label',search.placeholder);
     const filters=el('div',undefined,'apps-filters'),grid=el('div',undefined,'apps-grid');
+    const local=el('div',undefined,'apps-local');
     const draw=()=>{
-      grid.replaceChildren();
+      grid.replaceChildren();local.replaceChildren();
+      for(const entry of localApps){
+        const [name,,group,en,ar]=entry;
+        if(category!=='all'&&category!==group||!appMatches(entry,query))continue;
+        const tile=button('',()=>{if(owner()===account){last=name;detail(name)}},'apps-card');
+        tile.dataset.local=name;
+        tile.append(el('strong',name),el('small',t(ar,en)));
+        local.append(tile);
+      }
       catalog.forEach(([name,id,group,en,ar],i)=>{
         if(category!=='all'&&category!==group||!appMatches(catalog[i],query))return;
         const card=button('',()=>{last=name;detail(name)},'apps-card');
@@ -97,7 +120,7 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
         const title=el('strong','Lord '+name);title.dir='ltr';
         card.append(symbol(i),title,el('small',t(ar,en)));grid.append(card);
       });
-      if(!grid.childElementCount)grid.append(el('p',t('جرّب كلمة تانية أو اختار الكل','Try another phrase or choose All')));
+      if(!local.childElementCount&&!grid.childElementCount)grid.append(el('p',t('جرّب كلمة تانية أو اختار الكل','Try another phrase or choose All')));
     };
     for(const [key,label] of [['all',t('الكل','All')],['create',t('إبداع','Create')],['data',t('بيانات وملفات','Data & files')],['research',t('بحث وويب','Research & web')]]){
       const b=button(label,()=>{
@@ -107,11 +130,12 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
       });b.setAttribute('aria-pressed',String(key===category));filters.append(b);
     }
     search.oninput=()=>{query=search.value;draw()};
-    dialog.append(search,filters,grid);draw();
-    if(dialog.open)(grid.querySelector('[data-app="'+last+'"]')||search).focus();
+    dialog.append(search,filters,local,grid);draw();
+    if(dialog.open)(local.querySelector('[data-local="'+last+'"]')||grid.querySelector('[data-app="'+last+'"]')||search).focus();
   }
   function detail(name){
-    header('Lord '+name,true);
+    const tool=localApps.find(row=>row[0]===name);
+    header(tool?name:'Lord '+name,true);
     const {signal}=session,live=()=>dialog.open&&owner()===account&&!signal.aborted;
     const form=el('div',undefined,'apps-form'),actions=el('div',undefined,'apps-actions'),preview=el('div',undefined,'apps-preview');
     const note=el('p',undefined,'apps-note'),message=el('p');
@@ -129,6 +153,13 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
     };
     const problem=error=>{
       const messages={
+        business:t('استخدم اسمًا قصيرًا ورمز عملة من ثلاثة أحرف إنجليزية.','Use a short name and a three-letter currency code.'),
+        shape:t('راجع فواصل CSV والترميز UTF-8 واكتمال أعمدة كل سجل.','Check CSV delimiters, UTF-8 encoding and every record width.'),
+        brand:t('يتضمن النص عبارة من قائمة العبارات الممنوعة.','The script contains a phrase on your avoid list.'),
+        line:t('قسّم النص إلى سطور حتى ١٤٠ حرفًا للسطر.','Split the script into lines of up to 140 characters.'),
+        length:t('أدخل عدد ثوانٍ صحيحًا بين ١ و٦٠.','Enter a whole number of seconds from 1 to 60.'),
+        recorder:t('لم يكتمل التسجيل. أبقِ النافذة ظاهرة واستخدم متصفحًا يدعم تسجيل الفيديو.','Recording stopped. Keep this window visible in a browser with video recording support.'),
+        vision_unavailable:t('استخدم مستندًا بنص قابل للتحديد.','Choose a document with selectable text.'),
         required:t('أكمل الحقول المطلوبة','Complete the required fields'),
         base_sales:t('أدخل مبيعات موجبة لحساب نسب التغير.','Enter positive sales to calculate scenarios.'),
         subtitles:t('اكتب سطرًا لكل لقطة، بحد أقصى سطر لكل ثانية ومدة من ١ إلى ٦٠٠ ثانية. احذف أسهم التوقيت.','Use one line per cue, no more cues than seconds, and 1 to 600 seconds. Remove timing arrows.'),
@@ -142,6 +173,11 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
         pages:t('اختار لحد ٢٠ صفحة من ٥ ملفات PDF غير محمية','Choose up to 20 pages from at most 5 unlocked PDFs'),
         url:t('استخدم رابط HTTPS عام من غير بيانات دخول أو معاملات. القراءة العامة لا تدعم روابط تسجيل الدخول.','Enter a public HTTPS address without credentials or query parameters. Public reading excludes sign-in links.')
       };
+      if(error.message?.startsWith('heading:')){
+        const names={invoice:'invoice_id',currency:'currency',paid:'paid',total:'total',receipt:'payment_id',status:'status'};
+        message.textContent=t('عمود مفقود أو مكرر، راجع القالب · ','Missing or duplicate field, check template · ')+names[error.message.slice(8)];
+        return;
+      }
       message.textContent=messages[error.message]||t('تعذر فتح الملف أو الأداة. راجع البيانات والإتاحة.','Could not process this input. Check the file and tool availability.');
     };
     const val=input=>{
@@ -183,6 +219,11 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
     const attach=async file=>file?.files[0]&&file.files[0];
     const ordinary='.csv,.xlsx,.docx,.pdf,.md,.txt';
     note.textContent=t('راجع المهمة والمرفقات قبل التشغيل. الرصيد والموافقات حسب باقتك.','Review your task and attachments before running. Plan limits and approvals apply.');
+    if(tool){
+      form.classList.add('local-work');
+      note.textContent=t('معالجة محلية فقط. احفظ ما تحتاجه قبل الإغلاق.','Local processing only. Save any outputs you need before closing.');
+      tool[1]({owner,live,t,field,help,form,el,button,action,preview,val,pick,signal});
+    }
     if(name==='Research'){
       const q=field(t('سؤال البحث','Research question'),'text',250);
       const domains=field(t('نطاقات اختيارية، حتى ٥','Optional domains, up to 5'),'text',500);
@@ -412,7 +453,15 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
         return {title:base+'Keep headings, lists, blank lines and Markdown structure. Return only the translation.\n'+context,file};
       });
     }
-    if(!['Research','Designer','Video'].includes(name)){
+    const related={Excel:1,Business:1,PDF:0,Translator:0,Video:2,Writer:2,Developer:3};
+    if(Object.hasOwn(related,name)){
+      const [target,,,en,ar]=localApps[related[name]];
+      const open=button(t(ar,en)+' · '+target,()=>{
+        if(live()&&confirm(t('فتح الأداة المحلية ومسح مدخلات النموذج الحالي؟','Open the local tool and discard current form inputs?')))detail(target);
+      });
+      form.append(open);
+    }
+    if(!tool&&!['Research','Designer','Video'].includes(name)){
       form.addEventListener('focusin',e=>{if(e.target.tagName==='TEXTAREA')prepare(e)});
     }
     dialog.append(form,actions,note,message,preview);

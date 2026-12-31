@@ -60,21 +60,29 @@ export function retryPreparation(reply,{retried,eligible,run,composing=false,sch
 // Selecting Chat is enough intent to start the user's private runtime.
 // A new Chat shares a zero-grant runtime with Talk and Agent. No draft is sent.
 export function composerWarmup(schedule=setTimeout,cancel=clearTimeout){
-  let timer;
+  let timer,pending;
   function stop(){
     cancel(timer);
-    timer=undefined;
+    timer=pending=undefined;
   }
   return {
     stop,
     plan(eligible,run,intent='chat',thread){
+      if(!eligible())return stop();
+      // Keep the earliest eligible launch through a burst of composer
+      // renders. Only the latest account and route guard can start it.
+      if(pending&&pending.intent===intent&&pending.thread===thread){
+        Object.assign(pending,{eligible,run});
+        return;
+      }
       stop();
-      if(!eligible())return;
+      const launch=pending={eligible,run,intent,thread};
       // A known new chat (null) can prepare immediately after navigation.
       // Existing or unknown threads may need a dedicated legacy Talk scope.
       timer=schedule(()=>{
-        timer=undefined;
-        if(eligible())run();
+        if(pending!==launch)return;
+        timer=pending=undefined;
+        if(launch.eligible())launch.run();
       },intent==='agent'||intent==='chat'&&thread===null?260:1400);
     }
   };

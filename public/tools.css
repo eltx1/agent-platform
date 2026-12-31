@@ -114,3 +114,29 @@
   background: currentColor;
   opacity: .65;
 }
+
+/* Local-only workflows keep device files separate from agent submissions. */
+dialog.lord-apps .apps-local:not(:empty){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:9px;margin-bottom:15px}
+dialog.lord-apps .apps-local button.apps-card{background:var(--mist);border:1px solid var(--line);padding:13px;display:grid;grid-template-rows:auto 1fr;gap:5px}
+dialog.lord-apps .apps-local button.apps-card:hover{border-color:var(--teal)}
+dialog.lord-apps .apps-local strong{unicode-bidi:isolate}
+dialog.lord-apps .local-work,dialog.lord-apps .local-report{min-width:0;overflow-wrap:anywhere}
+dialog.lord-apps .local-report summary{cursor:pointer;font-weight:600;line-height:1.65}
+dialog.lord-apps .local-report details,dialog.lord-apps details.local-report{padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);margin-block:8px}
+dialog.lord-apps .local-report p{font-variant-numeric:tabular-nums}
+dialog.lord-apps .local-report pre{white-space:pre-wrap}
+dialog.lord-apps .local-report video,dialog.lord-apps .creator-preview,dialog.lord-apps .local-report canvas{display:block;max-width:100%;max-height:50dvh;margin-block:14px;background:#101827}
+dialog.lord-apps .local-report button[hidden]{display:none}
+dialog.lord-apps .local-work + .apps-actions ~ .apps-preview button,dialog.lord-apps .local-report button{margin:4px}
+@media(max-width:540px){
+ dialog.lord-apps .apps-local:not(:empty){grid-template-columns:repeat(2,minmax(0,1fr))}
+ dialog.lord-apps .apps-local button.apps-card{font-size:.9rem;padding:11px}
+}
+.team-panel .suite-row>*{min-width:0;max-width:100%}
+.team-panel h3,.team-panel p{margin:0;overflow-wrap:anywhere}
+.team-panel small{line-height:1.6;font-variant-numeric:tabular-nums}
+.team-panel pre{unicode-bidi:plaintext}
+.team-panel textarea{line-height:1.8;unicode-bidi:plaintext}
+.team-panel button{text-align:start}
+.team-panel:empty,.team-feedback:empty{display:none}
+.team-feedback{padding:12px;background:var(--bg);border-inline-start:3px solid var(--teal)}

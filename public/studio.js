@@ -227,7 +227,7 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    const close=button(tr('إغلاق','Close'),()=>modal.close());
    const tabs=row(),pending=d.reviews.filter(x=>x.state==='pending').length;
    tabs.classList.add('tools-navigation');
-   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['assistants',tr('مساعديني','My assistants')],['links',tr('الربط','Connections')],['explore',tr('البحث والفريق','Research & team')],['files','Lord Studio'],...(d.engine?.access?.skills?[['skills','Lord Skills']]:[]),['computer','Lord Computer'],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['code',tr('تشغيل كود','Run code')]]){
+   for(const [key,label] of [['start',tr('المتخصصون','Specialists')],['assistants',tr('مساعديني','My assistants')],['links',tr('الربط','Connections')],['explore',tr('البحث والفريق','Research & team')],['files','Lord Studio'],...(d.engine?.access?.skills?[['skills','Lord Skills']]:[]),['computer','Lord Computer'],['workspace',tr('مساحة الإيجنت','Workspace')],['projects',tr('المشاريع','Projects')],['workflows',tr('مسارات العمل','Workflows')],['teams',tr('مساحات الشركات','Business workspace')],['watch',tr('مراقبة المصادر','Research Watch')+(d.watchUpdates?' ('+d.watchUpdates+')':'')],['routines',tr('الجدول','Schedule')],['reviews',tr('الموافقات','Approvals')+(pending?' ('+pending+')':'')],['code',tr('تشغيل كود','Run code')]]){
      const b=button(label,()=>open(key));b.setAttribute('aria-pressed',key===tab);tabs.append(b);
    }
    if(d.engine?.access?.memory){
@@ -242,6 +242,13 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
    const allowedAgents=agents.filter(([key])=>access[key]!==false);
    const current=()=>serial===token&&owner===user()?.handle;
    const work=workPanel({prepareTask,root:content,d,field,button,add,row,request,launch,open,current,tr,roles:allowedAgents,status});
+   if(['watch','teams'].includes(tab)){
+     const render=tab==='watch'?(await import('./source-watch.js')).watchPanel:(await import('./collaboration.js')).teamPanel;
+     if(!current())return;
+     const scoped=(url,body)=>{if(!current())throw Error('stale');return request(url,{...body,expectedHandle:owner})};
+     await render({d,root:content,field,button,add,row,request:scoped,launch,open,current,tr,status});
+     if(!current())return;
+   }
    if(tab==='assistants'){
      const {assistantPanel}=await import('./custom-agents.js');
      if(!current())return;
@@ -423,10 +430,11 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
          snapshot.hidden=!expand;
          const latest=context.lastCompleted?.[0],notes=context.notes||{};
          recap.replaceChildren(add('strong',tr('آخر حالة محفوظة','Project recap')),
-           add('small',tr('حجم السياق المحفوظ بالبايت ','Saved context bytes ')+new TextEncoder().encode(data.content).length.toLocaleString()+' / 24,000'));
+           add('small',tr('حجم السياق المحفوظ بالبايت ','Saved context bytes ')+new TextEncoder().encode(data.content).length.toLocaleString()+' / '+(d.runtime?.contextBytes??24000).toLocaleString()));
          for(const [label,value] of [[tr('التقدّم','Progress'),notes.progress],[tr('المهام المفتوحة','Open work'),notes.open]]){
            if(value)recap.append(add('small',label),add('div',value));
          }
+         if(latest&&data.source)recap.append(button(tr('افتح المهمة مصدر الملخص','Open source task'),()=>launch(data.source)));
          if(latest){
            recap.append(add('small',tr('آخر مهمة مكتملة','Last completed task')+' · '+dt(latest.at)),
              add('bdi',latest.brief),add('div',latest.excerpt,'resume-excerpt'),
@@ -497,9 +505,16 @@ export function taskStudio({prepareTask,request,video,openChatSource,lang,user,r
      }
    }
    if(tab==='routines'){
+     const {repeatPanel}=await import('./repeat-job.js');
+     if(!current())return;
+     repeatPanel({d,root:content,field,button,add,row,send,open,current,tr,roles:allowedAgents,launch});
      content.append(button(tr('جدولة مهمة جديدة','Schedule a task'),()=>open('start')));
      for(const r of d.routines){
-       const action=async a=>{await send(a,{id:r.id});await open(tab)};
+       const action=async a=>{
+         const review=a==='resume'&&r.reason==='review';
+         if(review&&!confirm(tr('هل راجعت أثر المهمة السابقة وتأكدت إن إعادة التنفيذ آمنة؟','Have you verified the outcome and checked that another run is safe?')))return;
+         await send(a,{id:r.id,...(review?{checked:r.last}:{})});await open(tab);
+       };
        const group=row(add('strong',r.title),add('span',r.role+' · '+dt(r.due)+' · '+(r.period?r.period/3600000+'h':tr('مرة','Once'))+' · '+(r.reason||(r.active?tr('نشطة','Active'):tr('متوقفة','Paused')))));
        if(r.last)group.append(button(tr('آخر مهمة','Last task'),()=>launch(r.last)));
        if(r.reason!=='done')group.append(button(r.active?tr('إيقاف','Pause'):tr('استئناف','Resume'),()=>action(r.active?'pause':'resume')),button(tr('للتقويم','Calendar'),()=>calendar(r)));

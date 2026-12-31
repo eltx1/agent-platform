@@ -64,6 +64,20 @@ test('trusted relay binds usage and exact actions to one owner and one live task
   desk.write('a',{action:'approve',id:next.ticket});
   assert.equal((await signed({action:'decision',call:again.call,ticket:next.ticket})).allow,false);
   assert.equal(db.prepare('SELECT count(*) n FROM agent_action_releases').get().n,1);
+  const release=async detail=>{
+    const {call}=await signed({action:'select'});
+    const {ticket}=await signed({action:'result',call,detail});
+    desk.write('a',{action:'approve',id:ticket});
+    return (await signed({action:'decision',call,ticket})).allow;
+  };
+  const structuredAction='[{"target":{"b":2,"a":1},"action":"click"}]';
+  assert.equal(await release(structuredAction),true);
+  assert.equal(await release('[ { "action":"click", "target":{"a":1, "b":2} } ]'),false);
+  assert.equal(await release('[{"target":{"b":"2","a":1},"action":"click"}]'),true);
+  // Legacy raw detail hashes must not bypass canonical idempotency.
+  db.prepare("UPDATE agent_action_releases SET fingerprint=? WHERE ticket=(SELECT id FROM task_reviews WHERE detail=?)").run('legacy',structuredAction);
+  assert.equal(await release('[{"action":"click","target":{"a":1,"b":2}}]'),false);
+  assert.equal(db.prepare('SELECT count(*) n FROM agent_action_releases').get().n,3);
   db.exec("ALTER TABLE work ADD COLUMN title TEXT; INSERT INTO work VALUES('k','Read page https://example.com/account'||char(10)||'Heading?'); UPDATE agent_jobs SET state='complete'; INSERT INTO agent_jobs VALUES('k','a','running')");
   ai.admit('a','k',{code:'Starter'});
   const reader=data=>signed({job:'k',...data},readerKey);

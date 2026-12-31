@@ -351,3 +351,24 @@ test('only overlap cold launches after a warm agent and spare measured CPU and m
   f.probe({...baseline,starting:2});await f.tick(1200);
   assert.equal(f.tasks.length,2);
 });
+
+test('a live worker with a ready backlog probes on startup, still obeys pause and claims once',async t=>{
+  const f=fixture(t);
+  await f.jobs.stop();
+  const id=f.submit(0);
+  f.policy(true);
+  const paused=f.start();
+  await turn();
+  assert.equal(f.probes(),0);
+  await paused.stop();
+  f.policy(false);
+  f.start();
+  await turn(); // no timer tick needed
+  assert.equal(f.probes(),1);
+  assert.deepEqual(f.tasks.map(x=>x.id),[id]);
+  await f.tick();
+  assert.equal(f.tasks.length,1);
+  f.tasks[0].finish();
+  await turn();
+  assert.equal(f.state(id),'complete');
+});

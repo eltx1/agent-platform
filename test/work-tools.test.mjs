@@ -218,6 +218,10 @@ for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use s
   await assert.rejects(act('confirm',{receipt},'wrong'),/forbidden/);
   await act('confirm',{receipt});await assert.rejects(act('confirm',{receipt}),/forbidden/);
   assert.equal(service.status(f.b)[p].linked,false);
+  const grant=service.status(f.a)[p];
+  assert.ok(grant.connected>0);
+  if(p==='github')assert.equal(grant.permission,'installation');
+  else assert.deepEqual(grant.scopes,['https://www.googleapis.com/auth/'+p+'.readonly']);
   assert.doesNotMatch(f.db.prepare('SELECT credential FROM work_accounts').get().credential,/private-value/);
   assert.equal((await act('read',{id:p==='github'?'src/main.js':'abc',repo:'org/repo'})).content,'content');
   if(p==='github'){
@@ -230,4 +234,7 @@ for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use s
   }
   if(p==='github')await assert.rejects(act('read',{id:'../x',repo:'org/repo'}),/invalid/);
   await act('disconnect');assert.equal(service.status(f.a)[p].linked,false);
+  const ended=service.status(f.a)[p];
+  assert.ok(ended.disconnected>0&&ended.accessed>0);
+  assert.equal(service.status(f.b)[p].disconnected,undefined);
 });

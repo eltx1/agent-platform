@@ -68,6 +68,17 @@ def check(origin, db_path, billing_secret):
         expect(costs.get_by_role("button", name="sample/direct")).to_be_visible()
         profit.locator("summary").click()
         expect(profit.locator("tbody")).to_contain_text("Unassigned")
+        plans = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Plan margins at current prices"))
+        plans.locator("summary").click()
+        expect(plans.locator("tbody")).to_contain_text("No price set")
+        expect(plans.locator("tbody")).to_contain_text("Metering incomplete")
+        with sqlite3.connect(db_path) as db:
+            db.execute("INSERT OR REPLACE INTO pricing VALUES('Plus',1723)")
+        plans.get_by_role("button", name="Recalculate plans").click()
+        expect(plans.locator("tbody")).to_contain_text("$17.23")
+        with sqlite3.connect(db_path) as db:
+            db.execute("DELETE FROM pricing WHERE plan='Plus'")
+        plans.locator("summary").click()
         statement = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Reconcile monthly statement"))
         statement.locator("summary").click()
         expect(statement.locator(".ai-stats")).to_contain_text("Missing fees1")

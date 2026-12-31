@@ -117,7 +117,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       const route=t('المسار','Route');
       const header={account:[labels.account],task:[labels.account,labels.task],model:[labels.model,route],
         call:[labels.account,labels.call,labels.model,route,t('القناة','Channel'),t('الباقة','Plan'),'UTC',
-          t('الإدخال','Input'),t('الإخراج','Output'),t('الأسعار لكل مليون · إدخال، كاش، إخراج','Rates per million · in, cached, out'),
+          t('الإدخال','Input'),t('الإخراج','Output'),t('أسعار القبول لكل مليون · إدخال، كاش، إخراج','Admission rates per million · in, cached, out'),
           t('نوع السجل','Entry type'),t('الإيصال','Receipt'),t('مصدر الموديل','Model evidence'),t('مراجعة السعر','Price check')]};
       const inspect=(x,value)=>button(value,()=>{
         if(x.handle)handle.value=x.handle;
@@ -136,13 +136,17 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         if(view==='model')return [x.model||x.route?inspect(x,actual):actual,x.route];
         return [x.handle?inspect(x,account(x)):'—'];
       }
-      output.append(note(t('اضغط على صف للتفاصيل. التكاليف مأخوذة من أسعار وقت التشغيل. التقديرات منفصلة. ≈ يرمز لمطابقة مبدئية، والمسار قد يضم أكثر من موديل.',
-        'Select a label for details. Costs use recorded rates at invocation. Estimates remain separate. ≈ denotes provisional matches. One route may resolve to several models.')));
+      const sources={provider:t('المزوّد','Provider'),calculated:t('حساب الموجّه','Router calculation'),ledger:t('سجل التكلفة','Cost ledger')};
+      output.append(note(t('اضغط على الاسم للتفاصيل. تكلفة OmniRoute المطابقة لها الأولوية، ثم سعر القبول إن وُجد. الصفر يحتاج سجلًا صريحًا. التقديرات منفصلة. ≈ يرمز لمطابقة مبدئية.',
+        'Select a label for details. Matched OmniRoute costs take precedence over admission rates. A zero requires an explicit record. Estimates remain separate. ≈ denotes provisional matches.')));
       table(output,[...header[view],t('التكلفة المسعّرة','Priced cost'),t('المسعّر من الإجمالي','Priced / total'),
+        view==='call'?t('مصدر التكلفة','Cost source'):t('منها عبر OmniRoute','From OmniRoute'),
         t('التوكنات','Tokens'),t('قراءات الكاش المسجلة','Recorded cache reads'),t('قيود بتفاصيل الكاش / كل القيود','Cache reports / ledger entries'),t('تقدير الموجّه','Router estimate'),
         t('تقدير التعريفة','Tariff estimate'),t('بلا سعر أو تقدير','No price or estimate'),
         t('فجوات القياس','Receipt gaps'),t('موديل غير مؤكد','Unresolved model')],
-        data.items.map(x=>[...fields(x),x.priced?usd(x.cost):'—',n(x.priced)+' / '+n(x.calls),x.measured?n(x.tokens):'—',
+        data.items.map(x=>[...fields(x),x.priced?usd(x.cost):'—',n(x.priced)+' / '+n(x.calls),
+          view==='call'?(x.costSource?'OmniRoute · '+sources[x.costSource]:x.priced?t('سعر القبول','Admission rate'):'—'):n(x.omni??0),
+          x.measured?n(x.tokens):'—',
           x.cacheReported?n(x.cached):'—',x.ledger?n(x.cacheReported)+' / '+n(x.ledger):'—',
           estimate(x.estimate,x.quoted),estimate(x.tariffEstimate,x.tariffed),n(x.noPrice),n(x.gaps),n(x.unresolved)]));
     }
@@ -178,6 +182,39 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     root.ontoggle=()=>{if(root.open)load()};
   }
   report(false);report(true);
+  function planPanel(){
+    const {root,status,output}=panel(t('ربحية الباقات بالسعر الحالي','Plan margins at current prices'));
+    const pending={
+      sample:t('لا يوجد استخدام','No sample'),price:t('السعر لم يُحدد','No price set'),
+      cost:t('القياس ناقص','Metering incomplete'),invoice:t('فاتورة مجمعة','Combined invoice'),
+      allocation:t('تعذر توزيع المصروف العام','Shared expense unallocated')
+    };
+    let serial=0;
+    async function load(offset=0){
+      const id=++serial;
+      output.replaceChildren();
+      status.textContent=t('جار التحميل…','Loading…');
+      try{
+        const data=await request(endpoint+'?'+new URLSearchParams({view:'plans',month,offset}));
+        if(id!==serial||!valid())return;
+        status.textContent=month+' UTC · '+t('سيناريو بالسعر الشهري الحالي','Scenario at today’s monthly price');
+        output.append(note(t('نحسب سعر شهر واحد لكل حساب له استخدام في الباقة خلال الفترة المختارة، بما فيه الحساب اليدوي. نخصم تكاليف الموديلات ومصروفات الباقة ونوزع المصروفات العامة حسب التوكنات. لا يشمل التوقع رسوم التحصيل أو المرتجعات. تغيير السعر يعيد الحساب تلقائيًا عند فتح اللوحة، ولا يغيّر المتحصلات أو القيود السابقة.',
+          'One current monthly price per account with usage on this plan in the selected month, including manual grants. Costs include measured models, plan expenses and shared expenses by token share. Before payment fees and refunds. Each view uses the latest price without changing past payments.')));
+        table(output,[t('الباقة','Plan'),t('السعر الشهري','Monthly price'),t('الحسابات النشطة','Accounts with usage'),
+          t('تكلفة التعادل للحساب','Break-even per account'),t('المساهمة المتوقعة للحساب','Projected contribution per account'),
+          t('الهامش','Margin'),t('ما ينقص','Pending'),t('تكلفة الموديلات المسعّرة','Priced model costs'),
+          t('نصيب المصروفات','Allocated expenses'),t('الاستدعاءات بلا سعر','Unpriced calls')],
+          data.items.map(x=>[x.plan,x.price==null?'—':cents(x.price),n(x.accounts),usd(x.unitCost),usd(x.contribution),
+            x.ratio==null?'—':(x.ratio*100).toFixed(2)+'%',x.reasons.map(k=>pending[k]).join(' · ')||'—',
+            x.cost==null||x.unknown===x.calls?'—':usd(x.cost),usd(x.overhead),n(x.unknown)]));
+        if(offset>0)output.append(button(t('السابق','Previous'),()=>load(offset-data.pageSize)));
+        if(data.more)output.append(button(t('التالي','Next'),()=>load(offset+data.pageSize)));
+        output.append(button(t('إعادة حساب الباقات','Recalculate plans'),()=>load(offset)));
+      }catch{if(id===serial&&valid())status.textContent=problem}
+    }
+    root.ontoggle=()=>{if(root.open)load()};
+  }
+  planPanel();
   function statementPanel(){
     const {root,status,output}=panel(t('مطابقة كشف الشهر','Reconcile monthly statement'));
     const kinds={income:t('تحصيل','Income'),refund:t('رد مبلغ','Refund'),expense:t('مصروف','Expense')};
@@ -350,6 +387,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         output.append(el('h4',t('أرصدة الاتصالات من الموجّه','Router connection allowances')),
           note(t('وقت المزامنة ','Synced ')+new Date(d.observedAt).toLocaleString()+' · '+
             t('النسب من المزوّد. غياب الرصيد لا يثبت مجانية الاتصال.','Provider figures. Missing data does not certify free access.'),!d.fresh));
+        if(d.globalFallback!==false)output.append(note(t('تحتاج الباقة المقيّدة تأكيد تعطيل البديل العام في OmniRoute.','Free-only plans require verified deactivation of Global Fallback in OmniRoute.'),true));
         if(!d.fallbackOff)output.append(note(t('الحصص المرتبطة بالموجّه تنتظر تعطيل التحويل الطارئ في OmniRoute.','Router-bound pools require Emergency Fallback to be off in OmniRoute.'),true));
         table(output,[t('الموديل','Model'),t('الاتصال','Connection'),t('المتبقي حسب المزوّد','Provider remaining'),t('وقت القراءة','Measured'),t('التجديد','Reset')],
           d.observed.flatMap(r=>(r.windows.length?r.windows:[null]).map(w=>[r.model,r.id,
@@ -370,9 +408,18 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
           }finally{saving=false;send.disabled=false}
         };
       }
+      const blockers={
+        inventory:t('نحتاج سجل اتصالات موقّع وحديث','A fresh signed inventory is required'),
+        fallback:t('تعطيل البديل العام والطارئ غير مؤكّد','Global and emergency fallbacks must both be off'),
+        binding:t('راجع ربط المسار باتصال واحد','Verify the dedicated connection'),
+        rate:t('نحتاج تعريفة صفرية سارية ومعتمدة لكل مكونات التكلفة','Confirm a current zero tariff for input, output and cache'),
+        quota:t('الرصيد من المزوّد غير مؤكّد أو نفد','Provider balance is unconfirmed or exhausted'),
+        charge:t('سجّل OmniRoute تكلفة موجبة، راجع الاتصال قبل الاستئناف','OmniRoute recorded a positive cost. Review this connection before resuming')
+      };
       for(const p of d.pools){
         const header=el('h4',p.pool+' · '+labels[p.state]+' · '+units[p.unit]);
         output.append(header,note(p.routes.join(' · ')));
+        for(const x of p.strictBlocks||[])output.append(note(t('محظور للباقات المقيّدة · ','Blocked for free-only plans · ')+x.route+' · '+blockers[x.reason],true));
         if(p.incident)output.append(note(t('توقف تلقائيًا بعد تحويل أو تغيّر الموديل. راجع إعدادات المزوّد قبل الاستئناف. ',
           'Paused automatically after a fallback or unexpected model. Review provider settings before resuming. ')+new Date(p.incident).toISOString(),true));
         if(p.disabled)output.append(note(t('لا يتم احتساب الاستخدام أثناء تعطيل الحد. حدّث استهلاك الدورة الخارجي قبل إعادة التفعيل.',
@@ -388,7 +435,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
           paused=field(edit,t('إيقاف الطلبات','Pause calls'),'checkbox',p.paused);
         const warning=field(edit,t('تنبيه عند المتبقي ٪','Warn at remaining %'),'number',p.warning);
         warning.max=100;
-        const rebind=p.state==='unverified'||p.paused||p.disabled?field(edit,t('تحققت من الاتصال البديل ومنع الدفع','Verified replacement connection and no paid fallback'),'checkbox'):null;
+        const rebind=p.state==='unverified'||p.paused||p.disabled||p.chargeAt?field(edit,t('تحققت من الاتصال البديل ومنع الدفع','Verified replacement connection and no paid fallback'),'checkbox'):null;
         base.min=p.baseline;cap.min=p.reserve;
         const bindings=Object.fromEntries(p.routes.map(v=>[v.toLowerCase(),d.bindings[v.toLowerCase()]??null]));
         submit(edit,p.disabled?t('إعادة تفعيل الحد','Enable guard'):t('حفظ الحد','Save limit'),()=>({action:'update',pool:p.pool,cap:+cap.value,baseline:+base.value,start:p.start,warning:+warning.value,rebind:!!rebind?.checked,bindings,paused:paused.checked}),

@@ -389,13 +389,26 @@ test('33 custom plan activity and billing priority agree across member access an
   assert.equal(counts().Plus,1);assert.equal(membershipFor(db,'a').code,'Plus');
 });
 
+function verifyDirect(db){
+  const fingerprint='a'.repeat(64);
+  db.exec('CREATE TABLE evaluation_status(id INTEGER PRIMARY KEY,at INTEGER,report TEXT)');
+  const target={model:basic.route,fingerprint,windows:[{at:now,percent:75,reset:now+300000}]};
+  const report={lab:{fallbackOff:true,globalFallback:false,token:'c'.repeat(64)},targets:[target]};
+  const sync=(body=report,at=now)=>db.prepare('INSERT OR REPLACE INTO evaluation_status VALUES(1,?,?)').run(at,JSON.stringify(body));
+  sync();
+  db.prepare(`INSERT INTO ai_tariffs(resolved,fingerprint,since,until,prompt,completion,cache,source,author,added)
+    VALUES(?,?,?,?,0,0,0,'verified','admin',?)`).run(basic.route,fingerprint,now-50000,now+50000,now);
+  return {report,target,sync,bindings:{[basic.route]:fingerprint}};
+}
+
 test('34 direct routes share one atomic per-provider budget, block cross-plan fallback and retain usage after edits',t=>{
   const {read,save,finance,db,budget}=fixture(t);
   assert.throws(()=>finance.write(outsider,defaults),{status:403});
   for(const routes of [['chat'],['test/paid'],['missing'],['test/direct','missing']])
     assert.throws(()=>save({...defaults,routes}),{status:400});
   assert.equal(read('quota').pools.length,0);
-  save({...defaults,routes:[basic.route,'test/other']});
+  const {bindings}=verifyDirect(db);
+  save({...defaults,routes:[basic.route,'test/other'],bindings});
   assert.throws(()=>save(defaults),{status:409});
   save({action:'strict',plan:'Starter',enabled:true,confirm:true,version:1});
   assert.throws(()=>budget.hold('paid','a',{...basic,route:'chat'},100,10,now),{code:'service_disabled'});
@@ -461,7 +474,7 @@ test('34 a telemetry mismatch pauses subsequent paid fallback, a strict plan can
   const {read,save,budget,db,ai,finance}=fixture(t);
   assert.equal(read('quota').pools.length,0);
   budget.hold('paid-ok','a',{...paid,plan:'Starter'},100,1,now);
-  save(defaults);
+  save({...defaults,bindings:verifyDirect(db).bindings});
   save({action:'strict',enabled:true,plan:'Starter',version:1,confirm:true});
   for(const route of ['chat','agent','lord-ir-light','test/paid','unknown/leaf']){
     assert.throws(()=>budget.hold('strict','a',{...basic,route},10,2,now),{code:'service_disabled'});
@@ -535,4 +548,158 @@ test('34 signed account snapshots close a free pool on credential change and sta
   sync('b',now-604000);
   assert.throws(()=>budget.hold('offline','a',basic,30,3,now),{status:403});
   assert.equal(read('quota').pools[0].remaining,3);
+});
+
+test('32 matched OmniRoute amounts reconcile once across dashboards, fees, forecasts, statement and invoice',async t=>{
+  const {bill,read,db,ai,call}=fixture(t);
+  await signed(t,bill)(payment);
+  call('flow/1','a',paid);
+  call('flow/2','a',{...paid,input:null});
+  call('flow/3','a',{...paid,input:null});
+  const month=new Date(now).toISOString().slice(0,7);
+  const charge=db.prepare(`INSERT INTO ai_omni_costs(work,digest,source,units,model,at)
+    VALUES(?,?,?,?,?,?)`);
+  charge.run('flow/1','a'.repeat(64),'provider',0,'vendor/future',now);
+  charge.run('flow/2','b'.repeat(64),'ledger',1900009,'vendor/future',now);
+  charge.run('flow/3','c'.repeat(64),'calculated',20001,'vendor/cloud',now);
+  db.exec("INSERT INTO relay_timings VALUES('flow/1',4800),('flow/2',9876),('flow/3',1)");
+  const charges=read('call').items;
+  assert.equal(charges.find(x=>x.work==='flow/1').cost,0);
+  assert.equal(charges.find(x=>x.work==='flow/1').costSource,'provider');
+  const task=read('task').items[0];
+  assert.equal(task.cost,192.001);assert.equal(task.omni,3);
+  assert.equal(task.quoted+task.tariffed+task.noPrice,0);
+  const models=read('model').items;
+  assert.equal(models.find(x=>x.model==='vendor/future').calls,2);
+  const a=ai.read(op,month);
+  assert.equal(a.usage[0].omni,3);
+  for(const cost of [a.totals.costs,a.days[0].cost,a.accounts[0].cost,a.financials.cost,read('account').items[0].cost,
+    read('profit').items[0].cost,read('plans').items.find(x=>x.plan===paid.plan).cost])
+    assert.equal(cost,192.001);
+  assert.equal(a.financials.margin,(1299-30)*10000-192.001);
+  assert.equal(read('statement').amountsUSD.known,'0.000192001');
+  assert.equal(read('statement').amountsUSD.net,'12.689807999');
+  assert.equal(db.prepare("SELECT cost FROM ai_ledger WHERE work='flow/1'").get().cost,190);
+  db.prepare("INSERT INTO ai_invoice_totals VALUES(1,?,12,'paid',?)").run(month,now);
+  assert.equal(ai.read(op,month).financials.cost,120000);
+  assert.equal(read('statement').amountsUSD.net,'12.57');
+  assert.equal(read('profit').items[0].net,null);
+  assert.equal(read('plans').items.find(x=>x.plan===paid.plan).contribution,null);
+});
+
+test('33 a price edit recalculates projections per account without changing actual receipts, fees or grants',async t=>{
+  const {bill,read,db,call}=fixture(t);
+  await signed(t,bill)(payment);
+  call('repeat/1','a');call('repeat/2','a');call('manual','b');
+  const plan=code=>read('plans').items.find(x=>x.plan===code);
+  const initial=plan(paid.plan);
+  assert.equal(initial.accounts,2);assert.equal(initial.calls,3);
+  assert.equal(initial.unitCost,285);
+  assert.deepEqual(initial.reasons,['price']);assert.equal(initial.contribution,null);
+  assert.equal(plan(freePlan).price,0);
+  assert.equal(plan(freePlan).unitCost,null);
+  const actual=read('statement').amountsUSD;
+  const put=db.prepare('INSERT OR REPLACE INTO pricing VALUES(?,?)');
+  for(const price of [500,1799]){
+    put.run(paid.plan,price);
+    const row=plan(paid.plan);
+    assert.equal(row.contribution,price*10000-285);
+    assert.equal(row.ratio,row.contribution/(price*10000));
+    assert.equal(read('profit').items.find(x=>x.handle==='salma').net,(1299-30)*10000-2*190);
+    assert.deepEqual(read('statement').amountsUSD,actual);
+  }
+  db.exec("INSERT INTO plans VALUES('OnDemand',0,0,0)");
+  put.run('OnDemand',80);
+  assert.deepEqual(plan('OnDemand').reasons,['sample']);
+  assert.equal(plan('OnDemand').contribution,null);
+  assert.equal(db.prepare('SELECT count(*) n FROM ai_cash').get().n,2);
+});
+
+test('33 plan margins include token-weighted overhead and stop on gaps or ambiguous shared costs',t=>{
+  const {db,read,call,budget}=fixture(t);
+  db.prepare('INSERT INTO pricing VALUES(?,?)').run(paid.plan,1000);
+  db.prepare("INSERT INTO ai_cash VALUES('shared','expense',200,'common',?),('desk','expense',100,'plan',?)").run(now,now);
+  db.prepare("INSERT INTO ai_allocations VALUES('desk',?)").run(paid.plan);
+  call('one','a');call('two','b',basic);
+  const plan=code=>read('plans').items.find(x=>x.plan===code);
+  assert.equal(plan(paid.plan).overhead,2000000);
+  assert.equal(plan(paid.plan).contribution,7999810);
+  assert.equal(plan(freePlan).contribution,-1000000);
+  assert.equal(plan(freePlan).ratio,null);
+  call('gap','a',{...paid,input:null});
+  assert.equal(plan(paid.plan).unitCost,null);
+  assert.deepEqual(plan(paid.plan).reasons,['cost']);
+  budget.hold('pending','b',basic,200,100,now);
+  assert.ok(plan(paid.plan).reasons.includes('allocation'));
+  assert.equal(plan(freePlan).contribution,null);
+});
+
+test('34 strict protection requires a fresh bound account, quota, zero tariff and both fallback checks on every call',t=>{
+  const {db,budget,save,read}=fixture(t);
+  const {bindings,sync,report,target}=verifyDirect(db);
+  save({...defaults,bindings});
+  save({action:'strict',enabled:true,plan:basic.plan,version:1,confirm:true});
+  const refused=()=>assert.throws(()=>budget.hold('blocked','a',basic,30,3,now),{code:'service_disabled'});
+  db.exec('CREATE TEMP TABLE saved_rates AS SELECT * FROM ai_tariffs');
+  for(const sql of [
+    'DELETE FROM evaluation_status',
+    "UPDATE evaluation_status SET report='no-data'",
+    'DELETE FROM free_route_binding',
+    'DELETE FROM ai_tariffs',
+    'UPDATE ai_tariffs SET prompt=1',
+    'UPDATE ai_tariffs SET cache=1',
+    'UPDATE ai_tariffs SET completion=1',
+    'UPDATE ai_tariffs SET author=NULL',
+    'UPDATE ai_tariffs SET revoked=1',
+    'UPDATE ai_tariffs SET until='+now,
+    'UPDATE evaluation_status SET at='+(now-600001)
+  ]){
+    db.exec(sql);
+    refused();assert.equal(read('quota').pools[0].holds,0);
+    db.exec('DELETE FROM ai_tariffs; INSERT INTO ai_tariffs SELECT * FROM saved_rates');
+    db.prepare('INSERT OR REPLACE INTO free_route_binding VALUES(?,?)').run(target.model,target.fingerprint);
+    sync();
+  }
+  for(const lab of [{fallbackOff:false},{globalFallback:true},{globalFallback:undefined},{token:undefined}]) {
+    sync({...report,lab:{...report.lab,...lab}});refused();
+  }
+  for(const targets of [[],[target,target],...[
+    {fingerprint:'b'.repeat(64)},{model:'other/model'},{windows:[]},{uncertain:true},{tariff:{input:1}},
+    {windows:[{at:now,percent:0,reset:now+1000}]},{windows:[{at:now,percent:60,reset:now}]},
+    {windows:[{at:now-86400001,percent:60,reset:now+10000}]}
+  ].map(x=>[{...target,...x}])]){
+    sync({...report,targets});refused();
+    assert.equal(read('quota').pools[0].holds,0);
+  }
+  sync();
+  assert.deepEqual(read('quota').pools[0].strictBlocks,[]);
+  assert.equal(budget.hold('valid','a',basic,30,3,now),30);
+  sync({...report,lab:{...report.lab,globalFallback:true}});refused();
+  assert.equal(budget.hold('other-plan','b',{...basic,plan:'Plus'},30,3,now),30);
+  assert.equal(read('quota').pools[0].strictBlocks[0].reason,'fallback');
+});
+
+test('34 unbound free-only pools stay closed without an evaluator even if local prices are zero',t=>{
+  const {db,budget,save}=fixture(t);
+  save(defaults);
+  save({action:'strict',enabled:true,plan:basic.plan,version:1,confirm:true});
+  assert.throws(()=>budget.hold('missing','a',basic,100,10,now),{code:'service_disabled'});
+  assert.equal(db.prepare('SELECT count(*) n FROM free_receipts').get().n,0);
+  assert.equal(budget.hold('allowed','b',{...basic,plan:'Plus'},100,10,now),100);
+});
+
+test('34 a positive signed cost on a strict route stops further free-only dispatches until explicit review',t=>{
+  const {db,save,call,budget,read}=fixture(t);
+  const {bindings}=verifyDirect(db);
+  save({...defaults,bindings});
+  save({action:'strict',enabled:true,plan:basic.plan,version:1,confirm:true});
+  call('metered','a',basic);
+  db.prepare("INSERT INTO ai_omni_costs VALUES('metered',?,'provider',1,?,?)").run('1'.repeat(64),basic.route,now);
+  const report=read('quota');
+  assert.equal(report.pools[0].strictBlocks[0].reason,'charge');
+  assert.throws(()=>budget.hold('blocked','a',basic,30,3,now),{code:'service_disabled'});
+  const edit={...defaults,action:'update',version:report.version,paused:false,bindings};
+  assert.throws(()=>save(edit),{code:'stale'});
+  save({...edit,rebind:true});
+  assert.equal(budget.hold('reviewed','a',basic,30,3,now),30);
 });

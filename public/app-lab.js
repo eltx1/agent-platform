@@ -303,13 +303,15 @@ export function draftSubtitles(source,seconds){
   const stamp=ms=>'00:'+String(Math.floor(ms/60000)).padStart(2,'0')+':'+
     String(Math.floor(ms/1000)%60).padStart(2,'0')+','+String(ms%1000).padStart(3,'0');
   let total=0,start=0;
+  const timeline=[];
   const text=cues.map((line,index)=>{
     total+=counts[index];
     const end=1000*(index+1)+Math.round(total*spare/words);
+    timeline.push({start,end,line});
     const row=[index+1,stamp(start)+' --> '+stamp(end),
       line.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')].join('\r\n');
     start=end;
     return row;
   }).join('\r\n\r\n')+'\r\n';
-  return {text,words,cues:cues.length,wordsPerMinute:Math.round(words*60/duration)};
+  return {text,words,timeline,cues:cues.length,wordsPerMinute:Math.round(words*60/duration)};
 }

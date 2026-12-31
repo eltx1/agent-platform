@@ -14,7 +14,7 @@ Open **Admin → AI & costs**. Costs, subscriptions and statement reconciliation
 
 ### Diagnosing incomplete pricing
 
-The call view and monthly statement use the same evidence rules. A price recorded on admission, including a confirmed zero, takes precedence. An unpriced call can have one retained router estimate or one estimate from a verified account-specific tariff that covered its execution time. Both stay outside recorded costs. Rotation of performance telemetry preserves quotes even when the backend identity was missing.
+The call view and monthly statement use the same evidence rules. A unique signed OmniRoute cost takes priority. The next source is the immutable admission price, including a confirmed zero. The call view identifies the source and the grouped views count matched calls. An unpriced call can have one retained router estimate or one estimate from a verified account-specific tariff that covered its execution time. Both stay outside recorded costs. Rotation of performance telemetry preserves quotes even when the backend identity was missing.
 
 The statement groups remaining calls by the first missing condition. Open the call view to locate individual records. Check the execution receipt first, then the token split, verified model and account identity, effective tariff and observed cache hits. A legacy call without enough evidence can remain unresolved. A combined provider invoice can close the monthly model bill while individual call costs stay unknown.
 
@@ -29,6 +29,12 @@ The existing signed adapter accepts optional `settlement.feeCents`, a non-negati
 **Reading the result.** Partial contribution equals receipts minus refunds, known fees and priced model costs. Net remains blank if required evidence is missing, if a combined provider bill supersedes individual costs, or if shared operating expenses have no allocation. To model shared costs, enable the token-share scenario. This apportions general expenses across all measured usage and plan expenses within the plan. The denominator includes free and unattributed usage and does not change when filtering an account. The result is a simulation. It does not write expenses, change entitlements or presume costs are complete outside the recorded books.
 
 **Acceptance.** Check replayed fees, refunds, expiry while a call is in flight, inactive and overlapping plans, partial coverage, expense allocation before filtering, and missing fee evidence.
+
+### Plan margins at current prices
+
+Each read uses the current monthly catalogue price and the selected UTC month's usage. The sample counts each account with usage once per plan, including manual grants. A price edit therefore changes the scenario without rewriting actual receipts, grants or cash. The free plan uses zero. Plans without a published price can still show break-even costs.
+
+Break-even per account equals measured model costs plus plan expenses and the plan's token-weighted share of general expenses, divided by the sample size. Payment fees and refunds depend on the actual sale and stay in the separate settlement report. Projected contribution subtracts break-even from one monthly price. A percentage requires a positive price. No usage, missing costs, unallocatable expenses or a combined invoice leave the affected projections pending. Usage during an open month is partial and is never extrapolated.
 
 ### Reconcile monthly statement
 
@@ -76,13 +82,17 @@ The billing adapter resolves tiers from the registered plans and limits. The fre
 
 Provider windows are signed router observations. They show an observation time, remaining percentage and any known reset. An omitted figure is unknown. A provider percentage alone does not establish that a connection is free. The pool warning threshold is editable. Plans come from the current registry. New token plans start with no live allowance until configured.
 
-For direct routes also present in the signed inventory, a pool follows one connection generation only. A price conflict, multiple connections, an exhausted provider window or a missing or stale previously bound identity blocks the next reservation. A verified replacement must be confirmed against the current snapshot on the edit form. The pool keeps consumed units and outstanding holds. Direct routes outside this inventory still require the operator to verify the provider account separately. No mixed combo is promoted to a free-only pool.
+For direct routes also present in the signed inventory, a pool follows one connection generation only. A price conflict, multiple connections, an exhausted provider window or a missing or stale previously bound identity blocks the next reservation. A verified replacement must be confirmed against the current snapshot on the edit form. The pool keeps consumed units and outstanding holds. Strict plans require a fresh signed inventory with one bound connection, explicit deactivation of both emergency and global fallback, a positive provider allowance window and a current administrator-confirmed zero input, output and cache tariff under **Operations & quality → Model tariffs**. Missing or expired evidence stops the next reservation. Unbound direct routes can still use an operator-managed pool outside restricted plans.
+
+The quota panel reports blockers per route. A positive signed OmniRoute cost during the two-day incident review window stops subsequent strict calls on that pool. Review the upstream account and explicitly confirm the connection before resuming. Existing usage remains charged to the allowance. No mixed combo is promoted to a free-only pool.
 
 ## Match monthly records and historical estimates
 
 The monthly statement separates linked ledger rows, older ledger records without an admission, unmatched admissions and tasks without metering. The ledger subtotal explains the difference from the AI usage dashboard. Select a missing-price reason to inspect affected calls. Recorded cache coverage distinguishes a measured zero from an absent report.
 
-The signed evaluator can recover positive native quotes from the previous 30 days using a separate read of at most five minutes per minute. Live reconciliation retains its shorter window. A historical estimate requires a matching gateway key, a unique successful native receipt, reported token counts, a single local match with the same route and counts, compatible timestamps and no identity conflict. An incomplete window, inconsistent event or unsupported router schema provides no estimate. The archive stores the quote and a receipt digest. It never changes a ledger, user allowance, payment or tariff. A quote alone cannot establish payment.
+The version 2 signed evaluator requests separate recent and archive windows, each bounded to five minutes per minute. Archive scans rotate over the preceding 30 days. Calls still require the same gateway key, exact route and token counts, one successful uncached chat completion, a matching admission, compatible timestamps and no identity conflict. The native request ledger requires one exact correlation ID. If OmniRoute stores a nullable provider or calculated USD snapshot in usage history, the account, provider, model, token counts, connection where available, and timing must resolve uniquely in both directions.
+
+The archive stores an opaque digest, amount in USD 0.0000000001 units, source, resolved model and timestamp. The evidence replaces lower-priority estimates in reports without creating a payment, changing the user allowance or editing the original ledger. Streaming zero placeholders and absent prices cannot establish free use. Unsupported schemas, dense windows over 96 logical calls, failed joins, unsupported endpoints and expired source logs can leave costs unresolved. Version 1 evaluators continue to provide forecast-only positive quotes. Reconciliation with a provider invoice remains separate.
 
 ## Reproduce the checks
 

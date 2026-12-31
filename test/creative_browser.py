@@ -202,8 +202,17 @@ def check_voice_control(browser,origin):
  page.evaluate("voicemsg='ايه اخر أخبار الشغل النهارده؟'")
  dialog.locator('#sampleMic').click()
  expect(dialog.locator('#sampleResult')).to_contain_text('20%')
+ with page.expect_download() as download:
+  dialog.get_by_role('button',name='تنزيل قياسات الاختبار',exact=False).click()
+ import json
+ report=json.loads(download.value.path().read_text())
+ assert report['locale']=='ar-EG' and report['wordErrorPercent']==20 and report['phrasesTested']==1
+ assert 'الشغل' not in str(report)
+ dialog.get_by_role('button',name='جملة تانية',exact=False).click()
+ expect(dialog.locator('#testPhrase')).to_contain_text('ملخص الشغل')
  assert [p['action'] for p in page.evaluate('voicelog')]==['listen','stop']
  dialog.locator('#voiceLocale').select_option('ar-JO')
+ expect(dialog.get_by_role('button',name='تنزيل قياسات الاختبار',exact=False)).to_have_count(0)
  dialog.locator('#sampleSpeaker').click()
  expect(dialog.locator('#sampleSpeaker')).to_be_enabled()
  assert page.evaluate("voicelog.at(-2).lang")=='ar-JO'

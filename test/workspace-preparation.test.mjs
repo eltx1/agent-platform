@@ -173,3 +173,16 @@ test('a real draft gets an earlier bounded deferral retry, with the same eligibi
   a.hide();a.pending[0].fn();
   assert.equal(a.runs(),0);
 });
+
+test('repeated renders keep the earliest warmup but the newest account guard and handler',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const warmup=composerWarmup(),called=[];
+  let eligible=true;
+  const plan=(id,thread=null)=>warmup.plan(()=>eligible,()=>called.push(id),'agent',thread);
+  plan('stale');t.mock.timers.tick(230);plan('fresh');
+  t.mock.timers.tick(30);assert.deepEqual(called,['fresh']);
+  plan('new');t.mock.timers.tick(230);plan('thread','second');
+  t.mock.timers.tick(30);assert.deepEqual(called,['fresh']);
+  eligible=false;t.mock.timers.tick(500);
+  assert.deepEqual(called,['fresh']);
+});

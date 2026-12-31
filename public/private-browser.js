@@ -511,10 +511,10 @@ export function privateBrowser({request,language,owner}){
     await next();
   };
   handoff.onclick=async()=>{
-    if(view||waiting||busy||taking||!step.hidden||deciding||!dialog.open||currentOwner!==owner())return;
+    if(document.hidden||view||waiting||busy||taking||!step.hidden||deciding||!dialog.open||currentOwner!==owner()||!binding)return;
     const watched=observedTurn;
-    disconnect();taking=true;buttons();const current=generation;
-    const active=()=>generation===current&&dialog.open&&owner()===currentOwner&&binding;
+    disconnect();taking=true;buttons();const current=generation,requestedBinding=binding;
+    const active=()=>!document.hidden&&generation===current&&dialog.open&&owner()===currentOwner&&binding===requestedBinding;
     let action='handoff';
     const end=()=>{taking=false;buttons()};
     const started=Date.now();
@@ -561,6 +561,14 @@ export function privateBrowser({request,language,owner}){
   };
   function conceal(){
     if(!dialog.open)return;
+    if(taking){
+      // The server may already have paused the agent. Invalidate any late
+      // reply without issuing a stop, opening a screen or resuming work.
+      disconnect();
+      message('وقفنا طلب الاستلام على الجهاز ده. اتأكد من حالة الإيجنت قبل ما تكمل.',
+        'Handoff interrupted on this device. Check whether the agent is paused before continuing.');
+      return;
+    }
     if(watching){
       disconnect();message('اتقفلت المشاهدة.','Preview closed.');return;
     }

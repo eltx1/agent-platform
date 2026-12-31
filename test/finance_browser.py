@@ -84,6 +84,16 @@ def check(origin, db_path, billing_secret):
         expect(verify).to_contain_text("First text P95 change (after minus before) -0.740 s")
         expect(verify).to_contain_text("Agent stages on the last completed attempt")
         expect(verify).to_contain_text("To first model request")
+        expect(verify).to_contain_text("P95 is the slowest case")
+        expect(verify).to_contain_text("no valid sample")
+        with page.expect_download() as exported:
+            verify.get_by_role("button", name="Download coverage and latency summary").click()
+        summary = exported.value.path().read_text()
+        assert all(v not in summary for v in (owner, 'fixture', 'job/', 'sample/direct', 'matchedUSD', 'Gateway'))
+        stats = json.loads(summary)
+        assert stats['ledgerCalls']['calls'] == 2 and stats['ledgerCalls']['sources']['missing'] == 1
+        assert stats['timing']['chat']['delta'] == -740 and stats['timing']['agent']['delta'] is None
+        assert stats['timing']['source'] == 'manual'
         available = verify.get_by_role("button", name="Rescan monthly costs")
         if available.count():
             available.click()

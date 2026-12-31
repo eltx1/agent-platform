@@ -194,6 +194,23 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     root.ontoggle=()=>{if(root.open)load()};
   }
   report(false);report(true);
+  // All values come from a single accepted response. Keep only supported
+  // aggregates so a future drill-down cannot leak raw rows into the download.
+  function verificationSnapshot(h,l,now,causes){
+    const pick=(row,keys)=>row==null?null:Object.fromEntries(keys.split(' ').map(k=>[k,row[k]??null]));
+    const chatKeys='count median p95 totalP95 gatewayP95 gatewayCount';
+    const chat=x=>x&&({...pick(x,'start end excluded '+chatKeys),
+      preparation:x.preparation.map(g=>pick(g,'prepared '+chatKeys))});
+    const task=x=>pick(x,'start end count excluded waitP95 dispatchP95 modelP95 modelCount executionP95 reviewP95 totalP95');
+    const windows=(data,fn)=>data?{month:fn(data.month),before:fn(data.before),after:fn(data.after),delta:data.delta}:null;
+    return {schema:'lord-verification-1',monthUTC:month,readAt:new Date(now).toISOString(),
+      ledgerCalls:{...pick(h,'calls matched confirmedZero eligibleNow reviewed'),
+        sources:pick(h.sources,'provider calculated ledger admission quote tariff missing'),
+        missingReasons:h.missingReasons.map(x=>({reason:Object.hasOwn(causes,x.reason)?x.reason:'unknown',count:x.count})),
+        scan:h.run?.month===month?pick(h.run,'started windows answered dense matched state'):null},
+      timing:{unit:'ms',cutoff:l.cutoff,source:l.source,web:pick(l.web,'revision observed'),
+        chat:windows(l,chat),agent:windows(l.tasks,task)}};
+  }
   function verificationPanel(){
     const form=el('form');
     const {root,status,output}=panel(t('مطابقة التكلفة وقياس سرعة الشات والإيجنت','Verify costs and chat P95 · Agent timing'),form);
@@ -239,6 +256,16 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         }
         output.append(stats,note(t('لكل استدعاء مصدر واحد. قيود التنفيذ وحدها هنا، وباقي الفجوات في كشف الشهر.',
           'Each ledger call has one source. The monthly statement also includes unmatched reservations and unmetered tasks.')));
+        const snapshot=verificationSnapshot(h,l,now,causes);
+        const save=button(t('تنزيل ملخص التغطية والسرعة','Download coverage and latency summary'),()=>{
+          if(!valid()||serial!==ticket||!save.isConnected)return;
+          const link=el('a');
+          link.download='lord-verification-'+month+'.json';
+          link.href=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'}));
+          link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        });
+        output.append(save,note(t('ملخص آخر قراءة في ملف JSON. الأعداد والتوقيت فقط، من غير أسماء أو مبالغ أو محتوى.',
+          'JSON snapshot of the last reading. Counts and timing only, without names, amounts or content.')));
         const sources={provider:t('إيصال المزوّد','Provider receipt'),calculated:t('حساب OmniRoute','OmniRoute calculation'),
           ledger:t('سجل تكلفة الموجّه','Router cost ledger'),admission:t('سعر القبول','Admission rate'),
           quote:t('تقدير الموجّه','Router estimate'),tariff:t('تقدير التعريفة','Tariff estimate'),missing:t('بلا سعر أو تقدير','No price or estimate')};
@@ -278,6 +305,16 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         if(l.cutoff)output.append(note((l.source==='web'?t('وقت رصد إصدار الويب ','Web release first observed ')+(l.web?.revision||''):
           t('وقت الفصل المختار','Selected cutoff'))+' · '+when(l.cutoff)));
         else output.append(note(t('اختار وقتًا للفصل لعرض فترتين متساويتين قبله وبعده.','Choose a cutoff to compare equal windows before and after it.')));
+        const warnSample=x=>{
+          if(!x.before||!x.after)return;
+          const counts=[x.before.count,x.after.count];
+          if(counts.includes(0))output.append(note(t('فترة واحدة على الأقل بلا عينة صالحة. لا يمكن استنتاج تحسّن.',
+            'At least one window has no valid sample. No improvement can be inferred.'),true));
+          else if(counts.some(v=>Math.ceil(95*v/100)===v))output.append(note(t(
+            'العينة صغيرة. المئين ٩٥ يساوي أبطأ حالة في فترة واحدة على الأقل. راجع عدد العينات قبل الحكم.',
+            'Small sample. P95 is the slowest case in at least one window. Check sample sizes before drawing conclusions.'),true));
+        };
+        warnSample(l);
         const rows=[];
         for(const [label,x] of [[t('الشهر','Month'),l.month],[t('قبل','Before'),l.before],[t('بعد','After'),l.after]]){
           if(!x)continue;
@@ -294,6 +331,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
           'Server measurements cover completed native chats. Equal comparison windows are independent of the finance month and exclude calls spanning a boundary. Workload and sample size can affect the result.')));
         if(l.tasks){
           output.append(el('h4',t('مراحل آخر محاولة مكتملة للإيجنت','Agent stages on the last completed attempt')));
+          warnSample(l.tasks);
           const stages=[];
           for(const [label,x] of [[t('الشهر','Month'),l.tasks.month],[t('قبل','Before'),l.tasks.before],[t('بعد','After'),l.tasks.after]]){
             if(x)stages.push([label,n(x.count),sec(x.waitP95),sec(x.dispatchP95),sec(x.modelP95),n(x.modelCount),

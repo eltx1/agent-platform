@@ -134,3 +134,9 @@ to completion. The optional first model request measurement starts at queue
 entry and uses only requests recorded during the same execution. Report its
 sample count separately. These are independent 95th percentiles. Adding
 them cannot establish a total or a time to first visible model output.
+
+### Share coverage and timing without disclosing calls
+
+Open **Verify costs and chat P95**, choose a UTC cutoff if needed and refresh the comparison. **Download coverage and latency summary** exports the last accepted reading as JSON. The file contains the UTC ledger month, source counts, missing-evidence reasons, the selected month's scan progress when available, release observation and aggregate time windows in milliseconds. The comparison windows can cross a monthly boundary. It omits amounts, account names, model names, prompts, call identifiers and individual traces. The file is a local snapshot for analysis, not a signed receipt.
+
+For a window of N completed samples the nearest-rank P95 is sample ⌈0.95 × N⌉ in ascending order. When this is the last sample in either comparison window a notice explains that the slowest observed case sets that value. A window with no valid completions keeps the difference null. Check the sample count of each subgroup as well.

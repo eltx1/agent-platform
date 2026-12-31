@@ -108,6 +108,25 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       t('من المصدر','Upstream'),t('بمرجع','With reference'),t('نوع شات أو قديم','Chat or legacy')],logs);
     output.append(note(t('رسوم المزود ضمن الإجمالي. الأسعار المحسوبة تقديرية. المجموع يخص السجلات الناجحة المسعّرة فقط. الصفر الافتراضي في سجل التكلفة لا يثبت المجانية. الشرطة تعني عدم وجود قيمة موثقة.',
       'Provider subtotals are included. Calculated prices are estimates. Only priced successes contribute. Default ledger zeros cannot prove free access. A dash means unavailable.')));
+    const split=source=>router.months.flatMap(x=>(x[source]?.byModel??[]).map(g=>[
+      x.month,g.vendor??t('أخرى','Other'),g.model??t('موديلات أخرى','Other models'),n(g.success),n(g.priced),
+      ...(source==='history'?[n(g.provider),exact(g.providerUSD)]:[]),exact(g.usd)
+    ]));
+    const ledger=split('ledger'),history=split('history');
+    if(!ledger.length&&!history.length)return;
+    const heads=[t('الشهر','Month'),t('المزوّد','Provider'),t('الموديل','Model'),t('ناجح','Successful'),t('له سعر','Priced')];
+    if(ledger.length){
+      output.append(el('h4',t('تقديرات سجل التكلفة حسب المزوّد والموديل','Ledger estimates by provider and model')));
+      output.append(note(t('المبلغ تقدير من OmniRoute. راجع فاتورة المزوّد لتأكيد المبلغ المخصوم من الرصيد.',
+        'OmniRoute estimates these amounts. Use the provider invoice to confirm any credit deductions.')));
+      table(output,[...heads,t('التقدير بالدولار','Estimated USD')],ledger);
+    }
+    if(history.length){
+      output.append(el('h4',t('سجل الاستخدام حسب المزوّد والموديل','Usage history by provider and model')));
+      table(output,[...heads,t('رسوم مُبلّغة','Reported charges'),t('مبلغ المزوّد','Provider USD'),t('إجمالي المسعّر','Priced subtotal')],history);
+    }
+    output.append(note(t('كل جدول يطابق إجمالي مصدره. تظهر الأسماء الموجودة في دليل الموديلات فقط. تُجمّع الأسماء الخاصة والصفوف الزائدة ضمن أخرى.',
+      'Each table reconciles to its own source. Only catalogue names are shown. Private names and additional rows are grouped under Other.')));
   }
   function operatingPanel(){
     const refresh=button(t('إعادة قراءة السجلات','Refresh operating review'),load);
@@ -139,6 +158,16 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       ]);
       output.append(note(t('فاتورة الموديلات عند تسجيلها تحل محل إجمالي تكلفة الموديلات. الصافي يعكس القيود المتوفرة، ولا يثبت تسجيل كل المصروفات الخارجية.',
         'An entered model invoice replaces the aggregate model bill. Net reflects the recorded books. External expenses may be absent.')));
+      if(months.some(x=>x.keyEstimate)){
+        heading('تقدير مستقل على أساس سجل مفتاح OmniRoute','Independent estimate using the OmniRoute key ledger');
+        grid([
+          [t('وقت قراءة الموجّه بتوقيت UTC','Router observation in UTC'),x=>x.keyEstimate?when(x.keyEstimate.at):'—'],
+          [t('عدد سجلات التكلفة','Cost ledger entries'),x=>count(x.keyEstimate?.rows)],
+          [t('تكلفة المفتاح المقدّرة','Estimated key cost'),x=>exact(x.keyEstimate?.usd)],
+          [t('تقدير الرصيد بعد تكلفة المفتاح','Estimated balance after key cost'),x=>exact(x.keyEstimate?.balanceUSD)]]);
+        output.append(note(t('التحصيل المسجّل ناقص الردود والرسوم والمصاريف وتكلفة المفتاح مرة واحدة. قد يتضمن المفتاح اختبارات أو تنقصه طلبات. التقدير منفصل عن الفاتورة وصافي ربح الاشتراك.',
+          'Recorded income less refunds, fees, expenses and the key subtotal once. Tests may be included and requests may be missing. This estimate is separate from invoices and subscription net.')));
+      }
       heading('تغطية التكلفة وفجوات التسوية','Cost coverage and settlement gaps');
       grid([
         [t('قيود التنفيذ','Ledger calls'),x=>n(x.ledger.calls)],
@@ -191,7 +220,8 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         [t('مكتملة / عينات مدة التنفيذ','Completions / duration samples'),[count(cap.completed),count(cap.samples)].join(' / ')],
         [t('مدة التشغيل P95 بالثواني','Runtime P95 in seconds'),seconds(cap.p95)],
         [t('قيد التشغيل / الانتظار الآن','Running / queued now'),[count(cap.running),count(cap.queued)].join(' / ')],
-        [t('سقف العامل الحالي','Current worker limit'),count(cap.workerLimit)],
+        [t('الحد الأقصى حسب المعالجات والسياسة','Worker ceiling from CPUs and policy'),count(cap.workerCeiling)],
+        [t('الحد الفعلي عند آخر فحص قبول','Limit at last admission check'),count(cap.workerLimit)],
         [t('تداخل استدعاءات مهام لحساب واحد','Overlapping tasks for one account'),count(cap.overlap?.width)]]);
       output.append(note(t('ذروة الاستخدام المرصودة لا تحدد الحد الآمن للسيرفر.','Observed peaks cannot establish the safe server limit.')));
       if(cap.partial)output.append(note(t('سجل التزامن جزئي.','Concurrency history is partial.'),true));

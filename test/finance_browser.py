@@ -84,14 +84,25 @@ def check(origin, db_path, billing_secret):
         expect(review).to_contain_text("Awaiting a signed reading")
         with sqlite3.connect(db_path) as db:
             sample = {"count":3,"failed":0,"priced":2,"zeros":1,"provider":1,"estimate":1,
-                      "unpriced":1,"usd":"0.0000000297","providerUSD":"0.0000000000"}
+                      "unpriced":1,"usd":"0.0000000297","providerUSD":"0.0000000000",
+                      "byModel":[{"vendor":"demo","model":"test-model","success":3,"priced":2,"provider":1,
+                                  "usd":"0.0000000297","providerUSD":"0.0000000000"}]}
+            ledger = {"count":2,"failed":0,"priced":1,"zeros":0,"provider":0,"estimate":1,
+                      "unpriced":1,"usd":"0.1234567891","providerUSD":None,
+                      "byModel":[{"vendor":None,"model":None,"success":2,"priced":1,"provider":0,
+                                  "usd":"0.1234567891","providerUSD":None}]}
             db.execute('INSERT INTO gateway_spend VALUES(1,?,?)',(now,json.dumps([{
-              "month":datetime.now(timezone.utc).strftime("%Y-%m"),"history":sample,"ledger":None,"logs":None}])))
+              "month":datetime.now(timezone.utc).strftime("%Y-%m"),"history":sample,"ledger":ledger,"logs":None}])))
             db.execute("INSERT INTO speech_totals VALUES(?,'ios-web',1,2,1,1700,5,1,1,1,1,1,1,1040,0,0,0,0,0)", (now//86400000,))
         with page.expect_response(lambda r: r.url.endswith("/api/admin/finance?view=operationsSnapshot")) as refreshed:
             review.get_by_role("button", name="Refresh operating review").click()
         assert refreshed.value.ok
         expect(review).to_contain_text("$0.0000000297")
+        expect(review).to_contain_text("Ledger estimates by provider and model")
+        expect(review).to_contain_text("Usage history by provider and model")
+        expect(review).to_contain_text("Other models")
+        expect(review).to_contain_text("test-model")
+        expect(review).to_contain_text("$0.1234567891")
         expect(review).to_contain_text("iOS browser")
         expect(review).to_contain_text("20.0%")
         expect(review).to_contain_text("Device clear / rated")

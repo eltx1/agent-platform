@@ -387,13 +387,107 @@ export function callGateway(k,body,reading=false,emit,signal){
   });
 }
 
+// The fixed health-only program accepts a single byte per polling window.
+// EOF stops it even during an in-flight fetch. If the Docker connection
+// disappears without EOF, the in-container watchdog still ends the probe.
+function healthWorker(poll,ready){
+  let busy=false,done=false;
+  const fail=()=>process.exit(1);
+  const watchdog=setTimeout(fail,5200);
+  process.stdout.on('error',fail);
+  process.stdin.on('error',fail).on('end',()=>process.exit(done?0:1)).on('data',async bytes=>{
+    if(busy||done||bytes.length!==1||bytes.toString()!=='P')return fail();
+    busy=true;
+    watchdog.refresh();
+    try{done=await poll(ready)}catch{/* This window elapsed without readiness. */}
+    busy=false;
+    watchdog.refresh();
+    if(done)process.stdout.write('Y',()=>process.exit(0));
+    else process.stdout.write('N');
+  });
+}
+const healthScript='('+healthWorker+')('+probeCore+','+readyForDispatch+')';
+
+// Reuse a single docker exec and Node runtime across normal cold-start
+// windows. An inspection or restart is serialized with the next window.
+// Only a confirmed Y followed by a clean worker exit can admit a turn.
+export async function gatewayProbe(k,checkStart,deadline,guard,launch=spawn){
+  if(!/^[a-f0-9]{64}$/.test(k))throw Error('Invalid workspace');
+  guard.throwIfAborted();
+  const command=launch('docker',['exec','-i','lord-tenant-'+k,'node','-e',healthScript],{
+    stdio:['pipe','pipe','ignore'],
+    env:{HOME:process.env.HOME,PATH:process.env.PATH,DOCKER_HOST:process.env.DOCKER_HOST}});
+  const closed=Promise.withResolvers();
+  let pending,timeout,kill,exited=false,failed=false,forced=false;
+  function stop(){
+    clearTimeout(timeout);
+    if(exited||kill)return;
+    // Killing docker exec alone does not guarantee the child exits.
+    command.stdin.end();
+    kill=setTimeout(()=>{forced=true;command.kill('SIGKILL')},1500);
+  }
+  function fail(){
+    failed=true;
+    pending?.resolve(null);
+    stop();
+  }
+  command.once('error',fail);
+  command.stdin.on('error',fail);
+  command.stdout.on('error',fail).on('data',bytes=>{
+    if(!pending||bytes.length!==1)return fail();
+    const reply=bytes.toString();
+    if(reply!=='Y'&&reply!=='N')return fail();
+    pending.resolve(reply);
+    pending=null;
+  });
+  command.once('close',code=>{
+    exited=true;
+    clearTimeout(kill);
+    pending?.resolve(null);
+    closed.resolve(code);
+  });
+  guard.addEventListener('abort',fail,{once:true});
+  try{
+    while(!failed&&!exited&&performance.now()<deadline){
+      guard.throwIfAborted();
+      pending=Promise.withResolvers();
+      timeout=setTimeout(fail,5200);
+      const reply=pending.promise;
+      command.stdin.write('P');
+      const result=await reply;
+      clearTimeout(timeout);
+      guard.throwIfAborted();
+      if(!result||failed)break;
+      if(result==='Y'){
+        stop();
+        if(await closed.promise===0&&!failed&&!forced)return 'ready';
+        break;
+      }
+      const remaining=deadline-performance.now();
+      if(remaining<=0)break;
+      const restarted=await checkStart?.(remaining);
+      guard.throwIfAborted();
+      if(restarted===true)return 'restarted';
+    }
+    return 'failed';
+  }finally{
+    stop();
+    await closed.promise;
+    guard.removeEventListener('abort',fail);
+    // Let the pool tear the tenant down if a wedged Docker connection
+    // made orderly shutdown uncertain. Never overlap it with another poll.
+    if(forced)throw Error('Health worker unavailable');
+  }
+}
+
 export async function waitForGateway(k,checkStart,deadline=performance.now()+60000,signal){
   const end=AbortSignal.timeout(Math.max(0,Math.ceil(deadline-performance.now())));
   const guard=signal?AbortSignal.any([signal,end]):end;
   while(performance.now()<deadline){
+    const result=await gatewayProbe(k,checkStart,deadline,guard);
     guard.throwIfAborted();
-    try{if(await callGateway(k,undefined,false,undefined,guard)){
-      guard.throwIfAborted();
+    if(performance.now()>=deadline)break;
+    if(result==='ready'){
       return {complete:async(body,reader,emit)=>{
         if(reader){
           const stop=await readPage(k,reader);
@@ -401,9 +495,8 @@ export async function waitForGateway(k,checkStart,deadline=performance.now()+600
         }
         return callGateway(k,emit?{...body,stream:true}:body,false,emit);
       }};
-    }}catch{}
-    guard.throwIfAborted();
-    if(checkStart)await checkStart(deadline-performance.now());
+    }
+    if(result==='failed'&&checkStart)await checkStart(deadline-performance.now());
     await delay(250,undefined,{signal:guard});
   }
   throw Error('Gateway unavailable');

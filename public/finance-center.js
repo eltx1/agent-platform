@@ -184,7 +184,7 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
   report(false);report(true);
   function verificationPanel(){
     const form=el('form');
-    const {root,status,output}=panel(t('مطابقة التكلفة وقياس سرعة الشات','Verify costs and chat P95'),form);
+    const {root,status,output}=panel(t('مطابقة التكلفة وقياس سرعة الشات والإيجنت','Verify costs and chat P95 · Agent timing'),form);
     const cutoff=field(form,t('وقت الفصل الاختياري بالتوقيت العالمي UTC','Optional cutoff in UTC'),'datetime-local');
     cutoff.step='1';cutoff.dir='ltr';
     const days=field(form,t('أقصى عدد أيام لكل فترة','Maximum days per window'),'number',7);
@@ -280,6 +280,20 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
           t('تغيّر P95 لأول نص (بعد ناقص قبل) ','First text P95 change (after minus before) ')+sec(l.delta)));
         output.append(note(t('القياس على الخادم للردود المكتملة في الشات. المقارنة مستقلة عن شهر التكلفة وتستبعد الطلبات التي بدأت قبل حدود الفترة. اختلاف حجم العينات ونوع المهام قد يؤثر على النتيجة.',
           'Server measurements cover completed native chats. Equal comparison windows are independent of the finance month and exclude calls spanning a boundary. Workload and sample size can affect the result.')));
+        if(l.tasks){
+          output.append(el('h4',t('مراحل آخر محاولة مكتملة للإيجنت','Agent stages on the last completed attempt')));
+          const stages=[];
+          for(const [label,x] of [[t('الشهر','Month'),l.tasks.month],[t('قبل','Before'),l.tasks.before],[t('بعد','After'),l.tasks.after]]){
+            if(x)stages.push([label,n(x.count),sec(x.waitP95),sec(x.dispatchP95),sec(x.modelP95),n(x.modelCount),
+              sec(x.executionP95),sec(x.reviewP95),sec(x.totalP95),n(x.excluded)]);
+          }
+          table(output,[t('الفترة','Period'),t('مهام','Tasks'),t('الطابور','Queue'),t('التحضير','Dispatch'),
+            t('حتى أول طلب موديل','To first model request'),t('عينات الطلب','Request samples'),
+            t('التنفيذ','Execution'),t('المراجعة','Review'),t('الإجمالي','Total'),t('مستبعد','Excluded')],stages);
+          if(l.tasks.before&&l.tasks.after)output.append(note(t('تغيّر P95 لإجمالي المحاولة ','Change in attempt P95 ')+sec(l.tasks.delta)));
+          output.append(note(t('كل زمن يمثل المئين ٩٥ على حدة. أول طلب موديل محسوب من دخول الطابور عند توفر سجل. الإجمالي يشمل التنفيذ والمراجعة. استبعدنا المحاولات بلا توقيت كامل.',
+            'Each time is a separate P95. Time to first model request starts at queue entry when recorded. Total includes execution and review. Attempts with incomplete timings are excluded.')));
+        }
       }catch{if(valid()&&serial===ticket)status.textContent=t('راجع وقت الفصل وأعد المحاولة.','Check the cutoff and try again.')}
     }
     form.onsubmit=e=>{e.preventDefault();load()};

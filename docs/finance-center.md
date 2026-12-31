@@ -100,7 +100,7 @@ Run `node --test test/finance-center.test.mjs test/token-budget.test.mjs test/pr
 
 ## Verify cost coverage and chat P95 in production
 
-Open **Admin → AI & costs → Verify costs and chat P95** in an existing administrator session. Choose the UTC month in AI & costs. The Arabic panel is **مطابقة التكلفة وقياس سرعة الشات**. The panel does not send prompts, initiate model requests or modify prices.
+Open **Admin → AI & costs → Verify costs and chat P95 · Agent timing** in an existing administrator session. Choose the UTC month in AI & costs. The Arabic panel is **مطابقة التكلفة وقياس سرعة الشات والإيجنت**. The panel does not send prompts, initiate model requests or modify prices.
 
 - The ledger breakdown assigns each call to one source. The matched USD subtotal is measured in 0.0000000001 USD units. A blank total means that no OmniRoute cost has been matched. Explicit zero receipts have their own count.
 - The missing-reasons table ranks actual ledger rows with neither a recorded cost nor an estimate. A missing or estimated admission, invalid counts, a provider or model conflict and the 30-day retention cutoff are separate from missing or ambiguous router logs. Look at the monthly statement for unmatched token reservations and jobs without a ledger entry. These additional gaps explain differences in denominators.
@@ -110,3 +110,21 @@ Open **Admin → AI & costs → Verify costs and chat P95** in an existing admin
 - Before and after windows have equal lengths, limited by elapsed time since the cutoff and the chosen maximum of 1–30 days. They can cross month boundaries. Calls spanning a boundary and inconsistent timings are excluded. P95 uses the nearest rank, the first value at or above the 95th percentile. The change is after minus before in milliseconds and stays blank if either side lacks samples. Check sample counts, prepared versus unprepared traffic, and available gateway samples. Server completion timings exclude client network delays. A difference alone does not establish causality.
 
 The existing authenticated finance API accepts `GET /api/admin/finance?view=verification&month=YYYY-MM&days=7`. Optional `cutoff` is UTC epoch milliseconds. The report returns `history.sources`, `history.missingReasons`, `history.matchedUSD`, `history.streams`, `history.run`, `latency.month`, `latency.before`, `latency.after` and `latency.delta`. Submit only `{"action":"rescanCosts","month":"YYYY-MM","confirm":true}` to `POST /api/admin/finance` to request another bounded pass. A successful request means the priority was saved. It does not prove that an evaluator is connected or that any receipt was recovered.
+
+
+## Agent timing
+
+The same comparison shows the last completed attempt per job. Its queue
+entry must immediately precede its recorded start. The job, dispatch,
+return, review and completion timestamps must agree. A resumed draft that
+skips execution cannot reuse the timing of the previous attempt. Excluded
+attempts are counted separately. Paused, failed and unfinished work belongs
+in Failure Analysis.
+
+Queue time ends when the worker takes the job. Dispatch ends when it sends
+the job to the broker. Execution runs from dispatch to the returned result,
+then review runs until the final checks finish. Total runs from queue entry
+to completion. The optional first model request measurement starts at queue
+entry and uses only requests recorded during the same execution. Report its
+sample count separately. These are independent 95th percentiles. Adding
+them cannot establish a total or a time to first visible model output.

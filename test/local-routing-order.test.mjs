@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {stage} from '../lib/operator-pools.mjs';
-import {applyRouteOrder,routeOrder,init,labReport,connectionInventory,applyComboChange,labAttempt,labLimits,exchange,syncLab,reserveLab,finishLab} from '../lib/model-evals.mjs';
+import {qualificationRequest,applyRouteOrder,routeOrder,init,labReport,connectionInventory,applyComboChange,labAttempt,labLimits,exchange,syncLab,reserveLab,finishLab} from '../lib/model-evals.mjs';
 import {priceSchema} from '../lib/price-evidence.mjs';
 import {historicalSchema} from '../lib/historical-estimates.mjs';
 import {evaluationLink} from '../lib/evaluation-link.mjs';
@@ -66,13 +66,13 @@ for(const [why,sql] of [
  ['unverified',"UPDATE provider_connections SET name='Lord Paid' WHERE id='pin3'"],
  ['unverified',`UPDATE provider_connections SET name='Lord Free',provider_specific_data='{"accountId":"private-fixture-name"}' WHERE id='pin3'`],
  ['missing',"DELETE FROM provider_connections WHERE id='pin3'"],
- ['blocked',"UPDATE key_value SET value='true'"],
+ ['direct-fallback',"UPDATE key_value SET value='true'"],
  ['unverified',"UPDATE provider_connections SET name='generic' WHERE id='pin3'"],
  ['unverified',`UPDATE provider_connections SET provider_specific_data='{"plan":"paid","accountId":"private-fixture-name"}' WHERE id='pin3'`],
- ['blocked',`INSERT INTO key_value VALUES('pricing','cf','{"@cf/qwen/qwen3.8-27b":{"input":2,"output":3,"cached":1}}')`]
+ ['rate',`INSERT INTO key_value VALUES('pricing','cf','{"@cf/qwen/qwen3.8-27b":{"input":2,"output":3,"cached":1}}')`]
 ])test('unavailable secondary leaves the primary usable and sends no probe: '+why,t=>{
  const {db,status}=setup(t);db.exec(sql);applyRouteOrder(db,new Set());
- assert.equal(status().secondary,why);assert.equal(status().agent,!sql.includes('UPDATE key_value'));
+ assert.equal(status().secondary,why);assert.equal(status().agent,true);
  assert.equal(reserveLab(db),undefined);
 });
 test('a qualified generation enters only the channels it passed and never creates a billing tariff',async t=>{
@@ -145,4 +145,92 @@ test('a custom endpoint with the same public prefix cannot obtain the credited p
  const {db,pulse,status}=setup(t);
  db.exec(`UPDATE provider_connections SET provider_specific_data='{"baseUrl":"https://elsewhere.invalid"}' WHERE id='pin1'`);
  await pulse();assert.equal(status().primary,'unverified');assert.equal(status().agent,false);
+});
+
+test('a previously blocked combo extension is checked only once and keeps direct-call safeguards unchanged',async t=>{
+ const {db,pulse,status,put,read}=setup(t);
+ db.exec(`UPDATE key_value SET value='true';
+   INSERT INTO lord_route_order(revision,primaryStatus,secondary,created) VALUES(1,'blocked','ambiguous',1)`);
+ await pulse();
+ assert.equal(status().primary,'added');assert.equal(status().agent,true);
+ assert.equal(db.prepare("SELECT value FROM key_value WHERE namespace='feature_flags'").get().value,'true');
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_order_review').get().n,1);
+ put('agent',[read('agent').models[0]]);
+ await pulse();assert.equal(status().agent,false);
+});
+test('a nonempty global combo fallback still blocks the primary extension',async t=>{
+ const {db,status,pulse}=setup(t);
+ db.exec(`INSERT INTO key_value VALUES('settings','globalFallbackModel','"other/paid"')`);
+ await pulse();assert.equal(status().primary,'combo-fallback');assert.equal(status().agent,false);
+});
+test('router emergency transition strings are not valid successful trials',async()=>{
+ const r=await labAttempt({model:existing},'arabic',1,async()=>Response.json({
+   model:existing,choices:[{message:{content:'مريم'}}]
+ },{headers:{'X-OmniRoute-Emergency-Fallback':'from=one; to=another'}}));
+ assert.equal(r.error,'unverified');
+});
+
+function existingChatCheck(t,explicit=true){
+ const env=setup(t),{db,put,read}=env;
+ const cf={kind:'model',model:candidate,providerId:'cloudflare-ai',connectionId:'pin3',allowedConnectionIds:['pin3'],weight:0,id:crypto.randomUUID()};
+ put('chat',[...read('chat').models,cf]);
+ db.exec(`UPDATE key_value SET value='true';
+   ALTER TABLE provider_connections ADD COLUMN created_at TEXT;
+   UPDATE provider_connections SET created_at='2026-12-23T02:10:00.000Z' WHERE id='pin3';
+   INSERT INTO provider_connections VALUES ('archived','cloudflare-ai','old',0,'{"accountId":"11111111111111111111111111111111"}','2026-12-07T15:00:00Z');
+   INSERT INTO lord_route_order(revision,primaryStatus,secondary,created) VALUES(1,'blocked','ambiguous',1)`);
+ if(!explicit){
+   db.exec(`UPDATE provider_connections SET name='Lord AI Workers Free',provider_specific_data='{"accountId":"abcdef1234567890abcdef1234567890"}' WHERE id='pin3'`);
+   labReport(db);db.prepare('UPDATE lord_binding SET since=? WHERE id=?').run(requested-5000,'pin3');
+ }
+ return env;
+}
+
+test('the signed review can qualify the existing Chat pin without changing global failover or selecting a retired account',async t=>{
+ const {db,read,pulse,status}=existingChatCheck(t,false);
+ const previous=read('chat');
+ await pulse();
+ assert.equal(status().primary,'added');assert.equal(status().secondary,'queued');
+ const reply=await pulse();assert.equal(reply.permits.length,1);
+ assert.equal(status().secondary,'testing');
+ const isolated=db.prepare('SELECT * FROM lord_test_pool').get();
+ const combo=read(isolated.name);
+ assert.equal(combo.strategy,'priority');assert.equal(combo.models.length,1);
+ assert.deepEqual(combo.models[0].allowedConnectionIds,['pin3']);
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   const job=reserveLab(db);assert.ok(job);
+   const opts=qualificationRequest(db,job,{headers:{'X-OmniRoute-Connection':'pin3'},body:JSON.stringify({model:candidate,messages:[]})});
+   assert.equal(JSON.parse(opts.body).model,isolated.name);
+   assert.equal(opts.headers['X-Route-Model'],isolated.name);
+   finishLab(db,job,{kind:job.kind,round:job.round,score:1,ms:20,input:30,output:1,calls:1,priced:0,nanoUSD:0,metered:1});
+   applyRouteOrder(db,new Set());
+ }
+ assert.equal(status().secondary,'passed');
+ assert.equal(status().secondaryAgent,true);
+ assert.deepEqual(read('chat'),previous);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_test_pool').get().n,0);
+ assert.equal(db.prepare('SELECT count(*) n FROM combos WHERE name=?').get(isolated.name).n,0);
+ assert.equal(db.prepare("SELECT value FROM key_value WHERE namespace='feature_flags'").get().value,'true');
+});
+
+test('a changed test combo can neither be used nor deleted by cleanup',async t=>{
+ const {db,put,pulse}=existingChatCheck(t);
+ await pulse();await pulse();
+ const job=reserveLab(db),{name}=db.prepare("SELECT name FROM lord_test_pool").get();
+ put(name,[]);
+ assert.throws(()=>qualificationRequest(db,job,{headers:{'X-OmniRoute-Connection':'pin3'},body:JSON.stringify({model:candidate})}));
+ applyRouteOrder(db,new Set());
+ assert.equal(db.prepare("SELECT count(*) n FROM combos WHERE name=?").get(name).n,1);
+});
+
+test('a second active native account never enters an isolated test',async t=>{
+ const {db,pulse,status}=existingChatCheck(t);
+ db.exec("UPDATE provider_connections SET is_active=1 WHERE id='archived'");
+ await pulse();
+ assert.equal(status().secondary,'ambiguous');assert.equal(reserveLab(db),undefined);
+});
+test('the same Cloudflare account behind both keys is not the attested separate installation',async t=>{
+ const {db,pulse,status}=existingChatCheck(t,false);
+ db.exec(`UPDATE provider_connections SET provider_specific_data='{"accountId":"abcdef1234567890abcdef1234567890"}' WHERE id='archived'`);
+ await pulse();assert.equal(status().secondary,'free-unverified');assert.equal(reserveLab(db),undefined);
 });

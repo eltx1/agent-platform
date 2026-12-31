@@ -27,7 +27,7 @@ function fixture(t,path=':memory:'){
     CREATE TABLE inference_uses(user,period,state);
     CREATE TABLE posts(id TEXT PRIMARY KEY,user,body);
     CREATE TABLE work(id TEXT PRIMARY KEY,user,mode,title,result,created);
-    CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state,created,updated);
+    CREATE TABLE agent_jobs(id TEXT PRIMARY KEY,owner,state,created INTEGER,updated INTEGER);
     CREATE TABLE relay_timings(work TEXT PRIMARY KEY,nanoUSD INTEGER);`);
   const {budget}=platform(db,5,null,{live:true,active:true});
   const bill=subscriptionEvents(db);
@@ -763,4 +763,45 @@ test('verification compares equal elapsed windows at the actual web release or e
   for(const args of [{cutoff:'123'},{cutoff:end+1},{cutoff:'not-a-date'},{days:0},{days:31}]){
     assert.throws(()=>read('verification',{...q,...args},end),{status:400});
   }
+});
+
+test('Agent P95 separates queue, dispatch, execution and review on the last attempt only',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'finance-task-'));
+  t.after(()=>rmSync(dir,{force:true,recursive:true}));
+  const {db,finance}=fixture(t,join(dir,'check.sqlite'));
+  const cutoff=Date.UTC(2026,10,20),end=cutoff+3600000;
+  db.exec(`CREATE TABLE IF NOT EXISTS agent_phases(job TEXT PRIMARY KEY,attempt INTEGER,sent INTEGER,returned INTEGER,reviewed INTEGER);
+    CREATE TABLE IF NOT EXISTS agent_events(seq INTEGER PRIMARY KEY,job,state,created INTEGER);
+    CREATE TABLE IF NOT EXISTS agent_activity(seq INTEGER PRIMARY KEY,job,kind,review,created INTEGER)`);
+  const event=db.prepare('INSERT INTO agent_events(job,state,created) VALUES(?,?,?)');
+  const put=(id,q,wait,hasCall=true)=>{
+    const run=q+wait;
+    db.prepare("INSERT INTO agent_jobs VALUES(?,'a','complete',?,?)").run(id,q-50000,run+800);
+    event.run(id,'queued',q-50000);event.run(id,'running',q-45000);
+    event.run(id,'paused',q-30000);event.run(id,'queued',q);event.run(id,'running',run);
+    const receipt=db.prepare('INSERT INTO agent_activity(job,kind,created) VALUES(?,?,?)');
+    receipt.run(id,'agent-request',q-43000);
+    receipt.run(id,'browser-read',run+110);
+    if(hasCall)receipt.run(id,'agent-request',run+200);
+    db.prepare('INSERT INTO agent_phases VALUES(?,?,?,?,?)').run(id,run,run+100,run+600,run+750);
+  };
+  for(let i=1;i<=20;i++){
+    put('private-previous-'+i,cutoff-900000,100*i);
+    put('private-next-'+i,cutoff+900000,50*i,i%2===0);
+  }
+  put('private-retained',cutoff+10000,10);
+  db.exec("UPDATE agent_phases SET sent=NULL WHERE job='private-retained'");
+  put('private-cross',cutoff-25,10);
+  put('private-stale',cutoff+6000,10);
+  event.run('private-stale','running',cutoff+6020);
+  put('private-time',cutoff+50000,10);
+  db.exec("UPDATE agent_phases SET reviewed=returned-1 WHERE job='private-time'");
+  const {latency:{tasks:x}}=await finance.readAsync(op,{view:'verification',month:'2026-11',cutoff},end);
+  assert.equal(x.before.count,20);assert.equal(x.after.count,20);assert.equal(x.after.excluded,4);
+  assert.equal(x.month.count,41);assert.equal(x.month.excluded,3);
+  assert.equal(x.after.waitP95,950);assert.equal(x.after.dispatchP95,100);
+  assert.equal(x.after.executionP95,500);assert.equal(x.after.reviewP95,150);
+  assert.equal(x.after.modelCount,10);assert.equal(x.after.modelP95,1200);
+  assert.equal(x.before.totalP95,2700);assert.equal(x.after.totalP95,1750);assert.equal(x.delta,-950);
+  assert.doesNotMatch(JSON.stringify(x),/private-|salma|omar/);
 });

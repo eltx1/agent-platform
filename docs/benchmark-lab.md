@@ -12,8 +12,23 @@ The design follows [evaluation best practices](https://developers.openai.com/api
 2. To qualify a new model, create a separate flat **lord-lab** pool in OmniRoute. Stage only permitted candidate model steps with their connection settings. Keep this pool out of customer routes. A new provider connection alone authorizes zero lab requests.
 3. Automatic staging and the admission gate start **off**. To opt in, choose **Enable automatic checks and admission gate** and confirm. On the next signed sync, the service schedules the configured number of rounds for approved staged targets outside the active pools. A staged model already used on one channel can be rechecked manually. The admission rule applies when the signed heartbeat confirms activation and the staging pool exists. A missing pool or a paused policy disables the gate. Refresh to verify the effective policy.
 4. **Refresh** displays the latest signed snapshot. Provider runs execute in the background. The table includes measured speed, repeated grades, missing samples, failure codes and provider cost coverage. **Stop test** takes effect on a subsequent sync. The current batch may finish before that sync. Stopping a run never retries a customer action.
-5. Inspect the verdict, actual fields, price coverage, score delta and selected account policy. Qualified additions remain manual. Preserve the exact model, provider and connection bindings used in staging. Source updates admitting a new target in **chat** or **agent** require a current grant for that channel. Existing members can be retained or removed. A failing retest invalidates that candidate's later admissions. Production membership is unchanged by a grade.
+5. Review the verdict, individual scores, price coverage and score changes. A passing grade leaves customer routing unchanged. Use **Request admission to Chat** or **Request admission to Agent** to request a single destination. The evaluator checks the exact model and connection again before updating the destination. A failing retest invalidates later admissions for that channel.
 6. To roll back automatic qualification, pause the gate, wait for the effective policy to change and check the queue. If the signed worker is unavailable, an authorized OmniRoute operator can remove the dedicated staging combo to disable the gate. Removing staging alone does not edit Chat or Agent. Pause the requested policy before recreating the staging pool.
+
+## Admit a qualified connection
+
+Select the candidate in the lab and press **Refresh**. Admission controls appear only for destinations offered by the signed evaluator and approved by the current server policy. The connection needs an explicit pin, a verified zero tariff, active free-only authorization and a current passing grant for the selected channel. A protected connection, an automatic binding, a conflicting or incomplete inventory, enabled fallback, an expired grant, a pending change or an active test can suppress the controls. A benchmark recommendation alone never unlocks admission.
+
+1. Inspect the selected candidate, destination and current membership. Confirm the prompt only if the model and destination match the intended change. The prompt omits connection identifiers and credentials. Cancelling leaves the queue unchanged.
+2. **Request pending** means the command is queued. Wait for synchronization and press **Refresh**. Avoid a second submission. If the router rejects the command or it expires, review the current configuration and eligibility before trying again.
+3. Verify **Router confirmed admission** and the selected channel in the current member list. A confirmation of an earlier change can outlive the membership. A subsequent manual change or pause can remove it.
+4. The evaluator appends the approved step to the selected pool and removes its staging copy, retaining the staging pool. An existing member of the other customer pool remains there. To enable both channels, refresh after the first confirmation and request the second separately if it remains eligible. **Pause in combos** affects all listed pools for that member.
+
+### إضافة اتصال من لوحة الإدارة
+
+من **الذكاء والتكلفة ← معمل تقييم الموديلات** اختار الموديل واضغط **تحديث**. ظهور زر **طلب الإضافة إلى الشات** أو **طلب الإضافة إلى الإيجنت** معناه إن الاتصال المحدد مؤهل للقناة دي. لازم الاتصال يكون مثبّت صراحةً، بتعريفة صفر موثّقة وإذن مجاني ساري، وناجح في اختبارات القناة. لو الزر مش ظاهر، راجع صلاحية النتيجة وإعدادات التحويل والعضوية الحالية وأي طلب معلّق.
+
+راجع اسم الموديل والقناة في رسالة التأكيد. **الطلب في الانتظار** معناه إن الموجّه لسه ما أكّدش الإضافة. اضغط **تحديث** بعد المزامنة وتأكد إن القناة ظهرت ضمن العضوية الحالية. لو الطلب اترفض أو انتهت مهلته، راجع حالة الاتصال قبل إعادة الطلب. إضافة القناة التانية بتحتاج طلب مستقل، وإيقاف العضو مؤقتًا بيشمل كل الكومبوهات المعروضة له.
 
 ## Free-only checks and changes to a connection
 
@@ -97,3 +112,30 @@ evaluation. Qualification uses the current lab policy separately for each
 pool. A failed tools category cannot qualify Agent. An empty result is not a
 pass. The admin panel distinguishes the last decision from current pool
 membership. The release check only reports aggregate outcomes.
+
+### Rechecking a pinned active member
+
+The reviewed release initially returned a blocked primary and ambiguous
+secondary with zero attempts. One follow-up can address only this exact
+refusal. Never repeat an addition, a completed or interrupted test, or an
+operator pause. An explicitly authorized existing credited member can join
+the other combo only on its own native account when the global combo
+fallback is off. The direct-request emergency switch is a different setting
+and remains untouched.
+
+For the separately confirmed free installation, count enabled native
+accounts, then verify the actual Chat binding. Without explicit plan
+metadata the attestation requires the pre-existing named free connection,
+the approved setup interval, one older disabled account with a different
+account ID, the current Chat member and an unchanged credential generation.
+Do not infer a free plan from the daily allowance display. An inconclusive
+match leaves the request untested. No account, ID, key or credential is
+transferred to the web service.
+
+When direct emergency switching is enabled, a qualified active Chat member
+can be checked using an isolated single-step priority combo. The evaluator
+checks its stored definition, exact account allowlist, test lease and
+identity on each dispatch, stops on mismatch, and removes only the unchanged
+temporary entry. A disallowed API key is never expanded. A test of an
+existing member leaves its Chat assignment intact. An Agent addition needs
+its own passing grades.

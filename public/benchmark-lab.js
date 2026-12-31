@@ -30,7 +30,56 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
   save.type='button';
   const authorization=el('button'),scope=el('p');
   const routing=el('div',null,'suite-panel'),archived=el('div',null,'suite-panel');
+  const pools={chat:{action:'admitChat',name:tr('الشات','Chat')},agent:{action:'admitAgent',name:tr('الإيجنت','Agent')}};
+  const admissionPool=action=>Object.keys(pools).find(key=>pools[key].action===action);
+  let busy=false,expiry;
+  // The service decides which channels are eligible. Never infer a grant
+  // from the overall recommendation or from a provider or model name.
+  function admissionAllowed(row,key){
+    const now=Date.now();
+    return Array.isArray(row?.admit)&&row.admit.includes(key)&&row[key]===false&&
+      lab.token&&Number.isSafeInteger(lab.revision)&&now-lab.at<=600000&&
+      lab.guard===true&&lab.globalFallback===false&&lab.fallbackOff===true&&lab.change?.result!=='pending'&&
+      row.authorized===true&&row.tariff&&row.until>now&&row.bound&&row.automatic===false&&
+      !row.pending&&!row.protected&&!row.incident&&!row.reason&&
+      row.run?.state==='done'&&row.run[key+'Ok']===true&&
+      row.permit?.until>now&&row.permit[key]===1;
+  }
+  function admissionControls(row){
+    const available=Object.keys(pools).filter(key=>admissionAllowed(row,key));
+    if(!available.length)return;
+    const until=Math.min(lab.at+600000,row.until,row.permit.until);
+    expiry=setTimeout(()=>{
+      if(!busy&&active()&&box.isConnected&&current()===row)draw();
+    },Math.max(1,until-Date.now()+1));
+    const controls=el('div',null,'suite-row'),token=lab.token,revision=lab.revision;
+    routing.append(el('strong',tr('إضافة اتصال معتمد إلى الكومبو','Admit an approved connection')),
+      el('small',tr('اختار الكومبو المطلوب. الإضافة تغيّر مسار طلبات العملاء بعد تأكيد الموجّه.',
+        'Choose a destination. Customer routing changes only after the router confirms admission.')),controls);
+    for(const key of available){
+      const {action,name}=pools[key];
+      const b=el('button',tr('طلب الإضافة إلى ','Request admission to ')+name);
+      b.type='button';
+      const currentSnapshot=()=>active()&&b.isConnected&&current()===row&&lab.token===token&&lab.revision===revision&&admissionAllowed(row,key);
+      const stale=()=>{
+        if(!active()||!b.isConnected)return;
+        draw();
+        status.textContent=tr('حدّث القائمة وراجع أهلية الاتصال من جديد.','Refresh the inventory and recheck eligibility.');
+      };
+      b.onclick=()=>{
+        if(busy)return;
+        if(!currentSnapshot())return stale();
+        if(!confirm(row.model+' · '+name+'\n'+tr(
+          'إرسال طلب إضافة هذا الاتصال المجاني المحدد إلى كومبو '+name+' لخدمة العملاء؟ لن يتغير الكومبو الآخر.',
+          'Request admission of this pinned free-only connection to the '+name+' combo for customer traffic? The other combo is unchanged.')))return;
+        if(!currentSnapshot())return stale();
+        submit(action,{target:row.target,token});
+      };
+      controls.append(b);
+    }
+  }
   function comboInfo(row,stale){
+    clearTimeout(expiry);
     routing.replaceChildren();archived.replaceChildren();
     routing.hidden=archived.hidden=!lab?.token;
     if(!lab?.token)return;
@@ -84,11 +133,23 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
         tr('مفيش محاولات موثقة للكومبوهات على الاتصال الحالي خلال ٢٤ ساعة.','No attributable combo attempts for this binding in the last 24h.')));
       if(row.canPause)routing.append(control(row,false));
     }
+    admissionControls(row);
     if(lab.change){
       const result={pending:tr('التغيير بانتظار تأكيد الموجّه. اضغط تحديث بعد المزامنة.','Awaiting router confirmation. Refresh after sync.'),
         rejected:tr('الموجّه رفض التغيير. راجع الاتصالات والبدائل وسياسة القبول.','Router declined the change. Check bindings, alternatives and the admission gate.'),
         expired:tr('انتهت مهلة الأمر. راجع الحالة الحالية.','Command timed out. Review the current membership.'),
         changed:tr('الموجّه أكّد تعديل الكومبو.','Router confirmed the combo change.')};
+      const key=admissionPool(lab.change.action);
+      if(key){
+        const candidate=lab.candidates.find(r=>r.target===lab.change.target),name=pools[key].name;
+        archived.append(el('strong',tr('آخر طلب إضافة إلى ','Last admission request for ')+name+(candidate?' · '+candidate.model:'')));
+        result.pending=tr('الطلب في الانتظار. لم يؤكد الموجّه الإضافة بعد. حدّث بعد المزامنة.',
+          'Request pending. Admission is not confirmed yet. Refresh after sync.');
+        result.changed=candidate?.[key]?
+          tr('الموجّه أكّد الإضافة إلى ','Router confirmed admission to ')+name+'.':
+          tr('الموجّه أكّد تعديلًا سابقًا. القائمة الحالية لا تثبت وجود الاتصال في الكومبو.',
+            'The router confirmed a past change. Current inventory does not show this membership.');
+      }
       archived.append(el('p',result[lab.change.result]));
     }
     for(const held of lab.holds??[]){
@@ -141,8 +202,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
       empty:tr('المزوّد أبلغ بنفاد الحصة.','The provider reported no remaining capacity.'),
       rate:tr('يلزم تسجيل تعريفة صفر موثقة لنفس الاتصال، دون تعارض مع سعر الموجّه.','A verified zero tariff for this connection is required. A positive router rate blocks testing.'),
       authority:tr('يلزم تأكيد أن المزوّد يمنع التحويل للمدفوع.','Confirm a provider hard stop before automated tests.')};
-    const tag=row.bound?' · '+row.bound.slice(0,12):'';
-    scope.append(el('small',(hint[row.reason]??tr('فحوص الاتصال المجاني مسموحة','Free-only checks allowed'))+tag));
+    scope.append(el('small',hint[row.reason]??tr('فحوص الاتصال المجاني مسموحة','Free-only checks allowed')));
     for(const w of row.windows??[]){
       scope.append(el('small',tr('المتبقي حسب المزوّد ','Provider remaining ')+w.percent+'% · '+new Date(w.at).toLocaleString()+
         (w.reset?tr(' · تجديد ',' · resets ')+new Date(w.reset).toLocaleString():'')));
@@ -206,7 +266,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     body.append(cards);
     if(r.change<0)body.append(el('strong',tr('تراجعت الجودة مقارنة بالدورة السابقة. راجع الاختبارات قبل تغيير التوجيه.','Quality fell versus the previous run. Check individual results before changing routing.'),'attention'));
     if(row.permit?.until>Date.now()&&(row.permit.chat||row.permit.agent)){
-      body.append(el('p',tr('أهلية الإضافة اليدوية حتى ','Eligible for manual addition until ')+new Date(row.permit.until).toLocaleDateString()+' · '+
+      body.append(el('p',tr('اجتاز شروط التقييم حتى ','Benchmark qualification valid until ')+new Date(row.permit.until).toLocaleString()+' · '+
         [row.permit.chat?'Chat':'',row.permit.agent?'Agent':''].filter(Boolean).join(' + ')));
     }
     const scroll=el('div',null,'cost-scroll'),table=el('table');
@@ -240,18 +300,21 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
     draw();
   }
   async function submit(action,changes){
+    if(busy||!active()||!box.isConnected)return;
     const row=current(),target=model.value;
     const policy=action==='arm'||action==='pause';
     if(action!=='status'&&!policy&&!row&&!changes)return;
     const data=changes?{action,...changes,revision:lab.revision,acknowledged:true}:action==='status'?{action}:policy?{action,acknowledged:true}:{action,target,rounds:Number(rounds.value),seen:row.run?.id??null,acknowledged:true};
+    busy=true;
+    for(const b of [...routing.querySelectorAll('button'),...archived.querySelectorAll('button')])b.disabled=true;
     save.disabled=authorization.disabled=gate.disabled=model.disabled=rounds.disabled=start.disabled=stop.disabled=refresh.disabled=true;
     status.textContent=tr('جارٍ التحديث…','Updating…');
     try{
       const updated=await request('/api/admin/ai/benchmark',data);
       if(!active()||!box.isConnected)return;
-      lab=updated.lab;status.textContent=changes&&!['suspend','restore'].includes(action)?tr('تم حفظ الإعدادات','Settings saved'):'';render(target);
+      lab=updated.lab;status.textContent=changes&&!['suspend','restore'].includes(action)&&!admissionPool(action)?tr('تم حفظ الإعدادات','Settings saved'):'';render(target);
     }catch{status.textContent=tr('تعذّر التنفيذ. حدّث القائمة وراجع حالة الخدمة.','Request failed. Refresh the inventory and check evaluator health.');draw()}
-    finally{save.disabled=refresh.disabled=false}
+    finally{busy=false;save.disabled=refresh.disabled=false}
   }
   model.onchange=draw;rounds.onchange=()=>{rounds.dataset.selected='yes';draw()};
   render();

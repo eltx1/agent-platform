@@ -31,11 +31,20 @@ def exercise(origin, database):
         assert api.post('/api/register', data={"handle": "member_l", "password": password}).ok
         assert api.post('/api/admin/ai/benchmark', data={"action": "status"}).status == 403
         browser = p.chromium.launch(executable_path=os.environ["CHROME_BIN"], args=["--no-sandbox"])
-        page = browser.new_page(locale="en-US", viewport={"width": 360, "height": 780})
+        page = browser.new_page(locale="en-US", viewport={"width": 360, "height": 780}, service_workers='block')
+        page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
         page.set_default_timeout(12500)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.on("dialog", lambda d: d.accept())
+        prompts, cancel = [], []
+        def answer(dialog):
+            prompts.append(dialog.message)
+            if cancel:
+                cancel.pop()
+                dialog.dismiss()
+            else:
+                dialog.accept()
+        page.on("dialog", answer)
         page.goto(origin)
         page.locator("#account").click()
         page.locator("#handle").fill("operator_l")
@@ -94,6 +103,89 @@ def exercise(origin, database):
         expect(panel).to_contain_text("Awaiting router confirmation")
         with sqlite3.connect(database) as db:
             assert db.execute("SELECT action,target FROM combo_request").fetchone() == ("suspend", target)
+        # Use the local evaluator snapshot store and the real command endpoint.
+        # No upstream connection or provider credentials exist in this fixture.
+        fingerprint = fixture["bound"]
+        with sqlite3.connect(database) as db:
+            db.execute("DELETE FROM combo_request")
+            revision, rules = db.execute("SELECT revision,data FROM benchmark_rules WHERE id=1").fetchone()
+            rate = db.execute("""INSERT INTO ai_tariffs
+                (resolved,fingerprint,since,until,prompt,completion,cache,source,author,added,observed)
+                VALUES(?,?,?,?,0,0,0,'fixture','op',?,?)""",
+                (fixture["model"],fingerprint,now-1000,now+600000,now,now)).lastrowid
+        lab.update(guard=True,armed=True,fallbackOff=True,applied=json.loads(rules),remaining=100)
+        expiry=now+lab['applied']['days']*86400000
+        fixture.update(chat=False,agent=False,staged=True,usable=[],canPause=False,automatic=False,
+                       admit=["chat","agent"],permit=dict(chat=1,agent=1,until=expiry))
+        fixture['run'].update(started=now-1000,chatOk=True,agentOk=True,chat=99,agent=99,score=99,verdict='agent',
+                              priced=0,nanoUSD=0,byKind={k:[99,3,0,1200,0,0,3,None] for k in kinds})
+        def publish():
+            payload = dict(lab=lab,targets=[dict(model=fixture["model"],fingerprint=fingerprint,windows=[])])
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE evaluation_status SET report=?", (json.dumps(payload),))
+        def command(section,label,action):
+            with page.expect_response(lambda r: r.url.endswith("/api/admin/ai/benchmark")) as sent:
+                section.get_by_role("button",name=label,exact=True).click()
+            response=sent.value
+            assert response.ok, (action,response.status)
+            assert response.request.post_data_json['action']==action
+            assert response.request.post_data_json==dict(action=action,acknowledged=True,
+                revision=revision,target=target,token=lab['token'])
+            expect(section.get_by_role('button',name='Refresh' if section is panel else 'تحديث',exact=True)).to_be_enabled()
+        def refresh():
+            publish()
+            section.get_by_role("button",name="AI & costs",exact=True).click()
+            panel.locator(":scope > summary").click()
+        chat='Request admission to Chat'
+        agent='Request admission to Agent'
+        admission=panel.get_by_role("button",name="Request admission to")
+        refresh()
+        expect(admission).to_have_count(0)  # valid zero tariff, no free-only approval
+        with sqlite3.connect(database) as db:
+            db.execute("INSERT INTO benchmark_authority VALUES(?,?)",(target,rate))
+        fixture.update(automatic=True)
+        refresh()
+        expect(admission).to_have_count(0)
+        fixture.update(automatic=False)
+        fixture['permit']['until']=now-1
+        refresh()
+        expect(admission).to_have_count(0)
+        fixture['permit']['until']=expiry
+        fixture['run']['agentOk']=False
+        refresh()
+        expect(panel.get_by_role('button',name=agent,exact=True)).to_have_count(0)
+        fixture['run']['agentOk']=True
+        lab['at']=now-610000
+        refresh()
+        expect(admission).to_have_count(0)
+        lab['at']=now
+        fixture['admit']=['agent']
+        refresh()
+        expect(panel.get_by_role('button',name=chat,exact=True)).to_have_count(0)
+        expect(panel.get_by_role('button',name=agent,exact=True)).to_be_visible()
+        fixture['admit']=['chat','agent']
+        refresh()
+        expect(admission).to_have_count(2)
+        expect(panel).not_to_contain_text(fingerprint[:12])
+        cancel.append(True)
+        panel.get_by_role('button',name=agent,exact=True).click()
+        assert 'Agent' in prompts[-1] and fixture['model'] in prompts[-1] and fingerprint[:12] not in prompts[-1]
+        with sqlite3.connect(database) as db:
+            assert not db.execute("SELECT 1 FROM combo_request").fetchone()
+        command(panel,chat,'admitChat')
+        assert 'Chat' in prompts[-1]
+        expect(admission).to_have_count(0)
+        expect(panel).to_contain_text('Request pending')
+        expect(panel).not_to_contain_text('Router confirmed admission')
+        expect(panel).not_to_contain_text('Settings saved')
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT action,target FROM combo_request").fetchone()==('admitChat',target)
+            db.execute("UPDATE combo_request SET result='changed'")
+        fixture.update(chat=True,staged=False,usable=['chat'])
+        refresh()
+        expect(panel).to_contain_text('Router confirmed admission to Chat')
+        expect(panel.get_by_role('button',name=chat,exact=True)).to_have_count(0)
+        expect(panel.get_by_role('button',name=agent,exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#lang").click()
         page.locator("#adminNav").click()
@@ -102,6 +194,16 @@ def exercise(origin, database):
         section.get_by_text("معمل تقييم الموديلات", exact=True).click()
         expect(section.get_by_role("button", name="اختبر وقيّم", exact=True)).to_be_visible()
         expect(section.get_by_text("استكمال بعد عطل", exact=True)).to_be_visible()
+        arabic = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="معمل تقييم الموديلات"))
+        command(arabic,'طلب الإضافة إلى الإيجنت','admitAgent')
+        assert 'الإيجنت' in prompts[-1] and fixture['model'] in prompts[-1]
+        expect(arabic).to_contain_text('الطلب في الانتظار')
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE combo_request SET result='rejected'")
+        section.get_by_role("button",name="الذكاء والتكلفة",exact=True).click()
+        arabic.locator(":scope > summary").click()
+        expect(arabic).to_contain_text('الموجّه رفض التغيير')
+        expect(arabic).not_to_contain_text('الموجّه أكّد الإضافة')
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors, errors
         browser.close()
@@ -116,7 +218,7 @@ with TemporaryDirectory(prefix="lord-benchmark-") as temp:
     database = Path(temp) / "lab.sqlite"
     settings = dict(PORT=str(port), DB_PATH=str(database), APP_ORIGIN=origin, PLATFORM_ADMIN_ID="op",
                     CHAT_GATEWAY_KEY="test-only", CHAT_GATEWAY_URL="", CHAT_MODEL="")
-    server = subprocess.Popen(["node", "server.mjs"], env={**os.environ, **settings})
+    server = subprocess.Popen(["node", "server.mjs"], env={"PATH":os.environ["PATH"],"HOME":temp,**settings})
     try:
         for _ in range(100):
             if server.poll() is not None:

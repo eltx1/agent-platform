@@ -9,6 +9,7 @@ import {transformButton} from './transform.js';
 import {taskStudio} from './studio.js';
 import {inlinePreview} from './studio-preview.js';
 import {documentFile} from './documents.js';
+import {attachmentPrivacy,privateAttachment} from './private-documents.js';
 import {privateBrowser} from './private-browser.js';
 import {agentComposer} from './agent-composer.js';
 import {memberWalletView} from './member-wallet.js';
@@ -181,6 +182,8 @@ Object.assign(labels.en,{pdf_range:'Enter a page or an ascending range within th
 Object.assign(labels.ar,{pdf_range:'أدخل رقم صفحة موجودة في الملف أو نطاقًا بالترتيب التصاعدي.',pdf_limit:'اختر حتى ١٠٠ صفحة أو قسّم ملف PDF إلى ملفات أصغر.'});
 const t=k=>labels[language][k]||labels[language].network;
 const authCopy=(ar,en)=>language==='ar'?ar:en;
+Object.assign(labels.en,{private_file:'Choose a local file again to review the masked copy.',private_amount:'An amount needs masking. Use local reconciliation in Lord Apps to keep the amounts private.'});
+Object.assign(labels.ar,{private_file:'اختار الملف من جهازك تاني عشان تراجع النسخة المنقحة.',private_amount:'مبلغ محتاج إخفاء. استخدم المطابقة المحلية في تطبيقات لورد عشان المبالغ تفضل على جهازك.'});
 function authFailure(error){
  const reference=error.ray?' · Ray ID '+error.ray:'';
  if(error.message==='google_new')return authCopy('حساب Google ده مش مربوط. لو عندك كلمة مرور، ادخل بيها واربط Google من أمان الحساب. لو جديد، اختار إنشاء حساب.','This Google account is not linked. Sign in with your existing password and link it in Account security, or choose Create account if you are new.');
@@ -347,7 +350,18 @@ function history(){
  }
 }
 let focusEntry=null;
-const task=agentComposer({readChat,lang:()=>language,state:()=>state,changeTool,translate:t});
+const privacy=attachmentPrivacy({owner:()=>state.user?.handle,t:authCopy,changed:enabled=>{
+  // Never let a change of mode turn a private selection into a raw upload.
+  const discard=task.hasFiles()||!enabled&&$('chatFile').files.length;
+  task.clearFiles();
+  if(!enabled)clearChatFile();
+  if(enabled)chatWarmup.stop();
+  if(discard)notify(authCopy('غيّرت إعداد الخصوصية. اختار الملف من جديد.','Attachment settings changed. Please select the file again.'));
+  composer();
+}});
+const task=agentComposer({readChat,privacy,lang:()=>language,state:()=>state,changeTool,translate:t});
+$('agentFoot').prepend(privacy.mount('agentPrivate'));
+$('chatFile').before(privacy.mount('chatPrivate'));
 function resetForm(){
  $('workForm').reset();chatFileChanged();task.clear();sourceEntry=null;agentSourceFile=null;tool='';
 }
@@ -512,6 +526,11 @@ async function threadView(){
         // Only the owner's original prompt can authorize execution. Never
         // upgrade a model response to an instruction or copy prior grants.
         const run=chatButton(ar?'نفّذ طلبي بالإيجنت':'Run my request in Agent',async()=>{
+          if(item.filename&&privacy.enabled){
+            useMessage(item.title,item.id,item.filename,item.title);
+            notify(authCopy('اختار نسخة محلية من الملف لتنقيحها قبل التشغيل.','Choose a local copy of the attachment to mask it before running.'));
+            return;
+          }
           const result=await request('/api/work',{mode:'agent',run:true,title:item.title,
             sourceEntry:item.id,sourceThread:id,includeSource:true,includeAttachment:Boolean(item.filename),requestId:runId});
           if(state.user?.handle!==owner)return;
@@ -593,7 +612,7 @@ function preparationView(){
  balanceView();
 }
 function mayPrepareWorkspace(){
- return Boolean(state.user&&state.privateBrowserLive&&!tool&&!document.hidden&&!$('desk').hidden&&!$('submit').disabled);
+ return Boolean(!privacy.enabled&&state.user&&state.privateBrowserLive&&!tool&&!document.hidden&&!$('desk').hidden&&!$('submit').disabled);
 }
 const chatWarmup=composerWarmup(),arrived=workspaceArrival();
 function onWorkspaceEntry(){
@@ -711,6 +730,13 @@ $('videoOpen').onclick=()=>creativeUI.open('video');
 let budgetKey='';
 function composer(){
  preparationView();
+ privacy.render();
+ $('agentPrivate').hidden=tool==='compare'||!state.agentExtended&&tool!=='reconcile';
+ $('imageSample').hidden=privacy.enabled;
+ $('attachmentHint').textContent=privacy.enabled?
+   authCopy('هنراجع النص على جهازك قبل الإرسال. لو الصورة أو الملف الممسوح من غير نص، الصق النص بنفسك في شاشة المراجعة.',
+     'Review text on this device before sharing. For an image or scan without selectable text, paste the text in the review dialog.'):
+   authCopy('PDF وDOCX وXLSX وTXT وCSV وMD وصور. نرسل النص المستخرج والصور للتحليل. الحد ١٢ ميجا و٢٤ كيلوبايت نص.','PDF, DOCX, XLSX, TXT, CSV, MD and images. Extracted text and images are sent for analysis. Up to 12 MB and 24 KB of text.');
  const budgetState=[language,mode,state.user?.handle,tool,currentThread].join('|');
  const box=$('tokenPlan');box.hidden=!state.user||!state.inference||!!tool;
  if(budgetKey!==budgetState){
@@ -897,7 +923,6 @@ function render(){
  $('pdfPages').placeholder=language==='ar'?'٣ أو ٣–٨':'3 or 3–8';
  $('pdfHint').textContent=language==='ar'?'اترك الحقل فارغًا لإرسال كل الصفحات. الحد ١٠٠ صفحة، منها ٣ ممسوحة ضوئيًا كحد أقصى.':'Leave blank for all pages. Up to 100 pages, including at most 3 scanned pages.';
  if(!$('pdfError').hidden)pdfError($('pdfError').dataset.code);
- $('attachmentHint').textContent=language==='ar'?'PDF وDOCX وXLSX وTXT وCSV وMD وصور. نرسل النص المستخرج والصور للتحليل. الحد ١٢ ميجا و٢٤ كيلوبايت نص.':'PDF, DOCX, XLSX, TXT, CSV, MD and images. Extracted text and images are sent for analysis. Up to 12 MB and 24 KB of text.';
  $('privacyLink').textContent=language==='ar'?'سياسة الخصوصية':'Privacy Policy';
  $('privacyLink').href=language==='ar'?'/privacy-ar.html':'/privacy.html';
  $('deletionLink').textContent=language==='ar'?'طلب حذف الحساب':'Request account deletion';
@@ -946,6 +971,9 @@ function startExample(example){
  notify(language==='ar'?'المثال جاهز للتعديل. مفيش مهمة اتشغّلت تلقائيًا.':'Example ready to edit. Nothing has been run automatically.');
 }
 function applyState(next){
+ if(state.user&&next.user?.handle!==state.user.handle){
+   privacy.reset();resetForm();pendingChat=null;pendingCompare=null;currentThread=null;
+ }
  if(next.user?.handle!==state.user?.handle){appsUI?.close();conversationsUI.clear();chatWarmup.stop();preparation=null;chatDelivery=null;voiceUI.clear();creativeUI.reset();}
  state=next;
  language=resolveLanguage(state.user);
@@ -1410,6 +1438,7 @@ function pdfError(code=''){
  $('pdfPages').setAttribute('aria-invalid',String(!!code));
 }
 function chatFileChanged(){
+ privacy.invalidate();
  const file=$('chatFile').files[0];
  $('samplePreview').hidden=true;
  $('removeChatFile').hidden=!file;
@@ -1422,7 +1451,7 @@ $('removeChatFile').onclick=clearChatFile;
 $('chatFile').onchange=chatFileChanged;
 // Cancelling the device picker may leave the previous file selected.
 $('chatFile').oncancel=()=>{if(!$('chatFile').files.length)chatFileChanged()};
-$('pdfPages').oninput=()=>pdfError();
+$('pdfPages').oninput=()=>{privacy.invalidate();pdfError()};
 $('pdfPages').onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
 $('imageSample').onclick=()=>{
  if(!mayReplace())return;
@@ -1445,17 +1474,27 @@ $('workForm').onsubmit=async e=>{
  e.preventDefault();if(!state.user)return auth();if($('submit').disabled)return;
  $('submit').disabled=$('saveTask').disabled=true;
  $('agentError').hidden=true;
- let preview,chatAttempt;
+ let preview,chatAttempt,submitted=false,approvedOwner;
  try{
  const cmp=mode==='agent'&&tool==='compare';
  const owner=state.user.handle,targetThread=currentThread,submittedMode=mode,submittedText=$('prompt').value;
  const selectedFile=mode==='chat'?$('chatFile').files[0]:null;
- const pages=selectedPages(),originalTool=tool;
- const stillEditing=()=>state.user?.handle===owner && mode===submittedMode && originalTool===tool && currentThread===targetThread && $('prompt').value===submittedText && (submittedMode!=='chat'||($('chatFile').files[0]===selectedFile&&selectedPages()===pages));
+ const pages=selectedPages(),originalTool=tool,version=privacy.revision,inference=state.inference,agentReady=state.agentReady;
+ const stillEditing=()=>version===privacy.revision&&state.user?.handle===owner&&mode===submittedMode&&
+   originalTool===tool&&currentThread===targetThread&&$('prompt').value===submittedText&&
+   (submittedMode==='chat'?state.inference===inference&&$('chatFile').files[0]===selectedFile&&selectedPages()===pages:state.agentReady===agentReady);
  if(mode==='agent'&&!cmp){
    const run=tool==='reconcile'||(state.agentReady&&e.submitter!==$('saveTask'));
-   const {path,data,revision}=task.payload(submittedText,run);
+   const ready=await task.payload(submittedText,run,stillEditing);
+   if(!ready||!stillEditing()||task.changed(ready.revision))return;
+   const {path,data,revision}=ready;
+   // A second tab can replace the session cookie without changing this
+   // page's identity. Bind reviewed attachments to the approving account.
+   if(privacy.enabled&&(data.file||data.left)){
+     approvedOwner=owner;data.expectedHandle=approvedOwner;
+   }
    if(run)$('submit').setAttribute('aria-busy','true');
+   submitted=true;
    const response=await request(path,data);
    if(state.user?.handle!==owner)return;
    const same=stillEditing()&&!task.changed(revision);
@@ -1466,9 +1505,18 @@ $('workForm').onsubmit=async e=>{
    await load();return;
  }
  let responseThread;
- let file;
+ let file,title=submittedText;
  if(selectedFile){
-   try{file=await documentFile(selectedFile,state.inference,pages)}
+   try{
+     if(privacy.enabled){
+       const local=await privateAttachment(selectedFile,pages);
+       if(!stillEditing())return;
+       const approved=await privacy.review({title,files:[local],draft:!inference},stillEditing);
+       if(!approved)return;
+       approvedOwner=owner;
+       ({file,title}=approved);
+     }else file=await documentFile(selectedFile,inference,pages);
+   }
    catch(error){
      if(!stillEditing())return;
      if(!['pdf_range','pdf_limit'].includes(error.message))throw error;
@@ -1476,13 +1524,14 @@ $('workForm').onsubmit=async e=>{
    }
  }
  if(!stillEditing())return;
- if(mode==='chat'&&state.inference){
-   const title=$('prompt').value;
+ submitted=true;
+ if(mode==='chat'&&inference){
    if(!pendingChat||pendingChat.title!==title||pendingChat.thread!==currentThread||pendingChat.file?.name!==file?.name||pendingChat.file?.content!==file?.content||JSON.stringify(pendingChat.file?.images)!==JSON.stringify(file?.images))pendingChat={title,file,thread:currentThread,requestId:crypto.randomUUID()};
     // Keep the original File for local recovery checks only, never in the API payload.
     const draft=pendingChat;
-    draft.selection=selectedFile;draft.pages=pages;
+    draft.selection=privacy.enabled?undefined:selectedFile;draft.pages=pages;
     const sent={title,file,thread:currentThread,requestId:draft.requestId};
+    if(approvedOwner)sent.expectedHandle=approvedOwner;
     if(preparation?.owner===owner&&preparation.mode==='chat'&&preparation.thread===currentThread)sent.prepareId=preparation.prepareId;
     preparation=null;preparationView();
     lastChat(owner,sent.requestId);
@@ -1519,9 +1568,10 @@ $('workForm').onsubmit=async e=>{
     if(state.user?.handle===owner&&lastChat(owner)===sent.requestId){noteChatDelivery(owner,sent.requestId,null);lastChat(owner,null);}
     if(pendingChat===draft)pendingChat=null;
  }else {
-   const payload={mode:cmp?'compare':mode,title:$('prompt').value,left:$('left').value,right:$('right').value};
+   const payload=cmp?{mode:'compare',title,left:$('left').value,right:$('right').value}:{mode,title};
    if(cmp){const signature=JSON.stringify(payload);if(pendingCompare?.signature!==signature)pendingCompare={signature,id:crypto.randomUUID()};payload.requestId=pendingCompare.id;}
    if(mode==='chat'){payload.thread=currentThread;payload.file=file;}
+   if(approvedOwner)payload.expectedHandle=approvedOwner;
    const response=await request('/api/work',payload);responseThread=response.thread;pendingCompare=null;
  }
  if(state.user?.handle!==owner)return;
@@ -1530,10 +1580,21 @@ $('workForm').onsubmit=async e=>{
  if(cmp)$('historyList').querySelector('details')?.setAttribute('open','');
  if(mode!=='chat'||!state.inference)notify(t('saved'));
   }catch(err){
+   if(approvedOwner&&err.message==='login'){
+     if(chatAttempt&&lastChat(approvedOwner)===chatAttempt.id)lastChat(approvedOwner,null);
+     if(state.user?.handle!==approvedOwner)return;
+     // The session changed. Drop any private material before refreshing,
+     // even if the current account cannot be read while offline.
+     privacy.reset();resetForm();pendingChat=null;pendingCompare=null;
+     await load().catch(report);
+     notify(authCopy('الجلسة اتغيّرت. لم تُحفظ النسخة. راجع الحساب قبل اختيار الملف من جديد.',
+       'Session changed. The copy was not saved. Check the account before selecting the file again.'));
+     return;
+   }
    if(chatAttempt){noteChatDelivery(chatAttempt.owner,chatAttempt.id,err.message);if(mode==='chat')report(err);}
    else if(mode==='agent')task.error(err);else report(err);
  }
- finally{$('submit').removeAttribute('aria-busy');preparation=null;preparationView();refreshUsage();preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
+ finally{$('submit').removeAttribute('aria-busy');preparation=null;preparationView();if(submitted)refreshUsage();preview?.remove();$('submit').disabled=$('saveTask').disabled=false;}
 };
 $('postForm').onsubmit=async e=>{e.preventDefault();if(!state.user)return auth();$('publish').disabled=true;try{const payload={body:$('post').value,...pages.socialPostExtras()};
  const lines=$('choices').value.trim();if(lines)payload.choices=lines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);

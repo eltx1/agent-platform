@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {evaluationLink} from '../lib/evaluation-link.mjs';
 import {historicalQuotes,exchange} from '../lib/model-evals.mjs';
-import {historicalRequest,acceptHistorical} from '../lib/historical-estimates.mjs';
+import {historicalRequest,acceptHistorical,historicalSchema,historyCoverage,queueHistorical} from '../lib/historical-estimates.mjs';
 import {performanceSchema} from '../lib/model-performance.mjs';
 import {priceEvidenceSQL} from '../lib/price-evidence.mjs';
 
@@ -243,4 +243,56 @@ test('v2 rejects missing, provisional and ambiguous zero values, malformed price
     const invalid=structuredClone(r);invalid.records[0][5]=amount;invalid.records[0][7]=source;
     acceptHistorical(db,invalid,now);assert.equal(read().length,0);
   }
+});
+
+test('admin rescans keep one lease, distinguish unanswered and empty and never borrow a recent receipt',t=>{
+  const {db,omni,read}=nativeFixture(t);
+  historicalSchema(db);
+  const request={month:'2026-11',action:'rescanCosts',confirm:true};
+  const coverage=(time=now)=>historyCoverage(db,at-50000,now,time);
+  assert.throws(()=>queueHistorical(db,{...request,month:'2025-04'},now),{code:'no_history'});
+  queueHistorical(db,request,now);
+  assert.throws(()=>queueHistorical(db,request,now+100),{code:'scan_busy'});
+  const lease=historicalRequest(db,now,2);
+  assert.ok(lease);assert.equal(lease.version,2);
+  assert.equal(historicalRequest(db,now+59999,2),null);
+  assert.equal(coverage().streams[0].outcome,'pending');
+  assert.equal(coverage(now+60001).streams[0].outcome,'unanswered');
+  omni.exec('DELETE FROM call_logs');
+  const empty=historicalQuotes(omni,lease,now);
+  acceptHistorical(db,{...empty,recent:true},now);
+  assert.equal(coverage().streams[0].outcome,'pending');
+  acceptHistorical(db,empty,now);
+  acceptHistorical(db,empty,now);
+  assert.equal(read().length,0);
+  assert.equal(coverage().streams[0].outcome,'empty');
+  assert.equal(coverage().run.answered,1);
+  assert.deepEqual(coverage().missingReasons,[{reason:'noLog',count:1}]);
+  historicalRequest(db,now+60001,2);
+  assert.equal(coverage(now+60001).run.state,'finished');
+});
+
+test('overfull windows shrink with no guessed costs, then a signed receipt resolves an earlier gap',t=>{
+  const {db,omni,read}=nativeFixture(t);
+  historicalSchema(db);
+  queueHistorical(db,{action:'rescanCosts',month:'2026-11',confirm:true},now);
+  const lease=historicalRequest(db,now,2);
+  const dense={...lease,at:now,records:[],count:0,issue:'dense'};
+  acceptHistorical(db,{...dense,issue:'unsupported'},now);
+  const inspect=()=>historyCoverage(db,at-50000,now,now+60001);
+  assert.equal(inspect().run.answered,0);
+  acceptHistorical(db,dense,now);
+  assert.equal(inspect().run.dense,1);
+  assert.equal(inspect().missingReasons[0].reason,'dense');
+  const next=historicalRequest(db,now+60001,2);
+  assert.equal(next.end,lease.end);
+  assert.equal(next.end-next.start,(lease.end-lease.start)/2);
+  acceptHistorical(db,historicalQuotes(omni,next,now+60001),now+60001);
+  const report=inspect();
+  assert.equal(report.matched,1);assert.equal(report.confirmedZero,1);
+  assert.equal(report.matchedUSD,'0.0000000000');
+  assert.equal(report.run.matched,1);assert.equal(report.run.answered,2);
+  assert.deepEqual(report.missingReasons,[]);
+  assert.doesNotMatch(JSON.stringify(report),/account-secret|connection-secret|correlation-X|synthetic-gateway-key|owner/);
+  assert.equal(read().length,1);
 });

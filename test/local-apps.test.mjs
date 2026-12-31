@@ -8,8 +8,8 @@ import {once} from 'node:events';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readCsv} from '../public/agent-csv.js';
 import {privateDocuments,reconcileInvoices,redactDocument,invoiceCSV,invoiceFromText} from '../public/private-documents.js';
-import {contentKit} from '../public/creator-studio.js';
-import {businessSource} from '../public/business-builder.js';
+import {contentKit,mediaTimeline} from '../public/creator-studio.js';
+import {businessSource,dataTemplate} from '../public/business-builder.js';
 import {appMatches,localApps} from '../public/lord-apps.js';
 
 const bills='invoice_id,currency,total\n',receipts='payment_id,invoice_id,currency,paid,status\n';
@@ -76,7 +76,7 @@ test('creator kit applies identity and language-safe constraints without storing
   assert.throws(()=>contentKit({...kit,theme:'8'},'Hello','Text','5'));
 });
 
-test('exported business project uses persistent SQLite, role checks and atomic stock operations',async t=>{
+async function runProject(t,options){
   const temp=await mkdtemp(join(tmpdir(),'lord-inventory-'));
   const path=join(temp,'inventory.mjs');
   let child;
@@ -86,9 +86,6 @@ test('exported business project uses persistent SQLite, role checks and atomic s
     }
   };
   t.after(async()=>{await stop();await rm(temp,{recursive:true,force:true})});
-  const options={language:'ar',currency:'EGP',title:'<script>alert(1)</script>',id:randomUUID()};
-  for(const invalid of [{currency:'$.1'},{title:'\n'},{language:'fr'},{id:'../../outside'}])
-    assert.throws(()=>businessSource({...options,...invalid}));
   await writeFile(path,businessSource(options));
   async function start(){
     child=spawn(process.execPath,[path],{cwd:temp,stdio:['ignore','pipe','pipe']});
@@ -111,6 +108,20 @@ test('exported business project uses persistent SQLite, role checks and atomic s
     assert.match(page,/&lt;script&gt;/);assert.doesNotMatch(page,/<script>/);
     return {cookie,csrf:page.match(/name="csrf" value="(\w+)"/)[1]};
   }
+  const backup=who=>fetch(url+'/backup',{headers:{Cookie:who.cookie}});
+  async function restart(){
+    const old=keys.owner;await stop();
+    ({url,keys}=await start());
+    assert.notEqual(keys.owner,old);
+  }
+  return {backup,login,post,restart,url};
+}
+
+test('exported business project uses persistent SQLite, role checks and atomic stock operations',async t=>{
+  const options={language:'ar',currency:'EGP',title:'<script>alert(1)</script>',id:randomUUID()};
+  for(const invalid of [{currency:'$.1'},{title:'\n'},{language:'fr'},{id:'../../outside'}])
+    assert.throws(()=>businessSource({...options,...invalid}));
+  const {login,post,backup,restart}=await runProject(t,options);
   const owner=await login('owner'),cashier=await login('cashier'),viewer=await login('viewer');
   const order={sku:'001',qty:1},item={...order,label:'Tea',price:'10.20',qty:3};
   assert.equal((await post('add',cashier,item)).status,403);
@@ -121,7 +132,6 @@ test('exported business project uses persistent SQLite, role checks and atomic s
   const nonce=randomBytes(24).toString('hex');
   assert.equal((await post('sell',cashier,{...order,nonce})).status,303);
   assert.equal((await post('sell',cashier,{...order,nonce})).status,409);
-  const backup=who=>fetch(url+'/backup',{headers:{Cookie:who.cookie}});
   assert.equal((await backup(cashier)).status,403);
   const first=await (await backup(owner)).json();
   assert.equal(first.products[0].stock,2);
@@ -131,12 +141,76 @@ test('exported business project uses persistent SQLite, role checks and atomic s
   assert.equal((await post('return',cashier,refund)).status,403);
   assert.equal((await post('return',owner,refund)).status,303);
   assert.equal((await post('return',owner,refund)).status,409);
-  await stop();
-  const old=keys.owner;
-  ({url,keys}=await start());
-  assert.notEqual(keys.owner,old);
+  await restart();
   assert.equal((await backup(owner)).status,403);
   const next=await (await backup(await login('owner'))).json();
   assert.equal(next.products[0].stock,3);
   assert.equal(next.moves.length,3);
+});
+
+test('local timeline divides remaining milliseconds and rejects overlapping or incomplete schedules',()=>{
+  const layout=mediaTimeline([{duration:'',offset:'1.3'},{duration:'1.25'},{duration:''}],5);
+  assert.deepEqual(layout,[{start:0,end:1875,offset:1300},{start:1875,end:3125,offset:0},{start:3125,end:5000,offset:0}]);
+  for(const cues of [[{duration:'1'}],[{duration:'0.1'},{duration:''}],[{duration:'',offset:'-1'}],Array(9).fill({duration:''})])
+    assert.throws(()=>mediaTimeline(cues,4),/timeline/);
+});
+
+const config=template=>({language:'en',title:'<script>alert(1)</script>',id:randomUUID(),template});
+test('configurable schema permits only supported controls and unambiguous names and options',()=>{
+  const options=config('custom'),[field]=dataTemplate('custom','en');
+  for(const fields of [[field,field],[{...field,type:'file'}],[{...field,required:false}],
+    [{...field,type:'select',choices:['red','RED']}],[]])assert.throws(()=>businessSource({...options,fields}),/schema/);
+  assert.throws(()=>businessSource(config('missing')),/schema/);
+  assert.throws(()=>businessSource({...options,permissions:'owner'}),/schema/);
+});
+
+test('booking database enforces role, calendar, uniqueness, audit and stale edits across restart',async t=>{
+  const {post,backup,login,restart,url}=await runProject(t,config('appointments'));
+  const staff=await login('editor'),owner=await login('owner'),viewer=await login('viewer');
+  const item={c0:'<b>أحمد</b>',c1:'01001234567',c2:'2027-03-26T10:00',c3:'consult',c4:''};
+  assert.equal((await post('new',viewer,item)).status,403);
+  assert.equal((await post('new',owner,{...item,c2:'2027-02-29T10:00'})).status,409);
+  assert.equal((await post('new',staff,item)).status,303);
+  assert.equal((await post('new',staff,{...item,c0:'Other'})).status,409);
+  const html=await (await fetch(url+'/?q=consult',{headers:{Cookie:viewer.cookie}})).text();
+  assert.match(html,/&lt;b&gt;أحمد&lt;\/b&gt;/);assert.doesNotMatch(html,/action="\/edit"/);
+  const change={...item,c0:'Client',entry:1,base:1};
+  assert.equal((await post('edit',staff,change)).status,303);
+  assert.equal((await post('edit',owner,{...change,c3:'Lost update'})).status,409);
+  assert.equal((await post('archive',staff,{entry:1,base:2})).status,403);
+  assert.equal((await post('archive',owner,{entry:1,base:2})).status,303);
+  assert.equal((await post('new',staff,item)).status,303);
+  assert.equal((await post('restore',owner,{entry:1,base:3})).status,409);
+  assert.equal((await post('archive',owner,{entry:2,base:1})).status,303);
+  assert.equal((await post('restore',owner,{entry:1,base:3})).status,303);
+  assert.equal((await backup(staff)).status,403);
+  await restart();
+  const rows=await (await backup(await login('owner'))).json();
+  assert.equal(rows.entries[0].rev,4);
+  assert.equal(rows.entries[0].payload[0],'Client');
+  assert.equal(rows.entries[0].archived,0);
+  assert.equal(rows.changes.length,6);
+  assert(!JSON.stringify(rows).includes('nonce'));
+});
+test('task list limits choices and create-only users cannot overwrite existing rows',async t=>{
+  const {post,login}=await runProject(t,{...config('tasks'),permissions:'submit'});
+  const staff=await login('editor'),owner=await login('owner');
+  const row={c0:'Issue',c1:'Mona',c2:'2027-01-01',c3:'New',nonce:randomBytes(24).toString('hex')};
+  assert.equal((await post('new',staff,{...row,c3:'Unknown'})).status,409);
+  assert.equal((await post('new',staff,row)).status,303);
+  assert.equal((await post('new',staff,row)).status,409);
+  const change={...row,c3:'Done',entry:1,base:1,nonce:randomBytes(24).toString('hex')};
+  assert.equal((await post('edit',staff,change)).status,403);
+  assert.equal((await post('edit',owner,change)).status,303);
+});
+test('CRM and custom fields execute normalized uniqueness independently of the browser',async t=>{
+  for(const template of ['leads','custom']){
+    const options=config(template);
+    if(template==='custom')options.fields=[{type:'number',label:'Total',required:true,unique:true}];
+    const {post,login}=await runProject(t,options),staff=await login('editor');
+    const item=template==='custom'?{c0:'-10.20'}:{c0:'Customer',c1:'A@example.org',c2:'',c3:'New',c4:''};
+    assert.equal((await post('new',staff,item)).status,303);
+    const duplicate=template==='custom'?{c0:'-10.200'}:{...item,c1:'a@example.org'};
+    assert.equal((await post('new',staff,duplicate)).status,409);
+  }
 });

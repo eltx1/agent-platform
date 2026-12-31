@@ -15,12 +15,26 @@ export function samplePhrases(locale){
   return !first?[]:locale==='ar-EG'?[first,...egyptianSamples]:[first];
 }
 
+// API presence is only a diagnostic hint. Never request a permission, inspect
+// device identifiers or claim that speech works before a real attempt.
+export function voiceDeviceCapabilities(client){
+  const android=client.LordSpeech,ios=client.webkit?.messageHandlers?.LordSpeech;
+  const route=android?'android-bridge':ios?'ios-bridge':'browser';
+  const bridge=android||ios;
+  const callable=typeof bridge?.postMessage==='function';
+  return {
+    route,secureOrigin:client.isSecureContext===true,
+    recognitionApi:bridge?callable:typeof (client.SpeechRecognition||client.webkitSpeechRecognition)==='function',
+    playbackApi:bridge?callable:typeof client.SpeechSynthesisUtterance==='function'&&typeof client.speechSynthesis?.speak==='function'
+  };
+}
+
 // One aggregate for this open test only. Persist neither recognized text,
 // identifiers, microphone data nor untrusted error strings from the bridge.
 export function voiceMeasurements(locale,client){
   const phrases=samplePhrases(locale);
   if(!phrases.length)throw Error('locale');
-  const route=client.LordSpeech?'android-bridge':client.webkit?.messageHandlers?.LordSpeech?'ios-bridge':'browser';
+  const capabilities=voiceDeviceCapabilities(client),{route}=capabilities;
   const metrics=new Map();
   function note({action,index,server=false,elapsed,heard,error,playbackLocale}){
     if(!['listen','speak'].includes(action)||!Number.isInteger(index)||!phrases[index]||
@@ -30,6 +44,9 @@ export function voiceMeasurements(locale,client){
     const score=!error&&action==='listen'?phraseScore(phrases[index],heard):null;
     entry.attempts++;
     entry.elapsedMs+=Math.round(elapsed);
+    delete entry.listenerFeedback;
+    delete entry.playbackLocale;
+    delete entry.lastError;
     if(error){
       entry.lastError=['denied','silence','unavailable','timeout','tts_language','tts_empty','tts_blocked','tts_server'].includes(error)?error:'error';
     }else{
@@ -44,14 +61,21 @@ export function voiceMeasurements(locale,client){
     metrics.set(key,entry);
     return score;
   }
+  function ratePlayback(index,server,rating){
+    const key=(server?'server':route)+'/speak/'+index;
+    const entry=metrics.get(key);
+    if(!Number.isInteger(index)||!entry||entry.lastError||!['clear','unclear','silent'].includes(rating))return false;
+    entry.listenerFeedback=rating;
+    return true;
+  }
   function report(){
     const checks=Array.from(metrics.values(),entry=>({...entry}));
     if(!checks.length)return;
     const words=checks.reduce((n,e)=>n+(e.words||0),0),errors=checks.reduce((n,e)=>n+(e.errors||0),0);
-    return {version:1,locale,checks,phrasesTested:checks.filter(e=>e.action==='listen'&&e.successes).length,
+    return {version:2,locale,capabilities:{...capabilities},checks,phrasesTested:checks.filter(e=>e.action==='listen'&&e.successes).length,
       phrasesAvailable:phrases.length,...(words?{words,errors,wordErrorPercent:Math.round(errors*100/words)}:{})};
   }
-  return {note,report};
+  return {note,report,ratePlayback};
 }
 export function voiceChoices(client){
   // Older wrappers hardcode en-US for every tag other than ar-EG.
@@ -504,15 +528,26 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   const review=$('voiceReview'),draft=$('voiceDraft'),edit=$('voiceEdit'),send=$('voiceSend'),retry=$('voiceRetry'),local=$('voiceLocal');
   const test=$('voiceTest'),sample=$('testPhrase'),result=$('sampleResult'),mic=$('sampleMic'),speaker=$('sampleSpeaker');
   const nextSample=document.createElement('button'),saveCheck=document.createElement('button'),stats=document.createElement('p');
-  nextSample.type=saveCheck.type='button';
+  const routeInfo=document.createElement('p'),rating=document.createElement('select');
+  const selectCheck=document.createElement('button'),reportText=document.createElement('textarea');
+  nextSample.type=saveCheck.type=selectCheck.type='button';
+  reportText.readOnly=true;reportText.dir='ltr';reportText.wrap='soft';reportText.rows=6;
+  reportText.autocomplete='off';reportText.spellcheck=false;
+  reportText.id='voiceReportText';selectCheck.setAttribute('aria-controls',reportText.id);
+  routeInfo.id='voiceRoute';rating.id='speakerFeedback';
   stats.setAttribute('role','status');
-  saveCheck.hidden=nextSample.hidden=true;
+  saveCheck.hidden=selectCheck.hidden=reportText.hidden=nextSample.hidden=rating.hidden=true;
   mic.parentNode.append(nextSample);
-  test.append(stats,saveCheck);
-  let sampleIndex=0,measurements,measurementOwner;
+  sample.before(routeInfo);
+  test.append(rating,stats,saveCheck,selectCheck,reportText);
+  let sampleIndex=0,measurements,measurementOwner,lastPlayback;
+  function clearRating(){
+    lastPlayback=null;rating.hidden=true;rating.value='';
+  }
   function clearMeasurements(){
     measurements=measurementOwner=null;
     sampleIndex=0;stats.textContent='';saveCheck.hidden=true;
+    clearRating();selectCheck.hidden=reportText.hidden=true;reportText.value='';
   }
   function updateMeasurements(){
     const summary=measurements?.report();
@@ -520,14 +555,31 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     const parts=[tr('اختبارات الجمل على جهازك ','Phrases checked on this device ')+summary.phrasesTested+' / '+summary.phrasesAvailable];
     if(summary.words)parts.push(tr('نسبة أخطاء الكلمات المجمعة ','Combined word error rate ')+summary.wordErrorPercent+'%');
     stats.textContent=parts.join(' · ');
-    saveCheck.hidden=false;
+    reportText.value=JSON.stringify(summary,null,2);
+    saveCheck.hidden=selectCheck.hidden=false;
   }
-  saveCheck.onclick=()=>{
+  function currentReport(){
     if(session||document.hidden||!dialog.open||!test.open||!owner()||measurementOwner!==owner())return;
     const report=measurements?.report();
     if(!report||report.locale!==locale.value)return;
+    return JSON.stringify(report,null,2);
+  }
+  // Some native WebViews cannot download a blob. Allow manual selection
+  // without requesting clipboard access or posting results to the server.
+  selectCheck.onclick=()=>{
+    const data=currentReport();if(!data)return;
+    reportText.value=data;reportText.hidden=false;
+    reportText.focus();reportText.select();
+  };
+  rating.onchange=()=>{
+    if(!currentReport()||lastPlayback?.index!==sampleIndex||lastPlayback.server!==useServer())return clearRating();
+    if(measurements.ratePlayback(sampleIndex,lastPlayback.server,rating.value))updateMeasurements();
+  };
+  serverVoice.addEventListener('change',clearRating);
+  saveCheck.onclick=()=>{
+    const data=currentReport();if(!data)return;
     const link=document.createElement('a');
-    link.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+    link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
     link.download='lord-speech-check.json';link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   };
@@ -614,6 +666,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   }
   function prepareSample(reset=true){
     if(reset)clearMeasurements();
+    clearRating();
     const phrases=samplePhrases(locale.value);
     result.textContent='';
     sample.textContent=phrases[sampleIndex];
@@ -629,6 +682,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   };
   async function probe(action){
     if(session||document.hidden||!dialog.open||!test.open||!owner())return;
+    clearRating();reportText.hidden=true;
     if(measurementOwner&&measurementOwner!==owner())prepareSample();
     if(!measurements){
       measurementOwner=owner();
@@ -659,7 +713,10 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         const {errors,words}=score;
         const pct=Math.round(errors*100/words)+'%';
         result.textContent=tr('أخطاء الكلمات '+errors+' من '+words+' · '+pct,'Word errors '+errors+' / '+words+' · '+pct);
-      }else result.textContent=tr('اكتمل التشغيل. لو ما سمعتش الجملة، راجع السماعة.','Playback finished. Check your speaker if you heard nothing.');
+      }else{
+        result.textContent=tr('اكتمل التشغيل. لو ما سمعتش الجملة، راجع السماعة.','Playback finished. Check your speaker if you heard nothing.');
+        lastPlayback=trial;rating.hidden=false;
+      }
       result.textContent+=' · '+((performance.now()-before)/1000).toFixed(1)+tr(' ث','s');
       if(playbackLocale)result.textContent+=' · '+tr('لغة صوت الجهاز ','Device voice ')+playbackLocale;
       show('idle',tr('انتهى الاختبار. الميكروفون مغلق.','Check finished. Microphone off.'));
@@ -725,9 +782,21 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     local.textContent=localSpeechLabel(tr);
     test.querySelector('summary').textContent=tr('اختبر اللهجة والسماعة','Check speech and playback');
     test.querySelector('small').textContent=tr('اقرأ الجملة بعد الضغط على اختبار الميكروفون. القياس يخص الجملة دي فقط. لا نرسل الاختبار للشات ولا نخصم توكنات.','Tap Test microphone, then read the phrase. The score covers this phrase only. No chat submission or token use.');
+    const cap=voiceDeviceCapabilities(window);
+    const label=cap.route==='ios-bridge'?tr('تطبيق iOS','iOS app'):cap.route==='android-bridge'?tr('تطبيق أندرويد','Android app'):tr('المتصفح','Browser');
+    const found=yes=>yes?tr('موجودة','detected'):tr('غير متاحة','unavailable');
+    routeInfo.textContent=[label,tr('واجهة التعرف على الكلام ','Speech recognition API ')+found(cap.recognitionApi),
+      tr('واجهة تشغيل الصوت ','Playback API ')+found(cap.playbackApi)].join(' · ')+
+      tr('. ظهور الواجهة مش ضمان لدعم اللهجة. الإذن بالميكروفون بيكون عند تشغيل الاختبار.','. API availability does not guarantee dialect support. Test microphone to check permissions.');
+    const question=tr('سمعت الجملة بوضوح؟','Did you hear the phrase clearly?');
+    const prompt=new Option(question,'');prompt.disabled=true;
+    rating.setAttribute('aria-label',question);
+    rating.replaceChildren(prompt,new Option(tr('واضحة','Clear'),'clear'),new Option(tr('مش واضحة','Unclear'),'unclear'),new Option(tr('ما سمعتش حاجة','Silent'),'silent'));
     mic.textContent=tr('اختبار الميكروفون','Test microphone');
     speaker.textContent=tr('اختبار السماعة','Test speaker');
     saveCheck.textContent=tr('تنزيل قياسات الاختبار بدون الصوت أو النص','Download measurements without audio or transcript');
+    selectCheck.textContent=tr('عرض وتحديد التقرير للنسخ','View and select report to copy');
+    reportText.setAttribute('aria-label',tr('قياسات اختبار الصوت','Speech test measurements'));
     voicePicker(locale,tr);
     languageChange();
     start.textContent=tr('ابدأ المحادثة','Start voice chat');

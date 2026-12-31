@@ -182,6 +182,110 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
     root.ontoggle=()=>{if(root.open)load()};
   }
   report(false);report(true);
+  function verificationPanel(){
+    const form=el('form');
+    const {root,status,output}=panel(t('مطابقة التكلفة وقياس سرعة الشات','Verify costs and chat P95'),form);
+    const cutoff=field(form,t('وقت الفصل الاختياري بالتوقيت العالمي UTC','Optional cutoff in UTC'),'datetime-local');
+    cutoff.step='1';cutoff.dir='ltr';
+    const days=field(form,t('أقصى عدد أيام لكل فترة','Maximum days per window'),'number',7);
+    days.min=1;days.max=30;
+    const refresh=el('button',t('تحديث المقارنة','Refresh comparison'));
+    refresh.type='submit';form.append(refresh);
+    const when=ms=>ms==null?'—':new Date(ms).toISOString().slice(0,19).replace('T',' ')+' UTC';
+    const sec=ms=>ms==null?'—':(ms/1000).toFixed(3)+t(' ث',' s');
+    const causes={...missingPrice,route:t('مسار لا يدعم المطابقة','Unsupported route'),
+      receipt:t('حجز مفقود أو غير مؤكد','Missing or unconfirmed admission'),
+      timing:t('تضارب في التوقيت','Timestamp conflict'),fallback:t('تحويل بديل أو محاولة مرفوضة','Fallback or rejected attempt'),
+      identity:t('تضارب هوية الموديل أو الاتصال','Model or connection conflict'),
+      expired:t('خارج نطاق الاستعادة','Outside the recovery period'),settling:t('بانتظار اكتمال التسجيل','Awaiting settlement'),
+      waiting:t('بانتظار المطابقة','Awaiting matching'),noLog:t('لم يصل سجل مطابق من الموجّه','No matching router log'),
+      noEvidence:t('سجل بلا تكلفة مؤكدة','No usable cost evidence'),ambiguous:t('أكثر من سجل محتمل','Ambiguous match'),
+      duplicate:t('إيصال مرتبط باستدعاء آخر','Receipt already used'),dense:t('نافذة مكتظة','Overfull window')};
+    const scanState={running:t('جارٍ الفحص','Running'),finished:t('اكتمل فحص الفترة','Scan finished'),
+      expired:t('انتهت مهلة الفحص','Scan expired'),limit:t('تم بلوغ حد الفحص','Scan limit reached')};
+    const outcomes={idle:t('لا توجد نافذة مطلوبة','Idle'),pending:t('في انتظار الرد','Pending'),
+      unanswered:t('لم يصل رد صالح','No valid reply'),answered:t('وصل الرد','Answered'),
+      empty:t('رد بدون سجلات','Empty reply'),dense:causes.dense};
+    let serial=0;
+    async function load(){
+      if(!form.reportValidity())return;
+      const ticket=++serial;
+      const params=new URLSearchParams({view:'verification',month,days:days.value});
+      if(cutoff.value)params.set('cutoff',String(Date.parse(cutoff.value+'Z')));
+      output.replaceChildren();status.textContent=t('جارٍ القياس…','Loading measurements…');
+      try{
+        const {history:h,latency:l,now}=await request(endpoint+'?'+params);
+        if(!valid()||serial!==ticket)return;
+        status.textContent=month+' UTC · '+t('آخر قراءة ','Read at ')+when(now);
+        const stats=el('div',null,'ai-stats');
+        for(const [title,value] of [
+          [t('مطابقات OmniRoute من قيود التنفيذ','OmniRoute matches / ledger calls'),n(h.matched)+' / '+n(h.calls)],
+          [t('تكلفة المطابقات','Matched cost'),h.matchedUSD==null?'—':'$'+h.matchedUSD],
+          [t('صفر مؤكد من الموجّه','Explicit router zero'),n(h.confirmedZero)],
+          [t('بلا سعر أو تقدير','No price or estimate'),n(h.sources.missing)]]){
+          const tile=el('div',title);tile.append(el('strong',value));stats.append(tile);
+        }
+        output.append(stats,note(t('لكل استدعاء مصدر واحد. قيود التنفيذ وحدها هنا، وباقي الفجوات في كشف الشهر.',
+          'Each ledger call has one source. The monthly statement also includes unmatched reservations and unmetered tasks.')));
+        const sources={provider:t('إيصال المزوّد','Provider receipt'),calculated:t('حساب OmniRoute','OmniRoute calculation'),
+          ledger:t('سجل تكلفة الموجّه','Router cost ledger'),admission:t('سعر القبول','Admission rate'),
+          quote:t('تقدير الموجّه','Router estimate'),tariff:t('تقدير التعريفة','Tariff estimate'),missing:t('بلا سعر أو تقدير','No price or estimate')};
+        table(output,[t('المصدر','Source'),t('العدد','Count')],Object.entries(h.sources).map(([key,count])=>[sources[key],n(count)]));
+        if(h.missingReasons.length)table(output,[t('أسباب غياب التكلفة والتقدير','Missing cost and estimate'),t('العدد','Count')],
+          h.missingReasons.map(x=>[causes[x.reason]||'—',n(x.count)]));
+        output.append(el('h4',t('متابعة الفحص الموقّع','Signed scan progress')));
+        if(h.streams.length)table(output,[t('المسار','Stream'),t('آخر اتصال','Last contact'),t('آخر نافذة','Latest window'),
+          t('الرد','Response'),t('مطابقات','Matches')],h.streams.map(s=>[
+          s.recent?t('حديث','Recent'):t('أرشيف','Archive'),when(s.heartbeat),when(s.start),outcomes[s.outcome],s.matched??'—']));
+        else output.append(note(t('لسه موصلش اتصال من فاحص التكلفة.','No cost evaluator heartbeat yet.'),true));
+        if(h.run)output.append(note([h.run.month,scanState[h.run.state],t('ردود من نوافذ مطلوبة ','Answered windows ')+n(h.run.answered)+' / '+n(h.run.windows),
+          t('مطابقات جديدة ','New matches ')+n(h.run.matched),t('نوافذ مكتظة ','Overfull ')+n(h.run.dense)].join(' · ')));
+        if(h.range){
+          output.append(note(t('قيود بلا سعر أو تقدير تستوفي الشروط المحلية ','Locally eligible missing-price calls ')+n(h.eligibleNow)+' · '+
+            when(h.range.floor)+' – '+when(h.range.ceiling)));
+          const scan=button(t('إعادة فحص تكلفة الشهر','Rescan monthly costs'),async()=>{
+            if(!valid()||serial!==ticket||scan.disabled||
+              !confirm(t('إعطاء أولوية لفترة الشهر المتاحة في الفاحص الموقّع؟ لا تشغيل لموديلات ولا خصم رصيد.',
+                'Prioritize this month’s available records in the signed evaluator? No model calls or balance changes.')))return;
+            scan.disabled=true;
+            try{
+              await request(endpoint,{action:'rescanCosts',month,confirm:true});
+              if(valid()&&serial===ticket)await load();
+            }catch(e){
+              if(valid()&&serial===ticket){
+                status.textContent=e.message==='scan_busy'?t('الفحص جارٍ بالفعل. حدّث المقارنة.','Scan already active. Refresh the comparison.'):problem;
+                scan.disabled=false;
+              }
+            }
+          });
+          scan.disabled=h.run?.state==='running'||h.calls===h.matched;
+          output.append(scan,note(t('الفحص يراجع سجلات متاحة من آخر ٣٠ يومًا بالتدريج. انتهاء المرور لا يضمن وجود إيصالات.',
+            'The evaluator scans available logs from the last 30 days in batches. Finished scans may still have missing receipts.')));
+        }else output.append(note(t('الشهر خارج نطاق الفحص المتاح.','This month is outside the available scan period.')));
+        output.append(el('h4',t('زمن أول نص والرد الكامل','Time to first text and completion')));
+        if(l.cutoff)output.append(note((l.source==='web'?t('وقت رصد إصدار الويب ','Web release first observed ')+(l.web?.revision||''):
+          t('وقت الفصل المختار','Selected cutoff'))+' · '+when(l.cutoff)));
+        else output.append(note(t('اختار وقتًا للفصل لعرض فترتين متساويتين قبله وبعده.','Choose a cutoff to compare equal windows before and after it.')));
+        const rows=[];
+        for(const [label,x] of [[t('الشهر','Month'),l.month],[t('قبل','Before'),l.before],[t('بعد','After'),l.after]]){
+          if(!x)continue;
+          rows.push([label,n(x.count),sec(x.median),sec(x.p95),sec(x.totalP95),sec(x.gatewayP95),n(x.gatewayCount),n(x.excluded)]);
+          for(const g of x.preparation)rows.push([label+' · '+(g.prepared?t('مجهّز','Prepared'):t('غير مجهّز','Unprepared')),
+            n(g.count),sec(g.median),sec(g.p95),sec(g.totalP95),sec(g.gatewayP95),n(g.gatewayCount),'—']);
+        }
+        table(output,[t('الفترة','Period'),t('الردود','Replies'),t('وسيط أول نص','First text median'),t('أول نص P95','First text P95'),
+          t('الرد الكامل P95','Complete P95'),t('أول نص من الموجّه P95','Gateway first text P95'),
+          t('قياسات الموجّه','Gateway samples'),t('مستبعد','Excluded')],rows);
+        if(l.before&&l.after)output.append(note(when(l.before.start)+' – '+when(l.after.end)+' · '+
+          t('تغيّر P95 لأول نص (بعد ناقص قبل) ','First text P95 change (after minus before) ')+sec(l.delta)));
+        output.append(note(t('القياس على الخادم للردود المكتملة في الشات. المقارنة مستقلة عن شهر التكلفة وتستبعد الطلبات التي بدأت قبل حدود الفترة. اختلاف حجم العينات ونوع المهام قد يؤثر على النتيجة.',
+          'Server measurements cover completed native chats. Equal comparison windows are independent of the finance month and exclude calls spanning a boundary. Workload and sample size can affect the result.')));
+      }catch{if(valid()&&serial===ticket)status.textContent=t('راجع وقت الفصل وأعد المحاولة.','Check the cutoff and try again.')}
+    }
+    form.onsubmit=e=>{e.preventDefault();load()};
+    root.ontoggle=()=>{if(root.open)load()};
+  }
+  verificationPanel();
   function planPanel(){
     const {root,status,output}=panel(t('ربحية الباقات بالسعر الحالي','Plan margins at current prices'));
     const pending={

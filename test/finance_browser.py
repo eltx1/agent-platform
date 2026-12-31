@@ -28,6 +28,8 @@ def check(origin, db_path, billing_secret):
         db.execute("INSERT INTO ai_ledger VALUES('job/1','fixture','Starter','agent','Gateway','sample/direct',10,10,0,?)", (now,))
         db.execute("INSERT INTO ai_ledger VALUES('job/2','fixture','Starter','agent','Gateway','agent',10,12,NULL,?)", (now,))
         db.execute("INSERT INTO model_observations(work,model,at) VALUES('job/1','sample/direct',?)", (now,))
+        db.execute("INSERT INTO chat_latency VALUES('earlier',?,1250,2900,0)", (now - 900000,))
+        db.execute("INSERT INTO chat_latency VALUES('later',?,510,1250,1)", (now - 300000,))
     with sync_playwright() as p:
         user = p.request.new_context(base_url=origin, ignore_https_errors=True, extra_http_headers={"Origin": origin})
         stamp = str(now // 1000)
@@ -42,6 +44,7 @@ def check(origin, db_path, billing_secret):
         assert user.get("/api/admin/finance").status == 403
         assert user.post("/api/admin/finance", data={"action": "strict"}).status == 403
         assert user.get("/api/admin/finance?view=statement").status == 403
+        assert user.get("/api/admin/finance?view=verification").status == 403
         assert user.post("/api/admin/finance", data={"action": "previewFees"}).status == 403
         browser = p.chromium.launch(executable_path=os.environ["CHROME_BIN"], args=["--no-sandbox"])
         page = browser.new_page(ignore_https_errors=True, service_workers="block", locale="en-US", viewport={"width": 360, "height": 790})
@@ -68,6 +71,19 @@ def check(origin, db_path, billing_secret):
         expect(costs.get_by_role("button", name="sample/direct")).to_be_visible()
         profit.locator("summary").click()
         expect(profit.locator("tbody")).to_contain_text("Unassigned")
+        verify = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Verify costs and chat P95"))
+        verify.locator("summary").click()
+        expect(verify).to_contain_text("Missing or unconfirmed admission")
+        cutoff = datetime.fromtimestamp((now - 600000) / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        verify.get_by_label("Optional cutoff in UTC").fill(cutoff)
+        verify.get_by_role("button", name="Refresh comparison").click()
+        expect(verify).to_contain_text("First text P95 change (after minus before) -0.740 s")
+        available = verify.get_by_role("button", name="Rescan monthly costs")
+        if available.count():
+            available.click()
+            expect(verify).to_contain_text("Running · Answered windows 0 / 0")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        verify.locator("summary").click()
         plans = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="Plan margins at current prices"))
         plans.locator("summary").click()
         expect(plans.locator("tbody")).to_contain_text("No price set")

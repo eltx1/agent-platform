@@ -79,3 +79,21 @@ The 2026-12-30 check used node-llama-cpp 3.22.5 and both upstream Q4_K_M weights
 | [Qwen2.5 1.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | 24 / 24 | 8% | 24 | 2320 / 3396 | 172.388 s | Exclude |
 
 The larger model passed both SQL checks. Neither model passed the required tool-call contract, so the affected checks ended on their first generation. These results describe this adapter, prompt contract and quantization only. They provide no evidence about unrelated production deployments.
+
+## Signed deployment check
+
+For this release the operator requested one existing Chat member in Agent
+and one previously connected Workers Free candidate in the isolated lab.
+The finite order in the local evaluator is accepted only by the signed
+installation during its activation window. It does not set ongoing model
+preferences, override manual pauses or grant a permanent tariff. Completed
+assignments stay in the normal editable source pools. Pausing them later
+does not trigger an automatic restore.
+
+The candidate must have one matching native binding, explicit free plan
+evidence and a known account. A paid quote, quota exhaustion, changed
+credential, emergency route, protected pool or missing verification blocks
+evaluation. Qualification uses the current lab policy separately for each
+pool. A failed tools category cannot qualify Agent. An empty result is not a
+pass. The admin panel distinguishes the last decision from current pool
+membership. The release check only reports aggregate outcomes.

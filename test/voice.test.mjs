@@ -191,7 +191,7 @@ test('opt-in Arabic playback is scoped to its owner, interrupts, and discards la
   await assert.rejects(say(),/stopped/);
 });
 
-import {samplePhrases,voiceMeasurements} from '../public/voice.js';
+import {samplePhrases,voiceMeasurements,voiceDeviceCapabilities} from '../public/voice.js';
 
 test('Egyptian speech diagnostics count measured words and completed prompts only, and export no transcript or device identifiers',()=>{
   const phrases=samplePhrases('ar-EG');
@@ -221,4 +221,38 @@ test('Egyptian speech diagnostics count measured words and completed prompts onl
   assert.equal(speaker.report().checks[0].playbackLocale,'ar-SA');
   assert.equal(speaker.report().wordErrorPercent,undefined);
   assert.equal(voiceMeasurements('en-US',{webkit:{messageHandlers:{LordSpeech:{}}}}).report(),undefined);
+});
+
+test('speech diagnostics inspect capabilities without accessing microphones or contacting native bridges',()=>{
+  let touched=0;
+  const bridge={postMessage(){touched++}};
+  const client={isSecureContext:true,webkit:{messageHandlers:{LordSpeech:bridge}},
+    navigator:{userAgent:'secret',mediaDevices:{getUserMedia(){touched++}}}};
+  assert.deepEqual(voiceDeviceCapabilities(client),{route:'ios-bridge',secureOrigin:true,recognitionApi:true,playbackApi:true});
+  assert.equal(voiceDeviceCapabilities({LordSpeech:bridge}).route,'android-bridge');
+  assert.equal(voiceDeviceCapabilities({LordSpeech:{}}).recognitionApi,false);
+  assert.deepEqual(voiceDeviceCapabilities({webkitSpeechRecognition:function(){touched++}}),
+    {route:'browser',secureOrigin:false,recognitionApi:true,playbackApi:false});
+  assert.equal(touched,0);
+});
+
+test('listener feedback applies only to the latest completed playback on that route and never accepts free text',()=>{
+  const meter=voiceMeasurements('ar-EG',{});
+  assert.equal(meter.ratePlayback(0,false,'clear'),false);
+  meter.note({action:'speak',index:0,elapsed:250,playbackLocale:'ar-EG'});
+  assert.equal(meter.ratePlayback(0,false,'secret'),false);
+  assert.equal(meter.ratePlayback(0,true,'clear'),false);
+  assert.equal(meter.ratePlayback(0,false,'silent'),true);
+  const report=meter.report();
+  assert.equal(report.version,2);
+  assert.equal(report.checks[0].successes,1);
+  assert.equal(report.checks[0].listenerFeedback,'silent');
+  meter.note({action:'speak',index:0,elapsed:350,error:'tts_empty'});
+  assert.equal(meter.ratePlayback(0,false,'clear'),false);
+  assert.equal(meter.report().checks[0].playbackLocale,undefined);
+  assert.equal(meter.report().checks[0].listenerFeedback,undefined);
+  meter.note({action:'speak',index:0,elapsed:200});
+  assert.equal(meter.report().checks[0].lastError,undefined);
+  assert.equal(meter.report().checks[0].attempts,3);
+  assert.equal(meter.report().checks[0].successes,2);
 });

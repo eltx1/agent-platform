@@ -2,6 +2,7 @@ import {appRequest,targetOptions,targetFor} from './studio-targets.js';
 import {studioBrief} from './studio-preview.js';
 import {resolveAgentFormat,effortRange,taskShape} from './agent-intent.js';
 import {documentFile} from './documents.js';
+import {privateAttachment} from './private-documents.js';
 import {readCsv} from './agent-csv.js';
 
 const $=id=>document.getElementById(id);
@@ -26,7 +27,7 @@ function columnsOf(file){
   return headers;
 }
 
-export function agentComposer({state,lang,changeTool,translate,readChat}){
+export function agentComposer({state,lang,changeTool,translate,readChat,privacy}){
   let files=[],previous=null,view={},revision=0,slot=null,loading=false,pending=null,failedFile=null,priorDraft=null;
   const tr=(ar,en)=>lang()==='ar'?ar:en;
   // A chat transfer is editable. Users can also keep the typed brief while
@@ -65,6 +66,14 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     $('agentIncludeSource').checked=$('agentIncludeFile').checked=false;
     $('keyColumn').replaceChildren();$('amountColumn').replaceChildren();
     $('agentError').hidden=true;$('agentError').textContent='';
+  }
+  function clearFiles(){
+    revision++;files=[];pending=null;slot=null;loading=false;failedFile=null;
+    if(priorDraft)priorDraft.files=[];
+    $('agentFile').value='';$('agentIncludeFile').checked=false;
+    $('keyColumn').replaceChildren();$('amountColumn').replaceChildren();
+    $('agentError').hidden=true;
+    drawFiles();
   }
   function error(err){
     $('agentError').textContent=translate(err.message);
@@ -153,15 +162,17 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
       const name=document.createElement('bdi');name.textContent=files[0].name;
       $('agentFiles').append(name,remove);
     }
-    $('agentIncludeFile').disabled=Boolean(single);
-    if(single)$('agentIncludeFile').checked=false;
+    $('agentIncludeFile').disabled=Boolean(single)||privacy.enabled;
+    if(single||privacy.enabled)$('agentIncludeFile').checked=false;
     if(view.source&&view.agent&&!view.tool)updateSource();
     $('columnFields').hidden=!pair||!files[0]||!files[1];
     for(const [i,id] of ['firstFile','secondFile'].entries()){
       $(id).textContent=(i?tr('الكشف الثاني','Second file'):tr('الكشف الأول','First file'))+'  ·  '+(files[i]?.name||tr('اختر CSV','Choose CSV'));
       $(id).classList.toggle('has-file',Boolean(files[i]));
     }
-    $('taskPrivacy').textContent=single?tr('محتوى الملف هيتبعت للتحليل عند تشغيل المهمة.','The file contents are sent for analysis when you run the task.'):
+    $('taskPrivacy').textContent=privacy.enabled&&view.agent&&view.tool!=='compare'?
+      tr('المرفقات على جهازك لحد ما تراجع النسخة المنقحة وتوافق.','Files stay on your device until you review and approve the masked copy.'):
+      single?tr('محتوى الملف هيتبعت للتحليل عند تشغيل المهمة.','The file contents are sent for analysis when you run the task.'):
       pair?tr('المطابقة بتتم على خادم المنصة.','Compared on our server.'):
       view.agent&&!view.tool&&!state().agentReady?tr('تقدر تحفظ مسودة لحد ما الاتصال يرجع.','Offline · You can still save drafts.'):
       tr('خاص بحسابك','Private to you');
@@ -248,9 +259,10 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     try{
       if(list.length>2)throw Error('file_count');
       const single=list.length===1&&!view.tool;
-      const incoming=await Promise.all(list.map(file=>documentFile(file,single)));
+      const incoming=await Promise.all(list.map(file=>privacy.enabled?privateAttachment(file):documentFile(file,single)));
       if(ticket!==revision)return;
       if(incoming[0]?.images){
+        if(privacy.enabled)throw Error('private_file');
         if(!state().inference||!state().agentExtended)throw Error('vision_unavailable');
         files=[];drawFiles();
         const reviewed=await reviewImage(incoming[0],ticket);
@@ -342,7 +354,8 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     $('agentContextOptions').hidden=!(extended&&source);
     $('agentFileOption').hidden=!sourceFile;
     $('agentSourceLabel').textContent=tr('ضمّ الرسالة المحددة وردّها','Include selected message and reply');
-    $('agentFileLabel').textContent=tr('ضمّ الملف ','Include file ')+(sourceFile||'');
+    $('agentFileLabel').textContent=privacy.enabled?tr('أعد إرفاق نسخة من جهازك لتنقيحها','Choose a local copy to mask it'):
+      tr('ضمّ الملف ','Include file ')+(sourceFile||'');
     $('agentFormatLabel').textContent=tr('شكل النتيجة','Result type');
     $('agentSiteFormat').textContent=tr('صفحة ويب + ZIP','Website + ZIP');
     $('agentReference').hidden=!(main&&previous);
@@ -396,24 +409,31 @@ export function agentComposer({state,lang,changeTool,translate,readChat}){
     submit.classList.toggle('send-action',agent?main&&agentReady:!!state().inference);
     drawFiles();
   }
-  function payload(title,run){
+  async function payload(title,run,active){
     if(loading)throw Error('file_wait');
     if(failedFile)throw failedFile;
     const pair=view.tool==='reconcile';
     if(pair&&(!files[0]||!files[1]))throw Error('file_pair');
-    const data=pair?{title,left:files[0],right:files[1],key:$('keyColumn').value,amount:$('amountColumn').value}:
+    const version=revision;
+    const columns=pair?{key:$('keyColumn').value,amount:$('amountColumn').value}:undefined;
+    let approved;
+    if(privacy.enabled&&files[0]){
+      approved=await privacy.review({title,files,columns,draft:!run},()=>version===revision&&active());
+      if(!approved||version!==revision||!active())return;
+    }
+    const data=pair?(approved??{title,left:files[0],right:files[1],...columns}):
       {mode:'agent',title,run,sourceEntry:detached?null:view.source,previous:previous?.id,
         includeSource:Boolean(!detached&&view.source&&$('agentIncludeSource').checked),
-        includeAttachment:Boolean(!detached&&view.source&&view.sourceFile&&$('agentIncludeFile').checked),
+        includeAttachment:Boolean(!privacy.enabled&&!detached&&view.source&&view.sourceFile&&$('agentIncludeFile').checked),
         ...(!$('effortBar').hidden&&$('taskEffort').value!=='balanced'?{effort:$('taskEffort').value}:{}),
-        format:$('agentFormat').value,file:files[0]};
+        format:$('agentFormat').value,...(approved??{file:files[0]})};
     // Send exactly one standard text job through the existing OpenClaw path.
     // A manual format, attachment, specialist tool or follow-up wins.
     const platform=$('appChoiceSelect').value;
-    if(!pair&&platform!=='regular'&&appMode(title))Object.assign(data,studioBrief('app',title,tr,platform));
+    if(!approved&&!pair&&platform!=='regular'&&appMode(title))Object.assign(data,studioBrief('app',title,tr,platform));
     const signature=JSON.stringify(data);
     if(pending?.signature!==signature)pending={signature,id:crypto.randomUUID()};
     return {path:pair?'/api/agent/reconcile':'/api/work',data:{...data,requestId:pending.id},revision};
   }
-  return {render,clear,back,follow,error,addFiles,payload,changed:ticket=>ticket!==revision,hasFiles:()=>files.length>0};
+  return {render,clear,clearFiles,back,follow,error,addFiles,payload,changed:ticket=>ticket!==revision,hasFiles:()=>files.length>0||loading};
 }

@@ -55,6 +55,10 @@ dialog.creation-dialog{width:min(94vw,540px);max-height:90dvh;overflow-y:auto;ov
 #voiceDialog #voiceTest{margin-top:15px;padding-top:8px;border-top:1px solid var(--line)}
 #voiceDialog #voiceTest summary{padding:10px 0;color:var(--teal);cursor:pointer}
 #voiceDialog #voiceTest output{font-size:.93rem;overflow-wrap:anywhere}
+#voiceDialog #voiceRoute{color:var(--muted);font-size:.9rem;max-height:none}
+#voiceDialog #speakerFeedback:not([hidden]){display:block;min-height:44px;margin:10px auto}
+#voiceDialog #voiceReportText{box-sizing:border-box;width:100%;margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--soft);color:inherit;font-size:1rem;resize:vertical}
+#voiceDialog #voiceTest>button{margin-block:4px;white-space:normal;max-width:100%;min-height:44px}
 #voiceDialog :is(#voiceTest,#voiceDraft) .voice-actions{margin:8px auto 12px}
 #voiceDialog:has(#voiceTest[open]) .voice-orb,#voiceDialog[data-phase=reviewing] .voice-orb{width:65px;height:65px;margin:16px auto}
 .task-space .space-foot select{border:1px solid var(--line);border-radius:12px;color:inherit;background:var(--card);padding:6px;max-width:100%;min-height:44px}

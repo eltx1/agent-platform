@@ -14,7 +14,7 @@ export const localApps=[
   ['Private Mode',privateDocuments,'data','Mask sensitive text','الوضع الخاص · إخفاء بيانات حساسة'],
   ['Document Intelligence',documentIntelligence,'data','Check invoices against payments','مطابقة الفواتير والدفعات'],
   ['Creator Studio',creatorStudio,'create','Brand kits, captions & video','استوديو المحتوى والفيديو'],
-  ['App Builder Pro',businessBuilder,'create','Inventory app with roles & SQLite','تطبيق مخزون ومبيعات بصلاحيات']
+  ['App Builder Pro',businessBuilder,'create','Inventory, CRM, bookings & custom apps','مخزون ومبيعات وعملاء وحجوزات وتطبيقات مخصصة']
 ];
 
 export const catalog=[
@@ -153,6 +153,9 @@ export function lordApps({language,owner,request,prepare,stage,studio,generate,p
     };
     const problem=error=>{
       const messages={
+        schema:t('اختار حقل مطلوب على الأقل، وأسماء من غير تكرار، وقيمتين مختلفتين على الأقل لكل قائمة.','Choose at least one required field, distinct labels and two or more distinct options per list.'),
+        timeline:t('راجع مدد المشاهد. الحد الأدنى نصف ثانية، ومجموع المدد يساوي مدة الفيديو.','Check scene lengths. Allow 0.5 seconds per scene and match the total video length.'),
+        media_source:t('راجع نوع الوسائط ومدتها وحجمها، وتأكد إن المتصفح يقدر يشغّلها.','Check media formats, duration, size and browser playback support.'),
         business:t('استخدم اسمًا قصيرًا ورمز عملة من ثلاثة أحرف إنجليزية.','Use a short name and a three-letter currency code.'),
         shape:t('راجع فواصل CSV والترميز UTF-8 واكتمال أعمدة كل سجل.','Check CSV delimiters, UTF-8 encoding and every record width.'),
         brand:t('يتضمن النص عبارة من قائمة العبارات الممنوعة.','The script contains a phrase on your avoid list.'),

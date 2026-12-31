@@ -34,18 +34,48 @@ expire or revoke a compromised signer before the public pin is removed.
   If the monitor receives a Cloudflare challenge or denial, report it. Do not
   bypass it, add a public revision header, or weaken cache protections.
   Disabled configuration, bad proofs and wrong methods return 404. A successful
-  response is uncached and contains only web revision, fresh worker revision,
-  and alignment. It never returns accounts, tasks, or logs.
+  response is uncached. It contains the web revision, fresh worker revision
+  and alignment. On an aligned live deployment it also carries coarse media
+  and evaluator readiness. It never returns accounts, tasks, or logs.
 - Monitor source is the trusted workflow commit only; no workflow-run artifacts
   or triggering branch code is executed. The workflow compares authenticated
   web and worker revision against the exact promoted ref, then re-reads the
   ref before declaring success. Aligned but older releases do not count.
-  It polls at most 16 times; a worker may still be draining work.
+  It checks for alignment at most 16 times while a worker may be draining work.
+  The short evaluator observation described below is separate.
 - Outside GitHub, use `node infra/check-release-receipt.mjs EXPECTED_40_CHARACTER_SHA`
   with private signing key delivered via stdin by an approved secret provider.
   Exit 0 means both versions matched, exit 1 means not yet confirmed, and exit 2
   means invalid/unavailable. Redirects are refused. This verifies the web and
   task worker builds, not the engine images or functional task results.
+
+## Readiness after promotion
+
+After authentication and web/worker alignment the release endpoint can include
+fixed readiness labels. The monitor validates the fields again before printing.
+It reads no account or financial records. No prompt, provider name, model ID,
+credential, amount, latency measurement or observation timestamp is included.
+
+- Routing uses an observation from the existing signed evaluator, no older
+  than ten minutes and received after the web release was first observed.
+  Separate flags indicate primary and secondary chat and agent membership.
+  Qualification progress reports passed trials over reported trials and
+  accepts only bounded non-negative integers. Membership does not prove an
+  end-to-end task succeeded.
+- Backfill status describes signed scan replies. Complete requires a finished
+  priority scan with every window answered and no overfull response. Partial
+  means some scan evidence is available. Pending means none is confirmed.
+  Only the administrator's finance panel establishes actual cost coverage.
+- A latency sample is present when at least one valid completed native chat
+  was measured entirely after this release started. That flag cannot establish
+  the P95 or prove a speed improvement.
+- A new release without a fresh rollout can trigger up to three additional
+  signed checks with backoff over roughly 95 seconds. A new rollout still
+  queued or testing can receive one more check after up to one minute when
+  enough workflow time remains. Established releases skip this warmup.
+  A missing rollout is reported as unavailable. Qualification does not gate
+  deployment. Invalid receipts, authentication errors, stale revisions and
+  a changed promotion still prevent confirmation.
 
 ## Cloudflare and on-host evidence
 

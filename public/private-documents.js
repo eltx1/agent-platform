@@ -149,24 +149,29 @@ export function invoiceCSV(data){
   for(const p of data.issues)records.push(['',p.invoice,p.currency,'','','',p.state,p.row,p.receipt,p.amount,false]);
   return csv(records);
 }
-export function redactDocument(text,terms=''){
+export function redactDocument(text,terms='',mask=()=> '████',names=[]){
   const words=[...new Set(terms.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))].sort((a,b)=>b.length-a.length);
   if(text.length>24000||terms.length>1200||words.length>60)fail('document_long');
   // Match against the untouched input. A phone number, email, or a second
   // literal inside a longer phrase must not cause a partial disclosure.
   const spans=new Int32Array(text.length+1);
   const hide=(i,word)=>{spans[i]++;spans[i+word.length]--};
-  for(const re of [/[^\s@"<>]{1,128}@[^\s@"<>]+/gu,/\+?\p{Nd}(?:[() .\u00a0-]*\p{Nd}){6,}/gu]){
+  for(const re of [/[^\s@"<>,;:|،؛]{1,128}@[^\s@"<>,;:|،؛]+/gu,/\+?\p{Nd}(?:[() .\u00a0-]*\p{Nd}){6,}/gu,
+    /\bBearer[ \t]+[A-Za-z0-9._~+\/=-]+/gi,
+    /(?:password|passcode|api[_ -]?key|token|secret|كلمة المرور|كلمه السر|كلمة السر)[ \t]*["']?[ \t]*[=:：][ \t]*(?:"(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\r\n,;،؛]+)/giu]){
     for(const m of text.matchAll(re))hide(m.index,m[0]);
   }
-  for(const word of words){
-    for(let i=text.indexOf(word);i>=0;i=text.indexOf(word,i+1))hide(i,word);
+  for(const word of [...words,...names.filter(Boolean)]){
+    const literal=word.replace(/[.*+?^$()|[\]{}\\]/g,'\\$&');
+    // Look ahead to catch overlapping names, including mixed-case mentions.
+    for(const m of text.matchAll(new RegExp('(?=('+literal+'))','giu')))hide(m.index,m[1]);
   }
-  let count=0,active=0,clean='';
-  for(let i=0;i<text.length;i++){
-    if(!active&&spans[i]>0){count++;clean+='████'}
+  let count=0,active=0,clean='',start=0;
+  for(let i=0;i<=text.length;i++){
+    if(!active&&spans[i]>0){count++;start=i}
     active+=spans[i];
-    if(!active)clean+=text[i];
+    if(!active&&spans[i]<0)clean+=mask(text.slice(start,i));
+    if(!active&&i<text.length)clean+=text[i];
   }
   return {text:clean,count};
 }
@@ -177,8 +182,8 @@ export function privateDocuments({field,help,el,button,action,preview,t,live,pic
   const file=field(t('ملف نصي أو مستند بنص قابل للتحديد','Text file or document with selectable text'),'.txt,.md,.csv,.pdf,.docx,.xlsx');
   const terms=field(t('أسماء أو قيم إضافية للإخفاء، كل قيمة في سطر','Additional phrases to mask, one per line'),'area',1200);
   terms.autocomplete='off';terms.spellcheck=false;
-  help(t('يُخفى البريد والأرقام الطويلة تلقائيًا. طابق العبارات يدويًا وراجع الباقي قبل الحفظ. الصور الممسوحة تحتاج نصًا قابلًا للقراءة.',
-    'Emails and long numbers are masked automatically. Additional phrases match exactly. Review the output for anything missed. Scanned images require a text layer.'));
+  help(t('يُخفى البريد والأرقام الطويلة تلقائيًا. العبارات الإضافية بتتطابق من غير تمييز الحروف الكبيرة والصغيرة. راجع الباقي قبل الحفظ. الصور الممسوحة تحتاج نصًا قابلًا للقراءة.',
+    'Emails and long numbers are masked automatically. Additional phrases are case-insensitive. Review the output for anything missed. Scanned images require a text layer.'));
   action(t('تنقيح الملف محليًا','Mask locally'),async current=>{
     const {content}=await documentFile(pick(file)[0]);
     if(!current())return;
@@ -256,4 +261,211 @@ export function documentIntelligence({field,help,el,button,action,preview,t,pick
     report.append(save,list,next);
     preview.replaceChildren(report);
   },true);
+}
+
+// The raw extraction belongs to this tab only. Its name and content cannot
+// cross a JSON boundary by accident, even when an older submission path is used.
+const local=new WeakMap();
+const byteLength=text=>new TextEncoder().encode(text).length;
+export async function privateAttachment(file,pages=''){
+  if(!file?.size||file.size>12*1024*1024)fail('document_long');
+  const image=/\.(?:jpg|jpeg|webp|png)$/i.test(file.name);
+  let content='',manual=image;
+  if(!manual){
+    try{
+      // Never ask the normal decoder for pixels or a vision fallback.
+      const extract=await documentFile(file,false,pages);
+      if(extract.images)fail('private_file');
+      content=extract.content;
+    }catch(error){
+      if(error.message!=='vision_unavailable')throw error;
+      manual=true;
+    }
+  }
+  const draft=Object.freeze(Object.defineProperties({
+    name:/\.csv$/i.test(file.name)?'private.csv':'private.txt'
+  },{
+    content:{value:content},
+    toJSON:{value:()=>fail('private_file')}
+  }));
+  local.set(draft,{manual,name:file.name});
+  return draft;
+}
+
+// Keep join semantics across the two CSVs. Masking every key with the same
+// placeholder would silently collapse different people into one record.
+function privatePair(files,columns,mask){
+  const ids=new Map();
+  return files.map((file,index)=>{
+    const [head,...rows]=readCsv(file.content),names=head.map(v=>v.trim());
+    const keyIndex=names.indexOf(columns.key),amountIndex=names.indexOf(columns.amount);
+    if(keyIndex<0||amountIndex<0||keyIndex===amountIndex||
+      new Set(names.map(s=>s.toLowerCase())).size!==names.length)fail('invalid_columns');
+    const out=[['private_id','amount']];
+    for(const row of rows){
+      const id=row[keyIndex].trim(),amount=row[amountIndex].trim();
+      if(!id)fail('invalid_key');
+      if(!/^[+\-−]?[\p{Nd},٬.٫]{1,64}$/u.test(amount))fail('private_amount');
+      if(!ids.has(id))ids.set(id,'R'+(ids.size+1));
+      out.push([ids.get(id),amount]);
+    }
+    const amounts=out.slice(1).map(row=>row[1]).join('\n');
+    if(mask(amounts)!==amounts)fail('private_amount');
+    return {name:'private-'+(index+1)+'.csv',content:csv(out)};
+  });
+}
+
+// Construct a new, allowlisted transport shape. Never spread or send the
+// parser result, its private metadata, the mask list or a browser File.
+export function privatePreview({files,title,columns},terms='',edits){
+  if(!Array.isArray(files)||files.length!==(columns?2:1)||files.some(f=>!local.has(f)))fail('private_file');
+  const originals=files.map(f=>local.get(f).name);
+  const mask=value=>redactDocument(value,terms,undefined,originals).text;
+  const cleanTitle=mask(edits?.title??title);
+  const clean=columns?privatePair(files,columns,mask):
+    [{name:files[0].name,content:mask(edits?.content??files[0].content)}];
+  if(cleanTitle.length>2000||clean.some(f=>byteLength(f.content)>24000))fail('document_long');
+  return columns?{title:cleanTitle,left:clean[0],right:clean[1],key:'private_id',amount:'amount'}:
+    {title:cleanTitle,file:clean[0]};
+}
+
+function inputText(value,rows){
+  const el=document.createElement('textarea');
+  el.dir='auto';el.rows=rows;el.autocomplete='off';el.spellcheck=false;el.autocapitalize='off';
+  el.setAttribute('autocorrect','off');el.setAttribute('translate','no');
+  el.value=value;
+  return el;
+}
+export function attachmentPrivacy({owner,t,changed}){
+  let enabled=false,revision=0,cancel;
+  const buttons=[];
+  function node(tag,text='',className=''){
+    const item=document.createElement(tag);
+    item.textContent=text;if(className)item.className=className;
+    if(tag==='button')item.type='button';
+    return item;
+  }
+  function render(){
+    for(const item of buttons){
+      item.textContent=t('خصوصية المرفقات','Private attachments')+' · '+(enabled?t('مفعّلة','On'):t('متوقفة','Off'));
+      item.setAttribute('aria-pressed',String(enabled));
+      item.title=t('نقّح النص محليًا وراجعه قبل الإرسال. يشمل مرفقات الشات والوكيل فقط.',
+        'Mask locally and review before sending. Applies to Chat and Agent file attachments only.');
+    }
+  }
+  function invalidate(){
+    revision++;cancel?.();
+  }
+  function reset(){
+    invalidate();enabled=false;render();
+  }
+  function mount(id){
+    const item=node('button','','private-attachment-switch');
+    item.id=id;
+    item.onclick=()=>{
+      if(!owner())return;
+      invalidate();enabled=!enabled;
+      render();changed(enabled);
+    };
+    buttons.push(item);render();
+    return item;
+  }
+  async function review(input,active){
+    if(!enabled||!owner()||!active()||document.hidden||cancel)fail('private_file');
+    const account=owner(),ticket=revision;
+    const current=()=>enabled&&revision===ticket&&owner()===account&&active()&&!document.hidden;
+    const pair=!!input.columns,manual=local.get(input.files[0])?.manual;
+    const initial=privatePreview(input);
+    const dialog=node('dialog','','suite-dialog attachment-review');
+    const panel=node('section','','suite-panel');
+    const heading=node('h2',t('راجع النسخة المنقحة','Review masked copy'));
+    heading.id='privateReviewTitle';dialog.setAttribute('aria-labelledby',heading.id);
+    panel.append(heading,node('p',t('المراجعة على جهازك. هنبعت النص المعروض فقط باسم عام من غير أصل الملف أو صوره. راجع أي بيانات حساسة ممكن تفوتنا.',
+      'Review on this device. Only the text shown below and generic filenames can be shared. Check for sensitive details we missed. The original file and images stay here.')));
+    if(pair)panel.append(node('small',t('استبدلنا المعرّفات برموز ثابتة بين الكشفين وحذفنا باقي الأعمدة عدا المبلغ. النتيجة هتستخدم نفس الرموز.',
+      'Only amounts and matching aliases remain. Both sheets and the result use the same aliases.')));
+    if(manual)panel.append(node('p',t('الملف محتاج تعرّف ضوئي غير متاح محليًا. انسخ النص من جهازك والصقه هنا للتنقيح، أو الغِ العملية. مش هنرفع الصورة.',
+      'Local OCR is unavailable. Paste the text from your device to mask it, or cancel. The image will not be uploaded.'),'attention'));
+    const field=(label,box)=>{
+      const wrap=node('label',label);wrap.append(box);panel.append(wrap);return box;
+    };
+    const terms=field(t('أسماء أو عبارات إضافية للإخفاء، كل عبارة في سطر','More phrases to mask, one per line'),inputText('',2));
+    terms.maxLength=1200;
+    const update=node('button',t('تنقيح النص من جديد','Mask again'));
+    panel.append(update);
+    const title=field(t('الطلب اللي هيتبعت','Instructions to share'),inputText(initial.title,2));title.maxLength=2000;
+    const copies=(pair?[initial.left,initial.right]:[initial.file]).map(f=>{
+      const box=field(f.name,inputText(f.content,pair?4:7));box.readOnly=pair;
+      return box;
+    });
+    const status=node('small');status.setAttribute('role','status');
+    const agree=node('input');agree.type='checkbox';
+    const consent=node('label','','work-choice');
+    consent.append(agree,node('span',input.draft?t('أوافق على حفظ النسخة دي في حسابي','Save this copy to my account'):
+      t('أوافق على إرسال النسخة دي للمنصة للتحليل والحفظ','Share this copy for processing and storage')));
+    const allow=node('button',input.draft?t('احفظ النسخة المنقحة','Save masked copy'):t('أرسل النسخة المنقحة','Send masked copy'),'primary');
+    const back=node('button',t('إلغاء','Cancel'));
+    const actions=node('div','','suite-row');actions.append(back,allow);
+    panel.append(status,consent,actions);dialog.append(panel);
+    allow.disabled=true;
+    let approved;
+    function revoke(){
+      approved=undefined;agree.checked=false;allow.disabled=true;status.textContent='';
+    }
+    function snapshot(){
+      return JSON.stringify([terms.value,title.value,...copies.map(x=>x.value)]);
+    }
+    function checked(){
+      try{
+        const data=privatePreview(input,terms.value,{title:title.value,content:copies[0].value});
+        if(!data.title.trim()||!pair&&!data.file.content.trim())throw Error('empty');
+        const texts=pair?[data.left.content,data.right.content]:[data.file.content];
+        // Textareas normalize CRLF. Compare exactly what is visible, and
+        // require a second opt-in after any redaction or manual edit.
+        if(data.title!==title.value||texts.some((s,i)=>s.replace(/\r\n?/g,'\n')!==copies[i].value)){
+          title.value=data.title;
+          texts.forEach((s,i)=>copies[i].value=s);
+          revoke();
+          status.textContent=t('أخفينا بيانات إضافية. راجع النسخة الجديدة قبل الموافقة.','More details masked. Review the updated copy before consenting.');
+          return;
+        }
+        return data;
+      }catch(error){
+        revoke();
+        status.textContent=error.message==='private_amount'?t('اخترت إخفاء مبلغ. استخدم المطابقة المحلية بدل مشاركة الكشف.',
+          'An amount needs masking. Use local reconciliation to keep amounts on your device.'):
+          t('راجع الطلب والنص وحجم البيانات أو قلّل عبارات الإخفاء.','Check the instructions, attachment length and masking phrases.');
+      }
+    }
+    for(const box of [title,terms,...copies])box.oninput=revoke;
+    update.onclick=()=>{revoke();if(checked())status.textContent=t('تمت المراجعة المحلية.','Local check complete.')};
+    agree.onchange=()=>{
+      if(!agree.checked||!current())return revoke();
+      if(checked()){approved=snapshot();allow.disabled=false}
+    };
+    return new Promise(resolve=>{
+      const hide=()=>{if(document.hidden)finish()};
+      const watch=setInterval(()=>{if(!current())finish()},300);
+      function finish(data){
+        if(cancel!==finish)return;
+        cancel=null;clearInterval(watch);
+        document.removeEventListener('visibilitychange',hide);
+        for(const box of [terms,title,...copies])box.value='';
+        approved=undefined;dialog.close();dialog.remove();resolve(data);
+      }
+      cancel=finish;
+      back.onclick=()=>finish();
+      dialog.onclose=()=>finish();
+      dialog.oncancel=e=>{e.preventDefault();finish()};
+      document.addEventListener('visibilitychange',hide);
+      allow.onclick=()=>{
+        if(!dialog.open||!current())return finish();
+        if(!agree.checked||approved!==snapshot())return revoke();
+        const data=checked();
+        if(data)finish(data);
+      };
+      try{document.body.append(dialog);dialog.showModal()}catch{finish()}
+    });
+  }
+  return {mount,reset,invalidate,review,render,get enabled(){return enabled},get revision(){return revision}};
 }

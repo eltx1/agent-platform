@@ -78,6 +78,8 @@ def check(origin, db_path, billing_secret):
         verify.get_by_label("Optional cutoff in UTC").fill(cutoff)
         verify.get_by_role("button", name="Refresh comparison").click()
         expect(verify).to_contain_text("First text P95 change (after minus before) -0.740 s")
+        expect(verify).to_contain_text("Agent stages on the last completed attempt")
+        expect(verify).to_contain_text("To first model request")
         available = verify.get_by_role("button", name="Rescan monthly costs")
         if available.count():
             available.click()

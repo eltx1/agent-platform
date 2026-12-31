@@ -292,7 +292,7 @@ import {healthFeedback} from './lib/quality-policy.mjs';
 import {evaluationLink} from './lib/evaluation-link.mjs';
 import {performanceSchema,performanceReport,observeModel,signals,coverage,reconcileReceipts,affinity} from './lib/model-performance.mjs';
 performanceSchema(db);
-const evalLink=evaluationLink(db,gatewayKey,()=>healthFeedback(db,signals(performanceReport(db))),(facts,roster)=>reconcileReceipts(db,facts,roster));
+const evalLink=evaluationLink(db,gatewayKey,()=>healthFeedback(db,signals(performanceReport(db))),(facts,roster)=>reconcileReceipts(db,facts,roster),product.admin);
 const stages=stageTimings(db);
 const finance=financeCenter(db,{admin:product.admin,live:product.budget.live});
 finance.bind(ai);

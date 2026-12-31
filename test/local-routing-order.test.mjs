@@ -234,3 +234,22 @@ test('the same Cloudflare account behind both keys is not the attested separate 
  db.exec(`UPDATE provider_connections SET provider_specific_data='{"accountId":"abcdef1234567890abcdef1234567890"}' WHERE id='archived'`);
  await pulse();assert.equal(status().secondary,'free-unverified');assert.equal(reserveLab(db),undefined);
 });
+
+test('the prior qualification survives removal of an isolated candidate without exposing content or repeating a call',async t=>{
+ const {db,api,pulse,status}=setup(t);
+ await pulse();await pulse();
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   const job=reserveLab(db);
+   const gap=job.kind==='reasoning'&&job.round===2;
+   finishLab(db,job,{kind:job.kind,round:job.round,score:gap?null:1,ms:20,input:30,output:1,calls:1,priced:0,nanoUSD:0,metered:1,
+     ...(gap?{error:'timeout',details:'not part of the release summary'}:{})});
+   applyRouteOrder(db,new Set());
+ }
+ await pulse();
+ const r=api.status().lab.rollout;
+ assert.equal(r.secondary,'failed');assert.equal(r.passed,23);assert.equal(r.graded,23);
+ assert.deepEqual(r.issues,[{kind:'reasoning',round:2,reason:'timeout'}]);
+ assert.equal(JSON.stringify(r).includes('details'),false);
+ assert.equal(reserveLab(db),undefined);
+ assert.equal(status().secondaryAgent,false);
+});

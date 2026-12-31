@@ -89,14 +89,19 @@ def exercise(origin, database):
         expect(panel).to_contain_text("$0.00018 (79/81)")
         panel.get_by_role("button", name="Enable automatic checks and admission gate").click()
         expect(panel).to_contain_text("Setting change awaiting sync")
+        rollout=dict(revision=1,primary='added',chat=True,agent=True,secondary='failed',
+                     secondaryChat=True,secondaryAgent=False,passed=23,trials=24)
         with sqlite3.connect(database) as db:
-            lab.update(token="b" * 64, holds=[], globalFallback=False, fallbackOff=False)
+            lab.update(token="b" * 64, holds=[], globalFallback=False, fallbackOff=False,rollout=rollout)
             fixture.update(bound="d" * 64, connections=1, canPause=True, usable=["chat"], automatic=True,
                            traffic=dict(ok=12, failed=1, last=now))
             db.execute("UPDATE evaluation_status SET report=?", (json.dumps(dict(lab=lab)),))
         panel.get_by_role("button", name="Refresh", exact=True).click()
         expect(panel).to_contain_text("Emergency fallback for direct calls On")
         expect(panel).to_contain_text("Global fallback after combo failure Off")
+        report=panel.locator('[data-qualification]')
+        expect(panel).to_contain_text('Chat extension · added · Chat + Agent')
+        expect(report).to_have_count(0)  # no inference from legacy aggregate counts
         expect(panel).to_contain_text("successful 12")
         expect(panel.get_by_role("button", name="Test & Evaluate")).to_be_disabled()
         panel.get_by_role("button", name="Pause in combos", exact=True).click()
@@ -139,25 +144,44 @@ def exercise(origin, database):
         chat='Request admission to Chat'
         agent='Request admission to Agent'
         admission=panel.get_by_role("button",name="Request admission to")
+        answer=dict(kind='reasoning',round=2,reason='answer')
+        rollout.update(graded=24,issues=[answer])
         refresh()
+        expect(report).to_contain_text('Full marks 23/24 · Graded 24/24 · Below full marks 1 · Ungraded 0')
+        expect(report).to_contain_text('Reasoning · Round 2 · Answer below full marks')
+        expect(report).to_contain_text('Qualification was not approved')
+        expect(panel).to_contain_text('Additional provider test · failed · Chat')
+        expect(report.get_by_role('button')).to_have_count(0)
         expect(admission).to_have_count(0)  # valid zero tariff, no free-only approval
         with sqlite3.connect(database) as db:
             db.execute("INSERT INTO benchmark_authority VALUES(?,?)",(target,rate))
         fixture.update(automatic=True)
+        rollout.update(graded=23,issues=[dict(kind='tools',round=1,reason='timeout')])
         refresh()
+        expect(report).to_contain_text('Full marks 23/24 · Graded 23/24 · Below full marks 0 · Ungraded 1')
+        expect(report).to_contain_text('Tool call · Round 1 · Ungraded · Response timed out')
         expect(admission).to_have_count(0)
         fixture.update(automatic=False)
         fixture['permit']['until']=now-1
+        rollout.update(passed=22,graded=23,issues=[answer,dict(kind='invoice',round=1,reason='http-429')])
         refresh()
+        expect(report.locator('li')).to_have_count(2)
+        expect(report).to_contain_text('Invoice and payments · Round 1 · Ungraded · HTTP 429')
         expect(admission).to_have_count(0)
         fixture['permit']['until']=expiry
         fixture['run']['agentOk']=False
+        rollout.update(passed=23,graded=23,issues=[dict(kind='invoice',round=1,reason='private-unrecognized-value')])
         refresh()
+        expect(report).to_have_count(0)
+        expect(panel).not_to_contain_text('private-unrecognized-value')
         expect(panel.get_by_role('button',name=agent,exact=True)).to_have_count(0)
         fixture['run']['agentOk']=True
+        rollout.update(graded=23,issues=[answer])
         lab['at']=now-610000
         refresh()
+        expect(report).to_have_count(0)  # inconsistent graded / answer totals
         expect(admission).to_have_count(0)
+        rollout.update(graded=24)
         lab['at']=now
         fixture['admit']=['agent']
         refresh()
@@ -195,6 +219,11 @@ def exercise(origin, database):
         expect(section.get_by_role("button", name="اختبر وقيّم", exact=True)).to_be_visible()
         expect(section.get_by_text("استكمال بعد عطل", exact=True)).to_be_visible()
         arabic = section.locator(".ai-box > details").filter(has=page.locator("summary", has_text="معمل تقييم الموديلات"))
+        detail=arabic.locator('[data-qualification]')
+        expect(detail).to_contain_text('الدرجة الكاملة 23/24')
+        expect(detail).to_contain_text('تحليل مركب · الجولة 2 · إجابة أقل من الدرجة الكاملة')
+        expect(detail).to_contain_text('التأهيل لم يُعتمد')
+        expect(arabic).to_contain_text('نقل مسار الشات · added · Chat + Agent')
         command(arabic,'طلب الإضافة إلى الإيجنت','admitAgent')
         assert 'الإيجنت' in prompts[-1] and fixture['model'] in prompts[-1]
         expect(arabic).to_contain_text('الطلب في الانتظار')

@@ -78,6 +78,52 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
       controls.append(b);
     }
   }
+  // Deployment diagnostics describe the isolated qualification, independent
+  // of the selected inventory row, live membership and admission controls.
+  function qualification({trials,passed,graded,issues,secondary}){
+    if(![trials,passed,graded].every(Number.isSafeInteger)||trials<=0||passed<0||
+       graded<passed||graded>trials||!Array.isArray(issues)||issues.length!==trials-passed||
+       graded!==passed+issues.filter(x=>x?.reason==='answer').length)return;
+    const reasons={
+      answer:tr('إجابة أقل من الدرجة الكاملة','Answer below full marks'),
+      timeout:tr('انتهت مهلة الرد','Response timed out'),
+      transport:tr('تعذّر الاتصال','Transport error'),
+      interrupted:tr('انقطع التنفيذ','Execution interrupted'),
+      identity:tr('تعذّر التحقق من هوية المسار','Route identity check failed'),
+      'not-provisioned':tr('الخدمة غير مهيّأة','Service not provisioned'),
+      unverified:tr('تعذّر التحقق من النتيجة','Unverified result'),
+      removed:tr('أُزيل المسار','Route removed'),
+      stopped:tr('توقف الاختبار','Test stopped'),
+      missing:tr('لا توجد نتيجة قابلة للتقييم','No score recorded')
+    };
+    const list=el('ul'),seen=new Set();
+    for(const issue of issues){
+      const {kind,round,reason}=issue??{};
+      if(typeof kind!=='string'||!Object.hasOwn(label,kind)||![1,2,3].includes(round)||
+         typeof reason!=='string'||seen.has(kind+round))return;
+      seen.add(kind+round);
+      const cause=Object.hasOwn(reasons,reason)?reasons[reason]:
+        /^http-[1-5]\d\d$/.test(reason)?'HTTP '+reason.slice(5):null;
+      if(!cause)return;
+      const detail=reason==='answer'?cause:tr('بدون تقييم','Ungraded')+' · '+cause;
+      list.append(el('li',label[kind]+' · '+tr('الجولة ','Round ')+round+' · '+detail));
+    }
+    const report=el('div',null,'suite-panel');
+    report.dataset.qualification='';
+    report.append(el('strong',tr('آخر اختبار تأهيل معزول','Last isolated qualification')),
+      el('p',tr('الدرجة الكاملة ','Full marks ')+passed+'/'+trials+' · '+tr('محاولات لها تقييم ','Graded ')+graded+'/'+trials+
+        ' · '+tr('أقل من الدرجة الكاملة ','Below full marks ')+(graded-passed)+' · '+tr('بدون تقييم ','Ungraded ')+(trials-graded)));
+    if(issues.length)report.append(list);
+    if(['queued','testing','pending'].includes(secondary))
+      report.append(el('small',tr('الاختبار لسه مستمر. الأرقام تخص المحاولات المسجّلة حتى الآن.','Qualification in progress. Counts cover recorded trials so far.')));
+    else{
+      if(['failed','gated','blocked','rejected'].includes(secondary))
+        report.append(el('strong',tr('التأهيل لم يُعتمد.','Qualification was not approved.'),'attention'));
+      report.append(el('small',tr('لكل قناة شروط نجاح ومهارات مطلوبة وضوابط قبول. راجع العضوية الحالية أعلاه لمعرفة المسارات المفعّلة.',
+        'Each channel has its own thresholds, required skills and admission rules. Check current membership above for active routes.')));
+    }
+    routing.append(report);
+  }
   function comboInfo(row,stale){
     clearTimeout(expiry);
     routing.replaceChildren();archived.replaceChildren();
@@ -104,6 +150,7 @@ export function benchmarkLab({section,el,tr,request,active,lab}){
         el('p',tr('نقل مسار الشات','Chat extension')+' · '+r.primary+' · '+pools(r.chat,r.agent)),
         el('p',tr('اختبار المزوّد الإضافي','Additional provider test')+' · '+r.secondary+' · '+pools(r.secondaryChat,r.secondaryAgent)+
           ' · '+r.passed+'/'+r.trials+' '+tr('محاولة ناجحة','trials passed')));
+      qualification(r);
     }
     function control(item,restore){
       const b=el('button',restore?tr('استعادة في الكومبو','Restore to combos'):tr('إيقاف مؤقت في الكومبو','Pause in combos'));

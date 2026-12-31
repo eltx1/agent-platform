@@ -139,3 +139,24 @@ identity on each dispatch, stops on mismatch, and removes only the unchanged
 temporary entry. A disallowed API key is never expanded. A test of an
 existing member leaves its Chat assignment intact. An Agent addition needs
 its own passing grades.
+
+### Read the last isolated qualification
+
+Under **Latest deployment routing check**, the two routing lines show the recorded decisions and current Chat and Agent membership. **Last isolated qualification** explains the additional provider’s isolated run. Selecting another model changes the regular benchmark panel independently.
+
+| Count | Interpretation |
+| --- | --- |
+| Full marks | Trials awarded the maximum score |
+| Graded | All trials with a score, including partial credit and zero |
+| Below full marks | Graded trials that missed the maximum |
+| Ungraded | Trials with no reliable score |
+
+For example, 23 full marks in 24 trials can mean either 24 graded answers with one below full marks, or 23 graded answers and one ungraded trial. The list identifies each affected check, round and reason. A timeout, transport error, HTTP status or missing grade leaves the quality of that answer unknown. The evaluator reports the overall decision separately. Required skills, evidence coverage, channel thresholds and routing policy can prevent admission even with many perfect scores.
+
+While testing is in progress, counts cover recorded trials only. Older snapshots and inconsistent breakdowns retain the routing summary without the detailed list. The diagnostics contain no account identifiers, prompts or answers. Viewing them makes no model call and starts no retry.
+
+### قراءة آخر اختبار تأهيل معزول
+
+تحت **آخر فحص للتوجيه بعد النشر** راجع قرار الفحص وعضوية الشات والإيجنت الحالية. تفاصيل الاختبار المعزول تخص المزوّد الإضافي. لو ٢٣ من ٢٤ محاولة جابت الدرجة الكاملة، راجع عدد المحاولات اللي لها تقييم. لو اتقيّمت الـ٢٤ كلها، يبقى فيه إجابة أقل من الدرجة الكاملة. لو اتقيّمت ٢٣ فقط، يبقى فيه محاولة من غير تقييم. هتلاقي اسم الاختبار والجولة والسبب لكل حالة.
+
+انتهاء المهلة أو انقطاع الاتصال ما يثبتش إن الإجابة غلط. قرار القبول بيتحدد حسب شروط القناة والمهارات المطلوبة وضوابط التوجيه. لو البيانات التفصيلية قديمة أو غير متسقة، هيفضل ملخص التوجيه ظاهر. فتح التفاصيل ما بيشغّلش الاختبار من جديد.

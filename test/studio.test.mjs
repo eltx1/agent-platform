@@ -175,3 +175,22 @@ test('legacy notes, names and past answers containing credentials stay out of pr
   db.prepare("UPDATE projects SET memory='secret=old' WHERE id=?").run(id);
   assert.throws(()=>desk.write('a',preview),/unsafe_memory/);
 });
+
+test('repeat uses only a completed owned task, deduplicates submission and stops on uncertain effects',t=>{
+ const {desk,db,now,tick}=setup(t);
+ const {id}=desk.write('a',{action:'start',request:'sample',role:'coding',title:'Review files'});
+ const cmd={action:'repeat',source:id,role:'coding',request:'repeat-operation',due:now()+1000,period:3600000,title:'Check source changes'};
+ assert.throws(()=>desk.write('a',cmd),{status:404});
+ db.prepare("UPDATE agent_jobs SET state='complete' WHERE id=?").run(id);
+ assert.equal(desk.list('a').repeatable[0].title,'Review files');
+ assert.throws(()=>desk.write('b',cmd),{status:404});
+ const routine=desk.write('a',cmd);
+ assert.deepEqual(desk.write('a',cmd),routine);
+ assert.throws(()=>desk.write('a',{...cmd,title:'Post changes'}),{status:409});
+ tick(1001);const last=desk.list('a').routines[0].last;assert.ok(last);
+ db.prepare("UPDATE agent_jobs SET state='uncertain' WHERE id=?").run(last);
+ tick(3600000);assert.equal(desk.list('a').routines[0].reason,'review');
+ assert.throws(()=>desk.write('a',{action:'resume',id:routine.id}),{status:409});
+ desk.write('a',{action:'resume',id:routine.id,checked:last});
+ assert.equal(desk.list('a').routines[0].active,1);
+});

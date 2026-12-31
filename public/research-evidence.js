@@ -177,3 +177,28 @@ export function reportText(answer,sources,review,ar=false){
   for(const h of review.quotes)note(h,t('اقتباس لم نجده في المقتطفات','Quote absent from cited excerpts'),'['+h.ids.join(', ')+'] '+h.text);
   return lines.join('\n').replace(/[\u202a-\u202e\u2066-\u2069]/gu,'');
 }
+
+// Candidate disagreements require the same nearby subject and unit on two
+// domains. Keep the quotes, dates and source positions for human review.
+export function possibleDisagreements(rows){
+ const seen=new Map(),flags=[],used=new Set();
+ for(const [index,r] of rows.slice(0,24).entries()){
+  const url=URL.parse(r.url);
+  if(!url||!/^https?:$/.test(url.protocol)||typeof r.text!=='string')continue;
+  const domain=url.hostname.replace(/^www\./,'');
+  for(const raw of r.text.slice(0,9000).split(/[\n!؟;؛]+|\.\s+/u)){
+   const line=raw.trim().normalize('NFKC').replace(/[٠-٩]/gu,x=>x.charCodeAt(0)-1632).replace(/[٫]/g,'.').replace(/[٪]/g,'%');
+   const m=/^(.{3,110}?)\s*([+-]?\d+(?:\.\d+)?)\s*(%|usd|eur|egp|gb|kg|دولار|جنيه|كجم|مليون|billion|million)(?=$|[\s,،.])/iu.exec(line);
+   if(!m)continue;
+   const subject=m[1].toLowerCase().replace(/(?:\bis|\bwas|بلغت?|تبلغ|يساوي|يعادل)\s*$/u,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+   if(subject.length<3||!/\p{L}/u.test(subject)||!Number.isFinite(+m[2]))continue;
+   const key=subject+'|'+m[3].toLowerCase(),v={domain,index,value:+m[2],quote:raw.trim().slice(0,190),date:r.date||''};
+   const old=seen.get(key);
+   if(old&&old.domain!==domain&&old.value!==v.value&&!used.has(key)){
+    used.add(key);flags.push([old,v]);if(flags.length===5)return flags;
+   }
+   if(!old)seen.set(key,v);
+  }
+ }
+ return flags;
+}

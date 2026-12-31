@@ -279,3 +279,14 @@ test('a stale image catalog never causes a silent switch to a volunteer queue or
     return Response.json({data:[{b64_json:png.toString('base64')}]});
   }).generate('image',route,'port',AbortSignal.timeout(3000));
 });
+
+test('restricted plans reject unpriced media before any dispatch and hide unavailable actions',async t=>{
+  const {media,db,product,start,calls}=fixture(t);
+  db.prepare('INSERT INTO free_plans(plan) VALUES(?)').run(product.entitlement('a').code);
+  const status=await media.list(a);
+  assert.equal(status.available.image,false);
+  assert.equal(status.remaining.video,0);
+  await assert.rejects(start(data()),{status:403});
+  assert.equal(calls.length,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM creations').get().n,0);
+});

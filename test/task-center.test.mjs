@@ -50,10 +50,14 @@ test('notifications never include review contents, and stale reads do not hide n
   assert.equal(list('b',read).read,false);
   assert.equal(list('a',read).read,true);
   assert.equal(unread(),1);
+  assert.equal(list('a',{view:'badge'}).approvals,1);
+  assert.equal(list('a',{view:'badge'}).nextDeadline,300);
   db.exec("UPDATE task_reviews SET id='new' WHERE job='two'");
   assert.equal(list('a',read).read,false);assert.equal(unread(),2);
   db.exec("UPDATE task_reviews SET expires=249");
   assert.equal(unread(),1);
+  assert.equal(list('a',{view:'badge'}).approvals,0);
+  assert.equal(list('a',{view:'badge'}).nextDeadline,null);
   db.exec("UPDATE agent_jobs SET state='paused',updated=255 WHERE id='two'");
   assert.equal(list('a',{view:'paused'}).items[0].id,'two');
   assert.equal(unread(),2);
@@ -188,4 +192,35 @@ test('long spoken explanations reach both native bridges intact without cutting 
   assert.equal(parts.join(''),text);
   const words='مراجعة '.repeat(180).trim();
   assert.equal(taskPhrases(words).join(' '),words);
+});
+
+test('passed review filter is scoped to completed jobs and tolerates partial migrations',t=>{
+  const db=sandbox(t),before=taskCenter(db,()=>250);
+  assert.deepEqual(before('a',{view:'verified'}).items,[]);
+  db.exec(`CREATE TABLE agent_verification(job PRIMARY KEY,report);
+    INSERT INTO agent_verification VALUES('one','{"passed":true,"secret":"PROOF"}'),
+      ('other','{"passed":true}'),('two','{"passed":true}')`);
+  const list=taskCenter(db,()=>250);
+  const rows=()=>list('a',{view:'verified'}).items;
+  assert.deepEqual(rows().map(r=>r.id),['one']);
+  assert.equal(rows()[0].verified,1);
+  assert.doesNotMatch(JSON.stringify(rows()),/PROOF/);
+  for(const report of ['malformed','{"passed":false}','{"passed":1}','{"passed":"true"}']){
+    db.prepare("UPDATE agent_verification SET report=? WHERE job='one'").run(report);
+    assert.deepEqual(rows(),[]);
+  }
+});
+
+test('approval queue ranks active decisions by deadline before recency, across cursors',t=>{
+  const db=sandbox(t),list=taskCenter(db,()=>250);
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<32)
+      INSERT INTO work SELECT 'j'||i,'a','agent','report',i FROM n;
+    INSERT INTO task_reviews SELECT 'r.'||id,id,user,'tool',created,250+created,'pending','SECRET'
+      FROM work WHERE id LIKE 'j%'`);
+  for(const view of ['attention','approvals']){
+    const first=list('a',{view}),second=list('a',{view,before:first.next});
+    const items=first.items.concat(second.items);
+    assert.deepEqual(items.map(x=>x.reviewExpires),[...Array.from({length:32},(_,i)=>251+i),300]);
+    assert.doesNotMatch(JSON.stringify(items),/SECRET/);
+  }
 });

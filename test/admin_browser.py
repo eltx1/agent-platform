@@ -172,6 +172,20 @@ with sync_playwright() as p:
             ('cost-fixture-free', 'browser-test-owner', 'starter', 'agent', 'Fixture', 'free-fixture', 25, 8, 0, int(time()*1000))
         ])
     section.get_by_role('button', name='AI & costs', exact=True).click()
+    assert user.post('/api/admin/runtime', data={'action':'list'}).status == 403
+    section.get_by_text('Runtime policy by plan',exact=True).click()
+    runtime=section.locator('details').filter(has_text='Runtime policy by plan').last
+    slots=runtime.get_by_label('Concurrent jobs',exact=True)
+    old_slots=slots.input_value()
+    slots.fill('5')
+    runtime.get_by_text('Save plan policy').click()
+    expect(runtime.get_by_text('Changes saved',exact=True)).to_be_visible()
+    expect(slots).to_have_value('5')
+    slots.fill(old_slots)
+    with page.expect_response(lambda r: r.url.endswith('/api/admin/runtime')) as write_policy:
+        runtime.get_by_text('Save plan policy').click()
+    assert write_policy.value.ok
+    section.get_by_text('Runtime policy by plan',exact=True).click()
     expect(section.get_by_text('Partial margin', exact=False).first).to_be_visible()
     expect(section.locator('.ai-stats > div').filter(has_text='Partial margin').first.locator('strong')).to_have_text('Pending')
     expect(section.get_by_text('Routes with unknown cost', exact=True)).to_be_visible()

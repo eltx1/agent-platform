@@ -154,5 +154,30 @@ with sync_playwright() as pw:
     page.locator('#openBrowser').evaluate("el=>el.dispatchEvent(new CustomEvent('preview-task',{detail:'job-a'}))")
     expect(screen.locator('img')).to_be_visible()
     assert calls.count('watch')==count+1
+    # A server response after the viewer tab is hidden must not open a
+    # private session or send a stop or resume on the user's behalf.
+    pending=[]
+    def defer(route):
+        data=route.request.post_data_json
+        if data['action']=='handoff':
+            assert data=={'action':'handoff','binding':'fixture','task':'job-a','attempt':123}
+            pending.append(route)
+        else:
+            route.fallback()
+    page.route('**/api/browser',defer)
+    before=calls.count('private')
+    with page.expect_request(lambda r:r.url.endswith('/api/browser') and r.post_data_json.get('action')=='handoff'):
+        handoff.click()
+    page.evaluate("""() => {
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    expect(status).to_contain_text('Handoff interrupted')
+    assert len(pending)==1
+    with page.expect_response(lambda r:r.url.endswith('/api/browser')):
+        pending[0].fulfill(json={'mode':'off','paused':True})
+    page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+    expect(status).to_contain_text('Handoff interrupted')
+    assert calls.count('private')==before
     assert not errors,errors
     browser.close()

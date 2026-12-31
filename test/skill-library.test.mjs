@@ -242,7 +242,8 @@ for(const language of ['ar','en'])test('workspace and admin library, safe review
   const request=async(url,data)=>{
     calls.push({url,data});
     if(['queue','search'].includes(data.action))return {items:[item],after:null};
-    if(['inspect','review'].includes(data.action))return item;
+    if(['inspect','review'].includes(data.action))return {...item,comparison:{scope:data.action==='inspect'?'installed':'published',
+      version:'0.9.0',sha,identical:false,line:2,before:'<img onerror=bad>',after:'Line',beforeLines:1,afterLines:1}};
     if(data.action==='acp')return {id};
     throw Error();
   };
@@ -255,6 +256,8 @@ for(const language of ['ar','en'])test('workspace and admin library, safe review
   await button(root,tr('بحث في ClawHub','Search ClawHub')).onclick();
   await button(root,tr('فحص الإصدار','Inspect release')).onclick();
   assert.ok(root.all().some(n=>n.readOnly&&n.value===item.body));
+  assert.ok(root.all().some(n=>n.readOnly&&n.value==='<img onerror=bad>'));
+  assert.ok(root.all().some(n=>n.tag==='summary'&&n.textContent.includes('0.9.0')));
   assert.equal(root.all().some(n=>['img','svg'].includes(n.tag)),false);
   await button(admin,tr('عرض الطلبات والصلاحيات','View requests and approvals')).onclick();
   await button(admin,'@writer/writing-guide · 1.0.2').onclick();
@@ -509,4 +512,51 @@ test('private votes never leak into public scores or survive removal, and stale 
   await call({...vote,id:copy.id});
   await call({action:'remove',id:copy.id});
   assert.equal(db.prepare('SELECT count(*) n FROM skill_ratings WHERE guide=?').get(copy.id).n,0);
+});
+
+test('review compares the current owner’s installed version and only the public baseline for an operator',async t=>{
+  const snapshot=(version,body)=>({...descriptor,version,body,sha:createHash('sha256').update(body).digest('hex')});
+  const first=snapshot('1.0.0','header\nprivate baseline\nfooter');
+  const next=snapshot('2.0.0','header\nnew line\nnew paragraph\nfooter');
+  let release=first;
+  const {call,admin,b}=fixture(t,{inspect:async()=>release});
+  const request=async({body,...pin})=>call({...pin,action:'request'});
+  const inspect=({version})=>({action:'inspect',...descriptor,version});
+  const saved=await request(first);
+  admin({action:'approve',id:saved.id,sha:first.sha});
+  await call({action:'install',id:saved.id,sha:first.sha});
+  release=next;
+  assert.equal((await call(inspect(next),b)).comparison,undefined);
+  const preview=await call(inspect(next));
+  assert.deepEqual(preview.comparison,{scope:'installed',version:first.version,sha:first.sha,identical:false,
+    line:2,before:'private baseline',after:'new line\nnew paragraph',beforeLines:1,afterLines:2});
+  const newer=await request(next);
+  assert.deepEqual((await call({action:'read',id:newer.id})).comparison,preview.comparison);
+  await assert.rejects(call({action:'read',id:newer.id},b),/stale/);
+  assert.equal(admin({action:'review',id:newer.id}).comparison,undefined);
+  admin({action:'publish',id:saved.id,sha:first.sha});
+  assert.equal(admin({action:'review',id:newer.id}).comparison.scope,'published');
+  assert.equal((await call({action:'guide',id:saved.id})).body,first.body);
+  assert.equal((await call({action:'catalog'})).items.some(x=>x.id===newer.id),false);
+  release=snapshot(first.version,'replacement');
+  await assert.rejects(call(inspect(first)),/skill_republished/);
+  await assert.rejects(request(release),/skill_republished/);
+  assert.equal((await call({action:'guide',id:saved.id})).body,first.body);
+});
+
+test('approval and installation recheck stored bytes, including after an earlier preview, without preventing revocation',async t=>{
+  const {call,admin,db}=fixture(t);
+  const {id}=await call({action:'request',...descriptor,sha});
+  const change=body=>db.prepare('UPDATE member_skills SET body=? WHERE id=?').run(body,id);
+  assert.equal(admin({action:'review',id}).body,guide);
+  change('wrong');
+  const bad=admin({action:'review',id});
+  assert.equal(bad.changed,true);assert.equal(bad.body,'');
+  assert.throws(()=>admin({action:'approve',id,sha}),/stale/);
+  await assert.rejects(call({action:'read',id}),/stale/);
+  change(guide);admin({action:'approve',id,sha});
+  change('wrong');
+  await assert.rejects(call({action:'install',id,sha}),/stale/);
+  assert.throws(()=>admin({action:'publish',id,sha}),/stale/);
+  assert.equal(admin({action:'revoke',id,sha}).state,'revoked');
 });

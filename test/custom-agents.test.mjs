@@ -390,3 +390,51 @@ test('concurrent assistant load keeps private inputs, tool grants, results and q
   t.diagnostic(JSON.stringify({users:users.length,assistants:count('custom_agents'),jobs:tasks.length,lookups:calls.length,
     peakLookups,peakTurns,conflicts,capRejected,quotaReceipts:usage()}));
 });
+
+test('style history belongs to the profile owner and restores as a new revision without old tools or files',async t=>{
+  const {call,db,panel,owner,other,revoke,usage}=fixture(t);
+  const original=await call(create({tools:['web_fetch']}));
+  const edited=await call(update(original,{name:'New style',personality:'Short',files:[],tools:[]}));
+  const history={action:'styles',...edited};
+  const old=await panel().action({id:owner},history,()=>true);
+  assert.equal(old.items.length,1);assert.equal(old.items[0].revision,1);
+  assert.equal(old.items[0].specialty,profile.specialty);
+  assert.doesNotMatch(JSON.stringify(old),/PRIVATE|source.md|web_fetch|request|tools|files/);
+  const restore={action:'restoreStyle',...edited,from:1,confirm:true};
+  for(const d of [history,restore,{action:'clearStyles',...edited,confirm:true}]){
+    await assert.rejects(call(d,other),/not_found/);
+    await assert.rejects(call(d,owner,()=>false),/forbidden/);
+  }
+  await assert.rejects(call({...restore,confirm:false}),/invalid/);
+  await assert.rejects(call({...restore,files:profile.files}),/invalid/);
+  revoke();
+  const restored=await call(restore);
+  assert.equal(restored.revision,3);
+  for(const d of [restore,history,run(edited)])await assert.rejects(call(d),/stale/);
+  const current=await call({action:'read',id:restored.id});
+  assert.equal(current.name,profile.name);assert.equal(current.personality,profile.personality);
+  assert.deepEqual(current.tools,[]);assert.deepEqual(current.files,[]);
+  assert.equal(usage(),0);
+  assert.deepEqual((await call({action:'styles',...restored})).items.map(x=>x.revision),[2,1]);
+  await call({action:'clearStyles',...restored,confirm:true});
+  await assert.rejects(call({...restore,...restored}),/not_found/);
+  const latest=await call(update(restored,{name:'After purge',files:[]}));
+  await call({action:'delete',...latest,confirm:true});
+  assert.equal(db.prepare('SELECT count(*) n FROM custom_agent_styles').get().n,0);
+});
+
+test('style revisions rotate without saving file-only edits and restoring expires pending approvals',async t=>{
+  const {call,db}=fixture(t);
+  const previous=process.env.LORD_ASSISTANT_STYLE_HISTORY;
+  process.env.LORD_ASSISTANT_STYLE_HISTORY='2';
+  t.after(()=>{if(previous==null)delete process.env.LORD_ASSISTANT_STYLE_HISTORY;else process.env.LORD_ASSISTANT_STYLE_HISTORY=previous});
+  let ref=await call(create());
+  ref=await call(update(ref,{files:[]}));
+  assert.deepEqual((await call({action:'styles',...ref})).items,[]);
+  for(const name of ['V3','V4','V5'])ref=await call(update(ref,{name,files:[]}));
+  assert.deepEqual((await call({action:'styles',...ref})).items.map(x=>x.revision),[4,3]);
+  const task=await call(run(ref,{title:'Deploy this code'}));
+  assert.equal(task.review,true);
+  await call({action:'restoreStyle',...ref,from:3,confirm:true});
+  assert.equal(db.prepare('SELECT state FROM task_reviews WHERE job=?').get(task.id).state,'expired');
+});

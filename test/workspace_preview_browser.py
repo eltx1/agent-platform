@@ -46,6 +46,11 @@ def check_live_workspace(browser, origin):
     expect(button("Reconnect")).to_be_visible()
     expect(take).to_be_disabled()
     button("Reconnect").click()
+    page.evaluate("reply({preparing:true,frame:null})")
+    expect(take).to_be_enabled()
+    # A preparation reply must not indefinitely authorize taking control.
+    # Leave the next poll in flight and let the last status expire.
+    expect(take).to_be_disabled(timeout=7500)
     page.evaluate("reply()")
     expect(take).to_be_enabled()
     expect(frame).to_be_visible()
@@ -72,3 +77,56 @@ def check_live_workspace(browser, origin):
     assert not errors, errors
     page.close()
     print("PASS preview privacy, stale frames, review lock, owner checks, team usage and bound handoff")
+    check_review_receipt(browser, origin)
+
+
+def check_review_receipt(browser, origin):
+    import json
+    page = browser.new_page(service_workers="block", viewport={"width":375, "height":810})
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    url = origin+"/receipt-fixture"
+    page.route(url, lambda route: route.fulfill(content_type="text/html", body='<button id="runsButton"></button>'))
+    page.goto(url)
+    page.evaluate("""async () => {
+        const {agentRuns}=await import('/agent-runs.js');
+        const result='خاص للإختبار';
+        const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(result));
+        const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+        const now=Date.now();
+        window.task={id:'test',title:'Fixture',format:'txt',result,created:now,state:'complete',
+            events:[{created:now,state:'complete'}],activity:[],
+            verification:{passed:true,checks:[true],evidence:{},resultSha256:hash,checkedAt:now,spans:[[0,3]]}};
+        window.actions=[];
+        window.runs=agentRuns({lang:()=>'en',owner:()=>'member',enabled:()=>true,
+          report:e=>{throw e},capabilities:()=>({user:{handle:'member'}}),
+          request:async(path,data)=>{
+            if(path.startsWith('/api/agent/run'))return structuredClone(task);
+            if(path==='/api/agent/center')return {items:[],unread:0};
+            actions.push({path,data});
+          }});
+        await runs.open(task.id);
+    }""")
+    dialog=page.locator("dialog.agent-runs")
+    dialog.get_by_text("Review evidence", exact=True).click()
+    expect(dialog.get_by_text("خاص", exact=True)).to_be_visible()
+    with page.expect_download() as result:
+        dialog.get_by_role("button", name="Download review receipt").click()
+    data=json.loads(result.value.path().read_text())
+    assert data["checkSpansUtf16"]==[[0,3]] and "خاص" not in str(data)
+    page.evaluate("task.result='Changed';runs.open(task.id)")
+    expect(dialog.get_by_text("Review evidence", exact=True)).to_have_count(0)
+    page.evaluate("""async()=>{
+        task.state='running';task.result='';delete task.verification;
+        task.review={id:'expiry',detail:'Example action',expires:Date.now()+1000};
+        await runs.open(task.id);
+    }""")
+    approve=dialog.get_by_role("button",name="Approve once")
+    expect(approve).to_be_enabled()
+    expect(approve).to_be_disabled()
+    expect(dialog.get_by_text("Decision expired",exact=True)).to_be_visible()
+    assert not page.evaluate("actions")
+    assert not errors,errors
+    page.close()
+    print("PASS review receipt, visible-result binding and approval expiry")

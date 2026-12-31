@@ -234,3 +234,21 @@ test('expired guided reads offer a fresh draft only to the owner and only for st
   assert.equal(jobs.detail('a',id).canPreparePageRead,undefined);
   assert.equal(usage('a'),0);
 });
+
+import {verifiedReceipt} from '../public/agent-runs.js';
+import {createHash} from 'node:crypto';
+
+test('review receipt binds to the exact visible answer, allowlists metadata and excludes personal data',async()=>{
+  const result='نص خاص 🧾',resultSha256=createHash('sha256').update(result).digest('hex');
+  const verification={passed:true,checks:[true],repaired:true,resultSha256,checkedAt:12345,
+    spans:[[0,2]],evidence:{json:true,file:'SECRET',columns:3,lookup:'SECRET',noTools:true}};
+  const task={id:'SECRET',title:'SECRET',result,verification,state:'complete'};
+  const receipt=await verifiedReceipt(task);
+  assert.equal(receipt.sha256,resultSha256);
+  assert.deepEqual(receipt.evidence,{json:true,columns:3,noTools:true});
+  assert.deepEqual(receipt.checkSpansUtf16,[[0,2]]);
+  assert.doesNotMatch(JSON.stringify(receipt),/SECRET|نص|خاص/);
+  for(const change of [{result:result+' '},{state:'paused'},{verification:{...verification,checks:[false]}},
+    {verification:{...verification,passed:false}},{verification:{...verification,resultSha256:undefined}}])
+    assert.equal(await verifiedReceipt({...task,...change}),undefined);
+});

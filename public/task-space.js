@@ -359,14 +359,16 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
               tr('في انتظار سطح المكتب','Waiting for desktop');
         }else{
           frame.src='data:image/png;base64,'+shot.frame;frame.hidden=false;zoom.disabled=false;
-          clearTimeout(expiry);
-          expiry=setTimeout(()=>{
-            if(!current())return;
-            clear();take.disabled=true;
-            info.textContent=tr('بانتظار صورة حديثة…','Waiting for a fresh frame…');
-          },4200);
           info.textContent=tr('عرض فقط · التحديث الأخير ','Read only · Last frame ')+new Date().toLocaleTimeString(lang());
         }
+        // A withheld or preparing reply can still bind a legitimate turn.
+        // Expire its takeover permission just as quickly as an old frame.
+        clearTimeout(expiry);
+        expiry=setTimeout(()=>{
+          if(!current())return;
+          clear();take.disabled=true;
+          info.textContent=tr('بانتظار تحديث من المتصفح…','Waiting for a fresh browser update…');
+        },4200);
         watchTimer=setTimeout(tick,1650);
       }catch{
         if(!fresh(seq))return;
@@ -411,7 +413,8 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
     label.textContent=state(job.state);
     if(!capabilities().voice&&foot.childElementCount){stopVoice();turns=[];question=submit=repeat=listen=locale=cutIn=local=null;foot.replaceChildren()}
     const shape=JSON.stringify([selected,job.state,job.review?.id,job.control?.stopping,job.independent,selected==='browser'?[capabilities().browserBinding,capabilities().privateBrowserLive,job.phases?.attempt]:
-      [job.activity,job.commands,savedPythonCheck(job),job.office,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,job.github?.state]]);
+      [job.activity,job.commands,savedPythonCheck(job),job.office,job.stagedFiles,job.control?.parts,job.tokenUsage,job.control?.checkpoint,
+        job.phases?.returned,job.verification?.checkedAt,job.github?.state]]);
     if(shape===lastShape){if(selected==='browser')browserLog(job);return}
     const scroll=body.scrollTop;
     if(selected==='browser'){generation++;clearWatch?.();clearWatch=null;clearTimeout(watchTimer);stopVoice()}
@@ -423,9 +426,17 @@ export function taskSpace({tr,lang,get,capabilities,request,milestone,state,voic
     };
     if(selected==='browser')viewer(job);
     if(selected==='activity'){
+      const last=job.control?.checkpoint;
+      const stage={draft:tr('حفظنا المسودة','Draft saved'),requirements:tr('حفظنا المتطلبات','Requirements saved'),
+        checked:tr('حفظنا نتيجة الفحص','Output checks saved'),repair:tr('حفظنا التصحيح','Correction saved')}[last?.stage];
       const steps=[...job.events.map(e=>[e.created,state(e.state)]),...(job.activity||[]).map(e=>[e.created,milestone(e)])]
         .filter(x=>x[1]).sort((a,b)=>b[0]-a[0]);
       if(job.review)body.append(action(tr('راجع الخطوة','Review action'),()=>{close();document.querySelector('.run-approval')?.scrollIntoView({block:'center'})}));
+      if(stage)row(stage,new Date(last.saved).toLocaleTimeString(lang()));
+      if(job.state==='running'&&job.phases?.returned&&!job.review)
+        note(tr('وصل الرد. بنراجع النتيجة قبل تسليمها.','Response received. Reviewing the result before delivery.'));
+      if(job.state==='complete'&&job.verification?.passed&&job.verification.checkedAt)
+        row(tr('اجتازت المراجعة','Passed review'),new Date(job.verification.checkedAt).toLocaleTimeString(lang()));
       if(job.tokenUsage)row(tr('الاستهلاك','Tokens'),job.tokenUsage.tokens.toLocaleString(lang()));
       for(const [stamp,value] of steps)row(value,new Date(stamp).toLocaleTimeString(lang()));
     }

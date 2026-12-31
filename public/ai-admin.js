@@ -1,3 +1,4 @@
+import {runtimePanel} from './runtime-policy.js';
 // All rates, including optional long tiers, come from supplied evidence.
 // Cache reads and writes are disjoint portions of total input.
 export function compareRequest(reference,{input,cached,write30=0,write12=0,output}){
@@ -51,6 +52,7 @@ export async function aiAdmin({root,request,tr,notify,active,openTariffs},month=
    const tile=el('div',label);tile.append(el('strong',value));stats.append(tile);
  }
  box.append(el('p',tr('الشهر بتوقيت UTC. طلبات مسعّرة ','UTC month. Priced calls ')+(totalCalls-t.unpriced)+' / '+totalCalls+
+   tr(' · تكاليف مطابقة من OmniRoute ',' · Matched OmniRoute costs ')+d.usage.reduce((n,x)=>n+(x.omni||0),0)+
    tr(' · مهام بدون قياس ',' · Unmetered tasks ')+t.tasks+tr(' · إيصالات بلا قيد ',' · Unmatched receipts ')+(f.missing??0)+
    tr(' · قياسات قديمة مقربة ',' · Legacy rounded calls ')+(f.legacy??0),'muted'));
  if(f.missingFees)box.append(el('p',tr('الهامش في انتظار رسوم الدفع. راجع مطابقة كشف الشهر. عدد الدفعات الناقصة ','Margin awaits payment fees. Open monthly statement reconciliation. Missing payments ')+f.missingFees,'attention'));
@@ -76,6 +78,7 @@ export async function aiAdmin({root,request,tr,notify,active,openTariffs},month=
  }
  financePanel({box,request,tr,notify,active,month:d.month,models:d.models,reload});
  qualityPanel({section,el,tr,request,active,report:d,reload,openTariffs});
+ runtimePanel({section,el,tr,request,active});
  benchmarkLab({section,el,tr,request,active,lab:d.catalogAudit?.lab});
  const timing=section(tr('سرعة أول نص في الشات','Time to first chat text'),true);
  const timings=el('div',null,'ai-stats'),seconds=x=>x==null?'—':(x/1000).toFixed(2)+(tr(' ث',' s'));

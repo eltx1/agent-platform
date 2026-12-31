@@ -363,3 +363,52 @@ test('a reviewer cannot approve an unusable Studio app or an invented record',as
     assert.equal((await run(item)).report.passed,false);
   }
 });
+
+test('valid JSON fence is removed without reserializing numbers or trusting prose',async()=>{
+  const text='{"value":9007199254740993}';
+  const raw='\x60\x60\x60json\n'+text+'\n\x60\x60\x60';
+  const input={...base,title:'JSON فقط',raw};
+  const v=await verifyResult({...input,ask:scripted(plan,pass(text))});
+  assert.equal(v.result,text);
+  assert.equal(v.report.repaired,true);
+  assert.deepEqual(v.report.spans,[[0,text.length]]);
+  const bad=await verifyResult({...input,raw:'summary\n'+raw,ask:scripted(plan,pass(text))});
+  assert.equal(bad.report.passed,false);
+  const rejected=await verifyResult({...input,ask:scripted(plan,pass('absent'))});
+  assert.equal(rejected.report.passed,false);
+});
+
+test('one edit-only fallback handles missing substitutions and requires a fresh audit',async()=>{
+  const phases=[],saved=[];
+  const audit=ok=>({covered:true,checks:[{id:0,ok:true,quote:'first'},{id:1,ok,quote:ok?'second':''}],edits:[]});
+  const input={...base,title:'List first and second',raw:'first only',repairMissing:true,
+    checkpoint:(stage,value)=>saved.push({stage,value})};
+  const ask=async(system,data,phase)=>{
+    phases.push(phase);
+    if(phase==='plan')return JSON.stringify({requirements:['first','second']});
+    if(phase==='repair'){
+      assert.deepEqual(data.targets,[{id:1,requirement:'second'}]);
+      assert.deepEqual(data.preserve,['first']);
+      assert.equal(data.reference,undefined);
+      assert.ok(saved.at(-1).value.editorRequested);
+      return JSON.stringify({edits:[{id:1,from:'only',to:'second'}]});
+    }
+    return JSON.stringify(audit(data.deliverable==='first second'));
+  };
+  const good=await verifyResult({...input,ask});
+  assert.equal(good.result,'first second');
+  assert.deepEqual(good.report.spans,[[0,5],[6,6]]);
+  assert.deepEqual(phases.splice(0),['plan','review','repair','review']);
+  const previous=saved.find(x=>x.value.editorRequested&&!x.value.repaired).value;
+  const lost=await verifyResult({...input,ask,saved:previous});
+  assert.equal(lost.report.passed,false);
+  assert.deepEqual(phases.splice(0),['review']);
+  for(const blocked of [{assistantTool:'none'},{browserProof:{snapshot:'secret'}},{reference:'secret'},{direction:'secret'}]){
+    const v=await verifyResult({...input,...blocked,ask});
+    assert.equal(v.report.passed,false);
+    assert.deepEqual(phases.splice(0),['plan','review']);
+  }
+  const rejected=await verifyResult({...input,ask:scripted({requirements:['first','second']},audit(false),
+    {edits:[{id:1,from:'only',to:'second'}]},audit(false))});
+  assert.equal(rejected.report.passed,false);
+});

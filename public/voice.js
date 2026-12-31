@@ -8,6 +8,51 @@ const speechLocales=[
   ['en-US','English · US','How is my project going today'],
   ['en-GB','English · UK','How is my project going today']
 ];
+const egyptianSamples=['ممكن تبعتلي ملخص الشغل لما تخلص','الاجتماع بكرة الساعة ٣ ونص',
+  'محتاج أعرف الفاتورة دي اتدفعت ولا لسه'];
+export function samplePhrases(locale){
+  const first=speechLocales.find(([key])=>key===locale)?.[2];
+  return !first?[]:locale==='ar-EG'?[first,...egyptianSamples]:[first];
+}
+
+// One aggregate for this open test only. Persist neither recognized text,
+// identifiers, microphone data nor untrusted error strings from the bridge.
+export function voiceMeasurements(locale,client){
+  const phrases=samplePhrases(locale);
+  if(!phrases.length)throw Error('locale');
+  const route=client.LordSpeech?'android-bridge':client.webkit?.messageHandlers?.LordSpeech?'ios-bridge':'browser';
+  const metrics=new Map();
+  function note({action,index,server=false,elapsed,heard,error,playbackLocale}){
+    if(!['listen','speak'].includes(action)||!Number.isInteger(index)||!phrases[index]||
+       !Number.isFinite(elapsed)||elapsed<0||action==='listen'&&server)throw Error('invalid');
+    const channel=server?'server':route,key=channel+'/'+action+'/'+index;
+    const entry=metrics.get(key)||{channel,action,phrase:index+1,attempts:0,successes:0,elapsedMs:0};
+    const score=!error&&action==='listen'?phraseScore(phrases[index],heard):null;
+    entry.attempts++;
+    entry.elapsedMs+=Math.round(elapsed);
+    if(error){
+      entry.lastError=['denied','silence','unavailable','timeout','tts_language','tts_empty','tts_blocked','tts_server'].includes(error)?error:'error';
+    }else{
+      entry.successes++;
+      if(score){
+        entry.errors=(entry.errors??0)+score.errors;
+        entry.words=(entry.words??0)+score.words;
+      }
+      if(action==='speak'&&channel==='browser'&&/^[a-z]{2,3}(?:[-_][a-z]{2})?$/i.test(playbackLocale))
+        entry.playbackLocale=playbackLocale;
+    }
+    metrics.set(key,entry);
+    return score;
+  }
+  function report(){
+    const checks=Array.from(metrics.values(),entry=>({...entry}));
+    if(!checks.length)return;
+    const words=checks.reduce((n,e)=>n+(e.words||0),0),errors=checks.reduce((n,e)=>n+(e.errors||0),0);
+    return {version:1,locale,checks,phrasesTested:checks.filter(e=>e.action==='listen'&&e.successes).length,
+      phrasesAvailable:phrases.length,...(words?{words,errors,wordErrorPercent:Math.round(errors*100/words)}:{})};
+  }
+  return {note,report};
+}
 export function voiceChoices(client){
   // Older wrappers hardcode en-US for every tag other than ar-EG.
   const version=Number(/(?:^|\s)LordVoice\/(\d+)(?:\s|$)/.exec(client.navigator?.userAgent||'')?.[1]);
@@ -268,7 +313,7 @@ export function speechDevice(){
   const tts=window.speechSynthesis;
   let cancel;
   function stop(){cancel?.();cancel=null}
-  function perform(action,lang,text='',interim=()=>{}){
+  function perform(action,lang,text='',interim=()=>{},playbackLocale=()=>{}){
     activeSpeech?.();
     return new Promise((resolve,reject)=>{
       const id=crypto.randomUUID();
@@ -329,7 +374,7 @@ export function speechDevice(){
                 if(last)finish(voices.length?'tts_language':'tts_empty');
                 return;
               }
-              started=true;detach();line.voice=voice;
+              started=true;detach();line.voice=voice;playbackLocale(voice.lang);
               line.onend=()=>finish('done');
               line.onerror=e=>finish(e.error==='not-allowed'?'tts_blocked':
                 ['language-unavailable','voice-unavailable'].includes(e.error)?'tts_language':'tts_error');
@@ -458,6 +503,34 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   const check=$('checkVoice'),option=$('bargeOption'),barge=$('bargeVoice');
   const review=$('voiceReview'),draft=$('voiceDraft'),edit=$('voiceEdit'),send=$('voiceSend'),retry=$('voiceRetry'),local=$('voiceLocal');
   const test=$('voiceTest'),sample=$('testPhrase'),result=$('sampleResult'),mic=$('sampleMic'),speaker=$('sampleSpeaker');
+  const nextSample=document.createElement('button'),saveCheck=document.createElement('button'),stats=document.createElement('p');
+  nextSample.type=saveCheck.type='button';
+  stats.setAttribute('role','status');
+  saveCheck.hidden=nextSample.hidden=true;
+  mic.parentNode.append(nextSample);
+  test.append(stats,saveCheck);
+  let sampleIndex=0,measurements,measurementOwner;
+  function clearMeasurements(){
+    measurements=measurementOwner=null;
+    sampleIndex=0;stats.textContent='';saveCheck.hidden=true;
+  }
+  function updateMeasurements(){
+    const summary=measurements?.report();
+    if(!summary)return;
+    const parts=[tr('اختبارات الجمل على جهازك ','Phrases checked on this device ')+summary.phrasesTested+' / '+summary.phrasesAvailable];
+    if(summary.words)parts.push(tr('نسبة أخطاء الكلمات المجمعة ','Combined word error rate ')+summary.wordErrorPercent+'%');
+    stats.textContent=parts.join(' · ');
+    saveCheck.hidden=false;
+  }
+  saveCheck.onclick=()=>{
+    if(session||document.hidden||!dialog.open||!test.open||!owner()||measurementOwner!==owner())return;
+    const report=measurements?.report();
+    if(!report||report.locale!==locale.value)return;
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+    link.download='lord-speech-check.json';link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  };
   const control=(s,op,extra={})=>request('/api/talk',{op,callId:s.id,...extra});
   let session,closing;
   const preferences=new Map();
@@ -504,13 +577,14 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     device.stop();
     if(s.connected||s.connecting)closing=control(s,'close').catch(()=>{});
     check.hidden=!liveTalk();
-    test.hidden=mic.disabled=speaker.disabled=review.disabled=barge.disabled=false;
+    test.hidden=mic.disabled=speaker.disabled=review.disabled=barge.disabled=nextSample.disabled=saveCheck.disabled=false;
     if(s.sample&&dialog.dataset.phase==='testing')show('idle',errors.stopped());
     start.hidden=false;
     pause.hidden=skip.hidden=true;locale.disabled=false;
   }
   function clear(){
     stop();dialog.close();
+    clearMeasurements();
     test.open=false;
     text.textContent=user.textContent=status.textContent=result.textContent=edit.value='';
   }
@@ -538,36 +612,61 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
       tr(' الإرسال بيستخدم رصيدك. قل «وقف الصوت» أثناء الاستماع لإيقاف المحادثة.',' Messages use your plan. Say “stop listening” while listening to pause. ')+
       (liveTalk()?tr(' مدة الاتصال ٥ دقائق. فحص الاتصال لا يفتح الميكروفون.','Calls last up to 5 minutes. Connection checks never open the microphone.'):'');
   }
-  function prepareSample(){
+  function prepareSample(reset=true){
+    if(reset)clearMeasurements();
+    const phrases=samplePhrases(locale.value);
     result.textContent='';
-    sample.textContent=speechLocales.find(([key])=>key===locale.value)[2];
+    sample.textContent=phrases[sampleIndex];
+    sample.lang=locale.value;
+    nextSample.hidden=phrases.length<2;
+    nextSample.textContent=tr('جملة تانية','Next phrase')+' · '+(sampleIndex+1)+' / '+phrases.length;
   }
+  nextSample.onclick=()=>{
+    if(session||!test.open||!dialog.open||document.hidden||!owner())return;
+    sampleIndex=(sampleIndex+1)%samplePhrases(locale.value).length;
+    user.textContent='';
+    prepareSample(false);
+  };
   async function probe(action){
     if(session||document.hidden||!dialog.open||!test.open||!owner())return;
-    const s=session={account:owner(),sample:true};
-    const live=()=>session===s&&dialog.open&&test.open&&!document.hidden&&s.account===owner();
+    if(measurementOwner&&measurementOwner!==owner())prepareSample();
+    if(!measurements){
+      measurementOwner=owner();
+      measurements=voiceMeasurements(locale.value,window);
+    }
+    const s=session={account:owner(),sample:true,lang:locale.value};
+    const live=()=>session===s&&dialog.open&&test.open&&!document.hidden&&s.account===owner()&&s.lang===locale.value;
     start.hidden=check.hidden=locale.disabled=barge.disabled=review.disabled=true;
     pause.hidden=false;
-    mic.disabled=speaker.disabled=true;
+    mic.disabled=speaker.disabled=nextSample.disabled=saveCheck.disabled=true;
     user.textContent=text.textContent=result.textContent='';
     const before=performance.now();
     const listening=action==='listen';
+    const trial={action,index:sampleIndex,server:!listening&&useServer()};
+    let playbackLocale;
     show('testing',listening?tr('اقرأ الجملة المعروضة…','Read the sentence below…'):tr('بنجرّب السماعة…','Testing playback…'));
     try{
       serverVoice.disabled=true;
-      if(!listening&&useServer())s.speaker=serverSpeaker(request,live,s.account);
-      const heard=s.speaker?await s.speaker.play(sample.textContent):await device.perform(action,locale.value,listening?'':sample.textContent,v=>{if(live())user.textContent=v});
+      if(trial.server)s.speaker=serverSpeaker(request,live,s.account);
+      const heard=s.speaker?await s.speaker.play(sample.textContent):await device.perform(action,locale.value,listening?'':sample.textContent,
+        v=>{if(live())user.textContent=v},tag=>{playbackLocale=tag});
       if(!live())return;
+      if(listening&&!heard?.trim())throw Error('silence');
+      const score=measurements.note({...trial,elapsed:performance.now()-before,heard,playbackLocale});
+      updateMeasurements();
       if(listening){
-        if(!heard?.trim())throw Error('silence');
         user.textContent=heard;
-        const {errors,words}=phraseScore(sample.textContent,heard);
+        const {errors,words}=score;
         const pct=Math.round(errors*100/words)+'%';
         result.textContent=tr('أخطاء الكلمات '+errors+' من '+words+' · '+pct,'Word errors '+errors+' / '+words+' · '+pct);
       }else result.textContent=tr('اكتمل التشغيل. لو ما سمعتش الجملة، راجع السماعة.','Playback finished. Check your speaker if you heard nothing.');
       result.textContent+=' · '+((performance.now()-before)/1000).toFixed(1)+tr(' ث','s');
+      if(playbackLocale)result.textContent+=' · '+tr('لغة صوت الجهاز ','Device voice ')+playbackLocale;
       show('idle',tr('انتهى الاختبار. الميكروفون مغلق.','Check finished. Microphone off.'));
-    }catch(e){if(live())lost(s,e)}
+    }catch(e){if(live()){
+      measurements.note({...trial,elapsed:performance.now()-before,error:e.message||'error'});
+      updateMeasurements();lost(s,e);
+    }}
     finally{if(session===s)stop()}
   }
   function approve(s,words,restored=false){
@@ -609,7 +708,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
   review.onchange=()=>{preferences.set(locale.value.slice(0,2),review.checked);consent()};
   test.ontoggle=()=>{
     if(!test.open&&session?.sample)stop();
-    if(!test.open){result.textContent='';if(!session)user.textContent=''}
+    if(!test.open){prepareSample();if(!session)user.textContent=''}
   };
   function open(){
     $('voiceHeading').textContent=liveTalk()?tr('محادثة صوتية مباشرة','Live voice chat'):tr('محادثة صوتية','Voice chat');
@@ -628,6 +727,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     test.querySelector('small').textContent=tr('اقرأ الجملة بعد الضغط على اختبار الميكروفون. القياس يخص الجملة دي فقط. لا نرسل الاختبار للشات ولا نخصم توكنات.','Tap Test microphone, then read the phrase. The score covers this phrase only. No chat submission or token use.');
     mic.textContent=tr('اختبار الميكروفون','Test microphone');
     speaker.textContent=tr('اختبار السماعة','Test speaker');
+    saveCheck.textContent=tr('تنزيل قياسات الاختبار بدون الصوت أو النص','Download measurements without audio or transcript');
     voicePicker(locale,tr);
     languageChange();
     start.textContent=tr('ابدأ المحادثة','Start voice chat');

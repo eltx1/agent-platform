@@ -190,3 +190,35 @@ test('opt-in Arabic playback is scoped to its owner, interrupts, and discards la
   assert.equal(played,2);assert.equal(closed,1);assert.ok(calls[2].aborted);
   await assert.rejects(say(),/stopped/);
 });
+
+import {samplePhrases,voiceMeasurements} from '../public/voice.js';
+
+test('Egyptian speech diagnostics count measured words and completed prompts only, and export no transcript or device identifiers',()=>{
+  const phrases=samplePhrases('ar-EG');
+  assert.ok(phrases.length>=4);
+  const measurements=voiceMeasurements('ar-EG',{LordSpeech:{},navigator:{userAgent:'PRIVATE'}});
+  assert.equal(measurements.report(),undefined);
+  measurements.note({action:'listen',index:0,elapsed:1100,error:'PRIVATE'});
+  const failed=measurements.report();
+  assert.equal(failed.phrasesTested,0);
+  assert.equal(failed.wordErrorPercent,undefined);
+  assert.equal(failed.checks[0].lastError,'error');
+  assert.equal(failed.checks[0].channel,'android-bridge');
+  measurements.note({action:'listen',index:0,elapsed:940,heard:phrases[0]+' PRIVATE'});
+  measurements.note({action:'listen',index:0,elapsed:900,heard:phrases[0]});
+  measurements.note({action:'listen',index:2,elapsed:950,heard:phrases[2].replace('٣','3')});
+  measurements.note({action:'speak',index:1,elapsed:430,server:true});
+  const report=measurements.report();
+  assert.equal(report.phrasesTested,2);
+  assert.equal(report.errors,1);
+  assert.equal(report.wordErrorPercent,Math.round(100/report.words));
+  assert.equal(report.checks[0].attempts,3);
+  assert.equal(report.checks[0].successes,2);
+  assert.doesNotMatch(JSON.stringify(report),/PRIVATE|الاجتماع|النهارده/);
+  assert.throws(()=>measurements.note({action:'listen',index:2,server:true,elapsed:1}));
+  const speaker=voiceMeasurements('ar-EG',{});
+  speaker.note({action:'speak',index:1,elapsed:503,playbackLocale:'ar-SA'});
+  assert.equal(speaker.report().checks[0].playbackLocale,'ar-SA');
+  assert.equal(speaker.report().wordErrorPercent,undefined);
+  assert.equal(voiceMeasurements('en-US',{webkit:{messageHandlers:{LordSpeech:{}}}}).report(),undefined);
+});

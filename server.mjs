@@ -1,3 +1,7 @@
+import {collaboration} from './lib/collaboration.mjs';
+import {sourceWatch} from './lib/source-watch.mjs';
+import {membershipFor} from './lib/platform.mjs';
+import {runtimeAdmin,runtimeFor,runtimeFields} from './lib/runtime-policy.mjs';
 import {directRead} from './lib/read-scope.mjs';
 import {generation} from './lib/generation.mjs';
 import {talkStarts} from './lib/talk-start.mjs';
@@ -112,7 +116,7 @@ if(process.env.LORD_ARABIC_VOICE==='1'||(origin==='https://lordai.net'&&process.
   enableArabic(arabicVoice(resolve(dirname(dbPath),'speech-assets')));
 }
 const staticFiles = new Map([['/', ['index.html','text/html']],['/ui.css',['ui.css','text/css']],['/app.js',['app.js','text/javascript']]]);
-for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','studio-targets.js','finance-center.js','benchmark-lab.js','quality-center.js','quality-policy.js','quality-rating.js','studio-launch.js','studio-launch.css','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
+for (const file of ['app-connections.js','app-connections.css','custom-agents.js','custom-agents.css','interactive-app.js','runtime-policy.js','collaboration.js','source-watch.js','repeat-job.js','private-documents.js','creator-studio.js','business-builder.js','studio-targets.js','finance-center.js','benchmark-lab.js','quality-center.js','quality-policy.js','quality-rating.js','studio-launch.js','studio-launch.css','transform.js','creative.js','creative.css','voice.js','voice-pcm.js','work-tools.js','experience.css','agent-identity.js','agent-diagnostics.js','agent-insights.js','agent-memory.js','engine-catalog.js','agent-skills.js','agent-preferences.js','engine-panel.js','ai-admin.js','studio.js','live.js','video-check.js','documents.js','tools.css','admin.css','monitor.css','ad-manager.css','placements.css','monitor.js','ad-manager.js','placements.js']) {
   staticFiles.set('/'+file,[file,file.endsWith('.css')?'text/css':'text/javascript']);
 }
 staticFiles.set('/delete-account.html',['delete-account.html','text/html']);
@@ -306,6 +310,9 @@ const links=connections(db,{origin});
 const personal=workspace(db,{canUse:engineLink.canUse,product,ai,desk,jobs});
 const assistants=customAgents(db,{jobs,desk,engine:engineLink});
 const memberSkills=skillLibrary(db,{jobs,desk,engine:engineLink,product});
+const teams=collaboration(db);
+const watches=sourceWatch(db,engineLink);
+setInterval(()=>watches.tick().catch(()=>alerts.failure()),60000).unref();
 const flows=workflows(db,{jobs,desk,engine:engineLink});
 const tools=workTools(db,{accounts:workAccounts,jobs,desk,engine:engineLink,repository,measure:stages.measure});
 setInterval(()=>{try{tools.expire();output.clean();product.budget.sweep()}catch{alerts.failure()}},60000).unref();
@@ -467,7 +474,7 @@ async function chat(req,res,user,data,transient=false) {
     if((question||data.voice===true)&&!creative.voice(access.code))throw fail(403,'service_disabled');
     policy=ai.select(access.code,file?.images?'vision':'chat',user.id,kind);
     if(!checkAllowance(access,'chat')&&access.chatUsed>=access.chat)throw fail(429,access.chatPeriod==='month'?'monthly_chat_cap':'daily_cap');
-    outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file)),access.outputTokens??Infinity,question?512:Infinity);
+    outputBudget=Math.min(chatOutputBudget(process.env,access.code,Boolean(file),runtimeFor(db,access.code)),access.outputTokens??Infinity,question?512:Infinity);
     if(previous){
       db.prepare("UPDATE inference_uses SET state='reserved',period=? WHERE user=? AND request=?").run(day,user.id,id);
     }else if(temporary){
@@ -790,7 +797,9 @@ async function api(req,res,path) {
     const tools=desk.list(user.id);
     for(const entry of tools.reviews)if(entry.kind==='tool')entry.detail=ai.filter(user).push(entry.detail,true);
     const engine=await engineLink.status(user);
-    return json(res,200,{...tools,engine,googleSessionClient,googleSessionFirebase:googleSessionClient?googleFirebase:undefined,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),applications:workAccounts.appStatus(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
+    const {maxTeam,lead,specialist,partCeiling,contextBytes,schedules}=runtimeFor(db,membershipFor(db,user.id).code);
+    const runtime={maxTeam,lead,specialist,partCeiling,contextBytes,schedules,partLimits:runtimeFields.partCeiling[3].filter(n=>n<=partCeiling)};
+    return json(res,200,{...tools,engine,runtime,watchUpdates:watches.unread(user.id),googleSessionClient,googleSessionFirebase:googleSessionClient?googleFirebase:undefined,agentReady:Boolean(routing.route(user.id)),agentExtended:process.env.AGENT_EXTENDED_PROTOCOL==='1',workflowReady:flows.ready(engine),build:serviceBuild(db),accounts:workAccounts.status(user.id),applications:workAccounts.appStatus(user.id),github:links.status(user.id),reader:routing.live&&routing.allowed(user)&&engine.access.browser});
   }
   if(req.method==='GET'&&path==='/api/links/github'){
     if(!user)throw fail(401,'login');
@@ -1072,7 +1081,7 @@ async function api(req,res,path) {
     if(value!==undefined)return json(res,200,['/api/posts','/api/thread'].includes(path)?extras.decorate(value,user):value);
   }
   if(req.method!=='POST')throw fail(404,'not_found');
-  const data=await readBody(req,user&&path==='/api/chat'?2150000:user&&path==='/api/lord'?320000:path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
+  const data=await readBody(req,user&&path==='/api/collaboration'?420000:user&&path==='/api/chat'?2150000:user&&path==='/api/lord'?320000:path==='/api/admin/ads'&&product.admin(user)?1024*1024:path==='/api/posts'&&user?1600000:path==='/api/agent/reconcile'&&user?112000:65536);
   if(path==='/api/admin/registration'){
     if(!product.admin(user)||principal(req)?.id!==user.id)throw fail(403,'forbidden');
     return json(res,200,signupPolicy.set(user.id,data));
@@ -1150,10 +1159,15 @@ async function api(req,res,path) {
   if(!user)throw fail(401,'login');
   // Keep active long-lived mobile views and editors signed in without
   // renewing via idle polling, public links or requests that set viewer cookies.
-  if(['/api/chat','/api/private-chat','/api/work','/api/work-tools','/api/studio','/api/lord','/api/custom-agents','/api/account/sessions','/api/skill-library','/api/talk','/api/posts'].includes(path)){
+  if(['/api/chat','/api/private-chat','/api/work','/api/work-tools','/api/collaboration','/api/watch','/api/studio','/api/lord','/api/custom-agents','/api/account/sessions','/api/skill-library','/api/talk','/api/posts'].includes(path)){
     if(principal(req)?.id!==user.id)throw fail(401,'login');
     const age=logins.touch(hash(token(req)),user.id,product.admin(user));
     if(age)cookie(res,token(req),age);
+  }
+  if(path==='/api/collaboration'||path==='/api/watch'){
+    limit('shared-tools:'+user.id,60,60000);
+    if(data.expectedHandle!==undefined&&data.expectedHandle!==user.handle)throw fail(401,'login');
+    return json(res,200,await (path==='/api/collaboration'?teams:watches).action(user,data));
   }
   if(path==='/api/custom-agents'){
     limit('assistants:'+user.id,36,60000);
@@ -1187,7 +1201,7 @@ async function api(req,res,path) {
       const e=product.entitlement(user.id,Date.now(),false);
       page.slots={...db.prepare(`SELECT count(*) FILTER(WHERE state='running') running,
         count(*) FILTER(WHERE state='queued') queued FROM agent_jobs WHERE owner=? AND state IN ('queued','running')`).get(user.id),
-        limit:!e.agent?0:routing.live&&routing.all&&e.tokens?.enabled?jobLimit(e.code):1};
+        limit:!e.agent?0:routing.live&&routing.all&&e.tokens?.enabled?jobLimit(e.code,db):1};
     }
     return json(res,200,page);
   }
@@ -1197,6 +1211,11 @@ async function api(req,res,path) {
     return json(res,200,await stages.measure('python',()=>python(user,data,()=>principal(req)?.id===user.id)));
   }
   if(path==='/api/talk')return json(res,200,await talkRequest(req,user,data));
+  if(path==='/api/admin/runtime'){
+    if(!product.admin(user)||principal(req)?.id!==user.id)throw fail(403,'forbidden');
+    limit('operator:'+user.id,45,60000);
+    return json(res,200,runtimeAdmin(db,user.id,data));
+  }
   if(path==='/api/admin/creative'){
     limit('operator:'+user.id,45,60000);
     return json(res,200,await creative.save(user,data));

@@ -146,3 +146,101 @@ test('history uses a signed side exchange and never replaces live inventory or i
   assert.equal(read()[0].quote,1234567);
   assert.deepEqual(link.status(),before);
 });
+
+function nativeFixture(t){
+  const {db,omni}=fixture(t);
+  omni.exec(`ALTER TABLE call_logs ADD COLUMN connection_id TEXT;
+    UPDATE call_logs SET connection_id='connection-secret';
+    CREATE TABLE usage_history(api_key_id TEXT,provider TEXT,model TEXT,connection_id TEXT,timestamp TEXT,
+      success INTEGER,tokens_input INTEGER,tokens_output INTEGER,usage_evidence TEXT,usage_provenance TEXT,
+      provider_cost_usd REAL,calculated_cost_usd REAL);
+    CREATE INDEX by_provider ON usage_history(provider,model,timestamp);
+    INSERT INTO usage_history SELECT api_key_id,provider,model,connection_id,timestamp,
+      1,tokens_in,tokens_out,usage_evidence,usage_provenance,0,0.04 FROM call_logs`);
+  const report=(recent=false)=>historicalQuotes(omni,historicalRequest(db,now,2,recent),now);
+  const read=()=>db.prepare('SELECT * FROM ai_omni_costs').all();
+  return {db,omni,report,read};
+}
+
+test('v2 signed bridge prices explicit provider zero, overrides stale quotes and preserves the original charge',async t=>{
+  const {db,omni,read}=nativeFixture(t);
+  t.mock.method(Date,'now',()=>now);
+  db.exec(`INSERT INTO relay_timings VALUES('one',333);
+    UPDATE ai_ledger SET cost=22;
+    INSERT INTO finance_models VALUES('one',NULL,NULL,555);`);
+  const key=process.env.CHAT_GATEWAY_KEY;
+  const link=evaluationLink(db,key,()=>[],()=>assert.fail('unexpected live ingest'));
+  const send=async(_,opts)=>Response.json(link.accept(JSON.parse(opts.body)));
+  const reply=await exchange(key,{historyVersion:2,chat:1,agent:1,remaining:0,connected:0,removedChat:0,
+    removedAgent:0,removedAccounts:0,lab:{version:1,total:0,remaining:0,candidates:[]}},send);
+  const historical=historicalQuotes(omni,reply.history,now);
+  assert.equal(historical.version,2);
+  assert.doesNotMatch(JSON.stringify(historical),/account-secret|connection-secret|correlation-X|synthetic-gateway-key|owner/);
+  await assert.rejects(exchange('wrong-key',{historical},send));
+  assert.equal(read().length,0);
+  await exchange(key,{historical},send);
+  assert.equal(read()[0].units,0);assert.equal(read()[0].source,'provider');
+  const {joins,quote,cost,tariff}=priceEvidenceSQL(db);
+  const record=db.prepare(`SELECT ${cost} effective,l.cost admission,${quote} quote,${tariff} tariff FROM ai_ledger l ${joins}`).get();
+  assert.deepEqual({...record},{effective:0,admission:22,quote:null,tariff:null});
+  await exchange(key,{historical},send);
+  assert.equal(read().length,1);
+  assert.equal(db.prepare('SELECT charged FROM token_calls').get().charged,20);
+});
+
+test('v2 accepts fresh explicit snapshots and correlated ledger amounts with 10 decimal precision',t=>{
+  const {db,omni,read,report}=nativeFixture(t);
+  const time=new Date(now-15100).toISOString();
+  db.exec(`UPDATE ai_ledger SET created=${now-15000},route='provider/model';UPDATE token_calls SET created=${now-16000}`);
+  omni.exec(`UPDATE call_logs SET timestamp='${time}',combo_name=NULL;
+    UPDATE request_cost_ledger SET timestamp='${time}',amount_usd=.0000000001;
+    UPDATE usage_history SET timestamp='${time}',provider_cost_usd=NULL,calculated_cost_usd=.0000000007`);
+  assert.equal(historicalRequest(db,now,2),null);
+  for(const [sql,source,units] of [
+    ['', 'calculated',7],
+    ['UPDATE usage_history SET calculated_cost_usd=0','calculated',0],
+    ['UPDATE usage_history SET calculated_cost_usd=NULL','ledger',1],
+    ['DROP TABLE usage_history','ledger',1],
+    ['DROP TABLE request_cost_ledger','calculated',7]
+  ]){
+    db.exec('SAVEPOINT trial');omni.exec('SAVEPOINT trial');omni.exec(sql);
+    const r=report(true);
+    assert.equal(r.recent,true);
+    acceptHistorical(db,{...r,recent:false},now);
+    assert.equal(read().length,0);
+    acceptHistorical(db,r,now);
+    assert.equal(read()[0].units,units);assert.equal(read()[0].source,source);
+    db.exec('ROLLBACK TO trial; RELEASE trial');omni.exec('ROLLBACK TO trial; RELEASE trial');
+  }
+});
+
+test('v2 rejects missing, provisional and ambiguous zero values, malformed prices and duplicate usage',t=>{
+  const {db,omni,read,report}=nativeFixture(t);
+  omni.exec('UPDATE request_cost_ledger SET amount_usd=0');
+  for(const sql of [
+    'DELETE FROM usage_history',
+    'UPDATE usage_history SET provider_cost_usd=NULL,calculated_cost_usd=NULL',
+    'UPDATE usage_history SET provider_cost_usd=-1',
+    'UPDATE usage_history SET provider_cost_usd=.000000000001',
+    "UPDATE usage_history SET provider_cost_usd='false'",
+    "UPDATE usage_history SET api_key_id='foreign'",
+    "UPDATE usage_history SET connection_id='foreign'",
+    "UPDATE usage_history SET model='foreign'",
+    'UPDATE usage_history SET tokens_input=1',
+    'UPDATE usage_history SET success=0',
+    "UPDATE usage_history SET usage_provenance='estimated'",
+    'INSERT INTO usage_history SELECT * FROM usage_history',
+    "INSERT INTO call_logs SELECT * FROM call_logs; UPDATE call_logs SET combo_name='other',correlation_id='other' WHERE rowid=2",
+    'DELETE FROM api_keys'
+  ]){
+    db.exec('SAVEPOINT trial');omni.exec('SAVEPOINT trial');omni.exec(sql);
+    acceptHistorical(db,report(),now);
+    assert.equal(read().length,0,sql);
+    db.exec('ROLLBACK TO trial; RELEASE trial');omni.exec('ROLLBACK TO trial; RELEASE trial');
+  }
+  const r=report();
+  for(const [amount,source] of [[0,'ledger'],[0,'unknown'],[-1,'provider'],[1.1,'calculated'],[null,'provider']]){
+    const invalid=structuredClone(r);invalid.records[0][5]=amount;invalid.records[0][7]=source;
+    acceptHistorical(db,invalid,now);assert.equal(read().length,0);
+  }
+});

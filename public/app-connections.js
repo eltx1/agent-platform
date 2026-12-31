@@ -1,6 +1,29 @@
 import {googleSession,sessionOption} from './google-session.js';
 import {pairing} from './agent-pairing.js';
 
+// Only server-projected metadata is displayed. Opening this section never
+// contacts a provider, reveals a token or claims a remote grant was revoked.
+export function connectionAccess(box,state,add,t){
+  if(!state?.linked&&!state?.disconnected)return;
+  const note=value=>box.append(add('small',value));
+  if(state.linked){
+    if(state.scopes?.length){
+      const scopes=state.scopes.map(s=>s.replace('https://www.googleapis.com/auth/',''));
+      note(t('صلاحيات الربط المطلوبة','Requested scopes')+' · '+scopes.join(' · '));
+    }else if(state.permission==='installation'){
+      note(t('صلاحيات المستودعات يحددها تثبيت تطبيق GitHub.','Repository permissions depend on your GitHub App installation.'));
+    }else if(state.permission==='provider-token'){
+      note(t('الخدمة بتحدد صلاحيات الرمز. لورد بيستخدمه للقراءة هنا.','The provider controls token permissions. Lord uses it for reads here.'));
+    }
+    if(state.connected)note(t('تاريخ الربط','Linked')+' · '+new Date(state.connected).toLocaleString());
+    if(!state.accessed)note(t('لسه مفيش وصول ناجح مسجل.','No successful access recorded yet.'));
+  }
+  if(state.accessed)note(t('آخر وصول ناجح مسجل','Last successful access')+' · '+new Date(state.accessed).toLocaleString());
+  if(!state.linked&&state.disconnected)note(t('اتشال الربط من لورد','Disconnected from Lord')+' · '+new Date(state.disconnected).toLocaleString());
+  note(t('لإلغاء الصلاحية عند الخدمة نفسها، راجع التطبيقات أو الرموز في إعدادات حسابك هناك.',
+    'To revoke provider access, check apps or tokens in the provider’s account settings.'));
+}
+
 const catalog=[
   [['gmail','Gmail'],['drive','Google Drive'],['github','GitHub']],
   [['sheets','Google Sheets'],['docs','Google Docs'],['calendar','Google Calendar'],['onedrive','OneDrive']],
@@ -54,6 +77,7 @@ export function connectionDirectory({root,d,field,button,add,row,request,open,cu
       state?.configured?t('ربط الحساب','Connect'):temporary?t('قراءة مؤقتة','Temporary read'):t('يحتاج إعداد','Setup required');
     card.append(add('summary',name+' · '+status),box);
     box.append(add('small',purpose[id]));
+    connectionAccess(box,state,add,t);
     const notice=add('small');notice.setAttribute('role','status');
     const call=data=>api({...data,provider:id});
     function control(label,fn,style=''){

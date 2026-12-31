@@ -93,3 +93,12 @@ test('ordinary queue admission binds signed v4 turns once on supported live brok
   assert.equal(db.prepare('SELECT level FROM agent_adaptive').get().level,'complex');
   assert.equal(db.prepare('SELECT title FROM work WHERE id=?').get(id).title,pair);
 });
+
+test('team planner cannot exceed a newly reduced per-role ceiling',()=>{
+  const policy={partCeiling:8192,lead:16384,specialist:8192};
+  assert.deepEqual(adaptivePlan(pair,{...opt,policy}),{level:'advanced'});
+  policy.lead=8192;
+  assert.equal(adaptivePlan(pair,{...opt,policy}).level,'complex');
+  policy.maxTeam=1;
+  assert.deepEqual(adaptivePlan(pair,{...opt,policy}),{level:'advanced'});
+});

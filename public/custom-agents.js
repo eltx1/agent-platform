@@ -158,7 +158,7 @@ export async function assistantPanel({prepareTask,root,field,button,add,row,requ
       for(const el of [name,specialty,personality])if(!el.value.trim()){el.focus();throw Error('invalid')}
       const profile={name:name.value,specialty:specialty.value,personality:personality.value,
         tools:[...tools].filter(([,check])=>check.checked).map(([key])=>key),files};
-      if(a.id&&!confirm(t('التعديل هيلغي المهام المنتظرة ويمنع استئناف النسخة القديمة. تحفظ؟','Editing cancels queued tasks and prevents resuming older runs. Save changes?')))return;
+      if(a.id&&!confirm(t('هنحتفظ بالأسلوب السابق في سجله، ونلغي المهام المنتظرة ونوقف استئناف النسخة القديمة. تحفظ؟','Previous styles remain in your history. Editing cancels queued tasks and prevents resuming older runs. Save changes?')))return;
       const signature=JSON.stringify(profile);
       if(signature!==last){receipt=crypto.randomUUID();last=signature}
       const result=await api({...profile,...(a.id?{action:'update',id:a.id,revision:a.revision}:{action:'create',request:receipt})});
@@ -166,6 +166,41 @@ export async function assistantPanel({prepareTask,root,field,button,add,row,requ
     },'primary');
     form.append(row(save,act(t('إلغاء','Cancel'),()=>a.id?read(a.id):home())));
     name.focus();
+  }
+  function styleHistory(a){
+    const ref={id:a.id,revision:a.revision};
+    const section=add('div','','assistant-form');
+    const display=act(t('سجل الأسلوب','Style history'),async()=>{
+      const {items}=await api({action:'styles',...ref});
+      if(!live())return;
+      section.replaceChildren(row(add('strong',t('سجل الأسلوب','Style history')+' · '+items.length),
+        act(t('إغلاق','Close'),()=>section.replaceChildren(display))));
+      if(!items.length)return section.append(hint(t('لسه مفيش تعديلات محفوظة للأسلوب.','No previous styles saved yet.')));
+      section.append(hint(t('الاسترجاع يغيّر الاسم والتخصص والشخصية فقط. الملفات والصلاحيات الحالية تفضل زي ما هي.',
+        'Restore changes the name, specialty and personality. Files and permissions stay as they are.')));
+      for(const old of items){
+        const details=add('details','','assistant-file');
+        const label=add('summary','#'+old.revision+' · '+old.name+' · '+new Date(old.updated).toLocaleString());
+        const personality=add('pre',old.personality);
+        label.dir=personality.dir='auto';
+        details.append(label,add('strong',old.specialty),personality,
+          act(t('استرجع الأسلوب','Restore style'),async()=>{
+            if(!confirm(t('هنحفظ الأسلوب كنسخة جديدة ونلغي المهام المنتظرة والموافقات القديمة. نكمل؟',
+              'Save this style as a new revision and cancel queued tasks and pending approvals?')))return;
+            await api({action:'restoreStyle',...ref,from:old.revision,confirm:true});
+            if(live())await read(a.id);
+          }));
+        section.append(details);
+      }
+      section.append(act(t('مسح سجل الأسلوب','Clear style history'),async()=>{
+        if(!confirm(t('مسح كل الأساليب السابقة نهائيًا مع الاحتفاظ بالأسلوب الحالي؟',
+          'Permanently delete previous styles and keep the current one?')))return;
+        await api({action:'clearStyles',...ref,confirm:true});
+        if(live())section.replaceChildren(display);
+      }));
+    });
+    section.append(display);
+    return section;
   }
   async function read(id){
     const a=await api({action:'read',id});
@@ -183,7 +218,7 @@ export async function assistantPanel({prepareTask,root,field,button,add,row,requ
     area.replaceChildren(bar(a.name,all(),act(t('تعديل','Edit'),()=>edit(a)),duplicate,remove),add('strong',a.specialty));
     const info=add('details','','assistant-file');
     info.append(add('summary',t('الشخصية والملفات','Personality and files')+' · '+a.files.length),add('p',a.personality),...a.files.map(fileEntry));
-    area.append(info);
+    area.append(info,styleHistory(a));
     const form=add('div','','assistant-form');area.append(form);
     const prompt=field(form,t('المهمة','Task'),'','area',950);prompt.dir='auto';prompt.rows=4;prompt.required=true;
     const choices=a.tools.filter(k=>available.includes(k)).map(k=>[k,labels[k]]);

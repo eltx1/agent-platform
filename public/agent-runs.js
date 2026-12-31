@@ -77,6 +77,34 @@ const milestones={
   expired:['انتهت مهلة الموافقة','Approval window closed']
 };
 
+// Bind a portable receipt to the exact UTF-8 answer the owner can see. A
+// cleaned, edited or truncated result cannot inherit an earlier receipt.
+// Export no answer, quotes, model identifiers, tool details or private IDs.
+export async function verifiedReceipt(job){
+  const v=job?.verification;
+  if(job?.state!=='complete'||v?.passed!==true||typeof job.result!=='string'||!job.result.trim()||
+     !Array.isArray(v.checks)||!v.checks.length||!v.checks.every(x=>x===true)||
+     !Number.isSafeInteger(v.checkedAt)||v.checkedAt<1||v.checkedAt>8640000000000000||
+     !/^[a-f0-9]{64}$/.test(v.resultSha256)||!globalThis.crypto?.subtle)return;
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(job.result));
+  const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+  if(hash!==v.resultSha256)return;
+  const evidence={},e=v.evidence||{};
+  for(const key of ['json','arithmetic','browser','viewport','responsiveGrid','internalButton','reusedCell','noTools','agentNoTools'])
+    if(e[key]===true)evidence[key]=true;
+  for(const key of ['rows','columns','sections','studioPages','wordTarget','whitespaceWordCount'])
+    if(Number.isSafeInteger(e[key])&&e[key]>=0)evidence[key]=e[key];
+  if(e.python==='done')evidence.python='done';
+  if(e.codeReview==='static')evidence.codeReview='static';
+  if(['xlsx','docx','index.html'].includes(e.file))evidence.file=e.file;
+  const receipt={version:1,scope:'result-text-utf8',sha256:hash,checkedAt:new Date(v.checkedAt).toISOString(),
+    passedChecks:v.checks.length,repaired:v.repaired===true,evidence};
+  if(Array.isArray(v.spans)&&v.spans.length===v.checks.length&&v.spans.every(pair=>Array.isArray(pair)&&
+      pair.length===2&&pair.every(Number.isSafeInteger)&&pair[0]>=0&&pair[1]>0&&pair[0]+pair[1]<=job.result.length))
+    receipt.checkSpansUtf16=v.spans;
+  return receipt;
+}
+
 // The last attempt can resume from a saved response without dispatching.
 // Expose only measured, non-overlapping intervals for this attempt.
 export function attemptDurations({phases,events=[],activity=[]}){
@@ -260,27 +288,32 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   queue.hidden=true;
   filters.append(search,tools,queue);
   let group='all',term='',debounce,badgeTimer,badgeOwner,badgeEpoch=0,unread=0,interventions=0;
+  let approvals=0,nextDeadline;
   const rootButton=document.getElementById('runsButton');
   const alertStatus=element('span',undefined,'sr');
   alertStatus.setAttribute('role','status');
   rootButton?.after(alertStatus);
   function renderBadge(){
     if(!rootButton)return;
-    if(unread)rootButton.dataset.alerts=String(Math.min(unread,99));
+    if(approvals)rootButton.dataset.alerts='!';
+    else if(unread)rootButton.dataset.alerts=String(Math.min(unread,99));
     else delete rootButton.dataset.alerts;
     const important=interventions?tr(' · محتاجة تدخل ',' · Action needed ')+number(interventions):'';
-    const description=unread?tr('إشعارات غير مقروءة ','Unread notifications ')+number(unread)+important:'';
+    const deadline=approvals&&nextDeadline?tr('قرار مطلوب قبل ','Decision needed by ')+new Date(nextDeadline).toLocaleString(lang()):'';
+    const description=[deadline,unread?tr('إشعارات غير مقروءة ','Unread notifications ')+number(unread)+important:''].filter(Boolean).join(' · ');
     rootButton.setAttribute('aria-description',description);
     if(alertStatus.textContent!==description)alertStatus.textContent=description;
     const attention=tools.querySelector('[data-group=attention]');
     if(attention)attention.textContent=tr('تحتاج تدخلك','Needs attention')+(interventions?tr(' · جديد ',' · New ')+number(interventions):'');
     const alerts=tools.querySelector('[data-group=alerts]');
     if(alerts)alerts.textContent=tr('الإشعارات','Notifications')+(unread?' · '+number(unread):'');
+    const decisions=tools.querySelector('[data-group=approvals]');
+    if(decisions)decisions.textContent=tr('موافقات مطلوبة','Needs approval')+(approvals?' · '+number(approvals):'');
   }
   async function checkBadge(){
     const user=owner(),epoch=++badgeEpoch;
     clearTimeout(badgeTimer);
-    if(badgeOwner!==user){unread=interventions=0;badgeOwner=user;renderBadge()}
+    if(badgeOwner!==user){unread=interventions=approvals=0;nextDeadline=null;badgeOwner=user;renderBadge()}
     if(!user||document.hidden||!rootButton)return;
     try{
       const r=await request('/api/agent/center',{view:'badge'});
@@ -288,10 +321,15 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       if(Number.isSafeInteger(r.unread)){
         unread=r.unread;
         interventions=Number.isSafeInteger(r.interventions)?r.interventions:0;
+        approvals=Number.isSafeInteger(r.approvals)?r.approvals:0;
+        nextDeadline=Number.isSafeInteger(r.nextDeadline)?r.nextDeadline:null;
         renderBadge();
       }
     }catch{} // A badge failure cannot disrupt the active task.
-    if(epoch===badgeEpoch&&user===owner())badgeTimer=setTimeout(checkBadge,20000);
+    if(epoch===badgeEpoch&&user===owner()){
+      const delay=nextDeadline>Date.now()?Math.min(20000,Math.max(1000,nextDeadline-Date.now()+1)):20000;
+      badgeTimer=setTimeout(checkBadge,delay);
+    }
   }
   function centerFilters(){
     filters.hidden=!!selected;
@@ -301,7 +339,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     tools.replaceChildren();
     for(const [key,ar,en] of [['all','الكل','All'],['attention','تحتاج تدخلك','Needs attention'],['active','جارية','Active'],['paused','متوقفة','Paused'],
         ['failed','فشلت','Failed'],
-        ['complete','مكتملة','Completed'],['draft','مسودات','Drafts'],['alerts','الإشعارات','Notifications'],
+        ['complete','مكتملة','Completed'],['verified','اجتازت المراجعة','Passed review'],['draft','مسودات','Drafts'],['alerts','الإشعارات','Notifications'],
         ['approvals','موافقات مطلوبة','Needs approval'],['unread','غير مقروءة','Unread']]){
       const node=button(tr(ar,en),async()=>{
         clearTimeout(debounce);term=search.value.trim();group=key;
@@ -333,6 +371,10 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   function disconnect(){
     clearTimeout(feed?.activityTimer);
     feed?.source.close();
+    if(feed?.text){
+      feed.text='';
+      paintPreview();
+    }
     feed=null;
   }
   function paintPreview(){
@@ -432,7 +474,14 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         return open(row.id);
       },'run-title');
       const title=element('strong',row.title),state=badge(row.state),stamp=time(['alerts','unread','approvals','attention','failed'].includes(group)?row.stamp:row.created);
-      if(row.review)state.textContent=tr('موافقة مطلوبة','Approval needed');
+      if(row.review){
+        state.textContent=tr('موافقة مطلوبة','Approval needed');
+        if(Number.isSafeInteger(row.reviewExpires)){
+          stamp.textContent=tr('القرار قبل ','Decide by ')+new Date(row.reviewExpires).toLocaleTimeString(lang());
+          stamp.dateTime=new Date(row.reviewExpires).toISOString();
+        }
+      }
+      else if(row.verified)state.textContent=tr('اجتازت المراجعة','Passed review');
       else if(group==='active'&&Object.hasOwn(lanes,row.lane))stamp.textContent+=' · '+lanes[row.lane];
       if(row.unread){link.classList.add('run-unread');stamp.textContent=tr('جديد · ','New · ')+stamp.textContent}
       title.dir='auto';title.id='run-title-'+index;
@@ -826,8 +875,15 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   function taskOptions(job,answer){
     const c=job.control;
     if(!c)return;
+    const canResume=c.canResume!==false&&(c.resumeLimit==null||c.resumes<c.resumeLimit);
     const tr=(ar,en)=>lang()==='ar'?ar:en;
     const limits=[];
+    if(c.externalObservation){
+      const effect={unknown:tr('غير معروف','Unknown'),confirmed:tr('تم التنفيذ','Completed'),absent:tr('لم يحدث','Did not happen')}[c.externalObservation.effect];
+      answer.append(element('p',tr('آخر إفادة منك عن الإجراء الخارجي','Your last report on the external action')+' · '+effect+
+        ' · '+new Date(c.externalObservation.recorded).toLocaleString(lang())+
+        tr(' · دي إفادتك أنت، ومش هنكرر الإجراء عند الاستئناف.',' · Owner report only. Recovery will not repeat this action.'),'muted'));
+    }
     if(c.checkpoint){
       const stage={draft:tr('المسودة','Draft'),requirements:tr('المتطلبات','Requirements'),
         checked:tr('فحص النتيجة','Output checks'),repair:tr('التصحيح','Correction')}[c.checkpoint.stage];
@@ -865,10 +921,10 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
           tr(' · الحد التقني ',' · Role capacity ')+p.limit.toLocaleString()+tr(' · حد الرد ',' · Reply limit ')+p.output.toLocaleString()));
         if(p.input)line.append(element('small',tr('تقدير الإدخال ','Estimated input ')+p.input.toLocaleString()+
           tr(' · المتاح ',' · Available ')+p.available.toLocaleString()));
-        if(c.resumes<3&&c.canResume!==false&&['paused','uncertain'].includes(job.state)&&
-           p.limit<65536&&!['done','cancelled'].includes(p.state)){
+        if(canResume&&['paused','uncertain'].includes(job.state)&&
+           c.partLimits?.some(n=>n>p.limit)&&!['done','cancelled'].includes(p.state)){
           const label=element('label',tr('ميزانية الاستئناف · ','Resume budget · ')+name),select=element('select');
-          for(const n of [8192,16384,32768,65536])if(n>=p.limit)select.add(new Option(n.toLocaleString(),String(n)));
+          for(const n of c.partLimits)if(n>=p.limit)select.add(new Option(n.toLocaleString(),String(n)));
           label.append(select);line.append(label);limits.push(select);
         }else limits.push(p.limit);
         if(!leader&&job.state==='running'&&!c.stopping&&['waiting','running'].includes(p.state)){
@@ -1016,7 +1072,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       controls.forEach(b=>b.disabled=false);
     };
     if(running)box.append(button(tr('إيقاف المهمة','Stop task'),()=>act('stop'),'run-cancel'));
-    if(c.resumes<3&&c.canResume!==false){
+    if(canResume){
       if(!running&&prepareTask){
         box.addEventListener('focusin',prepareTask);
         box.addEventListener('pointerenter',prepareTask,{once:true});
@@ -1024,6 +1080,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       if(!running&&c.checkpoint)box.append(element('small',tr('سيب التوجيه فاضي لاستكمال المراجعة. كتابة توجيه جديد تبدأ مسودة جديدة.','Leave the direction blank to finish review. A new direction starts a new draft.')));
       box.append(element('small',tr('الاستئناف للتحليل فقط. التوجيه يوقف الدور الحالي ويكمل بعد تأكيد التوقف.','Resumes are analysis only. Redirect stops this turn and continues after confirmation.')),input,
         button(running?tr('إيقاف وتوجيه','Stop and redirect'):tr('استئناف المهمة','Resume task'),()=>act(running?'steer':'resume'),'primary'));
+    }else if(!running&&c.resumeLimit!=null&&c.resumes>=c.resumeLimit){
+      box.append(element('small',tr('وصلت لحد الاستئناف للمهمة دي في باقتك.','This task reached the plan’s resume limit.')));
     }
     box.append(feedback);
     answer.append(box);
@@ -1061,7 +1119,44 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
       finally{if(selected===job.id&&session===owner()&&dialog.open)await refresh()}
     },'primary'));
   }
+  async function showReceipt(job,section){
+    const receipt=await verifiedReceipt(job);
+    const visible=()=>dialog.open&&selected===job.id&&owner()===session&&section.isConnected&&
+      detail?.result===job.result&&detail.verification?.resultSha256===job.verification.resultSha256;
+    if(!receipt||!visible())return;
+    const proof=element('details'),e=receipt.evidence;
+    const labels=[
+      e.json&&tr('صيغة JSON سليمة','Valid JSON'),
+      e.file&&tr('فتحنا الملف بعد إنشائه','Reopened export')+' · '+e.file,
+      e.rows!=null&&e.columns!=null&&number(e.rows)+tr(' صف بيانات × ',' data rows × ')+number(e.columns)+tr(' عمود',' columns'),
+      e.noTools&&tr('الإجابة بدون أدوات','Tool-free answer'),
+      e.responsiveGrid&&e.viewport&&tr('فحص تخطيط الصفحة','Responsive layout checks')
+    ].filter(Boolean);
+    proof.append(element('summary',tr('أدلة المراجعة','Review evidence')),time(job.verification.checkedAt,true));
+    if(labels.length)proof.append(element('p',labels.join(' · ')));
+    if(receipt.checkSpansUtf16){
+      const list=element('ol');
+      for(const [start,length] of receipt.checkSpansUtf16){
+        const line=element('li',job.result.slice(start,start+Math.min(180,length))+(length>180?'…':''));
+        line.dir='auto';list.append(line);
+      }
+      proof.append(element('small',tr('مقتطف المراجع لكل متطلب بالترتيب','Reviewer excerpt for each requirement, in order')),list);
+    }
+    proof.append(element('p',tr('الإيصال يخص نص النتيجة فقط. تأكيد الإجراءات الخارجية يكون من الخدمة نفسها.',
+      'This receipt covers the answer text. Confirm any external changes with the service itself.'),'muted'),
+      button(tr('تنزيل إيصال المراجعة','Download review receipt'),()=>{
+        if(!visible())return;
+        const link=element('a');
+        link.href=URL.createObjectURL(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}));
+        link.download='lord-verification.json';link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      }));
+    section.append(proof);
+  }
+  const decisions=new Set();
+  let approvalTimer;
   function drawDetail(){
+    clearTimeout(approvalTimer);
     const job=detail;
     const thread=element('div',undefined,'run-thread');
     const previous=earlier.length&&previousTurns(job);
@@ -1127,19 +1222,33 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
     }
     if(job.review){
       const item=job.review;
-      const panel=element('section',undefined,'run-approval');
+      const panel=element('fieldset',undefined,'run-approval');
       const info=element('pre',item.detail,'file-text');info.dir='auto';
+      const relevant=()=>panel.isConnected&&dialog.open&&selected===job.id&&owner()===session&&detail?.review?.id===item.id;
+      const deadline=element('small');
+      const update=()=>{
+        const expired=Date.now()>=item.expires;
+        panel.disabled=expired||decisions.has(item.id);
+        deadline.textContent=expired?tr('انتهت مهلة القرار','Decision expired'):
+          tr('القرار قبل ','Decide by ')+new Date(item.expires).toLocaleTimeString(lang());
+      };
       const decide=async choice=>{
-        if(!dialog.open||selected!==job.id||owner()!==session||detail.review?.id!==item.id)return;
-        approve.disabled=decline.disabled=true;
+        if(!relevant()||decisions.has(item.id))return;
+        if(Date.now()>=item.expires){update();return refresh()}
+        decisions.add(item.id);update();
         try{await request('/api/studio',{action:choice,id:item.id})}catch(e){report(e)}
+        finally{decisions.delete(item.id);void checkBadge()}
         if(dialog.open&&selected===job.id&&owner()===session)await refresh();
-        approve.disabled=decline.disabled=false;
+        if(relevant())update();
       };
       const approve=button(lang()==='ar'?'موافقة مرة واحدة':'Approve once',()=>decide('approve'),'primary');
       const decline=button(lang()==='ar'?'رفض':'Decline',()=>decide('decline'));
       panel.append(element('strong',lang()==='ar'?'مطلوب موافقتك للخطوة دي':'This step needs your approval'),
-        info,element('small',new Date(item.expires).toLocaleTimeString()),approve,decline);
+        info,deadline,approve,decline);
+      update();
+      if(item.expires>Date.now())approvalTimer=setTimeout(()=>{
+        if(relevant()){update();void refresh()}
+      },item.expires-Date.now()+1);
       answer.append(panel);
     }
     if(job.waitingFor)answer.append(element('p',t(job.waitingFor)));
@@ -1188,6 +1297,11 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         notes.push(tr('عدد الكلمات مع سطري البداية والنهاية','Word count including opening and closing lines')+' · '+v.evidence.whitespaceWordCount+'/'+v.evidence.wordTarget);
       }
       answer.append(element('p',notes.join(' · '),v.passed?'muted':'attention run-limit-review'));
+      if(v.passed&&v.resultSha256){
+        const receipt=element('div');
+        answer.append(receipt);
+        void showReceipt(job,receipt).catch(()=>{}); // Summary still works outside a secure context.
+      }
     }
     if(job.state==='uncertain')answer.append(element('p',t('review')),element('p',t('reference')+' · '+job.id,'muted'));
     if(job.canPreparePageRead&&preparePageRead&&enabled()&&['paused','uncertain'].includes(job.state)){
@@ -1236,6 +1350,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
         if(!current(ticket))return;
         if(data.id!==selected)throw Error('not_found');
         const changed=detail?.phases?.sent!==data.phases?.sent||detail?.phases?.returned!==data.phases?.returned||JSON.stringify(detail?.control?.parts)!==JSON.stringify(data.control?.parts)||detail?.control?.stopping!==data.control?.stopping||detail?.github?.state!==data.github?.state||detail?.control?.attempt!==data.control?.attempt||detail?.review?.id!==data.review?.id||detail?.waitingFor!==data.waitingFor||detail?.state!==data.state||detail?.events.length!==data.events.length||
+          detail?.control?.checkpoint?.saved!==data.control?.checkpoint?.saved||
           detail?.source?.title!==data.source?.title||detail?.source?.archived!==data.source?.archived;
         const progress=JSON.stringify(detail?.activity)!==JSON.stringify(data.activity);
         const sameTurn=detail?.id===data.id&&detail?.state===data.state&&detail?.control?.attempt===data.control?.attempt;
@@ -1278,7 +1393,8 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
           if(queue.textContent!==description)queue.textContent=description;
         }
         const changed=append||Boolean(status.textContent)||next!==data.next||rows.length!==data.items.length||
-          rows.some((row,i)=>row.id!==data.items[i]?.id||row.state!==data.items[i]?.state||row.lane!==data.items[i]?.lane||row.notice!==data.items[i]?.notice||row.unread!==data.items[i]?.unread);
+          rows.some((row,i)=>row.id!==data.items[i]?.id||row.state!==data.items[i]?.state||row.lane!==data.items[i]?.lane||row.notice!==data.items[i]?.notice||
+            row.reviewExpires!==data.items[i]?.reviewExpires||row.verified!==data.items[i]?.verified||row.unread!==data.items[i]?.unread);
         const firstNew=rows.length;
         const shown=new Set(rows.map(row=>row.id));
         rows=append?[...rows,...data.items.filter(row=>!shown.has(row.id))]:data.items;
@@ -1298,7 +1414,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   }
   async function open(id=null,trail=[],parents=[]){
     if(!owner())return;
-    clearTimeout(debounce);space.close();
+    clearTimeout(debounce);clearTimeout(approvalTimer);space.close();
     if(!dialog.open||session!==owner()){group='all';term=''}
     failedReads=0;stop();disconnect();checkOwner();
     later=trail;earlier=parents;
@@ -1335,7 +1451,7 @@ export function agentRuns({prepareTask,updateRecentTask,preparePageRead,capabili
   window.addEventListener('afterprint',clearPaper);
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
-    clearPaper();space.close();clearTimeout(debounce);disconnect();search.value='';term='';group='all';
+    clearPaper();space.close();clearTimeout(debounce);clearTimeout(approvalTimer);disconnect();search.value='';term='';group='all';
     stop();version++;session=null;selected=null;detail=null;rows=[];next=null;
     earlier=[];later=[];footer.replaceChildren();content.replaceChildren();status.textContent='';announcement.textContent='';
   });

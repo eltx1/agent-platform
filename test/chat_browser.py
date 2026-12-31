@@ -35,6 +35,45 @@ threading.Thread(target=stub.serve_forever,daemon=True).start()
 with socket.socket() as sock:
  sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
 origin=f'http://127.0.0.1:{port}'
+def check_preparation(browser,session,state):
+ # A selected thread may be read for a while before the prompt receives focus.
+ context=browser.new_context(storage_state=session,service_workers='block',locale='en-US')
+ tab=context.new_page()
+ tab.clock.install()
+ requests=[]
+ child,parent=state['threads'][:2]
+ def prepare(route):
+  payload=route.request.post_data_json
+  requests.append(payload)
+  route.fulfill(json={'ready':False,'retry':True} if len(requests)!=2 else {'ready':True})
+ def branch(route):
+  response=route.fetch()
+  route.fulfill(response=response,json={**response.json(),'branch':parent})
+ tab.route('**/api/state',lambda route:route.fulfill(json={**state,'privateBrowserLive':True,
+     'agentReady':False,'inference':True,'voice':False,'talk':False}))
+ tab.route('**/api/prepare-workspace',prepare)
+ tab.route('**/api/conversation?id='+child['id'],branch)
+ tab.goto(origin)
+ with tab.expect_response('**/api/prepare-workspace'):
+  tab.locator('#chatMode').click()
+ expect(tab.locator('#prepareStatus')).to_be_hidden()
+ expect(tab.locator('#prompt')).not_to_be_focused()
+ tab.clock.fast_forward(12000)
+ expect(tab.locator('#prepareStatus')).to_have_text('Workspace ready')
+ assert [r['thread'] for r in requests]==[None,None],requests
+ with tab.expect_response('**/api/prepare-workspace'):
+  tab.locator('#threadRail button[aria-pressed]').first.click()
+ with tab.expect_response('**/api/prepare-workspace'):
+  tab.get_by_role('button',name='Parent · '+parent['title']).click()
+ expect(tab.locator('#prepareStatus')).to_be_hidden()
+ tab.locator('#socialNav').click()
+ expect(tab.locator('#desk')).to_be_hidden()
+ tab.clock.fast_forward(15000)
+ assert [r['thread'] for r in requests]==[None,None,child['id'],parent['id']],requests
+ assert all(set(r)=={'mode','thread','prepareId'} and r['mode']=='chat' for r in requests)
+ context.close()
+ print('PASS: deferred reading warmup, source thread preparation and cancellation after navigation')
+
 with tempfile.TemporaryDirectory() as tmp:
  env={**os.environ,'APP_ORIGIN':origin,'PORT':str(port),'HOST':'127.0.0.1','DB_PATH':tmp+'/chat.sqlite','CHAT_GATEWAY_URL':f'http://127.0.0.1:{stub.server_port}','CHAT_MODEL':'browser-test','CHAT_GATEWAY_KEY':'test-only','CHAT_DAILY_TURNS':'4','CHAT_GATEWAY_STREAM':'1','CHAT_MAX_OUTPUT_TOKENS':'4096','GOOGLE_CLIENT_ID':''}
  app=subprocess.Popen(['node','server.mjs'],env=env)
@@ -319,6 +358,7 @@ with tempfile.TemporaryDirectory() as tmp:
    assert len(posts)==3
    print('PASS: PDF page bounds, Arabic numeral selection, scoped POST, draft preservation and attachment reset')
    print('PASS: real mobile-size Chromium signup, definitive 429 preserved composer, streamed first text before EOF, rendered length marker and continuation, reloaded pending turn recovered once without replay, two upstream turns and two local identity turns counted once each')
+   check_preparation(browser,page.context.storage_state(),state)
    from creative_browser import check_creative
    check_creative(browser,origin)
    browser.close()

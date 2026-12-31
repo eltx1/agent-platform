@@ -194,7 +194,9 @@ function principal(req) {
   const id = token(req);
   return id && db.prepare('SELECT users.id,handle FROM sessions JOIN users ON users.id=sessions.user WHERE token=? AND expires>?').get(hash(id), Date.now());
 }
+import {setupBrowserEvidence,trackedBrowserControl} from './lib/acceptance-evidence.mjs';
 const routing=tenantRouting(db);
+if(routing.live)setupBrowserEvidence(db);
 const effectiveParallel=e=>!e.agent?0:routing.live&&routing.all&&e.tokens?.enabled?jobLimit(e.code,db):1;
 const chatCapacity=sharedCapacityRead(routing);
 const browser=browserAccess({principal,token,origin,enabled:routing.enabled,allowed:routing.allowed,
@@ -1304,9 +1306,10 @@ async function api(req,res,path) {
       const turn=browserTurn(db,user.id,data,true);
       if(turn&&agentAccess.pending(user.id,turn.task))throw fail(409,'decision_required');
       const {task,attempt,...control}=data;
-      return json(res,200,await browser.control(req,res,user,control));
+      return json(res,200,await trackedBrowserControl(db,data.action,()=>browser.control(req,res,user,control)));
     }
-    return json(res,200,await browser.control(req,res,user,data));
+    const dispatch=()=>browser.control(req,res,user,data);
+    return json(res,200,await (routing.live?trackedBrowserControl(db,data.action,dispatch):dispatch()));
   }
   if(path==='/api/logout') {
     if(token(req))privateDM.dropSession(hash(token(req)));

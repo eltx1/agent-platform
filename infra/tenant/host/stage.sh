@@ -21,7 +21,9 @@ die(){ echo "$1" >&2; exit 1; }
    $(realpath "$0") == "$host/stage.sh" ]] || die 'Review code installation or web release'
 cd "$app"
 exec 8>/run/lord-pilot-stage.lock
-flock -n 8 || die 'Another staging process is active'
+# A completed phase may still have a short-lived child closing its copy
+# of the descriptor. Keep exclusive access and fail on real contention.
+flock -w 5 8 || die 'Another staging process is active'
 systemctl is-active --quiet agent-platform-web
 systemctl is-active --quiet agent-platform-agent
 node "$host/validate.mjs" "$2" inspect
@@ -129,7 +131,7 @@ case "$1" in
       mv -nT "$tmp" browser.json
     fi
     echo "$policy  browser.json" | sha256sum -c -
-    if [[ ! -e viewer ]]; then bash "$src/pilot/install-viewer.sh" "$app/viewer"; fi
+    if [[ ! -e viewer ]]; then bash "$src/pilot/install-viewer.sh" "$app/viewer" 8>&-; fi
     runuser -u agent-web -- test -r "$app/viewer/core/rfb.js"
     ;;
   services)

@@ -274,3 +274,17 @@ test('catalog migration preserves custom periods, existing allocations and expli
   assert.throws(()=>budget.savePlan('Unknown',{enabled:true,cap:100,version:1}),/stale/);
   assert.equal(budget.config('Unknown'),null);
 });
+
+test('usage stays in the admission day across UTC year-end and the journey is counted once',t=>{
+  const {b,set,balance}=fixture(t);set(1000);
+  const start=Date.UTC(2027,0,1);
+  b.hold('old','a',chat,200,10,start-100);
+  b.hold('team','a',agent,150,20,start+10);
+  b.settle('team','a',{total_tokens:140},()=>{});
+  b.settle('old','a',{total_tokens:100},()=>{});
+  assert.equal(balance('a','Starter',start-1).used,100);
+  assert.equal(balance('a','Starter',start+100).used,140);
+  const {daily,totals}=b.history('a',7,start+100);
+  assert.equal(totals.tokens,240);
+  assert.deepEqual(daily.map(r=>[r.date,r.tokens]),[['2027-01-01',140],['2026-12-31',100]]);
+});

@@ -21,11 +21,12 @@ from urllib.parse import parse_qs
 from playwright.sync_api import expect, sync_playwright
 
 
-def check_transfer(remote, tmp, press, focus_window):
+def check_transfer(remote, tmp, press, focus_window, reconnect=None):
     """Use noVNC keys in hosted CI and a local keyboard in the standalone check."""
     pin, session = secrets.token_hex(4), secrets.token_hex(20)
     payload = secrets.token_bytes(317)
     uploaded = threading.Event()
+    uploads = []
     downloaded = threading.Event()
 
     class Fixture(http.server.BaseHTTPRequestHandler):
@@ -73,6 +74,7 @@ def check_transfer(remote, tmp, press, focus_window):
                 parts = list(BytesParser(policy=policy.default).parsebytes(envelope + body).iter_parts())
                 if (len(parts) == 1 and parts[0].get_param("name", header="Content-Disposition") == "upload"
                         and parts[0].get_filename() == "fixture.bin" and parts[0].get_payload(decode=True) == payload):
+                    uploads.append(True)
                     uploaded.set()
                     return self.send("<p>Upload verified</p>")
             self.send_error(403)
@@ -100,6 +102,10 @@ def check_transfer(remote, tmp, press, focus_window):
             assert not sample.exists()
             download.save_as(sample)
             assert sample.read_bytes() == payload, "Partial or incorrect browser download"
+            if reconnect:
+                reconnect()
+                focus_window()
+                assert not uploads
             # A real key must open the chooser. Playwright supplies only the
             # just-downloaded fixture, never a file from the user's computer.
             remote.locator('input[type=file]').focus()
@@ -111,7 +117,7 @@ def check_transfer(remote, tmp, press, focus_window):
             remote.get_by_role("button", name="Upload").focus()
             press("Enter")
             expect(remote.locator("p")).to_have_text("Upload verified")
-            assert uploaded.is_set()
+            assert uploaded.is_set() and len(uploads) == 1
             return pin
         finally:
             endpoint.shutdown()

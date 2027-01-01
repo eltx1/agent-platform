@@ -293,3 +293,20 @@ test('preview cannot authorize handoff before the first response or after its ex
   assert.equal(els.privateScreen.children.length,0);
   assert.match(els.privateStatus.textContent,/Connection lost/);
 });
+test('offline retains the tab proof solely for an explicit reopening with the same binding',async t=>{
+  const {actions,calls,current,show,state,els}=fixture(t);
+  await Promise.resolve();
+  await actions.private.onclick();
+  Viewer.current.dispatchEvent(new Event('connect'));
+  window.dispatchEvent(new Event('offline'));
+  assert.equal(calls.length,2);
+  await actions.status.onclick();
+  assert.equal(calls.at(-1).body.reopen,undefined);
+  await actions.private.onclick();
+  assert.equal(calls.at(-1).body.reopen,current.proof);
+  Viewer.current.dispatchEvent(new Event('connect'));
+  show({...state,browserBinding:'other'});els.openBrowser.onclick();
+  await Promise.resolve();
+  await actions.private.onclick();
+  assert.equal(calls.at(-1).body.reopen,undefined);
+});

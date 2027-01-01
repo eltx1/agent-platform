@@ -121,14 +121,31 @@ def private_roundtrip(pw, page, number, tmp):
     def press(ch):
         page.locator("#privateKeys").get_by_role("button", name=ch, exact=True).click()
 
+    def reconnect():
+        # Drop the viewing client's network after sign-in and download.
+        # Only an explicit action may recover the still-paused desktop.
+        page.context.set_offline(True)
+        expect(page.locator("#privateStatus")).to_contain_text("Connection lost")
+        expect(page.locator("#privateScreen canvas")).to_have_count(0)
+        expect(page.locator("#privateKeys")).to_have_count(0)
+        page.context.set_offline(False)
+        page.locator("[data-action=status]").click()
+        expect(page.locator("#privateStatus")).to_contain_text("Private desktop active")
+        expect(page.locator("#privateScreen canvas")).to_have_count(0)
+        page.locator("[data-action=private]").click()
+        expect(page.locator("#privateStatus")).to_contain_text("Agent stopped", timeout=18000)
+        expect(page.locator("#privateScreen canvas").first).to_be_visible()
+        page.get_by_role("button", name="Keyboard", exact=True).click()
+        expect(page.locator("#privateKeys")).to_be_visible()
+
     browser = pw.chromium.launch(executable_path=os.environ["CHROME_BIN"], headless=False,
                                  env={**os.environ, "DISPLAY": f":{number}"}, args=["--disable-save-password-bubble"])
     try:
         remote = browser.new_page(accept_downloads=True)
-        pin = check_transfer(remote, tmp, press, focus_window)
+        pin = check_transfer(remote, tmp, press, focus_window, reconnect)
         expect(page.locator("#privateStatus")).to_contain_text("Agent stopped")
         assert pin not in page.locator("body").inner_text()
-        print("PASS private remote keyboard login, authenticated download, chooser activation, "
+        print("PASS private remote keyboard login, authenticated download, network loss, manual re-entry, chooser activation, "
               "session-bound multipart bytes, agent remains stopped", flush=True)
     finally:
         browser.close()

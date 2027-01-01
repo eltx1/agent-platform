@@ -164,7 +164,7 @@ const server=createServer(async (req, res) => {
       if(live&&action==='watch')return send(200,{frame:await runtime.observe(workspaceId)});
       if(live&&action==='handoff')return send(200,runtime.handoff(workspaceId));
       if(action==='status')return send(200,runtime.status(workspaceId));
-      return send(200,await runtime.control(workspaceId,action,session));
+      return send(200,await runtime.control(workspaceId,action,session,job.reopen));
     }
     const { taskId, workspaceId, prompt } = job || {};
     if (!([1,2].includes(job?.version)||live&&[3,4].includes(job?.version)) || typeof taskId !== 'string' || typeof workspaceId !== 'string' ||

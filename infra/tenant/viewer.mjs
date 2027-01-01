@@ -13,7 +13,7 @@ export function installViewer(server,pool,authorized){
         const close=()=>{socket.destroy();child.kill()};
         child.on('error',close).on('exit',deny);
         child.stdin.on('error',close);child.stdout.on('error',close);
-        socket.on('close',close);
+        socket.on('end',close).on('close',close);
         child.stdin.write(['GET / HTTP/1.1','Host: 127.0.0.1:6080','Upgrade: websocket','Connection: Upgrade',
           'Sec-WebSocket-Version: 13','Sec-WebSocket-Protocol: binary','Sec-WebSocket-Key: '+h['sec-websocket-key'],'',''].join('\r\n'));
         if(head.length)child.stdin.write(head);

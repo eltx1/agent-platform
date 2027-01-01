@@ -438,3 +438,87 @@ test('the fresh trial waits for rolling allowance and never dispatches after wit
  assert.equal(status().secondary,'blocked');assert.equal(status().secondaryChat,false);assert.equal(status().secondaryAgent,false);
  assert.equal(reserveLab(db),undefined);
 });
+
+const currentGrant=db=>db.prepare('SELECT * FROM lord_lab_grant WHERE target=(SELECT target FROM lord_route_order WHERE revision=?)')
+  .get(routeOrder.revision);
+const invoiceMiss=job=>({kind:job.kind,round:job.round,score:job.kind==='invoice'&&job.round===2?0:1,
+  ms:5,input:10,output:2,calls:labLimits[job.kind],metered:labLimits[job.kind],priced:0,nanoUSD:0});
+test('a 95% aggregate cannot open the Agent gate after an ordered 50% invoice result',async t=>{
+ const {db,pulse,status,read,put}=await repeatedReasoningFailure(t);
+ const chat=read('chat'),agent=read('agent');
+ await pulse();await pulse();
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   const job=reserveLab(db);
+   assert.equal(finishLab(db,job,invoiceMiss(job)),true);
+   // The write and the ordered decision happen in separate transactions.
+   if(i===23)assert.equal(currentGrant(db).agent,0);
+   applyRouteOrder(db,new Set());
+ }
+ assert.equal(status().secondary,'partial');
+ assert.deepEqual(status().issues,[{kind:'invoice',round:2,reason:'answer'}]);
+ assert.equal(status().graded,24);assert.equal(status().passed,23);
+ const row=labReport(db).candidates.find(r=>r.model===candidate);
+ assert.equal(row.run.agent,95);assert.equal(row.run.agentOk,true);
+ assert.equal(row.run.byKind.invoice[0],50);
+ assert.equal(row.permit.chat,1);assert.equal(row.permit.agent,0);
+ const issued=currentGrant(db);
+ db.prepare('UPDATE lord_lab_grant SET agent=1 WHERE target=?').run(issued.target);
+ init(db);
+ assert.deepEqual(currentGrant(db),issued);
+ assert.deepEqual(read('chat'),chat);assert.deepEqual(read('agent'),agent);
+ put('lord-lab',[]);db.exec('UPDATE lord_lab_policy SET armed=1');
+ assert.throws(()=>put('agent',[...agent.models,chat.models.find(m=>m.model===candidate)]),/approval required/);
+ assert.deepEqual(read('agent'),agent);
+ assert.equal(reserveLab(db),undefined);
+});
+
+test('tighten only the Agent bit of an already-issued partial grant, without mutating evidence, membership or expiry',async t=>{
+ const {db,status,advance}=await missingEvidence(t,{kind:'invoice',error:null,score:0});
+ assert.equal(status().secondary,'partial');
+ const expected=currentGrant(db);
+ assert.equal(expected.agent,0);assert.equal(expected.chat,1);
+ db.exec('UPDATE lord_lab_grant SET agent=1');
+ const snapshot=()=>['lord_lab','lord_route_order','lord_budget','lord_binding','combos'].map(name=>
+   db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all());
+ const before=snapshot();
+ advance(25*3600000); // Expired deployment orders cannot issue more calls.
+ init(db);init(db);
+ assert.deepEqual(currentGrant(db),expected);
+ assert.deepEqual(snapshot(),before);
+ assert.equal(status().secondaryAgent,false);assert.equal(status().secondaryChat,true);
+});
+
+for(const [reason,change] of [
+ ['expiry changed',"UPDATE lord_lab_grant SET until=until+1"],
+ ['different signature',"UPDATE lord_lab_grant SET signature='[]'"],
+ ['rotated generation',"UPDATE lord_binding SET epoch='updated' WHERE id='pin3'"],
+ ['incomplete record',"UPDATE lord_lab SET trials='[]'"],
+ ['wrong order step',"UPDATE lord_route_order SET step=json_set(step,'$.connectionId','another')"],
+ ['newer test queued',`INSERT INTO lord_lab(id,target,suite,rounds,state,started,updated)
+    SELECT 'manual',target,suite,rounds,'queued',started+1,updated FROM lord_lab`]
+])test('do not infer ownership of an old Agent grant when '+reason,async t=>{
+ const {db}=await missingEvidence(t,{kind:'invoice',error:null,score:0});
+ db.exec('UPDATE lord_lab_grant SET agent=1; '+change);
+ const before=currentGrant(db);assert.equal(before.agent,1);
+ init(db);
+ assert.deepEqual(currentGrant(db),before);
+});
+
+test('a later ordinary test of the same pin retains the ordinary policy and cannot be rewritten by the older order',async t=>{
+ const {db,advance,status}=await missingEvidence(t,{kind:'invoice',error:null,score:0});
+ const first=currentGrant(db),id=crypto.randomUUID();
+ assert.equal(first.agent,0);
+ db.exec("UPDATE key_value SET value='false' WHERE key='OMNIROUTE_EMERGENCY_FALLBACK'");
+ advance(5000);
+ const target=first.target;
+ syncLab(db,[{id,target,action:'start',rounds:2}],Date.now(),false,new Set(),undefined,[{target,until:Date.now()+90000}]);
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   const job=reserveLab(db);assert.equal(job.id,id);
+   assert.equal(finishLab(db,job,invoiceMiss(job)),true);
+ }
+ const ordinary=currentGrant(db);
+ assert.equal(ordinary.agent,1);assert.equal(ordinary.chat,1);
+ init(db);
+ assert.deepEqual(currentGrant(db),ordinary);
+ assert.equal(status().secondary,'partial');assert.equal(status().secondaryAgent,false);
+});

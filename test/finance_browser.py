@@ -43,6 +43,7 @@ def check(origin, db_path, billing_secret):
         assert user.post("/api/register", data={"handle": "member_f", "password": password}).ok
         assert user.get("/api/admin/finance").status == 403
         assert user.post("/api/admin/finance", data={"action": "strict"}).status == 403
+        assert user.post("/api/admin/finance", data={"action": "comboOnly", "plan":"Starter", "enabled":True, "confirm":True}).status == 403
         assert user.get("/api/admin/finance?view=statement").status == 403
         assert user.get("/api/admin/finance?view=verification").status == 403
         assert user.get("/api/admin/finance?view=operationsSnapshot").status == 403
@@ -75,6 +76,8 @@ def check(origin, db_path, billing_secret):
         expect(review).to_contain_text("$12.50")
         expect(review).to_contain_text("1.250")
         expect(review).to_contain_text("Free plan restricted to free calls")
+        expect(review).to_contain_text("Calls with observed fallback")
+        assert data["acceptance"]["routes"]["total"] >= 0
         expect(review).to_contain_text("Peak concurrent users")
         expect(review).to_contain_text("Handoffs")
         expect(review).to_contain_text("Returns to agent")
@@ -195,6 +198,8 @@ def check(origin, db_path, billing_secret):
         expect(statement.get_by_text("$0.45 · Imported", exact=True)).to_be_visible()
         assert "demo-sale" not in statement.inner_text()
         quota.locator("summary").click()
+        expect(quota.get_by_role("button",name="Limit to combos · Starter")).to_be_disabled()
+        expect(quota).to_contain_text("A combo can still select a paid member")
         quota.get_by_label("Pool ID").fill("trial")
         quota.get_by_label("Free allowance").fill("2")
         quota.get_by_label("Already used this cycle").fill("0")
@@ -207,6 +212,27 @@ def check(origin, db_path, billing_secret):
         quota.get_by_role("button", name="Save limit").click()
         expect(quota.get_by_text("trial · Paused · Requests", exact=True)).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # An eligible test plan can opt in and out without changing the other pools.
+        with sqlite3.connect(db_path) as db:
+            db.execute("INSERT OR IGNORE INTO ai_models VALUES('chat','Gateway',1,1,NULL,NULL)")
+            db.execute("INSERT OR REPLACE INTO ai_access VALUES('Starter','chat','chat',1)")
+            roster = {"targets":[{"model":"mock/next", "fingerprint":"a"*64, "routes":["chat"], "windows":[]}],
+                      "lab":{"token":"b"*64, "globalFallback":False,"fallbackOff":False}}
+            db.execute("INSERT OR REPLACE INTO evaluation_status VALUES(1,?,?)",(int(time()*1000),json.dumps(roster)))
+        quota.get_by_role("button",name="Refresh pools").click()
+        limit = quota.get_by_role("button",name="Limit to combos · Starter")
+        expect(limit).to_be_enabled()
+        limit.click()
+        undo = quota.get_by_role("button",name="Remove combo limit · Starter")
+        expect(undo).to_be_enabled()
+        with sqlite3.connect(db_path) as db:
+            assert db.execute("SELECT plan FROM combo_only_plans").fetchall() == [("Starter",)]
+        undo.click()
+        expect(limit).to_be_enabled()
+        with sqlite3.connect(db_path) as db:
+            assert db.execute("SELECT count(*) FROM combo_only_plans").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM audit WHERE action='finance-comboOnly'").fetchone() == (2,)
+            db.execute("DELETE FROM evaluation_status")
         exercise_prices(page, section, db_path)
         page.locator("#lang").click()
         page.locator("#adminNav").click()
@@ -225,6 +251,7 @@ def check(origin, db_path, billing_secret):
         review.locator("summary").click()
         section.get_by_text("الحصص المجانية وحدود المزوّدين", exact=True).click()
         expect(section.get_by_text("trial · متوقفة · طلبات", exact=True)).to_be_visible()
+        expect(section).to_contain_text("إنشاء الصور والفيديو والأدوات الخارجية")
         section.get_by_text("ربحية الباقات بالسعر الحالي", exact=True).click()
         expect(section.get_by_label("الهامش المستهدف ٪")).to_be_visible()
         expect(section.get_by_text("أقل سعر للهامش المستهدف", exact=True)).to_be_visible()

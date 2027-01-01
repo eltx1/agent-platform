@@ -226,12 +226,14 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
       output.append(note(t('ذروة الاستخدام المرصودة لا تحدد الحد الآمن للسيرفر.','Observed peaks cannot establish the safe server limit.')));
       if(cap.partial)output.append(note(t('سجل التزامن جزئي.','Concurrency history is partial.'),true));
     }
-    function checks({quota:q,browser:b,connections,reportedVoice}){
+    function checks({quota:q,browser:b,connections,reportedVoice,routes:r,comboPolicy:c}){
       heading('حماية المجاني','Free-plan coverage');
       const flag=v=>v==null?'—':v?t('مفعّل','Enabled'):t('غير مفعّل','Disabled');
       const ratio=(...values)=>values.map(count).join(' / ');
       pairs([[t('تقييد الباقة المجانية بالمجاني فقط','Free plan restricted to free calls'),flag(q?.freePlanStrict)],
         [t('خطط مقيّدة / الكل','Restricted plans / total'),ratio(q?.strictPlans,q?.plans)],
+        [t('قصر الشات والإيجنت على الكومبوهات للباقة المجانية','Free plan limited to managed combos'),flag(c?.free)],
+        [t('باقات مقيّدة بالكومبوهات','Plans limited to combos'),count(c?.plans)],
         [t('مجموعات الحصص','Quota pools'),count(q?.pools)],
         [t('مسارات مرتبطة / مؤهلة حاليًا','Bound / eligible routes'),ratio(q?.protectedRoutes,q?.eligibleRoutes)],
         [t('حوادث تحويل / تكلفة','Fallback / charge incidents'),ratio(q?.routeIncidents,q?.chargeIncidents)],
@@ -241,6 +243,21 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
         [t('لها دليل حماية / موجبة / بلا سعر','Protected evidence / positive / unpriced'),ratio(q?.freePlanProtected,q?.freePlanPositive,q?.freePlanNoPrice)]]);
       output.append(note(t('المبالغ الموجبة تشير لتكلفة مسجّلة في الموجّه. غياب السعر لا يثبت المجانية. تحقّق من حدود الحساب عند المزوّد.',
         'Positive amounts refer to router costs. Missing prices do not establish free use. Verify limits at the provider.'),!!(q?.strictPositive||q?.chargeIncidents||q?.freePlanPositive)));
+      heading('مسارات الاستدعاء خلال ٧ أيام','Route evidence over 7 days');
+      if(!r)output.append(note(t('أدلة التوجيه غير متاحة.','Route evidence unavailable.')));
+      else{
+        const off=v=>v==null?'—':flag(!v);
+        pairs([[t('الكل / معروف الموديل / غير معروف','Total / resolved / unresolved'),ratio(r.total,r.resolved,r.unresolved)],
+          [t('المطلوب حسب القائمة الحالية · كومبو / مباشر / غير معروف','Requested in current inventory · combo / direct / unknown'),ratio(r.comboSelections,r.directSelections,r.unknownSelections)],
+          [t('تأكيد كومبو من الموجّه','Calls with combo evidence'),count(r.observedCombos)],
+          [t('تحويل احتياطي مرصود','Calls with observed fallback'),count(r.observedFallbacks)],
+          [t('التحويل الاحتياطي العام الآن','Current global fallback'),off(r.globalFallbackOff)],
+          [t('تحويل الطوارئ للطلبات المباشرة الآن','Current direct emergency fallback'),off(r.emergencyFallbackOff)]]);
+        if(!r.inventoryFresh)output.append(note(t('لا توجد قائمة مسارات موقعة حديثة.','No fresh signed inventory.'),true));
+        output.append(note(t('تشمل الأرقام كل الخطط. يقارن التصنيف طلبات الفترة بالقائمة الحالية. غياب إشارة التحويل لا يثبت المسار أو التكلفة.',
+          'All plans included. Requested routes are classified against today’s inventory. Missing signals cannot establish the actual path or charge.'),
+          !!(r.observedFallbacks||r.globalFallbackOff===false||r.directSelections&&r.emergencyFallbackOff!==true)));
+      }
       heading('الحسابات المتصلة خلال ٧ أيام','Connected accounts over 7 days');
       table(output,[t('الخدمة','Service'),t('مرتبط الآن','Linked now'),t('وصول','Accessed'),t('فصل','Disconnected'),t('وصول ثم فصل','Access then disconnect')],
         [['gmail','Gmail'],['drive','Drive'],['github','GitHub']].map(([key,label])=>[label,...['linked','accessed','disconnected','accessThenDisconnect'].map(k=>count(connections?.[key]?.[k]))]));
@@ -790,18 +807,19 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
           d.observed.flatMap(r=>(r.windows.length?r.windows:[null]).map(w=>[r.model,r.id,
             w?n(w.percent)+'%':'—',w?new Date(w.at).toLocaleString():'—',w?.reset?new Date(w.reset).toLocaleString():'—'])));
       }
-      function submit(form,text,read,warning){
-        const send=el('button',text);send.type='submit';send.disabled=!d.live;form.append(send);
+      function submit(form,text,read,warning,locked=false){
+        const send=el('button',text);send.type='submit';send.disabled=!d.live||locked;form.append(send);
         form.onsubmit=async e=>{
           e.preventDefault();
-          if(saving||!valid()||ticket!==serial||!confirm(warning))return;
+          if(locked||!d.live||saving||!valid()||ticket!==serial||!confirm(warning))return;
           saving=true;send.disabled=true;
           try{
             await request(endpoint,{...read(),version:d.version,confirm:true});
             if(valid()){notify(t('تم الحفظ','Saved'));await refresh()}
           }catch(error){
             if(valid())status.textContent=error.message==='stale'?t('اتغيرت البيانات. حدّث الحصص.','The data changed. Refresh pools.'):
-              t('راجع القيم وتأكد من أن المسار مباشر ومجاني.','Check the values and confirm the route is direct and free.');
+              error.message==='conflict'?t('سياسة أخرى أو مسار غير معتمد يمنع التفعيل. حدّث الحصص.','A conflicting policy or unsupported route prevents activation. Refresh pools.'):
+              t('راجع القيم والمسارات.','Check the values and routes.');
           }finally{saving=false;send.disabled=false}
         };
       }
@@ -871,16 +889,41 @@ export function financePanel({box,request,tr:t,notify,active,month,reload}){
           t('تؤكد أن المسارات مجانية مباشرة دون أي بديل مدفوع وأن المزوّد يرفض تجاوز الحصة؟','Confirm these direct routes have no paid fallback and that the provider blocks overage?'));
         output.append(create);
       }
+      if(Array.isArray(d.comboOnly)){
+        output.append(el('h4',t('قصر الطلبات على الكومبوهات','Managed combos only')),
+          note(t('يسمح للشات والإيجنت والمراجعة وتحليل الصور بمسارات الكومبو الحالية فقط. يوقف الطلب عند غياب قائمة موقّعة حديثة أو تفعيل البديل العام. إنشاء الصور والفيديو والأدوات الخارجية لها إعدادات منفصلة.',
+            'Allows current managed combos for chat, agents, review and vision. Requests stop if signed inventory expires or global fallback is enabled. Image and video generation and external tools have separate controls.')),
+          note(t('قد يختار الكومبو موديلًا مدفوعًا ضمن أعضائه. راجع عضوية الكومبو وحسابات المزوّدين.',
+            'A combo can still select a paid member. Review combo membership and provider accounts.'),true));
+        if(!d.comboReady)output.append(note(t('بانتظار مسارات معتمدة وتأكيد إيقاف البديل العام.',
+          'Waiting for signed routes and confirmation that global fallback is off.'),true));
+        for(const plan of d.plans){
+          const f=el('form'),enabled=d.comboOnly.includes(plan),strict=d.strict.includes(plan);
+          const blocked=d.comboBlocked.filter(x=>x.plan===plan).map(x=>x.route);
+          if(blocked.length)f.append(el('small',plan+' · '+t('خارج الكومبوهات الحالية ','Outside current combos ')+blocked.join(' · ')));
+          if(strict)f.append(el('small',plan+' · '+t('مقيّدة بحصة مجانية','Restricted to free pools')));
+          submit(f,(enabled?t('فك قيد الكومبوهات','Remove combo limit'):t('قصر الطلبات على الكومبوهات','Limit to combos'))+' · '+plan,
+            ()=>({action:'comboOnly',plan,enabled:!enabled}),plan+' · '+(enabled?
+              t('السماح مجددًا بالمسارات المباشرة لهذه الباقة؟','Allow direct routes again for this plan?'):
+              t('منع الطلبات المباشرة وإيقاف الطلبات عند غياب القائمة الموقّعة؟ قد تتضمن الكومبوهات موديلات مدفوعة.',
+                'Block direct calls and stop requests when signed inventory is unavailable? Combos may contain paid models.')),
+            !enabled&&(strict||!d.comboReady||!!blocked.length));
+          output.append(f);
+        }
+      }
       output.append(el('h4',t('قصر الباقات على المجاني','Restrict plans to free pools')),
         note(t('التفعيل يمنع أي طلب غير مرتبط بحصة مجانية مؤهلة حتى عند وجود رصيد مستخدم. تأكد من ربط مسارات الباقة قبل التفعيل.',
           'Enabling a plan blocks all requests outside an eligible pool, even with a user balance. Configure its routes first.'),true));
       for(const plan of d.plans){
         const f=el('form'),strict=field(f,plan,'checkbox',d.strict.includes(plan));
+        const locked=d.comboOnly?.includes(plan)===true;
+        strict.disabled=locked;
+        if(locked)f.append(el('small',t('قيد الكومبوهات مفعّل','Combo limit enabled')));
         const blocked=d.affected.filter(x=>x.plan===plan).map(x=>x.route);
         if(blocked.length)f.append(el('small',t('مسارات الباقة التي ستتوقف ','Plan routes that would be blocked ')+blocked.join(' · ')));
         submit(f,t('تحديث الباقة','Update plan'),()=>({action:'strict',plan,enabled:strict.checked}),
           t('تغيير سياسة الحصة المجانية لهذه الباقة؟','Change the free-only policy for this plan?')+' '+plan+
-          t(' · عدد المسارات غير المؤهلة ',' · Ineligible plan routes ')+blocked.length);
+          t(' · عدد المسارات غير المؤهلة ',' · Ineligible plan routes ')+blocked.length,locked);
         output.append(f);
       }
     }catch{if(valid()&&serial===ticket)status.textContent=problem}

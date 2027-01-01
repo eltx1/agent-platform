@@ -70,7 +70,16 @@ Historical forecasts apply the following precedence once per ledger key.
    receipt and settlement timestamps must fall inside the tariff interval.
    A discounted cache rate requires an explicit split. Retained evidence
    outlives the short-lived model observations.
-5. Leave the remainder unknown. A session pin or token counters alone cannot
+5. A signed archive scan can recover a forecast when the gateway retains a
+   positive request ledger amount under a different trace ID. If the original
+   logical log is missing, the scan also requires an independent reported
+   usage row on the same key and model plus Lord's recorded backend identity.
+   A missing admission, contradictory cache data, fallback, competing trace
+   or ambiguous local receipt blocks this recovery. The scan never divides a
+   monthly amount among requests. These estimates contribute to quoted
+   amounts only. The existing LORD_ARCHIVE_LEDGER_ESTIMATES=0 switch disables
+   this recovery.
+6. Leave the remainder unknown. A session pin or token counters alone cannot
    identify the billing connection. Historical calls lacking evidence stay
    incomplete even after the registry gains a new price.
 

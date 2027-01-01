@@ -329,7 +329,7 @@ test('a lost supplemental lease records a stop and never dispatches another requ
  assert.equal(status().secondaryAgent,false);assert.equal(reserveLab(db),undefined);
 });
 
-async function repeatedReasoningFailure(t,first='http-502',last='http-502'){
+async function repeatedReasoningFailure(t,first='http-502',last='http-502',wait=9*3600000){
  const s=await missingEvidence(t,{error:first});
  const {db,pulse,advance}=s;
  await pulse();await pulse();
@@ -339,7 +339,7 @@ async function repeatedReasoningFailure(t,first='http-502',last='http-502'){
  applyRouteOrder(db,new Set());
  assert.equal(s.status().secondary,'failed');
  assert.equal(s.status().recheck.state,'completed');
- advance(9*3600000);
+ advance(wait);
  return s;
 }
 test('a fresh signed requalification after both 502s remeasures every trial and adds only the verified Agent binding once',async t=>{
@@ -521,4 +521,127 @@ test('a later ordinary test of the same pin retains the ordinary policy and cann
  init(db);
  assert.deepEqual(currentGrant(db),ordinary);
  assert.equal(status().secondary,'partial');assert.equal(status().secondaryAgent,false);
+});
+
+async function earlierFileMiss(t,round=1){
+ const env=await repeatedReasoningFailure(t,'http-502','http-502',8.25*3600000);
+ const {db,pulse,advance,status}=env;
+ await pulse();await pulse();
+ for(let i=0;i<2*Object.keys(labLimits).length;i++){
+   const job=reserveLab(db),miss=job.kind==='invoice'&&job.round===round;
+   assert.equal(finishLab(db,job,{...invoiceMiss(job),score:miss?0:1}),true);
+   applyRouteOrder(db,new Set());
+ }
+ init(db);await pulse();
+ assert.equal(status().secondary,'partial');
+ assert.equal(status().graded,24);assert.equal(status().passed,23);
+ assert.equal(currentGrant(db).agent,0);assert.equal(reserveLab(db),undefined);
+ advance(3600000);
+ return env;
+}
+
+test('the invoice review starts from zero, requires two genuine read steps per invoice and appends the free pin just once',async t=>{
+ const {db,pulse,status,advance,read,web,put}=await earlierFileMiss(t);
+ const chat=read('chat'),agent=read('agent');
+ const history=db.prepare('SELECT * FROM lord_lab ORDER BY rowid LIMIT 3');
+ const previous=history.all(),used=db.prepare('SELECT count(*) n FROM lord_budget').get().n;
+ const parent=db.prepare('SELECT * FROM lord_lab_requalification').get();
+ await pulse();
+ assert.equal(status().secondary,'queued');assert.equal(status().trials,0);
+ assert.equal(reserveLab(db),undefined);assert.equal(currentGrant(db),undefined);
+ const review=db.prepare('SELECT * FROM lord_lab_file_review').get();
+ assert.equal(review.previous,parent.run);
+ const isolated=db.prepare('SELECT * FROM lord_test_pool').get();
+ assert.deepEqual(read(isolated.name).models[0].allowedConnectionIds,['pin3']);
+ assert.equal((await pulse()).permits.length,1);
+ for(let i=0;i<24;i++){
+   if(i%5===4){advance(97000);init(db);await pulse()}
+   const job=reserveLab(db);
+   assert.equal(job.id,review.run);assert.equal(status().secondaryAgent,false);
+   let trial={...invoiceMiss(job),score:1};
+   if(job.kind==='invoice'){
+     const transcript=[];
+     trial=await labAttempt(job.m,job.kind,job.round,async(url,options)=>{
+       const sent=qualificationRequest(db,job,options),body=JSON.parse(sent.body);
+       assert.equal(sent.headers['X-Route-Model'],isolated.name);
+       assert.equal(sent.headers['X-OmniRoute-Connection'],'pin3');
+       assert.equal(body.model,isolated.name);
+       transcript.push(body.messages);
+       const name=['invoice.txt','payments.csv'][transcript.length-1];
+       const receipt={id:'receipt-'+transcript.length,type:'function',function:{name:'read_file',arguments:JSON.stringify({name})}};
+       const message=name?{tool_calls:[receipt]}:{content:job.round===1?'122':'143'};
+       return Response.json({model:candidate,choices:[{message}],usage:{prompt_tokens:10,completion_tokens:3}},
+         {headers:{'X-OmniRoute-Provider':'cf','X-OmniRoute-Selected-Connection-Id':'pin3'}});
+     });
+     assert.equal(trial.score,1);assert.equal(trial.calls,3);
+     const n=16+3*job.round;
+     assert.equal(transcript[2][2].content,'Invoice A-'+n+'\nGross EGP '+n*7+'\nVAT included.');
+     assert.equal(transcript[2][4].content,'id,status,paid\nA-0,verified,50\nA-'+n+',verified,11\nA-'+n+',pending,60');
+     assert.doesNotMatch(transcript[0][0].content,/\d/);
+   }
+   assert.equal(finishLab(db,job,trial),true);
+   applyRouteOrder(db,new Set());
+ }
+ assert.equal(status().secondary,'passed');assert.equal(status().passed,24);
+ assert.deepEqual(history.all(),previous);
+ assert.deepEqual(db.prepare('SELECT * FROM lord_lab_requalification').get(),parent);
+ assert.deepEqual(read('chat'),chat);
+ assert.deepEqual(read('agent').models.slice(0,-1),agent.models);
+ assert.deepEqual(read('agent').models.at(-1).allowedConnectionIds,['pin3']);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_budget').get().n,used+54);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_test_pool').get().n,0);
+ assert.equal(web.prepare('SELECT count(*) n FROM ai_tariffs').get().n,0);
+ put('agent',agent.models);init(db);await pulse();
+ assert.equal(status().secondaryAgent,false);assert.equal(reserveLab(db),undefined);
+});
+test('a repeated invoice miss keeps Chat intact, denies Agent and cannot re-arm another test',async t=>{
+ const {db,pulse,status,read}=await earlierFileMiss(t);
+ const chat=read('chat'),agent=read('agent');
+ await pulse();await pulse();
+ for(let i=0;i<24;i++){
+   const job=reserveLab(db);
+   assert.equal(finishLab(db,job,{...invoiceMiss(job),score:job.kind==='invoice'&&job.round===1?0:1}),true);
+   applyRouteOrder(db,new Set());
+ }
+ for(let i=0;i<3;i++){init(db);await pulse()}
+ assert.equal(status().secondary,'partial');assert.equal(status().passed,23);
+ assert.equal(currentGrant(db).agent,0);assert.equal(reserveLab(db),undefined);
+ assert.deepEqual(read('chat'),chat);assert.deepEqual(read('agent'),agent);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_lab').get().n,4);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_test_pool').get().n,0);
+});
+test('the new file review requires the full budget and stops on an unexpected identity challenge',async t=>{
+ const {db,pulse,status,read}=await earlierFileMiss(t);
+ const chat=read('chat'),agent=read('agent');
+ await pulse();
+ const start=db.prepare('SELECT count(*) n FROM lord_budget').get().n;
+ for(let i=start;i<397;i++)db.prepare('INSERT INTO lord_budget(at) VALUES(?)').run(Date.now());
+ await pulse();
+ assert.equal(status().secondary,'budget');assert.equal(reserveLab(db),undefined);
+ db.exec('DELETE FROM lord_budget WHERE rowid=(SELECT max(rowid) FROM lord_budget)');
+ await pulse();await pulse();
+ const job=reserveLab(db);
+ assert.equal(job.kind,'arabic');
+ finishLab(db,job,{...invoiceMiss(job),score:null,error:'identity',input:0,output:0,metered:0});
+ applyRouteOrder(db,new Set());
+ init(db);await pulse();await pulse();
+ assert.equal(status().secondary,'blocked');assert.equal(reserveLab(db),undefined);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_budget').get().n,397);
+ assert.deepEqual(read('chat'),chat);assert.deepEqual(read('agent'),agent);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_test_pool').get().n,0);
+});
+for(const [name,sql] of [
+ ['another round',''],
+ ['revoked approval','DELETE FROM lord_lab_grant'],
+ ['paid tariff',`INSERT INTO key_value VALUES('pricing','cf','{"@cf/qwen/qwen3.8-27b":{"input":1,"output":2,"cached":1}}')`],
+ ['changed account',"UPDATE lord_binding SET epoch='changed' WHERE id='pin3'"],
+ ['global fallback',`INSERT INTO key_value VALUES('settings','globalFallbackModel','"other/model"')`]
+])test('the file review refuses '+name,async t=>{
+ const {db,pulse,status}=await earlierFileMiss(t,sql?1:2);
+ if(sql)db.exec(sql);
+ init(db);await pulse();await pulse();
+ assert.equal(status().secondary,'partial');assert.equal(status().secondaryAgent,false);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_lab_file_review').get().n,0);
+ assert.equal(db.prepare('SELECT count(*) n FROM lord_test_pool').get().n,0);
+ assert.equal(reserveLab(db),undefined);
 });

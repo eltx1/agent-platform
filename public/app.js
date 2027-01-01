@@ -375,7 +375,7 @@ function openChatSource(thread,entry){
  // Studio closes its modal after this callback returns. Recheck the source
  // before scheduling the same guarded warmup as a sidebar selection.
  const owner=state.user?.handle;
- requestAnimationFrame(()=>{if(readingChat(owner,thread))prepareConversation()});
+ requestAnimationFrame(()=>{if(readingComposer(owner,'chat',thread))prepareConversation()});
  return true;
 }
 function stageTask(title,format,file){
@@ -624,19 +624,17 @@ function onWorkspaceEntry(){
  const visible=!document.hidden&&!$('desk').hidden&&workspaceRoute(location.hash)&&
    !document.querySelector('dialog[open]')&&!tool;
  if(!arrived(owner,visible))return;
- const eligible=()=>owner===state.user?.handle&&intent===mode&&thread===currentThread&&
-   workspaceRoute(location.hash)&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
-   !navigator.connection?.saveData&&!preparation&&!lastChat(owner)&&
-   (intent==='chat'?state.inference:state.agentReady)&&state.user.membership?.tokens?.remaining!==0;
- chatWarmup.plan(eligible,intent==='chat'?prepareSelectedChat:()=>prepareWorkspace(),intent,thread);
+ const eligible=()=>!preparation&&thread===currentThread&&readingComposer(owner,intent,thread);
+ chatWarmup.plan(eligible,()=>prepareWorkspace({intent,selected:true}),intent,thread);
 }
-function readingChat(owner,thread){
- return mode==='chat'&&thread===currentThread&&owner===state.user?.handle&&state.inference&&
+function readingComposer(owner,intent,thread){
+ return mode===intent&&owner===state.user?.handle&&
+   (intent==='chat'?thread===currentThread&&state.inference:intent==='agent'&&state.agentReady)&&
    workspaceRoute(location.hash)&&mayPrepareWorkspace()&&!document.querySelector('dialog[open]')&&
    !navigator.connection?.saveData&&navigator.onLine!==false&&!lastChat(owner)&&state.user.membership?.tokens?.remaining!==0;
 }
 function prepareSelectedChat(){
- if(readingChat(state.user?.handle,currentThread))return prepareWorkspace({intent:'chat',selected:true});
+ if(readingComposer(state.user?.handle,'chat',currentThread))return prepareWorkspace({intent:'chat',selected:true});
 }
 function prepareConversation(){
  if(!state.talk||!state.voice)return prepareSelectedChat();
@@ -659,12 +657,13 @@ async function prepareWorkspace({retried=false,intent=mode,researchTicket,taskTa
  chatWarmup.stop();
  if(!mayPrepareWorkspace())return;
  const thread=intent==='chat'?currentThread:null,owner=state.user.handle;
+ const drafting=()=>document.activeElement===$('prompt')&&Boolean($('prompt').value.trim());
  if(sharesPreparation(preparation,owner,intent,thread)){
    preparation.mode=intent;
    if(selected)preparation.selected=true;
    if(taskTarget)taskComposers.set(taskTarget,preparation.prepareId);
    preparationView();
-   preparation.wake?.();
+   preparation.wake?.(drafting());
    return;
  }
  const prepareId=crypto.randomUUID();
@@ -684,11 +683,12 @@ async function prepareWorkspace({retried=false,intent=mode,researchTicket,taskTa
    return false;
  }
  x.wake=retryPreparation(result,{retried,
-   composing:focusedTask()||document.activeElement===$('prompt')&&Boolean($('prompt').value.trim()),
+   composing:focusedTask()||drafting(),
    eligible:()=>preparation===x&&owner===state.user?.handle&&x.until>Date.now()&&mayPrepareWorkspace()&&
+     navigator.onLine!==false&&state.user.membership?.tokens?.remaining!==0&&
      (focusedTask()||
       // A reader can still be waiting for a deferred launch without typing.
-      x.selected&&x.mode==='chat'&&!researchTicket&&!taskTarget&&readingChat(owner,thread)||
+      x.selected&&!researchTicket&&!taskTarget&&readingComposer(owner,x.mode,thread)||
       x.mode===mode&&(mode==='agent'||thread===currentThread)&&
       document.activeElement===$('prompt')&&!document.querySelector('dialog[open]')),
    run:()=>{preparation=null;prepareWorkspace({retried:true,intent:x.mode})}
@@ -1418,7 +1418,7 @@ function switchMode(next){
  if((tool||task.hasFiles()||$('chatFile').files.length)&&!mayReplace())return;
  const carry=tool?'':$('prompt').value;resetForm();$('prompt').value=carry;mode=next;composer();
  if(next==='chat'&&!carry.trim())prepareConversation();
- else prepareWorkspace();
+ else prepareWorkspace({selected:true});
 }
 $('localApp').onclick=()=>{
  const appBrief=$('prompt').value;

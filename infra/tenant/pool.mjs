@@ -54,7 +54,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
       return ![...entries.values()].filter(x=>x.live&&x.plainTurns>=2)
         .sort((a,b)=>b.lastSuccess-a.lastSuccess).slice(0,2).includes(e);
     }
-    return remaining(e)===0||Boolean(e.ticket&&now()-e.started>=ticketMs);
+    return remaining(e)===0||Boolean(e.ticket&&now()-e.issued>=ticketMs);
   }
   function revoke(e){
     clearTimeout(e.timer);
@@ -81,7 +81,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
   // and without waiting for the periodic container sweep.
   function arm(key,e){
     clearTimeout(e.timer);
-    const delay=e.ticket?Math.min(ticketMs,remaining(e)):remaining(e);
+    const delay=e.ticket?Math.min(e.issued+ticketMs-now(),remaining(e)):remaining(e);
     e.timer=setTimeout(()=>{
       if(entries.get(key)!==e||!e.live)return;
       if(!expired(e))return arm(key,e);
@@ -265,12 +265,24 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
           return privateState(current);
         }
         if(action==='private'){
-          if(current?.viewer&&!expired(current))busy();
+          // A deliberate reopen after a lost viewer may keep an authenticated
+          // tab. Never restart the browser or replay input on transport loss.
+          // Keep both lease deadlines. Only this session can get a new ticket.
+          if(current?.mode==='private'&&!expired(current)){
+            if(current.viewer||current.session!==session||!driver.paused(k))busy();
+            if(current.viewed){
+              current.ticket=randomUUID();
+              current.issued=now();
+              arm(k,current);
+              return {...privateState(current),ticket:current.ticket};
+            }
+          }
           driver.pause(k,true);
           if(!driver.paused(k))busy();
           const e=await launch(k,'private');
           e.session=session;
           e.ticket=randomUUID();
+          e.issued=now();
           arm(k,e);
           return {...privateState(e),ticket:e.ticket};
         }
@@ -290,11 +302,16 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
       if(draining||locks.has(k)||e?.mode!=='private'||!ticket||ticket!==e.ticket||
          session!==e.session||expired(e)||!driver.paused(k))busy();
       e.ticket=null;
-      e.touched=now();
+      if(!e.viewed)e.touched=now();
       arm(k,e);
       let connected=true;
-      const viewer=open(e.target,()=>{connected=false;e.viewer=null});
-      if(connected)e.viewer=viewer;
+      const viewer=open(e.target,()=>{
+        // A delayed duplicate close must never release the next viewer.
+        if(!connected)return;
+        connected=false;
+        e.viewer=null;
+      });
+      if(connected){e.viewer=viewer;e.viewed=true}
     },
     async sweep(){
       if(draining)return;

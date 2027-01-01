@@ -553,3 +553,107 @@ test('signed archive chains at most four leases, never advances a replay or the 
   assert.equal(read().length,1);
   assert.equal(historyCoverage(db,at-4000000,now,clock).sources.missing,5);
 });
+
+function retainedFixture(t){
+  const data=unlinkedFixture(t);
+  data.db.exec(`INSERT INTO ai_usage_split VALUES('one',2,0);
+    INSERT INTO finance_models VALUES('one','provider/model','headers',NULL)`);
+  data.omni.exec(`ALTER TABLE usage_history ADD COLUMN tokens_cache_read INTEGER;
+    UPDATE usage_history SET tokens_cache_read=2;
+    UPDATE request_cost_ledger SET tokens_cache_read=2;
+    DELETE FROM call_logs`);
+  return data;
+}
+
+test('missing logical logs can recover a signed private estimate from independently retained evidence only',async t=>{
+  const {db,omni,read}=retainedFixture(t);
+  const key=process.env.CHAT_GATEWAY_KEY;
+  t.mock.method(Date,'now',()=>now);
+  const link=evaluationLink(db,key,()=>[],()=>assert.fail('unexpected live ingest'));
+  const send=async(_,opts)=>Response.json(link.accept(JSON.parse(opts.body)));
+  const req=historicalRequest(db,now,2);
+  assert.equal(req.retainedEstimates,true);
+  const historical=historicalQuotes(omni,req,now);
+  assert.equal(historical.records.length,0);
+  assert.equal(historical.retained.length,1);
+  assert.doesNotMatch(JSON.stringify(historical),/private-trace|account-secret|connection-secret|provider|model|synthetic-gateway-key/);
+  await assert.rejects(exchange('wrong-key',{historical},send));
+  const coverage=()=>historyCoverage(db,at-1000,now,now);
+  assert.equal(coverage().sources.quote,0);
+  await exchange(key,{historical},send);
+  await exchange(key,{historical},send);
+  assert.equal(coverage().sources.quote,1);
+  assert.equal(coverage().matchedUSD,null);
+  assert.deepEqual(coverage().ledgerEstimates,{count:1,usd:'0.001234568'});
+  assert.equal(read().length,0);
+  assert.equal(db.prepare('SELECT cost FROM ai_ledger').get().cost,null);
+  assert.equal(db.prepare('SELECT charged FROM token_calls').get().charged,20);
+  db.exec("INSERT INTO ai_omni_costs VALUES('one','superseding','provider',0,'provider/model',1)");
+  assert.equal(coverage().ledgerEstimates.count,0);
+  assert.equal(coverage().confirmedZero,1);
+});
+
+test('rotated logs require a unique ledger trace, reported usage and no competing or contradictory native data',t=>{
+  const {db,omni}=retainedFixture(t);
+  const req=historicalRequest(db,now,2);
+  const hints=(patch={})=>historicalQuotes(omni,{...req,...patch},now)?.retained;
+  assert.equal(hints().length,1);
+  for(const patch of [{recent:true},{ledgerEstimates:false},{retainedEstimates:false},{version:1}])
+    assert.equal(hints(patch),undefined);
+  const near=new Date(at+4200).toISOString();
+  for(const sql of [
+    'DROP INDEX ledger_time','DROP INDEX by_provider',
+    'DELETE FROM usage_history','UPDATE usage_history SET success=0',
+    "UPDATE usage_history SET usage_provenance='estimated'",
+    "UPDATE usage_history SET api_key_id='other'",
+    "UPDATE usage_history SET model='other'",
+    'UPDATE usage_history SET tokens_cache_read=3',
+    'UPDATE usage_history SET provider_cost_usd=0',
+    "UPDATE request_cost_ledger SET usage_evidence='malformed'",
+    "UPDATE request_cost_ledger SET request_id=''",
+    'UPDATE request_cost_ledger SET success=0',
+    'UPDATE request_cost_ledger SET amount_usd=0',
+    'INSERT INTO usage_history SELECT * FROM usage_history',
+    `INSERT INTO request_cost_ledger SELECT * FROM request_cost_ledger;
+      UPDATE request_cost_ledger SET request_id='competitor',timestamp='${near}',success=0,model='different' WHERE rowid=2`,
+    `INSERT INTO call_logs(combo_name,api_key_id,tokens_in,tokens_out,timestamp)
+      VALUES('other','account-secret',12,8,'${near}')`,
+    "INSERT INTO call_logs(correlation_id) VALUES('private-trace')"
+  ]){
+    omni.exec('SAVEPOINT trial');omni.exec(sql);
+    assert.equal(hints(),undefined,sql);
+    assert.ok(historicalQuotes(omni,req,now),sql);
+    omni.exec('ROLLBACK TO trial; RELEASE trial');
+  }
+});
+
+test('a retained forecast cannot override admission conflicts, existing charges or another possible local match',t=>{
+  const {db,report}=retainedFixture(t);
+  const r=report(),[item]=r.retained;
+  const count=()=>db.prepare('SELECT count(*) n FROM historical_ledger_estimates').get().n;
+  for(const sql of [
+    "UPDATE finance_models SET origin='session'",
+    "UPDATE finance_models SET origin='counters'",
+    "UPDATE finance_models SET model='other/model'",
+    "UPDATE ai_usage_split SET blocked=1",
+    "UPDATE ai_usage_split SET cacheRead=3",
+    "UPDATE token_calls SET status='estimated'",
+    'UPDATE token_calls SET charged=19',
+    'UPDATE ai_ledger SET cost=0',
+    "INSERT INTO ai_call_identity VALUES('one','provider/model','',1)",
+    "INSERT INTO ai_ledger SELECT 'other',owner,plan,channel,provider,'other',input,output,5,created+2000 FROM ai_ledger",
+    `INSERT INTO historical_receipts VALUES('${item[6]}','one',1,99)`,
+    'DELETE FROM gateway_spend'
+  ]){
+    db.exec('SAVEPOINT trial');db.exec(sql);
+    acceptHistorical(db,r,now);
+    assert.equal(count(),0,sql);
+    db.exec('ROLLBACK TO trial; RELEASE trial');
+  }
+  for(const retained of [null,[[]],[item,item],...[[0,now],[1,0],[3,'text'],[4,-1],[4,13],[5,0],[6,'trace']].map(([k,v])=>[item.with(k,v)])]){
+    acceptHistorical(db,{...r,retained},now);
+    assert.equal(db.prepare('SELECT used FROM historical_scan WHERE id=2').get().used,0);
+  }
+  acceptHistorical(db,r,now);
+  assert.equal(count(),1);
+});

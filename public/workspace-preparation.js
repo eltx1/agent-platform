@@ -32,26 +32,32 @@ export function lowAgentBalance(budget,mode,tool){
 
 // Retry only the broker's explicit transient deferral, never a generic
 // failure or privacy/resource denial. The second attempt cannot reschedule.
-export function retryPreparation(reply,{retried,eligible,run,composing=false,schedule=setTimeout,random=Math.random,now=Date.now}){
+export function retryPreparation(reply,{retried,eligible,run,composing=false,schedule=setTimeout,cancel=clearTimeout,random=Math.random,now=Date.now}){
   if(retried||reply?.ready!==false||reply.retry!==true)return;
-  // A deferral may arrive before the composer gains focus. Keep the original
-  // backoff when typing starts, and never arm a timer per keystroke.
-  // An active composer gets an earlier single retry while a speculative
-  // tab retains the longer jitter. Both still require explicit broker consent.
-  const due=now()+(composing?2500:8000)+Math.floor(random()*(composing?2000:4000));
-  let pending=false,used=false;
+  // Measure both backoffs from the same explicit deferral. A first draft can
+  // move the one pending retry forward. Focus and later keystrokes cannot.
+  const started=now(),jitter=random();
+  let urgent=composing,due=started+(urgent?2500:8000)+Math.floor(jitter*(urgent?2000:4000));
+  let pending,used=false;
   function retry(){
-    pending=false;
+    pending=undefined;
     if(used||!eligible())return;
     used=true;
     run();
   }
-  function wake(){
-    if(used||pending||!eligible())return;
+  function wake(draft=false){
+    if(used||!eligible())return;
+    if(draft===true&&!urgent){
+      urgent=true;
+      due=started+2500+Math.floor(jitter*2000);
+      if(pending)cancel(pending.timer);
+      pending=undefined;
+    }
+    if(pending)return;
     const delay=due-now();
     if(delay<=0)return retry();
-    pending=true;
-    schedule(retry,delay);
+    const queued=pending={};
+    queued.timer=schedule(()=>{if(pending===queued)retry()},delay);
   }
   wake();
   return wake;

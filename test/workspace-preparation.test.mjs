@@ -174,6 +174,42 @@ test('a real draft gets an earlier bounded deferral retry, with the same eligibi
   assert.equal(a.runs(),0);
 });
 
+test('typing after a deferred selection advances exactly one retry from the original deferral',()=>{
+  const a=fixture(),cancelled=[];
+  let clock=1000;
+  const wake=retryPreparation({ready:false,retry:true},{...a.opts,now:()=>clock,cancel:id=>cancelled.push(id)});
+  const selection=a.pending[0];
+  assert.equal(selection.ms,10000);
+  clock+=2000;
+  wake(false);
+  assert.equal(a.pending.length,1);
+  for(let i=0;i<60;i++)wake(true);
+  assert.deepEqual(cancelled,[1]);
+  assert.deepEqual(a.pending.map(p=>p.ms),[10000,1500]);
+  // A callback that was already enqueued when cancelled must be harmless.
+  selection.fn();
+  assert.equal(a.runs(),0);
+  clock+=1500;
+  a.pending.at(-1).fn();
+  selection.fn();
+  wake(true);
+  assert.equal(a.runs(),1);
+});
+
+test('late input can consume a due retry immediately, while hidden composers never dispatch',()=>{
+  for(const hidden of [true,false]){
+    const a=fixture();
+    let clock=0;
+    const wake=retryPreparation({ready:false,retry:true},{...a.opts,now:()=>clock,cancel:()=>{}});
+    clock=5000;
+    if(hidden)a.hide();
+    wake(true);
+    assert.equal(a.runs(),hidden?0:1);
+    a.pending[0].fn();
+    assert.equal(a.runs(),hidden?0:1);
+  }
+});
+
 test('repeated renders keep the earliest warmup but the newest account guard and handler',t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const warmup=composerWarmup(),called=[];

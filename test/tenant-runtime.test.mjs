@@ -423,3 +423,43 @@ test('startup probe never evicts warm accounts and defers subsequent boots under
   assert.equal(probe.snapshot().comparison.state,'limited');
   assert.equal(other.p.capacity().agents,0);
 });
+
+test('explicit re-entry retains the same paused private desktop, never its old ticket or a new lease',async()=>{
+  const {p,advance,log}=setup({idle:300000});
+  const first=await p.control('a','private','s');
+  let desktop,drop,closed=0;
+  p.connect('a','s',first.ticket,(target,gone)=>{desktop=target;drop=gone;return {close(){closed++}}});
+  advance(70000);
+  await assert.rejects(p.control('a','private','s'),{status:409});
+  drop();
+  await assert.rejects(p.control('a','private','wrong'),{status:409});
+  await assert.rejects(p.observe('a'));
+  await assert.rejects(p.run('a',assert.fail));
+  const next=await p.control('a','private','s');
+  assert.equal(next.remainingMs,230000);
+  assert.notEqual(first.ticket,next.ticket);
+  assert.throws(()=>p.connect('a','s',first.ticket,assert.fail));
+  assert.throws(()=>p.connect('a','wrong',next.ticket,assert.fail));
+  advance(10000);
+  p.connect('a','s',next.ticket,target=>{assert.equal(target,desktop);return {close(){closed++}}});
+  drop();
+  assert.equal(p.status('a').remainingMs,220000);
+  assert.deepEqual(log,[['private',keyOf('a')]]);
+  await assert.rejects(p.control('a','private','s'),{status:409});
+  advance(220000);
+  await p.sweep();
+  assert.equal(closed,1);
+  assert.deepEqual(p.status('a'),{mode:'off',paused:true});
+});
+test('a reissued private ticket expires independently at 45 seconds and keeps the agent paused',async()=>{
+  const {p,advance}=setup({idle:300000});
+  const first=await p.control('a','private','s');
+  let drop;
+  p.connect('a','s',first.ticket,(_,gone)=>{drop=gone;return {close(){}}});
+  advance(90000);drop();
+  const replacement=await p.control('a','private','s');
+  advance(45000);
+  assert.throws(()=>p.connect('a','s',replacement.ticket,assert.fail));
+  await p.sweep();
+  assert.deepEqual(p.status('a'),{mode:'off',paused:true});
+});

@@ -546,7 +546,24 @@ console.log('PASS two new registrations, private handoff, selective reset and an
 {
   const db=new DatabaseSync('/srv/agent-platform/web-data/workspace.sqlite',{timeout:5000});
   db.prepare("UPDATE token_plans SET cap=500000,enabled=1 WHERE plan='Starter'").run();
-  const coldBefore=(await c.call('usage')).membership.tokens.used;
+  // The disposable accounts are minutes old. Their daily/monthly allowance
+  // can reset between calls, even between admission and settlement. Compare
+  // the full journey with history, and the current balance with its own cycle.
+  async function receipts(client){
+    const {membership:{tokens:x}}=await client.call('usage');
+    const {totals,daily}=await client.call('usage/history?days=7');
+    const end=new Date(x.resetAt).toISOString().slice(0,10);
+    const last=new Date(x.resetAt-1).toISOString().slice(0,10);
+    const start=x.period==='day'?last:last.slice(0,7)+'-01';
+    const active=daily.filter(row=>row.date>=start&&row.date<end);
+    for(const k of ['chat','agent','held']){
+      assert.equal(x[k],active.reduce((sum,row)=>sum+row[k],0),k+' in current cycle');
+    }
+    assert.equal(x.used,x.chat+x.agent);
+    assert.equal(totals.held,0);
+    return totals;
+  }
+  const coldBefore=(await receipts(c)).tokens;
   assert.equal((await c.browser('status')).mode,'off');
   assert.equal((await c.call('engine',{action:'inspect'})).healthy,true);
   const coldOwner=db.prepare("SELECT id FROM users WHERE handle='third.live'").get().id;
@@ -556,7 +573,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   const afterInspect=await c.call('chat',{voice:true,title:'LORD_BUDGET_TRIAL_FRESH',requestId:randomUUID()},201);
   assert.equal(statSync(coldStamp,{bigint:true}).birthtimeNs,coldBoot,'Chat must reuse the runtime started by native inspection');
   assert.equal((await c.call('conversation?id='+afterInspect.thread)).tokenUsage.tokens,40);
-  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+40);
+  assert.equal((await receipts(c)).tokens,coldBefore+40);
   assert.equal((await capacity()).generate,1);
   for(const kind of ['image','video']){
     const payload={kind,prompt:'Private sunrise',requestId:randomUUID()};
@@ -577,7 +594,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
     assert.equal((await c.call('creations',{action:'remove',id:job.id})).ok,true);
     await c.call('creations/file?id='+job.id,null,404);
   }
-  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+86);
+  assert.equal((await receipts(c)).tokens,coldBefore+86);
   const callId=randomUUID();
   const talk=(op,args={})=>c.call('talk',{callId,op,...args});
   assert.equal((await talk('open',{language:'ar'})).ready,true);
@@ -598,7 +615,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   assert.equal(statSync(coldStamp,{bigint:true}).birthtimeNs,voiceBoot,'Fresh Talk session must reuse a clean tenant gateway');
   await talk('close',{callId:nextCall});
   console.log('PASS immediate Talk reconnect, new call identity, no tenant restart');
-  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+166);
+  assert.equal((await receipts(c)).tokens,coldBefore+166);
   console.log('PASS private Talk session, two turns, interruption, account isolation and exact receipts');
   await wait(1500);
   console.log('PASS native voice text turn and private OpenClaw image/video through the web, broker and provider fixture');
@@ -620,7 +637,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   }
   assert.equal(db.prepare('SELECT count(*) n FROM task_acp_turns WHERE job=?').get(task.id).n,0);
   assert.equal(db.prepare("SELECT count(*) n FROM agent_activity WHERE job=? AND kind='agent-request'").get(task.id).n,1);
-  assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+226);
+  assert.equal((await receipts(c)).tokens,coldBefore+226);
   console.log('PASS isolated OpenClaw ACP coding session, one execution and two review receipts');
   {
     // Seed only the public registry response. No network access, real
@@ -660,12 +677,12 @@ console.log('PASS two new registrations, private handoff, selective reset and an
     }
     lib.admin(reviewer,{action:'revoke',id,sha});
     await c.call('skill-library',{...request,request:randomUUID()},409);
-    assert.equal((await c.call('usage')).membership.tokens.used,coldBefore+286);
+    assert.equal((await receipts(c)).tokens,coldBefore+286);
     console.log('PASS ClawHub fixture review, owner installation, real OpenClaw delivery, single receipt and revocation');
   }
   assert.equal((await c.browser('stop')).mode,'off');
   console.log('PASS cold native inspection to chat reuses the gateway and settles one token receipt');
-  const otherBefore=(await b.call('usage')).membership.tokens.used;
+  const otherBefore=(await receipts(b)).tokens;
   const prepareId=randomUUID(),before=Date.now();
   const ready=await a.call('prepare-workspace',{mode:'chat',prepareId});
   assert.equal(ready.ready,true,'Idle workspace preparation');
@@ -706,9 +723,9 @@ console.log('PASS two new registrations, private handoff, selective reset and an
   assert.equal((await a.call('conversation?id='+fresh.thread)).tokenUsage.tokens,40);
   assert.equal((await a.call('conversation?id='+first.thread)).tokenUsage.tokens,80);
   console.log('PASS fresh chat after agent with no restart, no tools and no prior context, ms',Date.now()-switched);
-  const balance=(await a.call('usage')).membership.tokens;
+  const balance=await receipts(a);
   assert.equal(balance.chat,120);assert.equal(balance.agent,40);assert.equal(balance.held,0);
-  assert.equal((await b.call('usage')).membership.tokens.used,otherBefore);
+  assert.equal((await receipts(b)).tokens,otherBefore);
   {
     // Exercise the real OpenClaw user-session path, not just the orchestrator.
     // Two separate roles must return distinct inputs to a third role, under
@@ -734,7 +751,7 @@ console.log('PASS two new registrations, private handoff, selective reset and an
       assert.ok(['queued','running'].includes(job.state)&&Date.now()<until,'Parallel team '+job.state+' '+states.join(','));
       await wait(1000);
     }
-    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+140);
+    assert.equal((await receipts(b)).tokens,otherBefore+140);
     const request={action:'start',request:randomUUID(),recipe:'editorial',brief:'LORD_BUDGET_TRIAL_FLOW'};
     let f=await b.call('workflows',request);
     assert.equal((await b.call('workflows',request)).id,f.id);
@@ -755,12 +772,16 @@ console.log('PASS two new registrations, private handoff, selective reset and an
         await b.call('workflows',next,409);
       }
     }
-    assert.equal((await b.call('usage')).membership.tokens.used,otherBefore+320);
+    assert.equal((await receipts(b)).tokens,otherBefore+320);
     console.log('PASS OpenClaw and Lobster SDK, three real stages, two approvals, no duplicate spend');
     assert.equal((await b.browser('stop')).mode,'off');
     console.log('PASS OpenClaw sessions_spawn, two isolated children, lead synthesis and two verification calls');
   }
-  db.prepare("UPDATE token_plans SET cap=160 WHERE plan='Starter'").run();
+  // Exhaust the current cycle even when yesterday's 160 tokens rolled off.
+  const left=(await a.call('usage')).membership.tokens;
+  const cap=left.resetAt-Date.now()<60000?0:left.used;
+  db.prepare("UPDATE token_plans SET cap=? WHERE plan='Starter'").run(cap);
+  assert.equal((await a.call('usage')).membership.tokens.remaining,0);
   await a.call('chat',{title:request.title,requestId:randomUUID()},429);
   await a.call('work',{mode:'agent',title:request.title,requestId:randomUUID(),run:true},429);
   // Increase only the fixture account. Never change the plan or the other owner's balance.
@@ -774,8 +795,8 @@ console.log('PASS two new registrations, private handoff, selective reset and an
     assert.ok(['queued','running'].includes(task.state)&&Date.now()<deadline,'Replenished task '+task.state);
     await wait(900);
   }
-  const topup=(await a.call('usage')).membership.tokens;
-  assert.equal(topup.used,200);assert.equal(topup.held,0);
+  const topup=await receipts(a);
+  assert.equal(topup.tokens,200);assert.equal(topup.held,0);
   console.log('PASS test-only allowance raised to 300000, blocked user completed a new task, 40 tokens');
   // A fresh paid fixture exercises the real web queue, worker, isolated
   // broker, simultaneous model requests and the same user's token ledger.
@@ -803,8 +824,8 @@ console.log('PASS two new registrations, private handoff, selective reset and an
       'Parallel fixture '+jobs.map(j=>j.state).join(','));
     await wait(500);
   }
-  const budget=(await pair.call('usage')).membership.tokens;
-  assert.equal(budget.used,80);assert.equal(budget.held,0);
+  const budget=await receipts(pair);
+  assert.equal(budget.tokens,80);assert.equal(budget.held,0);
   assert.equal(db.prepare('SELECT count(*) n FROM task_lanes WHERE owner=?').get(uid).n,0);
   assert.ok(db.prepare('SELECT 1 FROM concurrency_events WHERE width=2 AND held>=12288').get());
   await b.call('agent/run?id='+ids[1],null,404);

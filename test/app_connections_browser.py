@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix="app-links-ui-") as temp:
           return json({name:'Example '+id,mimeType:'application/vnd.google-apps.'+id});
         }
         if(hostname==='gmail.googleapis.com'){
+          if(pathname.endsWith('/profile'))return new Response('expired-test',{status:401});
           if(pathname.endsWith('messages'))return json({messages:[{id:'abc'}]});
           return json({payload:{headers:[{name:'Subject',value:'Weekly report'}],mimeType:'text/plain',
             body:{data:Buffer.from('Message preview').toString('base64url')}}});
@@ -130,6 +131,10 @@ with tempfile.TemporaryDirectory(prefix="app-links-ui-") as temp:
                 mail.get_by_text(t("بحث","Search"), exact=True).click()
                 mail.get_by_text("Weekly report", exact=True).click()
                 expect(mail.locator("pre")).to_have_text("Message preview")
+                mail.get_by_text(t("اختبر الاتصال","Check connection"),exact=True).click()
+                expect(mail.get_by_text(t("أعد ربط الحساب لتجديد الصلاحيات.","Reconnect to renew access."),exact=True)).to_be_visible()
+                expect(mail.locator("pre")).to_have_count(0)
+                expect(mail.get_by_text("Weekly report",exact=True)).to_have_count(0)
                 connect("drive","drive.readonly")
                 access=area.locator("[data-connection-filter]")
                 access.select_option("linked")

@@ -8,12 +8,26 @@ const speechLocales=[
   ['en-US','English · US','How is my project going today'],
   ['en-GB','English · UK','How is my project going today']
 ];
+const sampleName='مريم حسن';
 const egyptianSamples=['ممكن تبعتلي ملخص الشغل لما تخلص','الاجتماع بكرة الساعة ٣ ونص',
-  'محتاج أعرف الفاتورة دي اتدفعت ولا لسه'];
+  sampleName+' دفعت الفاتورة رقم ٤٢٧'];
 export function samplePhrases(locale){
   const first=speechLocales.find(([key])=>key===locale)?.[2];
   return !first?[]:locale==='ar-EG'?[first,...egyptianSamples]:[first];
 }
+
+// The displayed sample is fixed. Compare literal fields locally, separately
+// from word error rate. A number written out in words requires human review.
+function sampleFields(phrase,heard){
+  const expected=speechKey(phrase),digits=expected.match(/[0-9]+/u)?.[0];
+  if(!digits)return {};
+  const actual=speechKey(heard),numbers=actual.split(' ').filter(word=>/[0-9]/u.test(word));
+  const result={numberMatched:numbers.length===1&&numbers[0]===digits};
+  if(phrase.startsWith(sampleName+' '))result.nameMatched=(actual+' ').startsWith(speechKey(sampleName)+' ');
+  return result;
+}
+const reviewFields=entry=>entry?.nameMatched===false||entry?.numberMatched===false;
+const validVoiceTag=tag=>typeof tag==='string'&&/^[a-z]{2,3}(?:[-_][a-z]{2})?$/i.test(tag);
 
 // API presence is only a diagnostic hint. Never request a permission, inspect
 // device identifiers or claim that speech works before a real attempt.
@@ -47,15 +61,20 @@ export function voiceMeasurements(locale,client){
     delete entry.listenerFeedback;
     delete entry.playbackLocale;
     delete entry.lastError;
+    delete entry.nameMatched;
+    delete entry.numberMatched;
     if(error){
       entry.lastError=['denied','silence','unavailable','timeout','tts_language','tts_empty','tts_blocked','tts_server'].includes(error)?error:'error';
     }else{
       entry.successes++;
       if(score){
+        Object.assign(score,sampleFields(phrases[index],heard));
+        if(score.nameMatched!==undefined)entry.nameMatched=score.nameMatched;
+        if(score.numberMatched!==undefined)entry.numberMatched=score.numberMatched;
         entry.errors=(entry.errors??0)+score.errors;
         entry.words=(entry.words??0)+score.words;
       }
-      if(action==='speak'&&channel==='browser'&&/^[a-z]{2,3}(?:[-_][a-z]{2})?$/i.test(playbackLocale))
+      if(action==='speak'&&!server&&validVoiceTag(playbackLocale))
         entry.playbackLocale=playbackLocale;
     }
     metrics.set(key,entry);
@@ -88,7 +107,7 @@ export function voiceChecklist(report,server=false){
     const trial=(action,path)=>checks.find(e=>e.phrase===index+1&&e.action===action&&e.channel===path);
     const mic=trial('listen',route),speaker=trial('speak',channel);
     if(mic?.successes&&!mic.lastError)heard++;
-    else todo.push({index,action:'listen'});
+    if(!mic?.successes||mic.lastError||reviewFields(mic))todo.push({index,action:'listen'});
     if(speaker?.playbackLocale&&speaker.playbackLocale.replace('_','-').toLowerCase()!==locale.toLowerCase())otherLocale++;
     if(!speaker?.successes||speaker.lastError)todo.push({index,action:'speak'});
     else if(!speaker.listenerFeedback){unrated++;todo.push({index,action:'rate'})}
@@ -402,6 +421,11 @@ export function speechDevice(){
       activeSpeech=cancel=()=>finish('stopped');
       try{
         if(android||ios){
+          const reply=d=>{
+            if(done)return;
+            if(action==='speak'&&d?.event==='done'&&validVoiceTag(d.playbackLocale))playbackLocale(d.playbackLocale);
+            finish(d?.event||'error',d?.text);
+          };
           const send=data=>android?android.postMessage(JSON.stringify(data)):ios.postMessage(data);
           const packet={id,action,lang,text,...(android&&action==='listen'?{partial:'yes'}:{})};
           cleanup=()=>{
@@ -417,11 +441,11 @@ export function speechDevice(){
                   if(action==='listen'&&typeof d.text==='string'&&d.text.length<=2000)interim(d.text);
                   return;
                 }
-                finish(d.event,d.text);
+                reply(d);
               }catch{finish('error')}
             };
             send(packet);
-          }else send(packet).then(d=>finish(d.event,d.text),()=>finish('error'));
+          }else send(packet).then(reply,()=>finish('error'));
           return;
         }
         if(action==='speak'&&(!tts||!window.SpeechSynthesisUtterance))return finish('tts_empty');
@@ -481,12 +505,15 @@ export function speechDevice(){
 
 // Optional echo-cancelled microphone during playback. The device still does
 // speech recognition and synthesis. Only Talk can confirm an interruption.
-async function monitorPlayback(s,live,submit){
-  const ctx=new AudioContext({sampleRate:24000});
+export async function monitorPlayback(s,live,submit,onLost,client=window){
+  const ctx=new client.AudioContext({sampleRate:24000});
   let stream,node;
+  const ended=()=>{if(live())onLost(Error('capture_lost'))};
   const release=()=>{
-    node?.disconnect();
-    stream?.getTracks().forEach(t=>t.stop());
+    s.gate=null;
+    if(node){node.port.onmessage=null;node.disconnect();node=null}
+    stream?.getTracks().forEach(t=>{t.removeEventListener('ended',ended);t.stop()});
+    stream=null;
     if(ctx.state!=='closed')ctx.close().catch(()=>{});
   };
   s.release=release;
@@ -494,24 +521,30 @@ async function monitorPlayback(s,live,submit){
     if(ctx.sampleRate!==24000)throw Error();
     await ctx.resume();
     if(!live())return release();
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
+    stream=await client.navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
     if(!live())return release();
+    const tracks=stream.getAudioTracks();
+    if(!tracks.length||tracks.some(t=>t.readyState==='ended'))throw Error('capture_lost');
+    for(const track of tracks)track.addEventListener('ended',ended);
     const enable=active=>stream.getAudioTracks().forEach(track=>{track.enabled=active});
     enable(false);
     await ctx.audioWorklet.addModule('/voice-pcm.js');
     if(!live())return release();
-    node=new AudioWorkletNode(ctx,'talk-frames',{numberOfInputs:1,numberOfOutputs:0});
+    node=new client.AudioWorkletNode(ctx,'talk-frames',{numberOfInputs:1,numberOfOutputs:0});
     ctx.createMediaStreamSource(stream).connect(node);
     s.gate=active=>{enable(active);node.port.postMessage(active)};
     let sending=false;
     node.port.onmessage=async({data})=>{
-      if(!live()||!s.playing||s.interrupt||sending)return;
+      if(!live()||!stream||!s.playing||s.interrupt||sending)return;
       const turn=s.turn;
       sending=true;
       try{await submit(btoa(String.fromCharCode(...new Uint8Array(data))),turn)}
       finally{sending=false}
     };
-  }catch{release();throw Error('monitor')}
+  }catch(e){
+    release();
+    throw Error(e?.name==='NotAllowedError'?'denied':e?.message==='capture_lost'?'capture_lost':'monitor');
+  }
 }
 
 // Explicit opt-in. Unlock audio on the initial user gesture. Send only the
@@ -657,6 +690,8 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     if(unrated)parts.push(tr('بدون تقييم للسماعة ','Unrated playback ')+unrated);
     if(unclear)parts.push(tr('لم يُسمع بوضوح ','Not heard clearly ')+unclear);
     if(otherLocale)parts.push(tr('الجهاز أبلغ عن إعداد لغة مختلف.','The device reported a different voice locale.'));
+    if(summary.checks.some(reviewFields))
+      parts.push(tr('راجع الاسم أو الرقم في الجمل اللي ما اتطابقتش.','Manually review the name or number in samples with a mismatch.'));
     const next=todo[0];
     guide.hidden=!next;
     if(next){
@@ -774,6 +809,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     talk_offline:()=>tr('تعذر الاتصال بالصوت المباشر. افحص الاتصال قبل البدء.','Live voice is unavailable. Check the connection before starting.'),
     talk_busy:()=>tr('مساحة العمل مشغولة أو المكالمة انتهت. جرّب بعد لحظات.','The workspace is busy or the call ended. Try again shortly.'),
     monitor:()=>tr('تعذّر تشغيل المقاطعة الصوتية. ألغِ الاختيار واستخدم زر المقاطعة.','Voice interruption is unavailable. Uncheck it to use the Interrupt button.'),
+    capture_lost:()=>tr('اتقطع اتصال الميكروفون. راجع الإذن والجهاز، وبعدها اضغط ابدأ المحادثة من جديد.','Microphone disconnected. Check the device and permission, then tap Start voice chat again.'),
     denied:()=>tr('اسمح بالميكروفون والتعرّف على الكلام من الإعدادات.','Allow microphone and speech recognition in Settings.'),
     unavailable:()=>tr('الصوت غير متاح على الجهاز أو باللغة دي. جرّب تغيير اللغة أو تحديث التطبيق.','Speech is unavailable on this device or in this language. Try changing language or updating the app.'),
     silence:()=>tr('ما سمعتش كلام واضح. اضغط للبدء من جديد.','I didn’t catch that. Tap Start to try again.'),
@@ -842,6 +878,10 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         const {errors,words}=score;
         const pct=Math.round(errors*100/words)+'%';
         result.textContent=tr('أخطاء الكلمات '+errors+' من '+words+' · '+pct,'Word errors '+errors+' / '+words+' · '+pct);
+        if(score.nameMatched!==undefined)result.textContent+=' · '+(score.nameMatched?
+          tr('الاسم مطابق','Name matched'):tr('الاسم مش مطابق. راجعه يدويًا.','Name mismatch. Check it manually.'));
+        if(score.numberMatched!==undefined)result.textContent+=' · '+(score.numberMatched?
+          tr('الرقم مطابق','Number matched'):tr('راجع الرقم يدويًا حتى لو اتكتب بالحروف.','Check the number manually, including numbers written as words.'));
       }else{
         result.textContent=tr('اكتمل التشغيل. لو ما سمعتش الجملة، راجع السماعة.','Playback finished. Check your speaker if you heard nothing.');
         lastPlayback=trial;rating.hidden=false;
@@ -849,6 +889,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
       updateMeasurements();
       result.textContent+=' · '+((performance.now()-before)/1000).toFixed(1)+tr(' ث','s');
       if(playbackLocale)result.textContent+=' · '+tr('لغة صوت الجهاز ','Device voice ')+playbackLocale;
+      else if(!listening&&!trial.server)result.textContent+=' · '+tr('الجهاز ما حدّدش لهجة الصوت. راجعها بالسماع.','Voice locale not reported. Listen to check the accent.');
       show('idle',tr('انتهى الاختبار. الميكروفون مغلق.','Check finished. Microphone off.'));
     }catch(e){if(live()){
       measurements.note({...trial,elapsed:performance.now()-before,error:e.message||'error'});
@@ -856,8 +897,8 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
     }}
     finally{if(session===s)stop()}
   }
-  function approve(s,words,restored=false){
-    show('reviewing',restored?tr('رجّعنا المسودة السابقة. راجعها قبل الإرسال.','Previous draft restored. Review it before sending.'):
+  function approve(s,words,restored=false,denied=false){
+    show('reviewing',restored?(denied?errors.denied()+' ':'')+tr('رجّعنا المسودة السابقة. راجعها قبل الإرسال.','Previous draft restored. Review it before sending.'):
       tr('راجع رسالتك قبل الإرسال','Review your message before sending'));
     user.textContent=text.textContent='';
     draft.hidden=false;
@@ -990,7 +1031,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
             const result=await control(s,'audio',{audio});
             if(live()&&s.turn===turn&&result.interrupted)interrupt(s,true);
           }catch(e){lost(s,e)}
-        }):null;
+        },e=>lost(s,e)):null;
         await Promise.all([opening,monitor]);
       }
       while(live()){
@@ -1003,6 +1044,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         if(!live())return;
         if(thread?.()!==currentThread)throw Error('stopped');
         const restored=!!s.backup?.trim()&&(onDevice&&!words||e&&['silence','timeout','denied','unavailable','error'].includes(e.message));
+        const denied=e?.message==='denied';
         if(restored){words=s.backup;e=null}
         s.backup=null;
         if(onDevice&&!words){show('idle',errors.stopped());return}
@@ -1015,7 +1057,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
         silence=0;
         if(!onDevice&&!restored&&stopTalking(words)){stop();show('idle',errors.stopped());return}
         if(s.review){
-          words=await approve(s,words,restored);
+          words=await approve(s,words,restored,denied);
           if(!live())return;
           if(thread?.()!==currentThread)throw Error('stopped');
           if(!words)continue;
@@ -1067,7 +1109,7 @@ export function voiceChat({owner,lang,turn,explain,liveTalk,request,thread}){
           if(live())await control(s,'end');
         }
         if(!answer.trim())throw Error('error');
-        if(onDevice){show('idle',tr('وصل الرد. الميكروفون مغلق.','Reply received. Microphone off.'));return}
+        if(onDevice||denied){show('idle',tr('وصل الرد. الميكروفون مغلق.','Reply received. Microphone off.'));return}
         if(!s.next)await new Promise(r=>setTimeout(r,280));
       }
     }catch(e){

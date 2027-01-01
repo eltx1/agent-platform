@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {pool,keyOf} from '../infra/tenant/pool.mjs';
 import {options} from '../infra/tenant/docker.mjs';
 import {browserAccess} from '../lib/browser-access.mjs';
@@ -424,6 +425,7 @@ test('startup probe never evicts warm accounts and defers subsequent boots under
   assert.equal(other.p.capacity().agents,0);
 });
 
+const reopenProof=(session,ticket)=>createHash('sha256').update('private-view-proof:'+session+':'+ticket).digest('hex');
 test('explicit re-entry retains the same paused private desktop, never its old ticket or a new lease',async()=>{
   const {p,advance,log}=setup({idle:300000});
   const first=await p.control('a','private','s');
@@ -435,7 +437,8 @@ test('explicit re-entry retains the same paused private desktop, never its old t
   await assert.rejects(p.control('a','private','wrong'),{status:409});
   await assert.rejects(p.observe('a'));
   await assert.rejects(p.run('a',assert.fail));
-  const next=await p.control('a','private','s');
+  await assert.rejects(p.control('a','private','s'),{status:409});
+  const next=await p.control('a','private','s',reopenProof('s',first.ticket));
   assert.equal(next.remainingMs,230000);
   assert.notEqual(first.ticket,next.ticket);
   assert.throws(()=>p.connect('a','s',first.ticket,assert.fail));
@@ -457,9 +460,29 @@ test('a reissued private ticket expires independently at 45 seconds and keeps th
   let drop;
   p.connect('a','s',first.ticket,(_,gone)=>{drop=gone;return {close(){}}});
   advance(90000);drop();
-  const replacement=await p.control('a','private','s');
+  const replacement=await p.control('a','private','s',reopenProof('s',first.ticket));
   advance(45000);
   assert.throws(()=>p.connect('a','s',replacement.ticket,assert.fail));
   await p.sweep();
   assert.deepEqual(p.status('a'),{mode:'off',paused:true});
+});
+test('only the exact previous viewer can close a half-open connection and a late close cannot free its successor',async()=>{
+  const {p,log}=setup();
+  const {ticket}=await p.control('a','private','s');
+  const proof=reopenProof('s',ticket);
+  let stale,closed=0;
+  p.connect('a','s',ticket,(_,gone)=>{stale=gone;return {close(){closed++}}});
+  await assert.rejects(p.control('a','private','other',proof),{status:409});
+  await assert.rejects(p.control('a','private','s','a'.repeat(64)),{status:409});
+  assert.equal(closed,0);
+  const next=await p.control('a','private','s',proof);
+  assert.equal(closed,1);
+  await assert.rejects(p.control('a','private','s',proof),{status:409});
+  p.connect('a','s',next.ticket,()=>({close(){closed++}}));
+  stale();
+  await assert.rejects(p.control('a','private','s',proof),{status:409});
+  await p.control('a','extend','s');
+  assert.equal(log.length,1);
+  await p.drain();
+  assert.equal(closed,2);
 });

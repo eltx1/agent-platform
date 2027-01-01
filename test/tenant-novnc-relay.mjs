@@ -28,8 +28,8 @@ const broker=httpServer(async(req,res)=>{
   try{
     let json='';
     for await(const part of req)json+=part;
-    const {workspaceId,action,session}=JSON.parse(json);
-    const body=action==='status'?runtime.status(workspaceId):await runtime.control(workspaceId,action,session);
+    const {workspaceId,action,session,reopen}=JSON.parse(json);
+    const body=action==='status'?runtime.status(workspaceId):await runtime.control(workspaceId,action,session,reopen);
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(body));
   }catch{res.writeHead(409).end()}
 });

@@ -248,7 +248,7 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
       if(e?.mode==='private')return privateState(e);
       return {paused,mode:e?.mode??'off'};
     },
-    async control(id,action,session){
+    async control(id,action,session,reopen){
       if(draining||typeof session!=='string'||!session)busy();
       const k=keyOf(id);
       return lock(k,async()=>{
@@ -269,8 +269,14 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
           // tab. Never restart the browser or replay input on transport loss.
           // Keep both lease deadlines. Only this session can get a new ticket.
           if(current?.mode==='private'&&!expired(current)){
-            if(current.viewer||current.session!==session||!driver.paused(k))busy();
+            if(current.session!==session||!driver.paused(k))busy();
             if(current.viewed){
+              // Only the opening tab can retire a lingering half-open socket.
+              // A stale close callback cannot detach a replacement viewer.
+              if(!current.proof||current.proof!==reopen)busy();
+              current.viewer?.close();
+              current.viewer=null;
+              current.proof=null;
               current.ticket=randomUUID();
               current.issued=now();
               arm(k,current);
@@ -305,13 +311,14 @@ export function pool(driver,{max=1,idle=300000,usedPlainIdle=idle,returningIdle=
       if(!e.viewed)e.touched=now();
       arm(k,e);
       let connected=true;
+      const proof=createHash('sha256').update('private-view-proof:'+session+':'+ticket).digest('hex');
       const viewer=open(e.target,()=>{
         // A delayed duplicate close must never release the next viewer.
         if(!connected)return;
         connected=false;
-        e.viewer=null;
+        if(e.proof===proof)e.viewer=null;
       });
-      if(connected){e.viewer=viewer;e.viewed=true}
+      if(connected){e.viewer=viewer;e.viewed=true;e.proof=proof}
     },
     async sweep(){
       if(draining)return;

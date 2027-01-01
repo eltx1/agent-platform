@@ -97,6 +97,6 @@ Use the [operating checklist](operations.md#repeatable-acceptance-on-a-private-a
 
 ### Interrupted private sign-in
 
-If the connection drops, the agent stays paused. In the same signed-in session, check status and explicitly open Private sign-in again while the desktop is active. The existing tab and selected site survive a viewer disconnect within the lease. The new ticket is single-use, expires within 45 seconds and cannot extend either deadline. Another session cannot take over this desktop. After expiry or restart, check the destination before submitting anything again. Close sensitive tabs before returning control.
+If the connection drops, the agent stays paused. In the same tab and signed-in session, check status and explicitly open Private sign-in again while the desktop is active. The existing tab and selected site survive a viewer disconnect within the lease. The new ticket is single-use, expires within 45 seconds and cannot extend either deadline. Another session cannot take over this desktop. After expiry or restart, check the destination before submitting anything again. Close sensitive tabs before returning control.
 
 The hosted viewer test uses disposable credentials, an authenticated download, an offline interval on the viewing client, manual re-entry and one matching multipart upload to a loopback site. The host journey compares complete receipts across the UTC reset against each current allowance. No external customer's credentials or documents are involved.

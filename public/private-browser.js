@@ -226,6 +226,7 @@ export function privateBrowser({request,language,owner}){
     cover(false);
     message('الإيجنت موقوف. راجع عنوان الصفحة.','Agent stopped. Check the page address.');
   };
+  let reopen; // Per-tab only. Never store in a URL, disk, logs or another session.
   let live=false,keys,leaseEnd=0,waiting,retryTimer,startingPrivate=false;
   const validWait=id=>typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
   function withdraw(entry){
@@ -342,6 +343,7 @@ export function privateBrowser({request,language,owner}){
     if(busy||!dialog.open||!binding||!owner()||owner()!==currentOwner||!approve(action))return;
     if(action==='extend'&&!connected)return;
     if(action==='private'&&(document.hidden||view||(waiting||retry)&&waiting!==retry))return;
+    if(!['private','status','extend'].includes(action))reopen=undefined;
     startingPrivate=action==='private';
     busy=true;
     lastStatus=null;
@@ -356,7 +358,7 @@ export function privateBrowser({request,language,owner}){
       const RFB=action==='private'?(await import('/viewer/core/rfb.js')).default:null;
       if(!active())return;
       if(action==='private'&&document.hidden)return conceal();
-      const result=await request('/api/browser',{action,binding,...(retry?{waitId:retry.waitId}:{})});
+      const result=await request('/api/browser',{action,binding,...(retry?{waitId:retry.waitId}:action==='private'&&reopen?{reopen}:{})});
       if(!active()||action==='private'&&document.hidden){
         // There may have been no queue ID to withdraw at the instant of hiding.
         // Never attach a late viewer or resume a possibly paused agent here.
@@ -390,6 +392,7 @@ export function privateBrowser({request,language,owner}){
             if(!active()||view!==client)return;
             clearTimeout(opening);
             if(Date.now()>=leaseEnd)return closed();
+            reopen=result.proof;
             connected=true;buttons();
             if(live)keys=touchControls(screen,client,copy,
               ()=>connected&&view===client&&active()&&!document.hidden&&!screen.hidden&&Date.now()<leaseEnd,closed);
@@ -645,6 +648,7 @@ export function privateBrowser({request,language,owner}){
     const next=state.privateBrowser&&state.user&&state.browserBinding;
     const nextLive=state.privateBrowserLive===true;
     if(dialog.open&&(!next||owner()!==currentOwner||binding!==next||live!==nextLive))close();
+    if(binding!==next||live!==nextLive||owner()!==currentOwner)reopen=undefined;
     live=nextLive;
     binding=next;
     button.hidden=!binding;

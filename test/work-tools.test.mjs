@@ -13,7 +13,7 @@ import {validatePlan} from '../lib/task-controls.mjs';
 import {runRegistry,collaborate,workOperation} from '../infra/tenant/native-work.mjs';
 import {skills} from '../infra/tenant/native-skills.mjs';
 
-function fixture(t){
+function fixture(t,accounts={action:async()=>({name:'notes.txt',content:'selected only'})}){
   const db=new DatabaseSync(':memory:');
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE users(id TEXT PRIMARY KEY);
@@ -43,7 +43,6 @@ function fixture(t){
   const jobs=agentJobs(db,{entitlement:()=>({agent:100,agentUsed:0})},{routing,mode:'worker'});
   const engine={status:async()=>({work:true}),canUse:(_,k)=>!denied.has(k)};
   const desk=studio(db,{jobs,canUse:engine.canUse});
-  const accounts={action:async()=>({name:'notes.txt',content:'selected only'})};
   const tools=workTools(db,{jobs,desk,engine,accounts});
   const run=(d,o=a,s='origin')=>tools.action({id:o},s,d,()=>true);
   const receipts=()=>db.prepare('SELECT count(*) AS n FROM usage_agent').get().n;
@@ -199,9 +198,12 @@ test('Crossref fallback identifies different real publication hosts without fetc
 for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use state and original session, with encrypted credentials',async t=>{
   const f=fixture(t);
   const env={LORD_GOOGLE_ID:'a',LORD_GOOGLE_SECRET:'b',LORD_GITHUB_APP_ID:'c',LORD_GITHUB_APP_SECRET:'d',LORD_CONNECTION_KEY:'x'.repeat(40)};
+  let status=0;
   const service=workSources(f.db,{origin:'https://lordai.net',env,transport:async(url,{headers})=>{
     if(url.endsWith('token'))return Response.json({access_token:'private-value',token_type:'bearer',scope:p==='github'?'':'https://www.googleapis.com/auth/'+p+'.readonly'});
     assert.equal(headers.Authorization,'Bearer private-value');
+    if(status===200)return Response.json({installations:null});
+    if(status)return new Response('do not echo',{status});
     if(url==='https://api.github.com/user/installations?per_page=1')return Response.json({total_count:2,installations:[{id:1}]});
     if(url==='https://api.github.com/user/installations?per_page=30&page=1')
       return Response.json({total_count:2,installations:[{id:1,account:{login:'example'}},{id:2,account:{login:'hidden'},suspended_at:'today'}]});
@@ -221,7 +223,13 @@ for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use s
   assert.equal(service.status(f.b)[p].linked,false);
   const grant=service.status(f.a)[p];
   assert.ok(grant.connected>0);
-  if(p==='github')assert.equal(grant.permission,'installation');
+  if(p==='github'){
+    assert.equal(grant.permission,'installation');
+    status=200;
+    await assert.rejects(act('verify'),/external_failed/);
+    assert.equal(service.status(f.a)[p].accessed,null);
+    status=0;
+  }
   else assert.deepEqual(grant.scopes,['https://www.googleapis.com/auth/'+p+'.readonly']);
   assert.doesNotMatch(f.db.prepare('SELECT credential FROM work_accounts').get().credential,/private-value/);
   assert.equal((await act('read',{id:p==='github'?'src/main.js':'abc',repo:'org/repo'})).content,'content');
@@ -234,8 +242,34 @@ for(const p of ['gmail','drive','github'])test(p+' OAuth requires a single-use s
     await assert.rejects(service.action(f.b,'first',{action:'verify',provider:p}),/forbidden/);
   }
   if(p==='github')await assert.rejects(act('read',{id:'../x',repo:'org/repo'}),/invalid/);
+  const prior=service.status(f.a)[p].accessed;
+  for(const [code,reason] of [[401,'reconnect'],[403,'access_denied'],[503,'external_failed']]){
+    status=code;
+    await assert.rejects(act('verify'),e=>e.code===reason&&e.message===reason);
+    assert.equal(service.status(f.a)[p].accessed,prior);
+    assert.equal(service.status(f.a)[p].linked,true);
+  }
   await act('disconnect');assert.equal(service.status(f.a)[p].linked,false);
   const ended=service.status(f.a)[p];
   assert.ok(ended.disconnected>0&&ended.accessed>0);
   assert.equal(service.status(f.b)[p].disconnected,undefined);
+});
+for(const provider of ['gmail','drive','github'])test(provider+' refusal clears the owner preview and fences late reads across sessions',async t=>{
+  const delayed=Promise.withResolvers();
+  const f=fixture(t,{async action(owner,session,d){
+    if(d.action==='verify')throw Object.assign(Error('reconnect'),{code:'reconnect'});
+    return d.delayed?delayed.promise:{name:'notes.txt',content:'selected only'};
+  }});
+  const {ticket}=await f.run({action:'read',provider});
+  const later=f.run({action:'read',provider,delayed:true});
+  const other=f.run({action:'read',provider,delayed:true},f.b);
+  const independent=f.run({action:'read',provider:provider==='gmail'?'drive':'gmail',delayed:true});
+  await assert.rejects(f.run({action:'verify',provider},f.a,'other'),/reconnect/);
+  const input={ticket,role:'platform',title:'Summarize',action:'run',request:randomUUID()};
+  await assert.rejects(f.run(input),/stale/);
+  delayed.resolve({name:'notes.txt',content:'old'});
+  await assert.rejects(later,/stale/);
+  assert.ok((await other).ticket);
+  assert.ok((await independent).ticket);
+  assert.equal(f.tasks.length,0);
 });

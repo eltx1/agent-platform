@@ -285,3 +285,97 @@ test('Egyptian checklist separates server and local listening feedback, locale f
   assert.equal(report().heard,phrases.length-1);
   assert.equal(report().clear,phrases.length);
 });
+
+import {monitorPlayback,speechFeedbackMetrics} from '../public/voice.js';
+
+test('Egyptian name and number mismatches require review without retaining words or sharing field checks',()=>{
+  const meter=voiceMeasurements('ar-EG',{}),phrases=samplePhrases('ar-EG');
+  assert.equal(phrases.length,4);
+  const trial=heard=>meter.note({action:'listen',index:3,elapsed:500,heard});
+  const mismatch=trial('مريم حسين دفعت الفاتورة رقم ٤٧٢');
+  assert.equal(mismatch.nameMatched,false);
+  assert.equal(mismatch.numberMatched,false);
+  const todo=()=>voiceChecklist(meter.report()).todo.some(t=>t.index===3&&t.action==='listen');
+  assert.ok(todo());
+  for(const value of ['','٤٢','٠٤٢٧','٤٢٧ و٤','أربعمية سبعة وعشرين']){
+    const check=trial('مريم حسن دفعت الفاتورة رقم '+value);
+    assert.ok(check.nameMatched);
+    assert.equal(check.numberMatched,false);
+    assert.ok(todo());
+  }
+  meter.note({action:'listen',index:3,elapsed:150,error:'denied'});
+  assert.equal(meter.report().checks[0].numberMatched,undefined);
+  assert.ok(todo());
+  for(const value of ['٤٢٧','427','۴۲۷']){
+    const check=trial('مَرْيَم حَسَن دفعت الفاتورة رقم '+value);
+    assert.ok(check.nameMatched&&check.numberMatched);
+    assert.equal(todo(),false);
+  }
+  const report=meter.report(),feedback=speechFeedbackMetrics(report,{});
+  assert.doesNotMatch(JSON.stringify(report),/مريم|حسين|٤٢٧|۴۲۷/);
+  assert.doesNotMatch(JSON.stringify(feedback),/Matched|مريم|حسين|٤٢٧/);
+});
+
+test('native speaker locale is optional, scoped to a successful utterance and limited to a language tag',async t=>{
+  t.after(()=>delete globalThis.window);
+  const tags=[];
+  for(const route of ['ios','android']){
+    for(const locale of ['ar-SA',undefined,'ar-EG/PRIVATE']){
+      const response={event:'done',text:'',playbackLocale:locale};
+      const bridge={postMessage(raw){
+        const packet=typeof raw==='string'?JSON.parse(raw):raw;
+        if(packet.action==='stop')return;
+        if(route==='ios')return Promise.resolve(response);
+        this.onmessage({data:JSON.stringify({...response,id:packet.id})});
+      }};
+      const client=globalThis.window=route==='ios'?{webkit:{messageHandlers:{LordSpeech:bridge}}}:{LordSpeech:bridge};
+      const meter=voiceMeasurements('ar-EG',client);
+      let reported;
+      await speechDevice().perform('speak','ar-EG','مثال',undefined,value=>{tags.push(value);reported=value});
+      meter.note({action:'speak',index:0,elapsed:50,playbackLocale:reported});
+      assert.equal(voiceChecklist(meter.report()).otherLocale,locale==='ar-SA'?1:0);
+    }
+  }
+  assert.deepEqual(tags,['ar-SA','ar-SA']);
+});
+
+test('a revoked playback microphone releases the monitor, ignores late frames and requires an explicit retry',async()=>{
+  let node,closed=0,live=true,stops=0,attempts=0;
+  const track=new EventTarget(),lost=[],sent=[],s={playing:true,turn:3};
+  track.stop=()=>{stops++};
+  const client={
+    AudioContext:class {
+      sampleRate=24000;audioWorklet={async addModule(){}};
+      async resume(){}
+      createMediaStreamSource(){return {connect(){}}}
+      async close(){this.state='closed';closed++}
+    },
+    AudioWorkletNode:class {
+      constructor(){node=this}
+      port={postMessage(){}};
+      disconnect(){}
+    },
+    navigator:{mediaDevices:{async getUserMedia(){attempts++;return {getTracks:()=>[track],getAudioTracks:()=>[track]}}}}
+  };
+  const begin=()=>monitorPlayback(s,()=>live,(data,turn)=>sent.push(turn),e=>{lost.push(e.message);live=false;s.release()},client);
+  await begin();
+  assert.equal(track.enabled,false);
+  s.gate(true);
+  assert.equal(track.enabled,true);
+  const late=node.port.onmessage;
+  await late({data:new ArrayBuffer(12)});
+  track.dispatchEvent(new Event('ended'));
+  track.dispatchEvent(new Event('ended'));
+  assert.equal(node.port.onmessage,null);
+  assert.equal(s.gate,null);
+  assert.equal(closed,1);
+  assert.equal(stops,1);
+  assert.equal(attempts,1);
+  assert.deepEqual(lost,['capture_lost']);
+  await late({data:new ArrayBuffer(12)});
+  assert.deepEqual(sent,[3]);
+  live=true;
+  client.navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('','NotAllowedError')};
+  await assert.rejects(begin(),/denied/);
+  assert.equal(closed,2);
+});

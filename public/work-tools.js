@@ -560,6 +560,7 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
   }
   function connections(compose){
     const directory=connectionDirectory({root,d,field,button,add,row,request,open,current,t,compose,api,runButton});
+    const previewsByService=new Map();
     for(const [provider,name,kind] of [['gmail','Gmail'],['drive','Google Drive'],['github','GitHub'],['drive','Google Sheets','sheets'],['drive','Google Docs','docs']]){
       const account=d.accounts?.[provider];
       if(!account)continue;
@@ -569,7 +570,14 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
       directory.register(kind||provider,card);
       connectionAccess(box,account,add,t);
       if(kind)box.append(add('small',kind==='sheets'?t('من حساب Drive نفسه. المعاينة بصيغة CSV للورقة الأولى فقط.','Shared Drive connection. Preview the first sheet as CSV.'):t('من حساب Drive نفسه. المعاينة نصية بدون التنسيق.','Shared Drive connection. Plain text preview without formatting.')));
-      const call=data=>api({...data,provider,...(kind?{kind}:{})});
+      const call=async data=>{
+        try{return await api({...data,provider,...(kind?{kind}:{})})}
+        catch(e){
+          if(current()&&(data.action==='verify'||['reconnect','identity','access_denied'].includes(e.message)))
+            for(const reset of previewsByService.get(provider)??[])reset();
+          throw e;
+        }
+      };
       if(account.linked)box.append(button(t('فصل الحساب محليًا','Disconnect locally'),async()=>{
         if(provider==='drive'&&!confirm(t('فصل Drive وSheets وDocs معًا؟','Disconnect Drive, Sheets and Docs together?')))return;
         await call({action:'disconnect'});await open('links');
@@ -638,6 +646,8 @@ export function workPanel({prepareTask,root,d,field,button,add,row,request,launc
       }
       let seq=0;
       const clearPreview=()=>{seq++;results.replaceChildren();preview.replaceChildren()};
+      if(!previewsByService.has(provider))previewsByService.set(provider,[]);
+      previewsByService.get(provider).push(clearPreview);
       query.oninput=clearPreview;
       card.addEventListener('toggle',()=>{if(!card.open)clearPreview()});
       async function load(action,id,installation,page=1){

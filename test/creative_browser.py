@@ -174,15 +174,16 @@ def check_voice_control(browser,origin):
    window.LordSpeech={postMessage(input){
      const msg=JSON.parse(input);
      voicelog.push(msg);
-     const emit=(event,text)=>this.onmessage?.({data:JSON.stringify({id:msg.id,event,text})});
+     const emit=(event,text,playbackLocale)=>this.onmessage?.({data:JSON.stringify({id:msg.id,event,text,playbackLocale})});
      if(msg.action==='stop')return;
      if(msg.action==='listen'){
        emit('interim','مسودة غير نهائية');
        if(!voicemsg)return;
        const words=voicemsg;voicemsg='';
        if(words==='fixture-silence')return setTimeout(()=>emit('silence',''),60);
+       if(words==='fixture-denied')return setTimeout(()=>emit('denied',''),60);
        setTimeout(()=>emit('done',words),60)
-     }else setTimeout(()=>emit('done',''),30);
+     }else setTimeout(()=>emit('done','','ar-SA'),30);
    }};""")
  sent=[];feedback=[]
  page.on('request',lambda req:feedback.append(req.post_data_json) if req.url==origin+'/api/voice-feedback' else None)
@@ -225,6 +226,20 @@ def check_voice_control(browser,origin):
  expect(dialog.locator('#testPhrase')).to_have_text('إيه آخر أخبار المهمة النهارده')
  expect(dialog.locator('#sampleSpeaker')).to_be_focused()
  assert [p['action'] for p in page.evaluate('voicelog')]==['listen','stop']
+ for _ in range(3):dialog.get_by_role('button',name='جملة تانية',exact=False).click()
+ expect(dialog.locator('#testPhrase')).to_have_text('مريم حسن دفعت الفاتورة رقم ٤٢٧')
+ page.evaluate("voicemsg='مريم حسين دفعت الفاتورة رقم ٤٧٢'")
+ dialog.locator('#sampleMic').click()
+ expect(dialog.locator('#sampleResult')).to_contain_text('الاسم مش مطابق')
+ expect(dialog.locator('#sampleResult')).to_contain_text('راجع الرقم يدويًا')
+ page.evaluate("voicemsg='مريم حسن دفعت الفاتورة رقم 427'")
+ dialog.locator('#sampleMic').click()
+ expect(dialog.locator('#sampleResult')).to_contain_text('الرقم مطابق')
+ expect(dialog.locator('#sampleResult')).to_contain_text('الاسم مطابق')
+ dialog.locator('#sampleSpeaker').click()
+ expect(dialog.locator('#sampleResult')).to_contain_text('ar-SA')
+ expect(dialog).to_contain_text('الجهاز أبلغ عن إعداد لغة مختلف')
+ assert len(feedback)==1 and not sent
  dialog.locator('#voiceLocale').select_option('ar-JO')
  expect(dialog.get_by_role('button',name='تنزيل قياسات الاختبار',exact=False)).to_have_count(0)
  dialog.locator('#sampleSpeaker').click()
@@ -256,6 +271,11 @@ def check_voice_control(browser,origin):
  expect(dialog.locator('#voiceEdit')).to_have_value('تعديل مهم')
  assert not sent
  dialog.locator('#voiceEdit').fill('رسالة بعد التصحيح')
+ page.evaluate("voicemsg='fixture-denied'")
+ dialog.locator('#voiceRetry').click()
+ expect(dialog.locator('#voiceStatus')).to_contain_text('اسمح بالميكروفون')
+ expect(dialog.locator('#voiceEdit')).to_have_value('رسالة بعد التصحيح')
+ assert not sent
  page.evaluate("voicemsg='fixture-silence'")
  dialog.locator('#voiceRetry').click()
  expect(dialog.locator('#voiceStatus')).to_contain_text('رجّعنا المسودة')

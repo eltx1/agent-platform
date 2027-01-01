@@ -142,9 +142,13 @@ final class VoiceSession: NSObject, WKScriptMessageHandlerWithReply, AVSpeechSyn
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         recognizer = nil
+        var response = ["event":event, "text":text]
+        if event == "done", let language = utterance?.voice?.language {
+            response["playbackLocale"] = language
+        }
         utterance = nil
         if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
-        callback?(["event":event,"text":text], nil)
+        callback?(response, nil)
     }
 
     @objc func stop() { finish("stopped") }

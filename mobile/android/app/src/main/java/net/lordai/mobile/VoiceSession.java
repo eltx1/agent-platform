@@ -66,6 +66,10 @@ final class VoiceSession {
     }
 
     private void finish(int token, String event, String text) {
+        finish(token, event, text, null);
+    }
+
+    private void finish(int token, String event, String text, String playbackLocale) {
         if (serial != token || reply == null) return;
         JavaScriptReplyProxy target = reply;
         String tag = id;
@@ -74,7 +78,9 @@ final class VoiceSession {
         afterPermission = null;
         releaseMic();
         try {
-            target.postMessage(new JSONObject().put("id", tag).put("event", event).put("text", text).toString());
+            JSONObject message = new JSONObject().put("id", tag).put("event", event).put("text", text);
+            if (playbackLocale != null) message.put("playbackLocale", playbackLocale);
+            target.postMessage(message.toString());
         } catch (Exception ignored) { /* Navigation discarded the requesting frame. */ }
     }
 
@@ -125,6 +131,19 @@ final class VoiceSession {
         return values == null || values.isEmpty() || values.get(0) == null ? "" : values.get(0).trim();
     }
 
+    // A speech engine may choose a different region for a supported language.
+    // Expose only the locale, never voice names or device identifiers.
+    private String playbackLocale() {
+        try {
+            android.speech.tts.Voice current = speaker.getVoice();
+            if (current == null) return null;
+            Locale locale = current.getLocale();
+            return locale.getLanguage() + (locale.getCountry().isEmpty() ? "" : "-" + locale.getCountry());
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
     private void speak(int token, String language, String text) {
         if (speaker == null) {
             speaker = new TextToSpeech(activity, status -> activity.runOnUiThread(() -> {
@@ -138,9 +157,10 @@ final class VoiceSession {
             finish(token,"unavailable",""); return;
         }
         String key = String.valueOf(token);
+        String locale = playbackLocale();
         speaker.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             public void onStart(String s) {}
-            public void onDone(String s) { if (key.equals(s)) activity.runOnUiThread(() -> finish(token,"done","")); }
+            public void onDone(String s) { if (key.equals(s)) activity.runOnUiThread(() -> finish(token,"done","",locale)); }
             public void onError(String s) { if (key.equals(s)) activity.runOnUiThread(() -> finish(token,"error","")); }
         });
         if (speaker.speak(text, TextToSpeech.QUEUE_FLUSH, null, key) == TextToSpeech.ERROR) finish(token,"error","");
